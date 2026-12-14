@@ -1039,6 +1039,30 @@ impl Scopes<'_> {
         }
     }
 
+    /// The variables whose write changes what text operand `x` reads: `x`, and for a `&text`
+    /// link the place it reads — a local link's dependencies (`r = &s` reads `s`), and for a
+    /// `&text` PARAMETER every `&` parameter of the function, the names through which the
+    /// caller's place is reachable here (`f(s, s)` hands one place in as two).  A read through
+    /// a link by value is a read of that place, so `see(r, wt(s))` copies `r` first
+    /// (`@FR-E-Left`, @PLN236 P15-D4).  `LOFT_NO_OPERAND_LINK_WRITE=1` answers `x` alone.
+    fn names_of_text(x: u16, function: &Function) -> Vec<u16> {
+        let mut names = vec![x];
+        if !crate::keys::operand_link_write_enabled()
+            || !matches!(function.tp(x).base(), Type::RefVar(_))
+        {
+            return names;
+        }
+        names.extend(function.tp(x).depend());
+        if function.is_argument(x) {
+            names.extend((0..function.count()).filter(|&p| {
+                p != x
+                    && function.is_argument(p)
+                    && matches!(function.tp(p).base(), Type::RefVar(_))
+            }));
+        }
+        names
+    }
+
     /// A temp that holds an operand's value where it was evaluated ahead of its call.  The temp
     /// is bound where the operand stood — inside an `&&`'s right side, an `if` arm — but
     /// released at its scope's end on every path, so its slot is initialised in the prologue as
@@ -1161,9 +1185,13 @@ impl Scopes<'_> {
                 .iter()
                 .enumerate()
                 .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
+            let names = Self::names_of_text(x, function);
             if !by_value
                 || !text_var
-                || !(linked_before || ls[j + 1..].iter().any(|later| writes_var(later, x, data)))
+                || !(linked_before
+                    || ls[j + 1..]
+                        .iter()
+                        .any(|later| names.iter().any(|&n| writes_var(later, n, data))))
             {
                 continue;
             }

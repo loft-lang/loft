@@ -183,7 +183,9 @@ fn names_var(v: ir::Node, x: integer) -> boolean {
   hit[0]!
 }
 
-// `may_write_var`: may evaluating `v` write variable `x`?  A parameter may share what it names.
+// `may_write_var`: may evaluating `v` write variable `x`?  A parameter may share what it names,
+// and a `&` local reads the place another name writes (@PLN236 P15-D5, `@FR-E-Left`;
+// `LOFT_NO_OPERAND_LINK_WRITE=1` reads it in place again).
 fn may_write_var(b: ir::Bundle, w: W, v: ir::Node, x: integer) -> boolean {
   if !may_write(b, v) {
     return false;
@@ -191,6 +193,11 @@ fn may_write_var(b: ir::Bundle, w: W, v: ir::Node, x: integer) -> boolean {
   // A borrowed text is a view of bytes another name may rewrite — unless every bind of it
   // is a literal.
   if w.params[x]! || ((w.borrowed[x] ?? false) && !(w.literal_views[x] ?? false)) {
+    return true;
+  }
+  fv = b.data.definitions[w.index]!.variables;
+  xt = if x < len(fv.variables) { fv.variables[x]!.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
+  if env_variable("LOFT_NO_OPERAND_LINK_WRITE") == null && cgen_types::base(xt) is TyRefVar {
     return true;
   }
   names_var(v, x)

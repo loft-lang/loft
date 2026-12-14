@@ -2169,6 +2169,28 @@ fn names_place_of_text(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
   }
 }
 
+// port: args.rs fn names_of_text — the variables whose write changes what text operand `x`
+// reads: `x`, and for a `&text` link its dependencies and, for a `&text` parameter, every `&`
+// parameter of the function (`@FR-E-Left`, @PLN236 P15-D4).  `LOFT_NO_OPERAND_LINK_WRITE=1`
+// answers `x` alone.
+fn names_of_text(x: integer, f: ir::Function) -> vector<integer> {
+  names: vector<integer> = [x];
+  if env_variable("LOFT_NO_OPERAND_LINK_WRITE") != null || !(scope_fn::base(scope_fn::tp(f, x)) is TyRefVar) {
+    return names;
+  }
+  for d in scope_fn::depend(scope_fn::tp(f, x)) {
+    names += [d];
+  }
+  if scope_fn::is_argument(f, x) {
+    for p in 0..len(f.variables) {
+      if p != x && scope_fn::is_argument(f, p) && scope_fn::base(scope_fn::tp(f, p)) is TyRefVar {
+        names += [p];
+      }
+    }
+  }
+  names
+}
+
 fn copy_written_text_operands(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
   k = len(ls);
   d = b.data.definitions[callee];
@@ -2195,9 +2217,12 @@ fn copy_written_text_operands(s: scope_scan::Scopes, b: ir::Bundle, callee: inte
       }
     }
     if !written && j + 1 < k {
+      names = names_of_text(x, f);
       for later in ls[j + 1..] {
-        if writes_var(b, later, x) {
-          written = true;
+        for nm in names {
+          if writes_var(b, later, nm) {
+            written = true;
+          }
         }
       }
     }
