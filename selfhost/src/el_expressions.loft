@@ -2601,8 +2601,8 @@ pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
 }
 
 // `@PLN85 D-own-2`'s prune once the tail was copied whole into the buffer (`tail_copied`): a
-// visible parameter among the result's deps justifies nothing then — the answer is the copy —
-// and is dropped, unless a mid-body `return` may borrow it (`body_return_borrows`; any `return`
+// visible parameter among the result's deps justifies nothing then — the answer is the copy, for
+// the candidates the copy reaches without being the one bound as well (loft#2467) — and is dropped, unless a mid-body `return` may borrow it (`body_return_borrows`; any `return`
 // in the body keeps every one, a coarser test than Rust's).
 fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
   for op in ops[..-1] {

@@ -14579,10 +14579,10 @@ impl Parser {
         // promotion pass, so a nullable return matched no arm and `classify_ret_promotion`
         // was never called for it — no output from `LOFT_TRACE_RETPROMO` at all.
         //
-        // loft#974 — it is `ret_dep_shape`, not `ret_promo_base`, because two different
+        // It is `ret_dep_shape`, not `ret_promo_base`, because two different
         // questions were being asked with one selector.  A nullable STRUCT return
         // (`-> Item?` reading `b.items[k]`) still owes its caller the SIGNATURE fact that
-        // the result borrows `b`; what it must NOT get is a second delivery.  Peeling it
+        // the result borrows `b` (@FR-O-Move); what it must NOT get is a second delivery.  Peeling it
         // here with `signature_only` set records the borrow and makes no placement
         // decision — widening the DELIVERY peel instead was measured, and it re-typed the
         // return non-nullable and diverged the backends on a missing key.
@@ -14596,7 +14596,7 @@ impl Parser {
         // signature-only question gets its own answer and `rewrap` keeps reading `peel`.
         let signature_only = peel == crate::data::RetPeel::SignatureOnly
             || crate::parser::vectors::is_keyed(dep_base);
-        // loft#1143 — the NULLABLE spelling takes the same borrow fact as the dense one.
+        // The NULLABLE spelling takes the same borrow fact as the dense one.
         // `hash<T[k]>?` arrives as `Optional(Hash)`, and `ret_dep_shape` peels it to
         // `SignatureOnly` for the same reason @FR-L-Null gives everywhere else: `layout(τ) =
         // layout(τ?)`, so a `?` around a keyed collection changes what the slot may HOLD and
@@ -14711,7 +14711,7 @@ impl Parser {
                     | RetPromotion::SkipCaptured
                     | RetPromotion::SkipJoinArm
                     | RetPromotion::AwaitReservedBuffer => {}
-                    // loft#974 — a shape that carries its own delivery takes the borrow
+                    // @FR-O-Move — a shape that carries its own delivery takes the borrow
                     // fact and nothing else: no buffer rename, no bind, no arity growth.
                     // Every leg below rewrites where the value LIVES, and this return
                     // already has somewhere to live.
