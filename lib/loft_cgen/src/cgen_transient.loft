@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Transient` in the C as `src/c/body/transient.rs` writes it: a record
+// @PLN91 strand 12 — `@FR-R-Transient` in the C: a record
 // or enum value built, read and dropped without being written into a store record is built
 // outside the store — every record a struct in the transient arena (`loft_ta_*`), every vector of
 // records an arena array, every text an arena copy.

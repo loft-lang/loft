@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/c/body.rs`'s writer state: one function's writer (`FnWriter`, here
+// @PLN91 strand 12 — the function writer's state: one function's writer (`FnWriter`, here
 // `W`) with the records its rules keep, a C expression and its kind (`E`, `K`), and the leaf
 // routines over them — a shape's C type and null, a line, a temporary, the conversions
-// (`as_int` …), the range proof's questions.  The unit's context (`Cx`) is `src/c/mod.rs`'s,
+// (`as_int` …), the range proof's questions.  The unit's context (`Cx`) is
 // in `cgen.loft`.
 
 use ir;

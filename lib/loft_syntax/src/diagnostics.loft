@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — structured front-end diagnostics collector (`src/diagnostics.rs`), carrying the five
+// @PLN91 — structured front-end diagnostics collector, carrying the five
 // diagnostic tiers (`Debug`, `Advice`, `Warning`, `Error`, `Fatal`), frozen kebab-case diagnostic
 // codes, script-desugar line remapping (`remap_lines`), and author-reach lint scoping (`LintScope`,
 // `loft#1260`, `loft#2364`).  The diagnostics collector of the catalogue (@I75).
@@ -90,7 +90,7 @@ pub fn set_lint_scope_for(d: Diagnostics, entry: text) {
   d.scope_path = entry;
 }
 
-// `src/diagnostics.rs::reaches_author`: a warning or advice reaches only whoever owns the file
+// A warning or advice reaches only whoever owns the file
 // its cure edits (`loft#1260`), excluding nested path-dependency packages (`loft#2364`).
 pub fn reaches_author(d: Diagnostics, target_file: text) -> boolean {
   if d.scope_kind == SCOPE_NONE || target_file == "" {
@@ -133,7 +133,7 @@ pub fn to_compact(e: DiagEntry) -> text {
   }
 }
 
-// Parse the diagnostic tier of a `to_compact` line, tolerating `[code]` (`src/diagnostics.rs:341`).
+// Parse the diagnostic tier of a `to_compact` line, tolerating `[code]`.
 pub fn compact_level(s: text) -> integer {
   for idx in 0..5 {
     lvl = 4 - idx;

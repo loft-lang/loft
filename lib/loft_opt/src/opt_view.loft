@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-RecPtr`'s verdict (`src/opt/hoist.rs`: `view_extent_verdict`,
+// @PLN91 strand 12 — `@FR-R-RecPtr`'s verdict (`view_extent_verdict`,
 // `record_view_ptr`, `param_view_ptr`, `scalar_field_uses`, `free_before_use`) and the field
 // shapes it reads (`opt::body_writes::view_field`, `sub_record`): may a record view's address
 // be taken once and serve the field reads and writes that follow?

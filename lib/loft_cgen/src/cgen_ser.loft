@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/files.rs`: the binary form of a value in C, what `f += v`
+// @PLN91 strand 12 U-1 — the binary form of a value in C, what `f += v`
 // writes and `f#read(n) as T` reads (`Stores::read_data` / `Stores::write_data`).  The unit
 // writes one `loft_ser{tp}` / `loft_de{tp}` pair per type a program writes or reads; the
 // builtin types' pairs are in `loft_io.h`.

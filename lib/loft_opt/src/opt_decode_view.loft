@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-DecodeView` (`@C141`), instance 1, as `src/lower/decode_view.rs`
+// @PLN91 strand 12 — `@FR-R-DecodeView` (`@C141`), instance 1, as the lowering
 // plans it: a text or byte-string field of a decoded enum value holds a SPAN of the byte frame
 // it was decoded from, inside the region of functions that decode the frame and read the result.
 //

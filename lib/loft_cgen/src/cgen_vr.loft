@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-ValueRecord` and `@FR-R-ValueLocal` in the C as
-// `src/c/body/value.rs` writes them, from the plan (`opt_vr::c_plan`): an admitted function
+// the C writes them, from the plan (`opt_vr::c_plan`): an admitted function
 // returns its record's fields as a `loft_tup` struct and takes no return buffer; a value local and
 // a tuple parameter are struct locals whose field reads and writes are members; a copy from one
 // materialises it into the destination record field by field; a dead buffer is never minted or

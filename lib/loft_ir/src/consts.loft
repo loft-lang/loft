@@ -3,9 +3,9 @@
 //
 // @PLN91 1b — the constant store.  Each vector constant (a definition of kind `Constant`, the
 // compiler's own or a literal-bodied function's twin) is built once at load, before the program
-// starts, as the Rust compiler builds it (`build_const_vectors`, `src/const_literal.rs`): its
+// starts, as the Rust compiler builds it (`build_const_vectors`): its
 // literal body read into elements of field writes, folded where the body spells a value as
-// arithmetic (`src/const_eval.rs`), written into a store of its own, then pinned and read-only.
+// arithmetic (`fold`), written into a store of its own, then pinned and read-only.
 // `OpConstRef(d)` answers `(store, 1, 8)` of definition `d`'s store.  Part of the bytecode
 // compiler (@I64).
 use ir;

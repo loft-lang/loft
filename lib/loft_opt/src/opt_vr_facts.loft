@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — one function's `@FR-R-ValueRecord` facts for the C writer (`VrFn`,
-// `src/c/body/value.rs`): its result layout, value locals, dead buffers, the return buffer its
+// @PLN91 strand 12 — one function's `@FR-R-ValueRecord` facts for the C writer
+// (`VrFn`): its result layout, value locals, dead buffers, the return buffer its
 // signature dropped, and — keyed by node in the Rust writer — its forward sites
 // (`forward_sites`), value leaves (`hoist::value_leaves`) and widened leaves (`widened_leaves`).
 // The node-keyed facts are written into the code as MARKER spans (`file: "vr"`, line 0), which

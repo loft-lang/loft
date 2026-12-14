@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// `@FR-R-CTable` (src/c/reltable.rs): a parted function's runs of releases are written as data.
+// `@FR-R-CTable`: a parted function's runs of releases are written as data.
 //
 // A function `@FR-R-CSplit` writes in parts keeps its locals in a frame struct (`loft_fr`), and
 // each exit of a part releases what the function still owns, one statement per variable.  This

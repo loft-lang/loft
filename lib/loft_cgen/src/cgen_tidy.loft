@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the C generator in loft: `src/c/tidy.rs`, function for function
+// @PLN91 strand 12 — the C generator in loft: the tidy pass
 // (doc/claude/plans/91-self-host/12-c-generator.md).
 //
 // The written body of one C function, without the names it declares and never uses.

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN91 strand 12 — the C generator written in loft: the natives over a whole store (its
-// image written and loaded, its verify — `store_native` in `src/c/body/keyed.rs`) and the
+// image written and loaded, its verify — `store_native`) and the
 // sidecars and converters those name (`Cx::sidecar_of`, `Cx::upgrade_of`, `sidecar_table`,
-// `upgrade_table` in `src/c/mod.rs`).
+// `upgrade_table`).
 //
 // What `schema_sidecar` derives for the Rust writer — a root's layout identity, whether its
 // load walks the type, whether its key order moved — and the converter's layout description
@@ -402,7 +402,7 @@ pub fn upgrades(x: Cx) -> boolean {
   false
 }
 
-// ── @PLN129 lazily bound collections (`loft_lazy.h`, keyed.rs `lazy_native`) ──
+// ── @PLN129 lazily bound collections (`loft_lazy.h`, `lazy_native`) ──
 
 // The natives of a lazily bound collection, with `done` set; `done` false for any other.
 fn lazy_native(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {

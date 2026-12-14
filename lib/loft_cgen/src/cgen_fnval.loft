@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/fnval.rs`: function values in C.  A call through a value goes
+// @PLN91 strand 12 U-1 — function values in C.  A call through a value goes
 // to the dispatcher of its signature, `loft_call{n}`, which switches on the definition number;
 // its arms are every function the unit uses as a value whose visible parameters and result have
 // the signature's shapes.  `loft_drop_closure` releases a value's closure record through its

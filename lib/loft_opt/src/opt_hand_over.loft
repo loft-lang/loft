@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/lower/hand_over.rs`: `@FR-R-HandOver`'s rotate clause, an append to
+// @PLN91 strand 12 — `@FR-R-HandOver`'s rotate clause: an append to
 // a full vector beside the drop of its oldest element as one step on the elements already
 // there; and `Stores::plain_vectors_of`, the per-type plan the rotate copies by.
 //

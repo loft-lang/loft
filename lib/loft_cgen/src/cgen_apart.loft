@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Apart` in the C as `src/c/body/apart.rs` writes it.  Instance 3: a
+// @PLN91 strand 12 — `@FR-R-Apart` in the C.  Instance 3: a
 // `vector<float>` local that never leaves its function (`opt_apart_vector::roles`) is a
 // `loft_apvec` — 64 elements inline, a spill beyond — and its companions emit nothing.
 // Instance 4: a record of record vectors (`opt_apart_records`) is one `loft_text` buffer per

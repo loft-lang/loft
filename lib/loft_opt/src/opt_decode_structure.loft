@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-DecodeView`'s STRUCTURE clause (`@C141`), instance 1, as
-// `src/lower/decode_structure.rs` plans it: a decoded value held as its POSITION, the arguments
+// the lowering plans it: a decoded value held as its POSITION, the arguments
 // of the decoding call that answers it.  Nothing of it is built.
 //
 // - the PRODUCER `P` is a region function answering a record `D` — one field of the view enum

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the liveness half of `src/lease.rs` (`Frame::read_after`,
+// @PLN91 strand 12 — the liveness half of the lease pass (`Frame::read_after`,
 // `read_itself_after`, `readers_of`, `Pass`): is a variable's value — or a view of it — read
 // after a statement on some path?  The Rust pass finds the statement by identity; here the
 // statement carries a DC ID span (`cgen_deferred` numbers the function's statements before it
@@ -469,7 +469,7 @@ pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: intege
   if p.found == 0 { -1 } else if p.found == 1 { 0 } else { 1 }
 }
 
-// port: lease.rs fn copy_hook_nr — the type's own `OpCopy` (`t_<LEN><Type>_OpCopy`), else NONE.
+// The type's own `OpCopy` (`t_<LEN><Type>_OpCopy`), else NONE.
 pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
@@ -478,7 +478,7 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#copy"), type_def, opt_names::NONE)
 }
 
-// port: data.rs fn drop_hook_nr — the type's own `OpDrop`, else NONE.
+// The type's own `OpDrop`, else NONE.
 fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
@@ -487,7 +487,7 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   ir::kept_hook(b.data, opt_names::named(b, d.source, "t_{d.name.size()}{d.name}_#drop"), type_def, opt_names::NONE)
 }
 
-// port: lease.rs struct CopyReach — what a copy of a value meets inside it, at any depth: a
+// What a copy of a value meets inside it, at any depth: a
 // droppable with no `OpCopy` (`refused`, `@FR-H-Copy-Refuse`), a type that declares `OpCopy`
 // (`leases`, `@FR-H-Copy-Lease`).
 pub struct CopyReach {
@@ -495,7 +495,6 @@ pub struct CopyReach {
   pub leases: boolean
 }
 
-// port: lease.rs fn copy_reach
 pub fn copy_reach(b: ir::Bundle, t: ir::TypeT) -> CopyReach {
   out = CopyReach { refused: false, leases: false };
   path: vector<integer> = [];
@@ -549,7 +548,7 @@ fn reach_def(b: ir::Bundle, d_nr: integer, path: vector<integer>, out: CopyReach
   }
 }
 
-// port: lease.rs fn leases_whole — a copy of a value of type `d` takes a lease rather than
+// A copy of a value of type `d` takes a lease rather than
 // being refused.
 pub fn leases_whole(b: ir::Bundle, d: integer) -> boolean {
   r = copy_reach(b, ir::TyReference { n: d, dep: [] });

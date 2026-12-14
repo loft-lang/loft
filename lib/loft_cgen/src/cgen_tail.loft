@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-CTail` (`src/c/tail.rs`): the releases a function runs before a
+// @PLN91 strand 12 — `@FR-R-CTail`: the releases a function runs before a
 // `return` are written once.  A text pass over the written body, line by line, as the Rust one.
 //
 // An exit's tail is the unbroken run of release statements straight before its `return`.  Where

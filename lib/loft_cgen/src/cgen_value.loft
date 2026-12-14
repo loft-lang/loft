@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — value records passed by pointer: `Cx::vr_ptr_params` (`src/c/mod.rs`),
-// `vr_param_read_only` (`src/value_record.rs`) and `tuple_arg_address`
-// (`src/c/body/value.rs`).  `@FR-R-ValueRecord`'s pointer clause: a parameter the body only
+// @PLN91 strand 12 — value records passed by pointer: `Cx::vr_ptr_params`,
+// `vr_param_read_only` and `tuple_arg_address`.  `@FR-R-ValueRecord`'s pointer clause: a
+// parameter the body only
 // READS arrives as `const loft_tupN *`, so the callee reads the caller's struct where it is.
 // Part of the native C generator (`@I68`).
 

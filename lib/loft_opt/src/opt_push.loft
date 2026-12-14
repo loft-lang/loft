@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — the scalar pushes a rule may fuse (`opt::writes::fused_push`,
-// `vector_path`, `push_operands`) and `src/empty_slot.rs`: is a vector known to be empty where
+// `vector_path`, `push_operands`) and the empty-slot proof: is a vector known to be empty where
 // a statement list ends?
 // Part of the bytecode compiler's analyses every backend asks (`@I64`).
 
@@ -440,7 +440,7 @@ pub fn hash_fill_loop(b: ir::Bundle, lp: ir::Block) -> HashFill? {
     _ => return null,
   };
   rc = loop_shape::range_counters(lp, b.data.definitions) ?? return null;
-  // Per statement of the body, as `hoist.rs` asks `any_node` of each.
+  // Per statement of the body, as the hoist asks `any_node` of each.
   state = [-1, 0, 0, 0, 0];
   for st in body {
     opt_non_sentinel::walk(st, fn(n: ir::Node) {

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — a record or vector local's bind in the function writer: the arms of
-// `set_stmt_arms` of `src/c/body.rs` from `keyed-null` on, on the facts of `binds.loft` and
+// `set_stmt_arms` from `keyed-null` on, on the facts of `binds.loft` and
 // `own.loft` and the reassignment decision of `bgen_set.loft` (`bind_lowering::re_bind`).
 //
 // An arm not written yet refuses the function under its name.
@@ -22,7 +22,7 @@ use cgen_lazy;
 use cgen_tables;
 use cgen_w::*;
 
-// `@PLN239` P4 S4 (`src/bind_lowering.rs::moves_in`, `src/data.rs::moved_params`): does `bare_value`
+// `@PLN239` P4 S4 (`bind_lowering::moves_in`, `moved_params`): does `bare_value`
 // call a moved variant (`<key>@mv<mask>`) passing `var` at a moved parameter bit?
 fn call_moves_var_in(b: ir::Bundle, bare_value: ir::Node, var: integer) -> boolean {
   match bare_value {

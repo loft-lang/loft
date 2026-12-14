@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-HandOver`'s rotate clause as `src/c/body.rs` writes it
+// @PLN91 strand 12 — `@FR-R-HandOver`'s rotate clause in the C
 // (`rotate_site`, native's `Output::output_rotate_site`): when the vector is full
 // (`loft_rotate_into` admits it) the copy goes into the oldest element and the slots rotate,
 // S runs, and the suffix-keep callee's `__nk` twin runs the rest of its body; otherwise every

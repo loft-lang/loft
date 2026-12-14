@@ -7,9 +7,9 @@
 // `const` (@F18).
 //
 // The one home of the compiler's IR types (@PLN91 S0.3).  Two readers depend on it:
-// - the Rust compiler, whose store schema `src/ir_schema_gen.rs` registers these types and is
+// - the Rust compiler, whose generated store schema registers these types and is
 //   kept in step with this file by `doc_hygiene::ir_schema_gen_matches_its_loft_source`, so an
-//   edit here is an edit to the layout of every saved image, made in both files;
+//   edit here is an edit to the layout of every saved image, made on both sides;
 // - the loft-written interpreter beside it (`load.loft`, …), which reads a program image as
 //   these records.  `#package` shows them to the files of this directory and the one above.
 //   These types are the store-resident IR (`@I63`).
@@ -19,7 +19,7 @@
 // thing.  The generated Rust IS arc A's schema (db.structure/enumerate/value/
 // vector/field registrations) plus the read/write record patterns.
 //
-// Mapping from the native Rust IR (src/data.rs) to loft types:
+// Mapping from the Rust IR types to loft types:
 //   Box<Self>            -> Self                 (a child, out of line: @FR-L-OutOfLine)
 //   Vec<Self>            -> vector<Self>
 //   u8/u16/u32/i32/i64   -> integer             (width tuning is later; layout probe)
@@ -41,7 +41,7 @@ pub struct Position {
 }
 
 pub struct Key {
-  // src/keys.rs::Key
+  // The Rust `Key`.
   pub type_nr: integer, // i8
   pub position: integer, // u16
   pub start: integer, // i32 — the field's storage START (loft#812)
@@ -67,7 +67,7 @@ pub struct NameNr {
 }
 
 pub struct IntegerSpec {
-  // src/data.rs::IntegerSpec
+  // The Rust `IntegerSpec`.
   pub min: integer, // i32
   pub max: integer, // u32
   pub not_null: boolean,
@@ -136,7 +136,7 @@ pub enum Node {
   NdCallRef { pub var: integer, pub args: vector<Node> },
   // BY REFERENCE, as a box-of-one vector — the idiom this schema already uses
   // for `Block.result`, `DbField.default` and every other single sub-record.
-  // `src/data.rs` boxes a `Block`, and inlining it cost every Node in the image
+  // The Rust IR boxes a `Block`, and inlining it cost every Node in the image
   // the size of the largest one (48-byte stride for a 12-byte `NdVar`).
   //
   // NOT `reference<Block>`: that generates a 12-byte `Parts::DbRef`, three times
@@ -164,7 +164,7 @@ pub enum Node {
 }
 
 pub struct Block {
-  // src/data.rs::Block
+  // The Rust `Block`.
   pub name: text,
   pub operators: vector<Node>,
   pub result: vector<TypeT>,
@@ -176,7 +176,7 @@ pub struct Block {
 // ---- Definition / Attribute / Function / Variable ---------------------------
 
 pub struct Attribute {
-  // src/data.rs::Attribute
+  // The Rust `Attribute`.
   pub name: text,
   pub typedef: vector<TypeT>,
   pub mutable: boolean,
@@ -200,7 +200,7 @@ pub struct Attribute {
 }
 
 pub struct Variable {
-  // src/variables/mod.rs::Variable (debug-symbol subset)
+  // The Rust `Variable` (debug-symbol subset).
   pub name: text,
   pub type_def: vector<TypeT>,
   pub stack_pos: integer,
@@ -290,7 +290,7 @@ pub struct Variable {
 }
 
 pub struct Function {
-  // src/variables/mod.rs::Function (the stored subset)
+  // The Rust `Function` (the stored subset).
   pub name: text,
   pub file: text,
   pub variables: vector<Variable>,
@@ -308,7 +308,7 @@ pub struct LinkedFieldGroup {
 }
 
 pub struct Definition {
-  // src/data.rs::Definition (portable IR subset)
+  // The Rust `Definition` (portable IR subset).
   pub name: text,
   pub source: integer,
   pub def_type: integer, // DefType ordinal
@@ -373,7 +373,7 @@ pub fn def_label(d: Definition) -> text {
   if d.made { d.name } else { "" }
 }
 
-// One retained import (src/data.rs::AppliedImport).  `rebuild_indices` can
+// One retained import (the Rust `AppliedImport`).  `rebuild_indices` can
 // reconstruct every definition only under its OWN source, so the cross-source
 // bindings a `use` creates are replayed from this list — a warm load that did
 // not carry it lost every `use lib::*` name (loft#1359).
@@ -385,7 +385,7 @@ pub struct AppliedImport {
   pub public: boolean, // `pub use`: the names pass on to whoever imports `into_source` (@C98)
 }
 
-// One `use` short name or alias -> source number (src/data.rs::Data.use_names).
+// One `use` short name or alias -> source number (`Data.use_names`).
 // Not derivable from the definitions: an alias names a source, not a definition.
 pub struct UseName {
   pub name: text,
@@ -393,7 +393,7 @@ pub struct UseName {
 }
 
 // One type-variable placeholder and the bound-set key it stands for
-// (src/data.rs::Data.type_var_bound_keys).  Not derivable from the definitions: an
+// (`Data.type_var_bound_keys`).  Not derivable from the definitions: an
 // attribute-less struct and a placeholder look alike there, and a parse that continues a
 // loaded Data asks this map which placeholder a header `<T: Bound>` already names.
 pub struct TypeVarBound {
@@ -402,14 +402,14 @@ pub struct TypeVarBound {
 }
 
 pub struct Data {
-  // src/data.rs::Data (the stored core)
+  // The Rust `Data` (the stored core).
   pub definitions: vector<Definition>,
   pub source: integer,
   pub imports: vector<AppliedImport>,
   pub use_names: vector<UseName>,
   pub type_var_bounds: vector<TypeVarBound>,
   // @PLN199 G0b-2 — the name each library source was loaded under
-  // (src/data.rs::Data.source_labels), as `UseName`s: what a library artifact names that
+  // (`Data.source_labels`), as `UseName`s: what a library artifact names that
   // source's types and functions by, which the source number cannot be.
   pub source_labels: vector<UseName>,
   // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
@@ -421,12 +421,12 @@ pub struct Data {
 // @PLN11 arc D / D2a — the database's own type schema (`Stores.types`), so a
 // cache-loaded `Data`'s baked `known_type`s stay valid without re-running the
 // parse-time `fill_all` (whose incremental known_type assignment defeats a
-// load).  Mirrors src/database/types.rs::Type + Parts + Field + keys::Content.
+// load).  Mirrors the Rust `Type`, `Parts`, `Field` and `Content`.
 // `Type.parents` is a derived back-reference index (rebuilt on load, not
 // stored); `Key` and `LinkedFieldGroup` above are reused verbatim.
 
 pub enum DbContent {
-  // src/keys.rs::Content — a field's default value
+  // `Content` — a field's default value
   DcLong { pub v: integer },
   DcFloat { pub v: float },
   DcSingle { pub v: single },
@@ -434,7 +434,7 @@ pub enum DbContent {
 }
 
 pub struct DbField {
-  // src/database/mod.rs::Field
+  // The Rust `Field`.
   pub name: text,
   pub content: integer, // u16 known_type of the field value
   pub position: integer, // u16 byte offset
@@ -461,7 +461,7 @@ pub struct KeyField {
 }
 
 pub enum DbParts {
-  // src/database/mod.rs::Parts (19 variants)
+  // The Rust `Parts` (19 variants).
   PtBase,
   PtStruct { pub fields: vector<DbField> },
   PtEnum { pub values: vector<EnumPair> },
@@ -490,7 +490,7 @@ pub enum DbParts {
 }
 
 pub struct DbType {
-  // src/database/types.rs::Type (parents = derived, not stored)
+  // The Rust `Type` (parents = derived, not stored).
   pub name: text,
   pub parts: vector<DbParts>, // Parts (box-of-one)
   pub keys: vector<Key>,
@@ -728,7 +728,7 @@ pub struct RunSidecar {
 // carried by the store load's own conversion (`store_load`, the `.dschema`); this number is for
 // a change of what the bytes and the tables MEAN — the bytecode's encoding, a table's
 // convention — under an unchanged layout.  Raise it with any such change, in the same commit as
-// the writer (`src/ir_store.rs` `RUN_IMAGE_FORMAT`, which a test holds equal to this).  0 is an
+// the writer (its `RUN_IMAGE_FORMAT`, which a test holds equal to this).  0 is an
 // image written before the field existed.
 pub RUN_IMAGE_FORMAT = 1;
 
@@ -781,7 +781,7 @@ pub fn empty_run_image() -> RunImage {
   RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [] }
 }
 
-// One C library a package declares (`src/c_libs.rs` `CLibrary`): its soname or the path of a
+// One C library a package declares (`CLibrary`): its soname or the path of a
 // library it ships beside its `loft.toml`, the declaring package's directory, whether it is an
 // `[c] optional-libs` entry, and the sources of a `[c] shim`, one absolute path per line ("" for
 // a declared library).  The C writer reads them for a `#c` binding (`bound_by`,
@@ -851,7 +851,7 @@ pub struct ImageConst {
   pub words: text,
 }
 
-// port: data.rs fn source_name_of_key — the name a routine's author wrote, from its key: `n_grow`
+// The name a routine's author wrote, from its key: `n_grow`
 // is `grow`, `t_4text_shout` is `shout`, a store instance `n_grow@st1` is `grow`.  What a
 // diagnostic about a call names.
 pub fn source_name_of_key(key: text) -> text {

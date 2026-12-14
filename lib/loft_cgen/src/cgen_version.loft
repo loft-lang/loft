@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Version` in the C as `src/c/body/version.rs` writes it: a held-inputs
+// @PLN91 strand 12 — `@FR-R-Version` in the C: a held-inputs
 // twin's call in an innermost counted loop takes the leaf's FAST twin (`f__inv__vf`) where the
 // leaf's precondition holds over the whole range of the loop's counter, and the twin as written
 // elsewhere.  The loop's prelude decides a flag `vg<k>` per call site; the call is

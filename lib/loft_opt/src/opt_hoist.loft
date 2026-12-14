@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @I64 — the analyses every backend asks: which vectors a loop may read through a header.
-// @PLN91 strand 12, @I68 — the BASE clause of `hoist::hoistable` (`src/opt/hoist.rs`,
-// `src/opt/header.rs`): a loop whose body writes no store may hold the header of each vector
+// @PLN91 strand 12, @I68 — the BASE clause of `hoist::hoistable`: a loop whose body
+// writes no store may hold the header of each vector
 // it indexes for its whole run (`@FR-R-Header`).  The writer holds it itself because the
 // optimiser behind it does not lift a guarded header load out of a loop (PERFORMANCE-history.md
 // § Native vs Rust, root cause 3c).

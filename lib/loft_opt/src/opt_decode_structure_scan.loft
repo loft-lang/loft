@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-DecodeView`'s structure clause, the CONSUMERS, as
-// `src/lower/decode_structure_scan.rs` scans them: the functions of a root's chain that hold a
+// the lowering scans them: the functions of a root's chain that hold a
 // decoded value as a position.  The scan admits a closed list of mentions of such a value and
 // declines on anything else:
 //

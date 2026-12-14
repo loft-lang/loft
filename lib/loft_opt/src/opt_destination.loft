@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/lower/destination.rs`: `@FR-R-Destination`, a call whose result's one
+// @PLN91 strand 12 — `@FR-R-Destination`: a call whose result's one
 // heap field is moved whole into a fresh element is built IN that element.
 //
 // `sub = f(args); if sub.ok { e = mint(C); move(sub.value → e); finish(C, e); p = sub.next }`:

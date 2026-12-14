@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/mod.rs`'s unit assembly (`emit_unit_for`, `function`'s frame
+// @PLN91 strand 12 U-1 — the unit's assembly (`emit_unit_for`, `function`'s frame
 // wrapper `framed`, `resolve_hot_helpers`, `unit_defines`): the functions a program's `main`
 // reaches, each as its body (`__fr`) and its frame wrapper, in the Rust order — the bodies'
 // declarations, the wrappers' declarations, the bodies, the wrappers, the tables' binding.
@@ -553,7 +553,7 @@ fn def_named(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
-// `src/c/reflect.rs` — build `loft_rtypes[]`, `loft_rnone` and `loft_rlay` directly from `b.types`
+// Build `loft_rtypes[]`, `loft_rnone` and `loft_rlay` directly from `b.types`
 // when the front end (`run_front --emit-image`) did not pre-bake `b.reflect`.
 #long "inherited"
 fn reflect_table(b: ir::Bundle) -> text {

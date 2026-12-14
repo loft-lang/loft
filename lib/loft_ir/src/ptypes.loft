@@ -3,7 +3,7 @@
 
 // @PLN91 — the C runtime's parse table (`loft_ptypes`) built at run time from the run image's
 // schema, for the loft runner's text parses (`t as vector<T>`, `json_parse`): the rows the C
-// backend writes at compile time (src/c/parse.rs, `parse_type` / `parse_table` / `parse_field`),
+// backend writes at compile time (`parse_type` / `parse_table` / `parse_field`),
 // the same facts, handed to crt one row at a time.
 
 use ir;

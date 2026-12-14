@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the C generator in loft: the shape of a counted `for` loop in the IR
-// (src/loop_shape.rs): its counters and its stop guard.  A pure reading of the tree the parser
+// @PLN91 strand 12 — the C generator in loft: the shape of a counted `for` loop in the IR:
+// its counters and its stop guard.  A pure reading of the tree the parser
 // lowered.
 // Part of the native C generator (`@I68`).
 

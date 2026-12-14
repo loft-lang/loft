@@ -4,9 +4,8 @@
 
 // @PLN91 strand 12 — the PARAMETER-PLACE disturbance summary `@FR-R-ValueRecord`'s view leaves
 // read (@PLN164 C5): per function, the places of its parameters its body (or any loft callee it
-// hands them to) grows, reshapes, clears or overwrites — `src/scopes/disturbance.rs`'s
-// `disturbed_params_map` with the place helpers of `src/scopes/places.rs` and
-// `use_analysis::projection_walk` — and `namings_avoid_place` (`sites.rs`), the site question
+// hands them to) grows, reshapes, clears or overwrites — `disturbed_params_map` with the
+// place helpers and `use_analysis::projection_walk` — and `namings_avoid_place`, the site question
 // asked of it, and the call-side refusal of `@FR-B-Ref-Reshape`.  Kept per place: its depth (the
 // composition of a caller's place reads it), the deepest depth a growth reaches, the cause and
 // whether the event is a hand-over to a function value (`ParamDisturbance`'s `at`, `cause` and
@@ -510,7 +509,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
   out
 }
 
-// port: disturbance.rs fn homed_payload_pos — the payload's byte offset in a `__nullable<τ>` slot
+// The payload's byte offset in a `__nullable<τ>` slot
 // (schema row `kt`) whose payload is a record of its own: the `Some` variant's `payload` field
 // holds a child record (`PtChildRec`, the layout `Data::payload_has_home` gives it).  -1 for an
 // inline payload.
@@ -550,7 +549,7 @@ fn same_slot(p: Place, q: Place) -> boolean {
   p.v == q.v && p.f == q.f && p.depth == q.depth
 }
 
-// port: disturbance.rs fn value_write_clears — does the `OpClearKeyed` at `ops[i]` open a VALUE
+// Does the `OpClearKeyed` at `ops[i]` open a VALUE
 // write: the first `OpSetEnum` of the same slot after it writes a present discriminant?  Such a
 // slot is overwritten, not emptied.
 fn opens_value_write(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> boolean {
@@ -574,7 +573,7 @@ fn opens_value_write(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> boolea
   false
 }
 
-// port: disturbance.rs fn cleared_tagged_slots, as `disturbed_param_places` reads it
+// The tagged slots a null clears, as `disturbed_param_places` reads it
 // (`@FR-H-Removed`, `@FR-B-OutOfLine`): a null written into a tagged `__nullable<τ>` slot whose
 // payload is a record of its own frees that record, so a view of the payload ends — the place
 // `(slot, field + payload offset)`, RELEASED.  A slot that a value write clears first stays,
@@ -625,7 +624,7 @@ fn is_param(f: ir::Function, v: integer) -> boolean {
   v >= 0 && v < len(f.variables) && f.variables[v]!.argument
 }
 
-// port: disturbance.rs fn closure_capture_places — a closure's events on what it CAPTURED,
+// A closure's events on what it CAPTURED,
 // read off its capture view, each place's slot the capture's; and the calls that hand a
 // captured place on, as forward edges.
 fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
@@ -672,7 +671,7 @@ fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::No
   }
 }
 
-// port: disturbance.rs fn through_fn_values — the calls through a FUNCTION VALUE in `d`'s body.
+// The calls through a FUNCTION VALUE in `d`'s body.
 // A value that holds one definition, or a parameter every call hands named functions
 // (`fn_param_targets`), forwards those definitions' facts to the parameters it is handed and to
 // the ones a closure captured; a value that may hold any may grow or remove from every heap

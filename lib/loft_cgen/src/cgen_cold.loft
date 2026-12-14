@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/c/body/cold.rs`: `@FR-R-Cold`'s loft clause.  An early exit that
+// @PLN91 strand 12 — `@FR-R-Cold`'s loft clause in the C.  An early exit that
 // builds a text — `if bad { fault = "…{pos}…"; return false }` — is written as a
 // `LOFT_NOINLINE LOFT_COLD` helper taking the function's own parameters, and the function
 // keeps a call of it.

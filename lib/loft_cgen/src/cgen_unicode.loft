@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/unicode.rs`: the Unicode tables a unit carries.  A text's case
+// @PLN91 strand 12 U-1 — the Unicode tables a unit carries.  A text's case
 // mapping (`loft_text_lower`, `loft_text_upper`) reads a table of every code point whose mapping
 // is not itself, written once per unit that asks for it: a `to_lowercase` / `to_uppercase` call,
 // or the file library's name folding (`LOFT_PATH_FOLD`).  The mapping is the language's own,

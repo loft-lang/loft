@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// A page's delivery (src/c/deliver.rs `deliver_page`, src/database/descriptor.rs): on a page
+// A page's delivery (`deliver_page`, with the layout descriptor): on a page
 // (`LOFT_BROWSER`) `deliver` and `expose` hand the value to the page with its layout descriptor
 // as JSON, which the page reads the value through.  The descriptor is the unit's
 // (`loft_dlvd<tp>`, written here at compile time); only its `flat` map is the run's: every keyed

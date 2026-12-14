@@ -5,7 +5,7 @@
 // @PLN91 strand 12 — the texts of the function writer: `text_operator`, `format_long`, the
 // text arms of `scalar_operator`, `slot_operator`, `char_operator` and `misc_operator`,
 // `text_reads`, `view_choice`, `text_tail_view`, `format_into_dest`, `borrowed_bind`,
-// `held_texts`, `expand_epilogues` and `park_work_texts` of `src/c/body.rs`.
+// `held_texts`, `expand_epilogues` and `park_work_texts`.
 //
 // Not carried yet, each refused by name: a text read out of a store (`OpGetText`), a `&text`
 // parameter and the work buffer a call fills (`@FR-R-BufferReturn`), a tested borrow, a lazy

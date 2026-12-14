@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN91 strand 12 — the C generator written in loft: generators (@F34, `src/c/body/generator.rs`).
+// @PLN91 strand 12 — the C generator written in loft: generators (@F34).
 //
 // A function returning `iterator<T>` becomes a frame struct holding every local, a creator
 // that fills the frame from the arguments, a resume function that restores the locals, jumps
@@ -736,7 +736,7 @@ fn owns_store(f: ir::Function, v: integer) -> boolean {
   len(deps) == 0 || (len(deps) == 1 && deps[0]! == v && !record)
 }
 
-// `distinct_free_pairs` (`src/gen_facts.rs:133` `stopped_frame_release`): `(a, w)` pairs of
+// `distinct_free_pairs` (`stopped_frame_release`): `(a, w)` pairs of
 // abandoned frame store fields from `Set(a, val)` and `OpFreeRefIfDistinct(a, w)`.  Read from the
 // binds, not the guards alone: `opt::buffer_guards` removes the guard where `a` is the buffer
 // (`@PLN239` P4 S1).

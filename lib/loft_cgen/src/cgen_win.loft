@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the push window of `src/c/body.rs` (`open_window`, `windowed`): a
+// @PLN91 strand 12 — the push window of the function writer (`open_window`, `windowed`): a
 // counted push loop reserves its trips once and writes its pushes through a window.
 
 use cgen_transient;

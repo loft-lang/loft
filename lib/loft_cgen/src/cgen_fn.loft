@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the function writer of the C generator in loft: `src/c/body.rs`'s
-// `FnWriter` and `src/c/mod.rs`'s `function` and `framed`, for the constructs carried so far
+// @PLN91 strand 12 — the function writer of the C generator in loft (`FnWriter`, and the
+// unit's `function` and `framed`), for the constructs carried so far
 // (doc/claude/plans/91-self-host/12-c-generator.md § The function writer).  A function in, the
 // C definition of its body (`<name>__fr`) out, byte for byte as the Rust writer writes it — or
 // a refusal that names the first construct this writer does not carry, never another body.
@@ -1046,7 +1046,7 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
   !inv || cgen_inputs::inputs_ranged(x, w, d, args, facts)
 }
 
-// port: body.rs fn null_select — `@FR-R-NullSelect`: in a straight counted loop a float's or a
+// `@FR-R-NullSelect`: in a straight counted loop a float's or a
 // single's `x ?? d`, `x` the element the turn reads at the counter, as the mask select; "" else.
 fn null_select(x: Cx, w: W, cond: ir::Node, t: ir::Node, e: ir::Node, ind: integer) -> text {
   if (env_variable("LOFT_NO_NULL_SELECT") ?? "0") != "0" {
@@ -1064,7 +1064,7 @@ fn null_select(x: Cx, w: W, cond: ir::Node, t: ir::Node, e: ir::Node, ind: integ
   if single[0]! { "loft_nn_or_f32({w.names[v]!}, {as_single(w, d)})" } else { "loft_nn_or_float({w.names[v]!}, {as_float(w, d)})" }
 }
 
-// port: body.rs fn null_default — `if x != null { x } else { d }` over a float or a single `x`
+// `if x != null { x } else { d }` over a float or a single `x`
 // with `d` a literal or a variable: `x` (and in `single[0]` whether it is a single), else -1.
 pub fn null_default(b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, single: vector<boolean>) -> integer {
   x = -1;
@@ -1084,7 +1084,7 @@ pub fn null_default(b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, sin
   if x >= 0 && x == y && cheap { x } else { -1 }
 }
 
-// port: body.rs fn element_at_counter — is `v` a number read from a vector's element at one of
+// Is `v` a number read from a vector's element at one of
 // `counters`?
 pub fn element_at_counter(b: ir::Bundle, v: ir::Node, counters: vector<integer>) -> boolean {
   match loop_shape::unspan(v) {
@@ -1111,7 +1111,7 @@ pub fn element_at_counter(b: ir::Bundle, v: ir::Node, counters: vector<integer>)
 
 // A call of function `d` (`call`): its arguments evaluated in order, then the function or the
 // twin this site's facts admit.  A callee this writer does not carry is refused by name.
-// port: body.rs fn vr_args_after — are a call's tuple arguments read after its other
+// Are a call's tuple arguments read after its other
 // arguments?  When some other argument may write, every tuple argument only reads, and no other
 // argument assigns a variable a tuple argument names.
 fn vr_args_after(x: Cx, args: vector<ir::Node>, vr_tps: vector<integer>) -> boolean {
@@ -1304,7 +1304,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       return pe!;
     }
   }
-  // `h.len()` on a hash (`keyed.rs`): through the table's handle where the body holds one.
+  // `h.len()` on a hash: through the table's handle where the body holds one.
   if route == "t_4hash_len" && len(args) == 1 {
     hh = cgen_table::handle(x, w, args[0]);
     h = as_ref(w, expr(x, w, args[0], ind));
@@ -4427,7 +4427,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     cgen_decode_view::setup(x, w, twin.dv);
   }
   // `store_links`: a place twin's `&` parameters (`twin.places`, by parameter) and a store
-  // instance's text parameters (`n_app@st1`, `parser/store_text.rs`) are store links, and so is every `&` local each bind of which names a field or an element — each a
+  // instance's text parameters (`n_app@st1`) are store links, and so is every `&` local each bind of which names a field or an element — each a
   // `loft_ref` to the place, read and written through it (`link_access`).
   seed: vector<integer> = [];
   ordinal = 0;

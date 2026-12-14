@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/parser/length_locals.rs` over the IR: the locals of a function that
+// @PLN91 strand 12 — the length locals, over the IR: the locals of a function that
 // hold the length of a vector of its own from their one assignment on (`n = len(v)`, `n`
 // assigned once, nothing that can run after it writing `v`).  Read by `@FR-R-Base`'s counter
 // clause for a range end copied from such a local, and of each vector it moves in lockstep with.

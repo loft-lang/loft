@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the C generator in loft: `src/c/mod.rs`'s entry points and the unit's
+// @PLN91 strand 12 — the C generator in loft: its entry points and the unit's
 // assembly (doc/claude/plans/91-self-host/12-c-generator.md).  A program image in, the C unit
 // out, byte for byte as the Rust generator writes it — or a refusal that names the first
 // construct this generator does not carry yet, never another unit.
@@ -75,7 +75,7 @@ RUNTIME_START = "#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#p
 pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
 
 // The C runtime every unit starts with: the headers of `dir` (the repository's `src/c`) in the
-// order `RUNTIME` holds them in src/c/mod.rs.  Null where one cannot be read, named in `missing`.
+// order `RUNTIME` holds them in.  Null where one cannot be read, named in `missing`.
 pub fn runtime(dir: text, missing: &text) -> text? {
   out = "";
   for name in ["loft_os.h", "loft_width.h", "loft_cc.h", "loft_cx.h", "loft_text.h", "loft_store.h", "loft_rt.h", "loft_keys.h", "loft_hash.h", "loft_btree.h", "loft_radix.h", "loft_radix_walk.h", "loft_radix_db.h", "loft_image.h", "loft_paged.h", "loft_radix_walk.h", "loft_paged_load.h", "loft_keyed.h", "loft_par_move.h", "loft_json.h", "loft_parse.h", "loft_upgrade.h", "loft_reflect.h", "loft_io.h", "loft_host_io.h", "loft_deliver_web.h", "loft_web_page.h", "loft_log.h", "loft_lazy.h", "loft_sock.h", "loft_https.h", "loft_net.h", "loft_process.h", "loft_mapped.h", "loft_engine.h", "loft_ledger.h"] {
@@ -546,7 +546,7 @@ fn test_run_call(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   }
 }
 
-// `src/c/mod.rs::emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`
+// `emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`
 // runs each test in turn (or only the one `argv[1]` names), catching `test_jmp` faults,
 // releasing leaked stores on fault, checking `@EXPECT_FAIL` substrings, and reporting store
 // leaks when no test failed.

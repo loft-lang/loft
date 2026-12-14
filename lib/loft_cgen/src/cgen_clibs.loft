@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 U-1 — `#c` bindings (@PLN24) and the unit's C library tables: `c_binding`,
-// `c_binding_result`, `bound_by` and `c_libraries` of `src/c/mod.rs`, with the part of
-// `src/c_signature.rs` they read (`CSignature::parse` for the host, `plan_for`, `shape_of`).
+// `c_binding_result`, `bound_by` and `c_libraries`, with the part of the C signature
+// reading they use (`CSignature::parse` for the host, `plan_for`, `shape_of`).
 // What the Rust writer asks the file system and the toolchain while it writes — the library a
 // package ships, a shim's archive, the link lines, the package's identity — the host resolved
 // into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  A `#c_twin` is not
@@ -603,7 +603,7 @@ pub fn tables(b: ir::Bundle) -> text {
   out
 }
 
-// `in_binary_native` (`src/c/mod.rs:4827`): loft's own `[native] in_binary = true` functions.
+// `in_binary_native`: loft's own `[native] in_binary = true` functions.
 pub fn in_binary(native: text) -> text {
   match native {
     "n_process_run" => "loft_process_run",

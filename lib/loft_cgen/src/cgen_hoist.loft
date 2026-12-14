@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-Header` in the function writer: `hold_vectors`, `held_access`,
-// `held_proof`, `place_of`, `held_len` and `index_arg` of `src/c/body.rs`, for the base
+// `held_proof`, `place_of`, `held_len` and `index_arg`, for the base
 // clause — a loop that writes no store holds the header of each vector it indexes, and the
 // element reads, the length and the scalar element writes go through it.
 

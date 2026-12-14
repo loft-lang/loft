@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — the C generator in loft: the C shape of a loft type and of a function's
-// variables (`CType`, `Cx::ctype`, `Cx::local_ctype`, `variable_shapes` in src/c/mod.rs).
+// variables (`CType`, `Cx::ctype`, `Cx::local_ctype`, `variable_shapes`).
 //
 // A shape is held as its word — `int`, `text`, `tuple(int,ref)` — the spelling the trace layer
 // `shapes` compares (`LOFT_TRACE_SHAPES`): a tuple by its members, because the number of its C

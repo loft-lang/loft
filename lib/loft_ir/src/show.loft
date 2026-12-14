@@ -4,8 +4,8 @@
 //
 // Rendering a value of the C runtime's stores as text, the `{v}` of a record, an enum, a vector
 // or a hash (`OpFormatDatabase`, doc/claude/plans/91-self-host/1b-s3.md § Rendering a value).
-// The C generator writes one `loft_show{tp}` per type from the schema (`src/c/show.rs`, the C
-// port of `ShowDb`, `src/database/format.rs`); this is that STRUCTURE as a walk over the image's
+// The C generator writes one `loft_show{tp}` per type from the schema (the C form of
+// `ShowDb`); this is that STRUCTURE as a walk over the image's
 // schema.  Every value read from the store is the runtime's own helper (`crt::show_leaf`); the
 // frame pieces (`loft_show_open`, `_sep`, `_name`, `_close`, `loft_nl`) only write characters,
 // so they are ported here beside the walk that calls them.
@@ -83,7 +83,7 @@ fn nl_text(ind: integer) -> text {
   out
 }
 
-// One render's state (`RefRender`, `RENDER_TAIL` and `RENDER_CLOSERS` of `database/format.rs`).
+// One render's state (`RefRender`, `RENDER_TAIL` and `RENDER_CLOSERS` of `ShowDb`).
 // `on`: the value can reach a stored reference, so every reference is written as a pointer
 // (`@FR-F-Render-Ref`): `path` is where the walk is, `at_*` the pointer of every record it has
 // written (the first one wins), `targets` every reference it met as store, record, position and
@@ -468,7 +468,7 @@ fn reference_marker(c: Ctx, at: crt::Pos, target: integer, o: &text) -> boolean 
   true
 }
 
-// `write_struct` over `fields` (`loft_showf{tp}`): the fields `show.rs` keeps — not the enum tag,
+// `write_struct` over `fields` (`loft_showf{tp}`): the fields the C writer keeps — not the enum tag,
 // not a hidden `#` field, not a link — framed as `loft_show_open`, `_sep`, `_name` and `_close`
 // frame them.  `complex` is the rendered type's.
 // Is field `f` one a record's text shows: not the enum tag, not a `#` field, not a linked

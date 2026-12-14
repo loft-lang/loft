@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// `parallel { arm; arm }` as C (`@FR-C-Arms`, src/c/body/parallel.rs): each arm is written as a
+// `parallel { arm; arm }` as C (`@FR-C-Arms`): each arm is written as a
 // function of its own and the site runs them all on threads at once (`loft_parallel_run`),
 // waiting until every one has ended.  The arms run AT ONCE because they may wait on each other
 // through the outside world.

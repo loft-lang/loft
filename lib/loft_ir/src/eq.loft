@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 1b — `OpEqContent` (`Stores::eq_content`, src/database/equality.rs) ported: two values of
+// @PLN91 1b — `OpEqContent` (`Stores::eq_content`): two values of
 // type `tp` equal by content — a record field by field, a struct enum by its variant and that
 // variant's fields, a vector element by element, a hash in key order, a stored reference followed
 // once per pair, child records compared as a loop so a chain of any length takes no stack per

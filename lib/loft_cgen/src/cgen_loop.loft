@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the loops of the function writer: `loop_stmt` … `loop_core` of
-// `src/c/body.rs` and the rules a loop is written under — `@FR-R-Peel` (`body/peel.rs`),
-// `@FR-R-StickySum` (`body/sticky.rs`), `@FR-R-SpecChain` (`body/spec_chain.rs`),
-// `@FR-R-GuardedChain` (`body/chain.rs`), `@FR-R-Invariant` (`hold_invariants`,
+// @PLN91 strand 12 — the loops of the function writer: `loop_stmt` … `loop_core` and the
+// rules a loop is written under — `@FR-R-Peel`, `@FR-R-StickySum`, `@FR-R-SpecChain`,
+// `@FR-R-GuardedChain`, `@FR-R-Invariant` (`hold_invariants`,
 // `opt::hoist::invariant_chains`) and `@FR-R-RangedCall`'s guarded copy (`range_guard`).
 //
 // The Rust writer names a node an analysis admitted by its ADDRESS.  A loft node has none to
@@ -1456,7 +1455,7 @@ fn framed(f: ChainFrame, guard: text) -> ChainFrame {
   ChainFrame { d: f.d, depth: f.depth, guard: guard, own: f.own, nested: f.nested, written: f.written, escaped: f.escaped }
 }
 
-// port: body.rs fn split_copies — `@FR-R-Base`'s split clause: a counted loop that reads or
+// `@FR-R-Base`'s split clause: a counted loop that reads or
 // writes OTHER held vectors at its counter runs `[0, m)` with the counter in range of each of
 // them, then, only when it ran to `m`, on through the rest of the range as it was.
 fn split_copies(x: Cx, w: W, lp: ir::Block, ind: integer) {
@@ -1490,7 +1489,7 @@ fn split_copies(x: Cx, w: W, lp: ir::Block, ind: integer) {
 
 struct SplitPlan { end: integer, index: integer, heads: vector<text>, counters: vector<integer> }
 
-// port: body.rs fn split_plan — what the split needs of loop `lp`, `end` -1 where the clause
+// What the split needs of loop `lp`, `end` -1 where the clause
 // does not hold.
 fn split_plan(x: Cx, w: W, lp: ir::Block) -> SplitPlan {
   none = SplitPlan { end: -1, index: -1, heads: [], counters: [] };
@@ -1860,7 +1859,7 @@ fn loop_stmt_inner(x: Cx, w: W, lp: ir::Block, ind: integer) {
   loop_copy(x, w, lp, ind);
 }
 
-// port: body.rs fn select_vars — the variables whose `??` loop `lp` writes as a select: none
+// The variables whose `??` loop `lp` writes as a select: none
 // unless `lp` is a counted range whose body is straight, then each such `??`'s variable set
 // from the element the turn reads at the counter.
 fn select_vars(x: Cx, lp: ir::Block) -> vector<integer> {

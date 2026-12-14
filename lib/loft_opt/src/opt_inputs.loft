@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Inputs` as `src/opt/hoist.rs` (`callee_inputs`, `path_scalar`,
+// @PLN91 strand 12 — `@FR-R-Inputs` as the hoist analysis (`callee_inputs`, `path_scalar`,
 // `substitute_path`, `input_header_at`) answers it: the invariant inputs of a function — the
 // record scalars it reads off a parameter and the vectors it indexes off one — that a caller
 // holding them may hand its `__inv` twin.

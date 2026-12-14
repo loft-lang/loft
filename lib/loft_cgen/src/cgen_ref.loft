@@ -4,7 +4,7 @@
 
 // @PLN91 strand 12 — the records and vectors of the function writer: `store_operator`,
 // `free_operator`, `database_operator`, `ref_operator`, `field_operator`, `narrow_operator`
-// and the plain arms of `vector_operator` of `src/c/body.rs`.
+// and the plain arms of `vector_operator`.
 //
 // Written with the rules of `cgen_w::PLAIN_SWITCHES` off: what a rule would write in their
 // place is not carried.
@@ -1010,7 +1010,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     d = cgen_fn::expr(x, w, args[1], ind);
     return E { code: "{call}(cx, loft_types, {tp}, &{w.names[state]!}, {as_ref(w, d)}, {reverse})", kind: K_VOID };
   }
-  // `==` on two records by content, through the type's comparison (`eq.rs`).
+  // `==` on two records by content, through the type's comparison.
   if (name == "OpEqContent" || name == "OpNeContent") && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     why = cgen_eq::eq_type(x, tp);
@@ -1055,7 +1055,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {tp})", kind: K_REF };
   }
-  // The out-of-line child records (`misc.rs`) and a buffer's own store.
+  // The out-of-line child records and a buffer's own store.
   if name == "OpStoreBufOnly" && count == 1 {
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_store_buf_only(cx, {as_ref(w, v)})", kind: K_REF };
@@ -1214,7 +1214,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_get_dir(cx, {as_view(w, a)}, {as_ref(w, b)}, {size})", kind: K_BOOL };
   }
   // `deliver(tag, value)` (`Stores::deliver_loopback`): the value's bytes through its layout,
-  // by the walker the unit writes for its type (`deliver.rs`).
+  // by the walker the unit writes for its type.
   if name == "OpDeliver" && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     tname = if tp >= 0 && tp < len(x.b.types) { x.b.types[tp]!.name } else { "#{tp}" };

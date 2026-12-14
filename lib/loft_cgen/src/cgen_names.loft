@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — the names the C generator writes a definition under: `c_name`,
-// `runtime_name`, `twin_name` and `is_operator` of `src/c/mod.rs`, with the identifier rule of
-// `src/opt/names.rs` (`duplicate_fn_names`, `disambiguated_fn_ident`, `rust_fn_ident`).
+// `runtime_name`, `twin_name` and `is_operator`, with the identifier rule of the function
+// names (`duplicate_fn_names`, `disambiguated_fn_ident`, `rust_fn_ident`).
 
 use ir;
 use binds;
@@ -25,7 +25,7 @@ struct SeenTable {
   names: hash<Seen[name]>,
 }
 
-// A twin of a function (`mask` in `src/c/mod.rs`): the `&` parameters handed a store place
+// A twin of a function (`mask`): the `&` parameters handed a store place
 // (bit i for parameter i), the parameters a `__nn` twin seeds, and one flag per other rule.
 pub struct Twin {
   pub d: integer,

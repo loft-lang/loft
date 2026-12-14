@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Building IR the way the Rust parser builds `Value`s (src/data.rs `v_block`, `v_set`, `v_if`,
+// Building IR the way the Rust parser builds `Value`s (`v_block`, `v_set`, `v_if`,
 // `v_loop`, and `Parser::cl`), as the records `ir.loft` stores.  A block is created with no
 // scope (`u16::MAX`): the scope pass assigns them, after parsing.
 use ir;
@@ -286,7 +286,7 @@ fn handle_leaves(rhs: ir::Node, out: &vector<ir::Node>) {
   }
 }
 
-// `handles.rs::handle_rhs_kinds`: `[views > 0, views < len(leaves)]`, kept on pure `ir` so the
+// `handle_rhs_kinds`: `[views > 0, views < len(leaves)]`, kept on pure `ir` so the
 // elaborator (`el_ex_assign`, `el_ex_place`) need not pull in `scope_handles`.
 pub fn handle_rhs_kinds(b: ir::Bundle, rhs: ir::Node) -> vector<boolean> {
   leaves: vector<ir::Node> = [];

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `opt::hoist::split_tables` (`@FR-R-SplitTable`) with `one_op_wrapper` of
-// `src/ir_shape.rs`: a local `vector<text>` bound once from the standard library's `split`
+// the IR shape tests: a local `vector<text>` bound once from the standard library's `split`
 // with a constant separator, every other mention of which is a read the table answers — its
 // length, an element read, or the alias a `for p in V` walk binds.  A declined bind keeps the
 // vector.
