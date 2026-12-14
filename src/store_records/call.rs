@@ -382,14 +382,14 @@ impl Run<'_> {
     /// `OpDatabase(x)` on a store `x` still names re-initialises it in place, so a record built
     /// inside it (`r = OpPlaceRecord(x, …)`, [`State::placed`]) is gone: `r` names an ended
     /// generation of the store from here, and a use of it is a use after its end
-    /// (`@FR-H-RefHome`, loft#2621: a holder re-minted in a loop cleared the record its field
-    /// was about to name).  `LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live.
+    /// (`@FR-H-RefHome`: a holder re-minted in a loop cleared the record its field was
+    /// about to name).  `LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live.
     ///
     /// The same holds for a variable that names `x`'s record itself (`@FR-O-Detach`): the
     /// re-init is the release of what the record held, so a binding left naming it — `c`, bound
     /// on an earlier pass to the literal a construction temporary `w` built, re-initialised by
     /// the next pass's `OpDatabase(w)` before the literal's initialisers read `c` — reads the
-    /// cleared record (loft#2667).  A name that may hold the store, where `x` holds nothing else;
+    /// cleared record.  A name that may hold the store, where `x` holds nothing else;
     /// the compiler's own witnesses (`__…`) name a store for its identity, never its content.
     /// A bound join (`___ret_join_N`) is no witness: it is the VALUE a return copies, and a
     /// re-mint of the buffer it may name, ahead of that copy, clears what the copy then reads
@@ -496,10 +496,10 @@ impl Run<'_> {
         }
     }
 
-    /// `(H-Lease)`, `(H-DropOnce)`: a drop hook run on a variable whose value this path has
+    /// `@FR-H-Lease`, `@FR-H-DropOnce`: a drop hook run on a variable whose value this path has
     /// handed on (its hand-off flag `__hoff_<v>` written true: the value moved into another
-    /// structure, which drops it) runs the hook a second time for one value (loft#2552: a
-    /// `return` path's release that lost the flag's guard).  The path's hooks are recorded here
+    /// structure, which drops it) runs the hook a second time for one value (a `return`
+    /// path's release that lost the flag's guard).  The path's hooks are recorded here
     /// too, for the other lease checks.  `LOFT_RECORDS_NO_LEASE=1` turns it off (`@PLN228` P9).
     pub(super) fn handed_off_drop(&mut self, d: u32, args: &[Value], st: &mut State) {
         if !self.data.is_drop_function(d) || !super::lease_on() {
@@ -515,7 +515,7 @@ impl Run<'_> {
             .find(|(g, _)| *g == v)
             .map(|(_, w)| *w);
         // A hook on a store whose lease a code-generator copy took runs it a second time for
-        // one value: the copy's own release runs it too (`(H-Lease)`, loft#2552's copy arm).
+        // one value: the copy's own release runs it too (`@FR-H-Lease`).
         let twice = Self::stores_of(&Self::pts(st, v))
             .into_iter()
             .find_map(|k| {
@@ -608,8 +608,8 @@ impl Run<'_> {
     /// `@FR-H-Drop`: a record whose type owns a droppable is released with its hook — the hook
     /// (or its cascade) runs, then the store goes.  An `OpFreeRef` of such a variable on a store
     /// no path here ran the hook on releases the resource's record without running it
-    /// (loft#2552: a fallback literal freed beside a chain arm, its hook dropped with the guard
-    /// around it).  Not inside a drop function: its own frees are the cascade.
+    /// (a fallback literal freed beside a chain arm, its hook dropped with the guard around
+    /// it).  Not inside a drop function: its own frees are the cascade.
     /// `LOFT_RECORDS_NO_LEASE=1` turns it off (`@PLN228` P9).
     pub(super) fn hook_skipped(&mut self, d: u32, args: &[Value], st: &State) {
         if self.data.def(d).name() != "OpFreeRef"
@@ -1278,9 +1278,9 @@ impl Run<'_> {
         {
             self.end_slots(&mut s, w, "its cascade");
         }
-        // `OpDropFnRef(f)` runs the same cascade on the record the fn-ref names (@FR-L-CapOwn,
-        // loft#1609): where the record's own release stood down (`___clos_N` reset because a
-        // fn-ref still names it), this is where its captures end.
+        // `OpDropFnRef(f)` runs the same cascade on the record the fn-ref names
+        // (`@FR-L-CapOwn`): where the record's own release stood down (`___clos_N` reset because
+        // a fn-ref still names it), this is where its captures end.
         // `LOFT_RECORDS_NO_DROP_FNREF_CASCADE=1` leaves them live.
         // A closure type whose cascade was retired (`Data::retire_def_name`: an earlier build
         // owns the capture) releases nothing, so only a record every one of whose possible
@@ -1438,7 +1438,7 @@ impl Run<'_> {
             }
         }
         // …and its stored references: the copy points where the source did (`out.s = s`,
-        // `@FR-H-RefHome`'s copy route, loft#2612).
+        // `@FR-H-RefHome`'s copy route).
         if d == ops.copy_record
             && let (Some(src), Some(dst)) = (
                 Self::first_var(args, 0),
@@ -1493,7 +1493,7 @@ impl Run<'_> {
             }
         }
         // A reference to a record a re-mint wiped, written into a field: every read of that
-        // field from here finds the store re-initialised under it (loft#2621).
+        // field from here finds the store re-initialised under it (`@FR-H-RefHome`).
         if d == ops.set_dbref
             && let Some(value) = vals.get(2)
             && !value.pts.is_empty()
@@ -1596,7 +1596,7 @@ impl Run<'_> {
                     // …or a compiler temporary the function frees: a stored reference only points
                     // (`@FR-H-RefHome`), and the temporary is the record's home.
                     let freed_temps = &self.freed_temps;
-                    // `(G-Hold)`: a generator handle written into a field is that holder's own
+                    // `@FR-G-Hold`: a generator handle written into a field is that holder's own
                     // hold, released by its cascade — the variable that held it gives it up.
                     let handle = Self::first_var(args, 2).is_some_and(|v| {
                         v < function.count()
@@ -1634,7 +1634,7 @@ impl Run<'_> {
                         .collect();
                     Self::hand_on(&mut s, &handed);
                     // The holder is the variable the place is rooted at: a field of it, or a
-                    // struct enum's variant inline in it, is written there too (loft#2612).
+                    // struct enum's variant inline in it, is written there too.
                     if let Some(h) = self.holder_root(args.first()) {
                         uncover_all(&mut s, &pointed);
                         s.points.entry(h).or_default().extend(pointed);
@@ -1702,7 +1702,7 @@ impl Run<'_> {
         }
         // `@FR-G-Own` — an advance answers a record the consumer owns, fresh, or null once the
         // cursor is exhausted: whatever takes it releases it, and an inline read nothing takes
-        // leaks it (loft#2740).  The op declares no answer, so it read as no store at all and
+        // leaks it.  The op declares no answer, so it read as no store at all and
         // an unowned advance was invisible.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it so.
         if def.name() == "OpCoroutineNext"
             && self.advances_a_record(args)
@@ -1868,7 +1868,7 @@ impl Run<'_> {
                     .retain_binds
                     .contains(&(std::ptr::from_ref(node) as usize))
             {
-                // A generator handle retained for a binding (`(G-Hold)`, including inside a
+                // A generator handle retained for a binding (`@FR-G-Hold`, including inside a
                 // branch arm): a hold of its own, which the destination's holder frees or hands
                 // on.
                 let site = self.site(node, Origin::Call(d));
@@ -2386,7 +2386,6 @@ impl Run<'_> {
     }
 }
 
-/// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
 /// loft#2885 — does callee `d` write a fn field of its parameter `i` again, directly or through
 /// a call it passes the parameter to?  The write binds the record the field held as
 /// `___oldrec_N` before its cascade releases it (`emit_fn_field_set`).
@@ -2414,6 +2413,7 @@ fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
     })
 }
 
+/// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
 fn is_slot_cell(data: &Data, d_nr: u32, w: u16) -> bool {
     data.def(d_nr).code.any_node(&mut |n| {
         matches!(n.unspan(), Value::Set(v, rhs) if *v == w

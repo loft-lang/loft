@@ -768,10 +768,10 @@ impl Run<'_> {
         }
     }
 
-    /// `(H-Lease)`: a copy makes a second structure, and a second structure is a second drop.
+    /// `@FR-H-Lease`: a copy makes a second structure, and a second structure is a second drop.
     /// The program may not write a copy of a type that owns a droppable and declares no `OpCopy`
-    /// (`(H-Copy-Refuse)`), so one the code generator makes runs the hook twice for one value —
-    /// a join's copy arm where the value had to move (loft#2552).  The type facts only: which
+    /// (`@FR-H-Copy-Refuse`), so one the code generator makes runs the hook twice for one value —
+    /// a join's copy arm where the value had to move.  The type facts only: which
     /// copies the compiler meant to be moves is its own decision, not read here.  A copy whose
     /// source's drop a hand-off flag guards is read as the move it is; a copy out of a local is
     /// judged where its source's store ends — bare, a move; under a hook, the second drop.
@@ -897,8 +897,8 @@ impl Run<'_> {
     }
 
     /// `@FR-H-DropOnce`: a return that hands the caller a store this path already ran a drop hook
-    /// on — the caller's release of the answer runs it again (loft#2552: a `return` path whose
-    /// guard against dropping the answer was lost).  `LOFT_RECORDS_NO_LEASE=1` turns it off
+    /// on — the caller's release of the answer runs it again (a `return` path whose guard
+    /// against dropping the answer was lost).  `LOFT_RECORDS_NO_LEASE=1` turns it off
     /// (`@PLN228` P9).
     pub(super) fn returned_after_drop(&mut self, st: &State, value: &Val, val_var: Option<u16>) {
         if !super::lease_on() {
@@ -1508,7 +1508,7 @@ impl Run<'_> {
             let Some((mut s, value)) = self.eval(val, st) else {
                 return Ok(None);
             };
-            // `@FR-B-Copy`, `@FR-O-Owner` (loft#2528) — a RECORD written whole through a `&` is
+            // `@FR-B-Copy`, `@FR-O-Owner` — a RECORD written whole through a `&` is
             // the caller's binding from here, so it must be a store no other owner holds.  A
             // value that is ANOTHER argument's store (`out = args[1]!`, a view of `x`) leaves
             // the caller's local naming that argument's record: it aliases it, and its release

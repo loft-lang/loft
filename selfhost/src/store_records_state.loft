@@ -52,6 +52,7 @@ pub fn identity_test_no_use() -> boolean {
   !env_on("LOFT_RECORDS_NO_IDENTITY_TEST_NO_USE")
 }
 
+// Do the records follow the drop lease (`@PLN228` P9)?
 pub fn lease_on() -> boolean {
   !env_on("LOFT_RECORDS_NO_LEASE")
 }
@@ -1697,6 +1698,8 @@ pub const WB_MAYBE = 2;
 pub const WB_NULL_ALWAYS = 3;
 pub const WB_NULL_MAYBE = 4;
 
+// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag`, the cell a `&`
+// parameter of an out-of-line field points at (`@PLN219`)?
 pub fn is_slot_cell(b: ir::Bundle, d_nr: integer, w: integer) -> boolean {
   if d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
     return false;

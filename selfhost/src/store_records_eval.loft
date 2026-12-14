@@ -486,6 +486,8 @@ pub fn consume_val(st: State, value: Val) {
   }
 }
 
+// A copy the code generator makes of a type that owns a droppable and declares no `OpCopy` —
+// one the program may not write (`@FR-H-Copy-Refuse`) — takes its source's lease per store.
 fn lease_copy(r: Run, st: State, node: ir::Node) {
   u = binds::unspan_node(node);
   match u {
@@ -572,6 +574,8 @@ pub fn copied_store(r: Run, st: State, node: ir::Node, node_nid: integer) -> Val
   Val { pts: [pt_store(nk)], corr: [nk] }
 }
 
+// A join whose witness is a tuple slot holds no store to compare, so a member the callee handed
+// back is adopted beside its holder and released twice (loft#2471).
 fn tuple_witness(r: Run, s: State, arm: FirstArmDec, value: Val) {
   if arm.arm != "F6" && arm.arm != "F9a" {
     return;
@@ -665,6 +669,9 @@ fn eval_bracketed(r: Run, val: ir::Node, val_nid: integer, st: State, pre: vecto
   out
 }
 
+// A copy's source-free releases what the call answered unless a witnessed argument names it;
+// the arguments are read after the call (`@FR-O-Move`: a `&` argument the callee re-points holds
+// another store than the one it answers).
 fn unprotected_source_free(r: Run, st: State, call: ir::Node, value: Val, pre: vector<integer>?) {
   protected: vector<integer> = if pre != null {
     pre!
@@ -907,6 +914,8 @@ fn reassign_special(r: Run, node: ir::Node, node_nid: integer, x: integer, val: 
       _ => ir::TyVoid,
     };
     ib = binds::base(inner_tp);
+    // A record written whole through a `&` is the caller's binding from here, so it must be a
+    // store no other owner holds (`@FR-B-Copy`, `@FR-O-Owner`): another argument's store is not.
     if (own::heap_def_nr(inner_tp) != null || (ib is TyIterator))
         && !env_on("LOFT_RECORDS_NO_AMP_PARAM_STORE") {
       other_p = -1;
@@ -1232,6 +1241,7 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
   is_first = u_set_nid >= 0 && u_set_nid < len(r.first_sets) && r.first_sets[u_set_nid]!;
   if is_first {
     arm = first_arm_of(r, x, val);
+    // The proxy's ownership answer (`@FR-O-Proxy`), asked as an oracle: it drives no emission.
     if arm.arm == "F3" && arm.src >= 0 && arm.src < len(f.variables) {
       src = arm.src;
       if binds::uses(f, src) == 1
@@ -1939,6 +1949,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         r.in_field_reset -= 1;
         return out;
       }
+      // @C180 — the release of an owner a closure may have taken over leaves this frame's hands.
       if (bl.name == "capture takeover" || bl.name == "capture takeover mint" || bl.name == "capture takeover clear") && env_variable("LOFT_RECORDS_NO_TAKEOVER") == null {
         s = clone_state(st_in);
         if bl.name == "capture takeover" && len(bl.operators) > 0 {
@@ -1969,6 +1980,8 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
         return StepOut { st: s, val: val_null() };
       }
+      // @PLN239 P5 S4 — a static escape move: the owner's store leaves this frame's hands to the
+      // closure record's owner slot.
       if bl.name == "capture escape move" {
         s = clone_state(st_in);
         hands_over = false;

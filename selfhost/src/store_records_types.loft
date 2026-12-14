@@ -30,6 +30,8 @@ pub const ST_HANDED = 8;
 pub const PT_NULL = 0;
 pub const PT_STORE = 1;
 pub const PT_PARAM = 2;
+// `PT_SLOT`: the record a parameter's slot names (`h.link`), the caller's and a store of its
+// own, not the holder's (loft#2511).
 pub const PT_SLOT = 3;
 pub const PT_UNKNOWN = 4;
 
@@ -42,7 +44,10 @@ pub const ND_LIVE = 0;
 pub const ND_FREED = 1;
 pub const ND_MAYBE = 2;
 
-// `Hold` kinds in `shapes`.
+// `Hold` kinds in `shapes`, in the rules' terms: a plain bind copies and owns (`@FR-B-Copy`); a
+// struct-typed projection or a `&` link views (`@FR-B-View`, `@FR-B-Ref-Intro`); a fn-ref holds
+// its record (`@FR-L-CapKeep`); a copy the lowering shares is elided; the own-or-borrow oracle
+// (`@FR-O-Oracle`) cannot place an unknown.
 pub const HOLD_OWNS = 0;
 pub const HOLD_VIEWS = 1;
 pub const HOLD_ELIDED = 2;
@@ -54,6 +59,8 @@ pub const OR_MINT = 1;
 pub const OR_MINT_INTO = 2;
 pub const OR_CALL = 3;
 pub const OR_COPY = 4;
+// `OpPlaceRecord` with a null host: the root of a fresh store, which `OpFreeRecordIn` releases
+// whole (`@FR-R-Place`).
 pub const OR_PLACE = 5;
 // A store a call's answer holds for its callee (`held_by_answer`).
 pub const OR_HELD = 6;
@@ -71,6 +78,8 @@ pub const SUM_ARGS = 4;
 pub const SUM_BUF = 5;
 pub const SUM_SLOT = 6;
 pub const SUM_JOIN_SLOT = 7;
+// `SUM_BUF_ARG`: the hidden buffer filled (fresh where the caller handed it null) on some paths,
+// the second argument's store on others (loft#2677).
 pub const SUM_BUF_ARG = 8;
 pub const SUM_UNKNOWN = 9;
 
@@ -668,6 +677,7 @@ pub struct Story {
   pub views: vector<text>,
   pub unsure: vector<text>,
   pub elided: vector<text>,
+  // The lines of the walks that hold it while they run (`@FR-I-Replace`).
   pub walks: vector<integer>,
   pub held_in: vector<text>,
   pub holds: vector<text>,
@@ -729,21 +739,31 @@ pub struct ShapeRun {
 pub struct State {
   pub vars: vector<VarPts>,
   pub stores: vector<SInfo>,
+  // Per closure record store, what each capture slot holds: which record owns a capture is a
+  // per-run fact (`@FR-L-CapOne`), settled at each return.
   pub slots: vector<StoreSlots>,
   pub slot_src: vector<StoreSlotSrcs>,
   pub field_captures: vector<VarPts>,
   // loft#2889 — record locals a callee that writes their fn field again may have released.
   pub stale_records: vector<integer>,
   pub flags: vector<FlagEntry>,
+  // Per holder, the stores a reference written into its fields names but does not own
+  // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,
   pub nonnull: vector<integer>,
   pub mints: vector<MintEntry>,
   pub copies: vector<integer>,
   pub records: vector<integer>,
+  // `(r, h)` pairs: `r` was built inside the store `h` names (`@FR-H-RefHome`), which a re-mint
+  // of that store ends.
   pub placed: vector<integer>,
+  // The stores whose lease may be settled here; one handed to the caller may get its hook run a
+  // second time there (`@FR-H-DropOnce`).
   pub dropped: vector<integer>,
   pub dropped_unless: vector<integer>,
   pub dropped_must: vector<integer>,
+  // The stores whose lease a code-generator copy took, with the copy's variable: a hook run on
+  // either later is the second drop of one value (`@FR-H-Lease`).
   pub lease_copied: vector<LeaseEntry>,
   pub tagged: vector<integer>,
   pub rel: vector<PairEntry>,
@@ -858,6 +878,8 @@ pub struct Run {
   pub defs: own::Defs,
   pub summaries: vector<Summary>,
   pub has_summary: vector<boolean>,
+  // `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the function
+  // made: the caller's cascade of the answer releases it.
   pub holds: vector<boolean>,
   pub d_nr: integer,
   pub sub_size: vector<integer>,
@@ -883,16 +905,23 @@ pub struct Run {
   pub first_sets: vector<boolean>,
   pub moved_away: vector<integer>,
   // port: store_records.rs Run.copy_shared — the sites of the stores a record copy shares with
-  // its source through a closure's captures; the heap graphs veto no finding about one.
+  // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
+  // finding about one.
   pub copy_shared: vector<integer>,
   pub has_tuple_target: boolean,
   pub tuple_target: integer,
+  // The free nodes after which the code generator resets their variable to null, a lift
+  // temporary's guarded free among them (@PLN118, loft#2385).
   pub resets: vector<boolean>,
+  // The guarded frees after which the variable is reset where the free ran (`@FR-O-NoDiverge`).
   pub cond_resets: vector<boolean>,
+  // The `OpCoroutineRetain` leaves of a bind's value, each a hold of its own (`@FR-G-Hold`).
   pub retain_binds: vector<boolean>,
   pub standdown_drops: vector<boolean>,
   pub released_records: vector<integer>,
   pub fn_record: vector<FnRecEntry>,
+  // The closure records that leave the frame; such a record adopts what it captures
+  // (`@FR-L-CapOwn`).
   pub leaving: vector<integer>,
   pub protected: vector<integer>,
   pub has_call_bracket: boolean,

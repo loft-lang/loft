@@ -1,3 +1,4 @@
-uncarried	14
+uncarried	4
 port	selfhost/src/store_records_ends.loft
 port	selfhost/src/store_records_state.loft
+registered	loft#2873	the port keeps the call answer that holds a store its callee made (held_by_answer) in its call file	selfhost/src/store_records_call.loft
