@@ -174,8 +174,8 @@ fn rewrite_list(in_ops: vector<ir::Node>, cx: Cx, whole: ir::Node) -> vector<ir:
   ops
 }
 
-// The parts of one guarded run copy `@FR-R-ByteCopy` wrote: `if g { OpSliceVector(t, v, lo, hi, tp)
-// } else { the loop }`.
+// The parts of one guarded run copy `@FR-R-ByteCopy` wrote:
+// `if g { OpSliceVector(t, v, lo, hi, tp) } else { the loop }`.
 fn parse_run(v: ir::Node, cx: Cx) -> Run? {
   match scope_fn::unspan(v) {
     NdIf { cond: g, t: fast, f: slow } => {

@@ -20,6 +20,7 @@
 //
 // `LOFT_NO_DECODE_VIEW=1` keeps every field owned; `LOFT_TRACE_DECODE_VIEW=1` names each root
 // admitted and each one declined.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;
@@ -786,7 +787,8 @@ fn small(n: integer?) -> integer {
   if n == null || n < 0 || n > 65535 { -1 } else { n }
 }
 
-// `args[0]` is a variable whose vector's elements hold nothing.
+// `args[0]` is a variable whose vector's elements hold nothing (`@FR-N-Shape`: the type is peeled
+// before its shape is read).
 fn element_of_a_vector_holding_nothing(b: ir::Bundle, c: vector<boolean>, d: integer, args: vector<ir::Node>) -> boolean {
   if len(args) == 0 {
     return false;
@@ -1066,6 +1068,8 @@ fn call(s: Scan, d: integer, args: vector<ir::Node>) {
   if name == "OpSliceVector" && n == 5 && is_frame(s, args[1]!) {
     s.sites += 1;
     dst = args[0]!;
+    // `dst` may be a byte-string field written directly (`@FR-R-SliceInto`): walk its record, not
+    // the field read.
     if call_name(s.b, dst) == "OpGetField" && len(call_args(dst)) == 3 {
       walk(s, call_args(dst)[0]!);
     } else {

@@ -5,6 +5,7 @@
 // @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect` parity with the Rust interpreter
 // (`src/log_config.rs`, `src/compile.rs::show_code`, `src/state/debug.rs::dump_code` /
 // `execute_log`, `src/database/format.rs::dump_compact`, and `src/introspect.rs`).
+// Part of the logger runtime (`@I76`).
 
 use ir;
 use crt;

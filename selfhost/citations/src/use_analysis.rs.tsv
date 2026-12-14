@@ -38,4 +38,3 @@ registered	loft#2039	Inside `warn_copies`, the copy diagnostic rows, host toolin
 registered	loft#2342	Inside `warn_copies`, the copy diagnostic rows, host tooling the port does not replace.
 registered	loft#1190	Inside `survival_class`, the copy survival split, which the port does not carry as its header says.
 registered	loft#1460	`root_element_index`'s literal-index sparing is left out of the port's view walk, which answers a superset of the Rust as its header says.	selfhost/src/scope_view_walk.loft
-registered	loft#1697	Names why `function_defs` is memoised per `DefsMemoScope`; the port keeps no such memo.

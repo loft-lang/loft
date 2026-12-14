@@ -14,6 +14,7 @@
 // statements copies its vector at the first one that runs (`walk switch`); a keyed walk switches
 // its steps onto a copy there; any other walk whose source is replaced copies it at its start.
 // Cursors (`c as iterator<T>`) are not recorded here.
+// Part of the per-function walk/replace metadata (`@I61`).
 
 use ir;
 use el;

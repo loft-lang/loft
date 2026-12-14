@@ -73,6 +73,8 @@ pub fn open_step(open: integer, f_nr: integer) -> PlaceStep {
   PlaceStep { kind: STEP_OPEN, struct_tp: open, offset: f_nr }
 }
 
+// Somewhere further down, past the depth a summary keeps: it ends a place and matches no step, so
+// what is left is its ROOT, which the shared-parameter test reads (`@FR-F-ParamHeap`).
 pub fn deeper_step() -> PlaceStep {
   PlaceStep { kind: STEP_DEEPER, struct_tp: 65535, offset: 0 }
 }
@@ -168,6 +170,8 @@ pub fn db_key_owner(b: ir::Bundle, ptp: integer) -> integer {
   ptp
 }
 
+// `@FR-Col-Group` — replacing any member of a linked keyed group replaces the shared record set
+// every member views: two field offsets of one group are one place.
 fn same_keyed_group_offsets(b: ir::Bundle, st: integer, wo: integer, ro: integer) -> boolean {
   if st < 0 || st == 65535 || st >= len(b.types) {
     return false;

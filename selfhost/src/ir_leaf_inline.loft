@@ -13,6 +13,7 @@
 // assignment the result reads once, first, moved into the read) and `@FR-R-ScaleFold` (`x / c *
 // 2^k` as `x / (c / 2^k)`).  Not in an `open_world` program, nor in one that observes function
 // entries (`loft test`'s coverage, which the passes gate never builds), nor under a profiler.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -190,7 +191,8 @@ fn pure(b: ir::Bundle, v: ir::Node, assigned: vector<integer>, nodes: Nodes) -> 
   }
 }
 
-// The reader clause: `OpReadFile(f, OpCreateStack(t), n, tp)` as a statement.
+// The reader clause: `OpReadFile(f, OpCreateStack(t), n, tp)` as a statement: inlined, the read
+// sits in the caller's loop where a held cursor reaches it (`@FR-R-FileHold`).
 fn read(b: ir::Bundle, v: ir::Node, assigned: vector<integer>, nodes: Nodes) -> boolean {
   nodes.n += 1;
   u = scope_fn::unspan(v);
@@ -730,6 +732,7 @@ struct Reduce {
   count: integer
 }
 
+// The range of `v` as `@FR-R-Range` places it, carried statement by statement through the body.
 fn range_of(b: ir::Bundle, r: Reduce, x: Facts, v: ir::Node) -> (boolean, integer, integer) {
   rv = opt_range::empty_ranges(len(x.has));
   for h in x.has {
