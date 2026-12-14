@@ -246,8 +246,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // (An empty `[]` tail under a vector result, in a body with an early `return`: Rust reads it
   // into a store of its own — `__vdb_N`, the one the buffer is renamed onto, the early exits
-  // copied in (`deliver_mid_vector_returns`).)
-  if ttail >= 0 && el_types::base(result) is TyVector && !(result is TyOptional) && match e.p.nodes[ttail] { SVecLit { items } => len(items) == 0, _ => false } && syntax_returns(e, body) {
+  // copied in (`deliver_mid_vector_returns`).  On the first pass every such tail is read that
+  // way: `parse_vector` builds a `[]` the result types where it stands.)
+  if ttail >= 0 && el_types::base(result) is TyVector && !(result is TyOptional) && match e.p.nodes[ttail] { SVecLit { items } => len(items) == 0, _ => false } && (e.first_pass || syntax_returns(e, body)) {
     vars.expect_node = ttail;
     vars.expect = el_types::without_deps(result);
     vars.empty_tail = ttail;
