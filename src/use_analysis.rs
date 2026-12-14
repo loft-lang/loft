@@ -4802,8 +4802,7 @@ pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
     if crate::keys::env_set("LOFT_NO_S1_STASH") {
         return false;
     }
-    let _ = crate::opt::buffer_guards::answers_live_buffer(data, fn_nr, &mut Vec::new());
-    data.def(fn_nr).hidden_return_buffer_attr().is_some() && data.def(fn_nr).is_loft_defined()
+    crate::opt::buffer_guards::answers_live_buffer(data, fn_nr, &mut Vec::new())
 }
 
 /// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
