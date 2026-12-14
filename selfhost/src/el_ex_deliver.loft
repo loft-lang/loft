@@ -1770,6 +1770,29 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     }
   }
   arms = !param && (if e.first_pass { syntax_deliverable_arms(e, vars, tail_syntax(e, vars.body)) } else { tail is NdIf && deliverable_arms(e, vars, tail) });
+  // (`classify_ret_promotion` reads the tail value's own borrows: a projection of a parameter
+  // other than its field — `h[0]`, `g.rows[0]` — borrows that parameter, `MergeAttr` on the
+  // first pass, unless the site is unsettled (`@FR-O-Borrow-Final`); the second pass copies it.)
+  if e.first_pass && !param && !arms && !(tail is NdVar) && !e.ret_site_unsettled {
+    tds = el_types::deps(bl.result[0] ?? ir::TyVoid);
+    tall = len(tds) > 0;
+    for tv in tds {
+      if !vars.vars[tv].argument || hidden_param(e, vars, tv) {
+        tall = false;
+      }
+    }
+    if tall {
+      tret = el::def(e, d).returned[0];
+      tpds = el_types::deps(tret);
+      for tv in tds {
+        ta = attr_nr(el::def(e, d), el_vars::name_of(vars, tv));
+        if ta >= 0 && !tpds.contains(ta) {
+          tpds += [ta];
+        }
+      }
+      e.b.data.definitions[d].returned = [el_types::with_deps(tret, tpds)];
+    }
+  }
   if !param && !arms {
     return null;
   }

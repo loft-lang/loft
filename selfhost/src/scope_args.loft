@@ -1490,11 +1490,12 @@ fn runs_a_call(b: ir::Bundle, n0: ir::Node) -> boolean {
 }
 
 // port: args.rs fn lift_place_indices — each index of a projection chain that runs a call is
-// evaluated into a temp first; the place is rebuilt over the temps.
-fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, preamble: vector<ir::Node>, f: ir::Function) -> ir::Node {
+// evaluated into a temp first; the place is rebuilt over the temps.  With `every`, each index
+// that is no literal is lifted.
+fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, preamble: vector<ir::Node>, f: ir::Function, every: boolean) -> ir::Node {
   match place {
     NdSpan { pos, inner } => {
-      r = lift_place_indices(s, b, inner, preamble, f);
+      r = lift_place_indices(s, b, inner, preamble, f, every);
       return ir::NdSpan { pos: pos, inner: r };
     },
     _ => {}
@@ -1514,11 +1515,11 @@ fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, pre
   out: vector<ir::Node> = [];
   for a in args {
     if a#index == 0 {
-      r = lift_place_indices(s, b, a, preamble, f);
+      r = lift_place_indices(s, b, a, preamble, f, every);
       out += [r];
       continue;
     }
-    if runs_a_call(b, a) {
+    if runs_a_call(b, a) || every && !is_literal(a) {
       tp = operand_value_type(b, a, f);
       if tp != null {
         tmp = scope_scan::new_lift_var(s, f, tp!);
@@ -1530,6 +1531,92 @@ fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, pre
     out += [a];
   }
   ir::NdCall { def_nr: d, args: out }
+}
+
+// port: args.rs fn new_value_lift — a temp that holds an operand's value where it was
+// evaluated ahead of its call, initialised in the prologue as the other lifts are.
+fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp);
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  s.var_order += [tmp];
+  if scope_fn::base(tp) is TyText {
+    s.lift_texts += [tmp];
+  } else if scope_fn::is_record(tp) || scope_fn::base(tp) is TyVector {
+    scope_scan::put(s.lift_decl_depth, tmp, len(s.loops));
+    s.lift_vars += [tmp];
+  }
+  tmp
+}
+
+// port: args.rs fn place_root — the variable a place's projection chain starts at, -1 for none.
+fn place_root(b: ir::Bundle, place: ir::Node) -> integer {
+  match scope_fn::unspan(place) {
+    NdVar { n } => n,
+    NdCall { def_nr, args } => if is_place_projection(def_name(b, def_nr)) && len(args) > 0 {
+      place_root(b, args[0]!)
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+// port: args.rs fn is_literal — a literal operand: its value is the same wherever it is evaluated.
+fn is_literal(n: ir::Node) -> boolean {
+  x = scope_fn::unspan(n);
+  x is NdNull || x is NdInt || x is NdLong || x is NdFloat || x is NdSingle || x is NdBoolean || x is NdEnum || x is NdText
+}
+
+// Does `n` bind `v` anywhere inside it — a `Set(v, …)`, at any depth?
+fn binds_any(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == v { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if binds_any(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: args.rs fn lift_rebound_place — `@FR-E-Asgn`: a write reduces its place's indices, then
+// its right side, and stores into what the place's root names at the write.  Where a later
+// operand binds the root (`v[0] = { v = [9, 9]; 5 }`, @PLN236 P15-D2), each index that is no
+// literal and then each later operand are evaluated into temps, in source order.
+// `LOFT_NO_REBOUND_PLACE_LIFT=1` leaves the place where it stands.
+fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) {
+  if len(ls) < 2 || !def_name(b, callee).starts_with("OpSet") || env_variable("LOFT_NO_REBOUND_PLACE_LIFT") != null {
+    return;
+  }
+  root = place_root(b, ls[0]!);
+  if root < 0 {
+    return;
+  }
+  bound = false;
+  for k in 1..len(ls) {
+    if binds_any(ls[k]!, root) {
+      bound = true;
+    }
+  }
+  if !bound {
+    return;
+  }
+  ls[0] = lift_place_indices(s, b, ls[0]!, preamble, f, true);
+  for k in 1..len(ls) {
+    if is_literal(ls[k]!) {
+      continue;
+    }
+    tp = operand_value_type(b, ls[k]!, f);
+    if tp == null {
+      continue;
+    }
+    tmp = new_value_lift(s, f, tp!);
+    preamble += [scope_fn::v_set(tmp, ls[k]!)];
+    ls[k] = ir::NdVar { n: tmp };
+  }
 }
 
 // port: args.rs fn keep_operand_order — `@FR-E-Left`: an earlier argument a hoisted operation
@@ -1554,20 +1641,11 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
           tp = built_operand_view_type(b, ls[j]!, f);
         }
         if tp == null {
-          r = lift_place_indices(s, b, ls[j]!, preamble, f);
+          r = lift_place_indices(s, b, ls[j]!, preamble, f, false);
           ls[j] = r;
           continue;
         }
-        s.lift_counter += 1;
-        tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp!);
-        scope_scan::set_scope_of(s, tmp, s.scope);
-        s.var_order += [tmp];
-        if scope_fn::base(tp!) is TyText {
-          s.lift_texts += [tmp];
-        } else if scope_fn::is_record(tp!) || scope_fn::base(tp!) is TyVector {
-          scope_scan::put(s.lift_decl_depth, tmp, len(s.loops));
-          s.lift_vars += [tmp];
-        }
+        tmp = new_value_lift(s, f, tp!);
         // The temp's bind is taken before the operand's slot is overwritten: `ls[j]` read into
         // a local is a view of the slot.
         preamble += [scope_fn::v_set(tmp, ls[j]!)];
@@ -1792,6 +1870,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   }
   if outer_call >= 0 && len(ls) == len(args) {
     copy_written_text_operands(s, b, outer_call, preamble, ls, f);
+    lift_rebound_place(s, b, outer_call, preamble, ls, f);
     // `copy_written_vector_operands`: a vector operand of an element read that a later
     // operand may write is copied into a `__lift_N` first.
     cn = def_name(b, outer_call);

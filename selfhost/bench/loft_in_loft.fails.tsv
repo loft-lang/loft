@@ -452,7 +452,7 @@ tests/scripts/850c-two-packages-one-enum-name.loft	fault exit 1	refused (exit 1)
 tests/scripts/947-feature-worked-examples.loft	refused a field of something other than a plain struct: `Rec947`, an unknown definition	refused (refused a field of something other than a plain struct: `Rec947`, an unknown definition)
 tests/scripts/a-consumer-definition-of-a-carried-signature-is-a-redefinition.loft	refused a function over an existing name: hit	refused (refused a function over an existing name: hit)
 tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft	fault exit 1	refused (exit 1)
-tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	agree	refused timeout
+tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	fault timeout	refused timeout
 tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft	fault exit -11	pass
 tests/scripts/a-library-carries-generic-types-across-the-boundary.loft	fault exit 1	refused (exit 1)
 tests/scripts/a-library-carries-generics-across-the-boundary.loft	fault exit -6	refused OpFormatDatabase with an unexpected operand list

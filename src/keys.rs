@@ -2258,6 +2258,22 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_REBOUND_PLACE_LIFT=1` — `@FR-E-Asgn`: a write whose right side binds its place's
+/// root variable keeps the place where it stands, so the write lands in the store the root
+/// held before and is lost (`v[0] = { v = [9, 9]; 5 }` answers `[9,9]`).
+pub fn rebound_place_lift_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_REBOUND_PLACE_LIFT"))
+}
+
+/// `LOFT_NO_LITERAL_HOST_BINDS=1` — `@FR-H-DropOnce`: the host clause admits a vector local
+/// bound after the literal's mint or off the function's own list, so the record is claimed in
+/// a store its owner's free does not release, and that store is freed twice.
+pub fn literal_host_binds_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST_BINDS"))
+}
+
 /// `LOFT_NO_ZERO_COUNT=1` (closed program, BOTH backends): `len(t) > 0` and the other
 /// comparisons of a text's character count against the zero boundary keep counting
 /// characters, instead of reading the byte count — `@FR-R-ZeroCount`'s A/B, and the first
@@ -2460,6 +2476,15 @@ pub fn trace_copy() -> bool {
 pub fn move_elide_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_ELIDE"))
+}
+
+/// `LOFT_NO_MOVE_ONE_BUILD=1` — `@FR-H-DropOnce`: a vector local bound more than once is
+/// moved into its destination as if its last buffer were its only build, so a second bind
+/// appends to the field the first filled, or the field keeps the first build.
+#[must_use]
+pub fn move_one_build_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_ONE_BUILD"))
 }
 
 /// `LOFT_MOVE_ELIDE=1` — the MOVE-PLAN detection DUMP (a diagnostic). Opt-IN and independent of the

@@ -1812,8 +1812,14 @@ fn move_elidable_source(
     // The vector-copy idiom's handle (`v = OpGetField(__vdb_N, …)`) names a compiler buffer the
     // copy owns.  The same shape over a USER record — `x = h.t`, a view of a field (`(B-View)`)
     // — owns nothing: moving it dropped the copy and stored nothing (loft#2148).
+    // `@FR-H-DropOnce` — and the buffer is the vector's ONLY build.  The rewrites retarget
+    // every build of `s` onto the destination and drop the one buffer they found: a second
+    // bind (`if c { v = [9, 9] }`, `v = mk()`, one per loop pass) would append to the field
+    // the first build filled, or leave the field holding the first build.
     if let Some(&vdb) = u.def_vdb.get(&s) {
-        return function.is_compiler_generated(vdb).then_some(s);
+        let once = !crate::keys::move_one_build_enabled()
+            || u.def_count.get(&s).is_some_and(|d| d.count == 1);
+        return (once && function.is_compiler_generated(vdb)).then_some(s);
     }
     if u.database_vars.contains(&s) {
         Some(s)
