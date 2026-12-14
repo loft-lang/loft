@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — diagnostic expectation matching, dedup (`loft#948`), 1-to-1 span-aware
-// `unanswered_claims` (`loft#1727`, `loft#929`), `--deny-warnings` (`@C123`), and multi-round
-// function peeling (`peel_failing_fns`, `MAX_PEEL = 8`, `loft#1242`) transcribed from
-// `src/test_runner.rs`.
+// `unanswered_claims` (TESTING.md § Every expectation must match), `--deny-warnings`, and
+// multi-round function peeling (`peel_failing_fns`, `MAX_PEEL = 8`, `loft#1242`) for the test
+// runner.
 
 use diagnostics;
 use lil_test_ann;
@@ -82,6 +82,7 @@ pub fn dedup_texts(items: vector<text>) -> vector<text> {
   out
 }
 
+// A line carries its own position, so two identical lines are one finding said twice (loft#948).
 pub fn dedup_buckets(b: DiagBuckets) {
   b.errors = dedup_texts(b.errors);
   b.warnings = dedup_texts(b.warnings);
@@ -409,8 +410,9 @@ fn find_fn_span(spans: vector<lil_test_ann::FnSpan>, name: text) -> integer {
   -1
 }
 
-// `src/test_runner.rs::unanswered_claims` (`loft#1727`, `loft#929`): longest-substring-first 1-to-1
-// matching, preferring diagnostics inside a per-function claim's own source span first.
+// The claims no diagnostic of their own answers: one diagnostic answers one expectation (TESTING.md
+// § Every expectation must match), matched longest substring first, a per-function claim taking a
+// diagnostic inside its own source span first.
 pub fn unanswered_claims(claims: vector<Claim>, diags: vector<text>, spans: vector<lil_test_ann::FnSpan>, file_name: text) -> vector<Claim> {
   lines: vector<integer> = [for d in diags { diag_line_in_file(d, file_name) }];
   nc = len(claims);
@@ -502,8 +504,10 @@ fn any_claim_matches(file_subs: vector<text>, fn_subs: vector<lil_test_ann::FnSu
   false
 }
 
-// `src/test_runner.rs:1447-1748`: evaluate all collected errors, warnings, and advice for a file
-// after the `0..=MAX_PEEL` compile rounds finish.
+// Evaluate all collected errors, warnings, and advice for a file after the `0..=MAX_PEEL` compile
+// rounds finish.  A build that breaks prints its warnings and advice too: a diagnostic that
+// explains a break is only useful in the run that breaks (loft#948), and without it the author
+// is left to diagnose by elimination (loft#912).
 #long "inherited"
 pub fn evaluate_file_diagnostics(
   display_name: text,

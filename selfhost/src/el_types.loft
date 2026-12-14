@@ -652,7 +652,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         // (A vector over a type variable the program mints has its `vector<__typevar_T#n>`
         // definitions and rows made where the parameter is read, `parse_function`.)
         // `e2_nullable_elem` (@FR-L-Null-Tag): a `vector<S?>` of a program's plain struct stores
-        // the tagged `__nullable<S>`, minted here with the lexer past the closing `>`.
+        // the tagged `__nullable<S>`, minted here with the lexer past the closing `>`; a
+        // `vector<S>` element stays dense and non-null (`@FR-N-Dense`).
         el_t = inner!;
         if e.source != el::STD_SOURCE {
           sd = nullable_record_of(e, el_t);

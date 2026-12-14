@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @F89 — the test runner: a file's `test_*` (or `#test`) functions, each run and scored.
+//
 // @PLN91 — multi-function self-hosted test runner (`doc/claude/plans/91-self-host/test-runner.md`
 // Sub-arcs A & B): compiles `.loft` test files purely in loft from a single standard-library image
 // (`std.store`, zero per-test host `loft` calls), desugaring beginner/comparison scripts
@@ -327,8 +329,10 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   bases[idx]!.el
 }
 
-// `src/test_runner.rs:1758-1812`: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
-// `test_*` exists unless a `::selector` overrides the set — or narrowed to `n_main` when `is_script`.
+// The functions a file runs: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
+// `test_*` exists unless a `::selector` overrides the set.  A script runs its `main` alone: that is
+// the corpus harness's rule (`tests/wrap.rs`, TESTING.md § `tests/wrap.rs`), where `main` is the
+// program, and deliberately not the rule for a test file.
 pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector, is_script: boolean) -> vector<integer> {
   if is_script && !sel.has_filter {
     main_nr = -1;
@@ -423,7 +427,8 @@ pub fn canonical_path(p: text) -> text {
 
 // Compile `f` through the loft front end (`script` -> `el` -> `scope_check` -> `ir_passes` ->
 // `post_scope_lints` -> `sandbox` -> `store_records`) across up to `MAX_PEEL` error-peeling rounds
-// (`loft#1242`), evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
+// (`loft#1242`) — the lints the one family a program run takes too (loft#985), gated on an error
+// inside it (loft#883) — evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
 // returning the closed `ir::Bundle` when runtime execution should proceed.
 #long "inherited"
 pub fn compile_bundle_with_diags(
@@ -715,6 +720,11 @@ fn display_cov_fn_name(raw: text) -> text {
 }
 
 #long "inherited"
+// Run each of the file's tests from the one compiled image, each on a fresh `State` (loft#1865),
+// and score it.  A test that stops on a fault fails, unless `@EXPECT_FAIL` names it: development
+// halts where a production run would go on (@C66).  With `leak_check`, a test that returns
+// nothing and leaves a store behind fails too (`@FR-H-FreeAll`); one that returns a value hands
+// it to a caller this runner is not, so it is not asked (loft#1010).
 fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
   test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
