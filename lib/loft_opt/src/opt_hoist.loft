@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the BASE clause of `hoist::hoistable` (`src/opt/hoist.rs`,
+// @PLN91 strand 12, @I68 — the BASE clause of `hoist::hoistable` (`src/opt/hoist.rs`,
 // `src/opt/header.rs`): a loop whose body writes no store may hold the header of each vector
-// it indexes for its whole run (`@FR-R-Header`).
+// it indexes for its whole run (`@FR-R-Header`).  The writer holds it itself because the
+// optimiser behind it does not lift a guarded header load out of a loop (PERFORMANCE-history.md
+// § Native vs Rust, root cause 3c).
 //
 // Every tier above the base is off (the switches of `cgen_w::PLAIN_SWITCHES`): no write in
 // place, no held scalar, no push or mint, no callee inputs, no header held apart.
@@ -143,9 +145,12 @@ pub struct LoopHoist {
   pub pushes: vector<Held>,
   // The paths the loop mints records into that take a push header (`@FR-R-PushRec`).
   pub mint_pushes: vector<Held>,
+  // No statement grows a store, so a header may hold its element 0's address (`@FR-R-Base`).
   pub growth_free: boolean,
   pub sole_push: boolean,
-  // The roots of what the loop grows: its pushed and minted paths and its reservations.
+  // The roots of what the loop grows: its pushed and minted paths and its reservations.  A
+  // header whose store is proven apart from all of them keeps its base (`@FR-R-Base`'s growth
+  // clause).
   pub movers: vector<integer>,
   // The record scalars the loop reads once before it (`@FR-R-Scalar`).
   pub scalars: vector<Scalar>,
@@ -205,7 +210,8 @@ pub fn retbuf_var(d: ir::Definition) -> integer {
 }
 
 // The paths the loop pushes to (`@FR-R-Push`): its fusable scalar pushes, then its kept
-// ranges, each path once, in first-appearance order.
+// ranges — `@FR-R-Refresh`'s keep-range clause gives a popped path a push header too — each
+// path once, in first-appearance order.
 fn pushed_paths(b: ir::Bundle, lp: ir::Block) -> vector<Held> {
   found: vector<Held> = [];
   whole = ir::NdInsert { items: lp.operators };
@@ -330,8 +336,9 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
     }
   }
   pushes: vector<Held> = if tier & 4 != 0 { pushed_paths(b, lp) } else { [] };
-  // The paths the body mints a record element into, each with whether every mint group on
-  // it qualifies for the record push.
+  // The paths the body mints a record element into (`@FR-R-Mint`): a mover like a push, it
+  // joins the same aliasing decision, each with whether every mint group on it qualifies for
+  // the record push.
   mints: vector<Held> = [];
   qualifies: vector<boolean> = [];
   if tier & 8 != 0 {
@@ -416,7 +423,8 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
   if len(pushes) == 0 && len(mints) == 0 {
     return out;
   }
-  // A pushed path the body rebinds declines the loop.  This is the rebound-mover clause
+  // A pushed path the body rebinds declines the loop: `@FR-R-Mint`'s rebound clause, whose
+  // holder would describe what the root named on the way in.  This is the rebound-mover clause
   // (`LOFT_NO_REBOUND_MOVER`) as the C writer runs it: `FnWriter::verdict` hands `hoistable`
   // no emitter-owned buffers, so `rebinds_alias_free` admits no rebind and the tier's other
   // allowances (`blocks_header_hoist`) have nothing to name.
@@ -454,8 +462,8 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
   retbuf = retbuf_var(d);
   kept: vector<Held> = [];
   if len(moved) > 1 || others {
-    // Every push root must be exclusive: a local that owns its store, the function's own
-    // return buffer, a work buffer.
+    // Every push root must be exclusive (`@FR-R-Alias`): a local that owns its store, the
+    // function's own return buffer, a work buffer.
     any_retbuf = false;
     for p in moved {
       if !(owned_local(d, p.root) || p.root == retbuf || work_buffer_arg(d, p.root)) {
@@ -487,7 +495,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
   } else {
     kept = out.vectors;
   }
-  // A pushed path leaves the read list: it has one holder.
+  // A pushed path leaves the read list: it has one holder (`@FR-R-State`).
   out.vectors = [];
   for q in kept {
     pushed = false;
@@ -537,7 +545,8 @@ pub fn push_size(b: ir::Bundle, lp: ir::Block, path: text) -> integer {
 
 // `view_def_header`: statement `at` of `stmts` binds a vector local `d` to another vector's
 // path, and the statements after it index `d`, never rebind it and write no store (in place
-// only, with `in_place`): `d`'s header may be taken at the bind.  The local, or -1.
+// only, with `in_place`): `d`'s header may be taken at the bind (`@FR-R-View`).  The local,
+// or -1.
 pub fn view_def_header(b: ir::Bundle, w: opt_writes::Writes, vd: integer, stmts: vector<ir::Node>, at: integer, in_place: boolean) -> integer {
   def = b.data.definitions[vd]!;
   d = -1;
@@ -877,6 +886,8 @@ pub fn hoistable(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, 
     return out;
   }
   written = opt_wset::empty();
+  // The fresh-element set (`@FR-R-Mint`) persists across the statements: the mint binds its
+  // element in one, the field writes follow in the next.
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   for op in lp.operators {
     if !opt_wset::body_writes(b, w, vd, op, fresh, written) {
@@ -1049,7 +1060,8 @@ fn only_statement(branch: ir::Node, found: &boolean) -> ir::Node {
 }
 
 // The buffer a pool statement — `if OpRefIsNull(b) { <mint of b> } else OpClear(b, tp)` —
-// pools; -1 for any other statement.  `placed`: the mint is `b = OpPlaceRecord(host, tp)`
+// pools; -1 for any other statement.  `placed`: the mint is `b = OpPlaceRecord(host, tp)`,
+// the buffer `@FR-R-Place` put beside a host instead of in a store of its own
 // (`placed_pool_of`, also asked of the placement itself), else `OpDatabase(b, tp)`
 // (`pool_of`).
 fn pool_buffer(b: ir::Bundle, stmt: ir::Node, placed: boolean) -> integer {

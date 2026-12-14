@@ -244,7 +244,8 @@ pub fn borrowed_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, t
 }
 
 // `borrowed_discharge_temps`: the `?` temporaries (`__ncc_N`) of function `d` bound once from a
-// split table's piece and read only as a text value — each borrows the piece.
+// split table's piece and read only as a text value — each borrows the piece
+// (`@FR-R-TextBorrow`'s discharge clause).
 pub fn borrowed_discharge_temps(b: ir::Bundle, d: integer, tables: vector<opt_split_table::SplitTable>) -> vector<boolean> {
   def = b.data.definitions[d]!;
   count = len(def.variables.variables);

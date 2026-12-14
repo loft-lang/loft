@@ -1350,6 +1350,9 @@ pub fn sibling_variants(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
   ea >= 0 && ea == struct_enum_of(e, el_types::base(b))
 }
 
+// The struct-enum whose variants a pattern names when it is written against a slot of type `t`
+// (`@FR-M-Unit`, `@FR-M-Variant` asked of a slot type): a value typed as one variant names its
+// enum.
 pub fn struct_enum_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
@@ -1684,8 +1687,8 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
-// The pull stops with a defined error past `max_lookahead` elements (`@FR-P-IterBound`,
-// loft#1678), so an endless source cannot hang the match.
+// The pull stops with a defined error past `max_lookahead` elements (`@FR-P-IterBound`), so an
+// endless source cannot hang the match.
 #long "inherited"
 pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, node: integer) -> Ex {
   if el_trace::on() {

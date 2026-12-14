@@ -318,7 +318,10 @@ struct Bind {
   separator: integer,
 }
 
-// `split_tables`: the split tables of function `d`, by the local's number.
+// `split_tables`: the split tables of function `d`, by the local's number (`@FR-R-SplitTable`).
+// The hidden vector of a `for … in T.split(c)` is `@FR-R-LazySplit`'s, not a table; `len`
+// reaches the writer as its op through `@FR-R-Wrapper`, so with the wrapper kept a call no
+// table is admitted.
 pub fn split_tables(b: ir::Bundle, d: integer) -> vector<SplitTable> {
   out: vector<SplitTable> = [];
   def = b.data.definitions[d]!;

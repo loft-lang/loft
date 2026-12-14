@@ -793,7 +793,8 @@ fn index_arg(x: Cx, w: W, idx: ir::Node, code: text, nn: &text) -> text {
 }
 
 // The parts of an element read `OpGetVector(vec, size, idx)` or its nullable twin; `count`
-// 0 for any other node.
+// 0 for any other node.  `report`: the raising `OpGetVector`, whose index outside the vector
+// reports (`@FR-E-Report`) beside the absent value; the nullable twin answers it silently.
 struct Elem {
   vec: ir::Node,
   size: ir::Node,

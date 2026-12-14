@@ -742,7 +742,8 @@ fn object_buffer(bl: ir::Block) -> integer {
 }
 
 // `vr_view_place`: the reference a view leaf delivers — none, the appended element's field, or
-// the field of the container's last element.
+// the field of the container's last element: a returned record's heap field read as a view
+// leaf (`@FR-O-ViewField`).
 fn view_place(x: Cx, w: W, vv: opt_vr_layout::VView, ind: integer) -> text {
   if vv.kind == 0 {
     return "loft_ref_null(cx)";

@@ -205,7 +205,7 @@ fn holds_opaque(v: ir::Node, refs: boolean) -> boolean {
 }
 
 // `invariant_chains`: the maximal invariant integer chains of loop `lp`, in first-appearance
-// order.
+// order, each evaluated once (`@FR-R-Invariant`).
 fn invariant_chains(x: Cx, w: W, lp: ir::Block) -> vector<Memo> {
   out: vector<Memo> = [];
   for op in lp.operators {
@@ -1213,8 +1213,10 @@ fn sole_set(b: ir::Bundle, ops: vector<ir::Node>, v: integer, steps: boolean, fo
 }
 
 // `nested_counted_loops`: every counted loop nested anywhere in `lp`, with the seed of its
-// stepped counter.  A loop whose seed is set from two places, or not at all in `lp`, is left
-// out.
+// stepped counter — the leaves `@FR-R-GuardedChain`'s guard bounds that counter by.  A loop
+// whose seed is set from two places, or not at all in `lp`, is left out.  A non-literal end is
+// taken once into a local in the loop's prelude (`@FR-I-Range`), so an end set once in `lp` is
+// read as the value it was set from.
 fn nested_counted_loops(b: ir::Bundle, lp: ir::Block) -> vector<Nested> {
   loops: vector<ir::Block> = [];
   walk_all(lp.operators, fn(n: ir::Node) {

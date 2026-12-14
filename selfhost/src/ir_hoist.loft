@@ -59,7 +59,8 @@ pub fn yields_or_par(n: ir::Node) -> boolean {
 }
 
 // port: hoist.rs fn one_no_heap_vector — is `tp` the record `OpDatabase` mints to back a vector
-// local: exactly one field, a vector whose elements own no heap?
+// local: exactly one field, a vector whose elements own no heap?  An element that owns heap must
+// be released by a clear (`@FR-H-ClearRelease`), so its buffer is not reused.
 fn one_no_heap_vector(b: ir::Bundle, tp: integer) -> boolean {
   if tp < 0 || tp > 65535 || tp >= len(b.types) {
     return false;
@@ -249,7 +250,8 @@ fn type_kids(t: ir::TypeT) -> vector<ir::TypeT> {
   out
 }
 
-// port: hoist.rs fn mentions_def — does `tp` mention record/enum definition `pd` anywhere?
+// port: hoist.rs fn mentions_def — does `tp` mention record/enum definition `pd` anywhere?  Each
+// node is read through `base`, so a `τ?`-wrapped reference is the same mention (`@FR-N-Shape`).
 fn mentions_def(tp: ir::TypeT, pd: integer) -> boolean {
   match cgen_types::base(tp) {
     TyReference { n } => if n == pd { return true; },
@@ -626,8 +628,9 @@ fn lit_uses(b: ir::Bundle, n: ir::Node, s: LitScan, u: LitUses) {
 // port: hoist.rs fn invariant_literals (@PLN157 § V-x, `@FR-R-LitHoist`) — the loop-body
 // vector LITERALS that build once per activation: a `Set(v, init)` under a `For` with one `Set`
 // in the function, a plain no-heap-scalar vector, invariant parts, every other use a read, and
-// the alias gate over the value-const record parameters it reads.  Two admitted locals sharing a
-// sanitized name decline both.
+// the alias gate over the value-const record parameters it reads, which `@FR-Const-Value` makes
+// necessary because `const` is per name.  Two admitted locals sharing a sanitized name decline
+// both.
 pub fn invariant_literals(b: ir::Bundle, d: integer) -> LitHoist {
   def = b.data.definitions[d]!;
   f = def.variables;
