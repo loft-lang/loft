@@ -1336,6 +1336,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
         NdInsert { items: vii } => len([for vo in vii if !(el_ir::unspan(vo) is NdNull) { 1 }]) == 0,
         _ => false
       };
+      // A vector member's write replaces what it held (loft#1689), a no-op when the value is
+      // the member's own vector (`@FR-H-CopySelf`); an empty literal is the clear.
       if vempty {
         ops += [el::cl(e, "OpClearVector", [fref])];
       } else {
@@ -1373,6 +1375,8 @@ pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) 
   // (`reference<T>`) the reference itself.
   match el_types::base(at.typedef[0]) {
     TyReference { n: fd, dep } => {
+      // A slot that holds a handle (a closure's capture of a collection) takes the handle,
+      // never the record's bytes (loft#1131).
       if len(dep) > 0 {
         return el::cl(e, "OpSetDbRef", [r, pos, val]);
       }

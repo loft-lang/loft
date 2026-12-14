@@ -455,6 +455,8 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   partial = len(owning) < total;
+  // A variant proven for this place settles the access with no guard: a match arm's root
+  // capture (`w: Circle { r } => …`) holds the variant its pattern fixed (loft#2025).
   proven_discs: vector<integer> = [];
   for pv0 in rev(vars.proven) {
     if len(proven_discs) == 0 && (pv0.place == place || pv0.place == raw_place || el_ex_base::same_expression(pv0.place, place) || el_ex_base::same_expression(pv0.place, raw_place)) {

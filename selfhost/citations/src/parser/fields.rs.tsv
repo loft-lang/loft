@@ -1,4 +1,4 @@
-uncarried	11
+uncarried	1
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_for.loft
@@ -38,3 +38,11 @@ registered	loft#1344	The port builds a qualified and a bare unit variant in one 
 registered	loft#1503	The port reads a tuple member at its stored spelling in `tuple_member_stored`.	selfhost/src/el_types.loft
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	loft#868	The port elaborates a parsed syntax tree, so an unknown or poisoned receiver leaves no member token for a statement parser to trip on.
+registered	@FR-N-Coal	the port owes it: a missing error wording (a dense-only method on a nullable receiver names the `?` as the cause); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-T-Paren	the port owes it: a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1003	the port owes it: a missing warning (the text-slice `..len(s)` and char-versus-byte units lint); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1461	the port owes it: a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1733	the port owes it: a missing error cure (`Sh.Dot { r: 1 }` names the `Sh::Dot {…}` constructor); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#689	the port owes it: a missing error wording (a scalar range over a hash or a spatial: a range needs an ordered collection); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#749	the port owes it: a missing warning (the text-slice `..len(s)` and char-versus-byte units lint); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-Col-Order-Sign	the port writes a keyed range's reverse bit in `key_range`, which keeps it	selfhost/src/el_ex_loop.loft

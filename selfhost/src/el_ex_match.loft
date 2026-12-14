@@ -1779,6 +1779,8 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     }
     r = rows!;
     db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+    // The buffer views the store minted for it, and its type says so (`@FR-B-View`): the match
+    // subject typed from it is no second owner of that store.
     el_vars::set_var_type(vars, buf, ir::TyVector { inner: elem, dep: [db] });
     vk = ir::NdInt { n: r.vec_known };
     pos = el::pos_at(e, at);

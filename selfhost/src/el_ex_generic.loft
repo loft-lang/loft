@@ -376,6 +376,8 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
         }
       }
     },
+    // A variant of an instance (`Yes { v: 5 }` of `Opt<integer>`) satisfies its enum, so it binds
+    // through that enum's arguments (`@FR-G-Type`).
     TyEnum { n: pn } => {
       an = match el_types::base(a) { TyEnum { n: en } => en, TyReference { n: rn } => if rn >= 0 && rn < len(e.b.data.definitions) && el::def(e, rn).def_type == el::DT_ENUM_VALUE { el::def(e, rn).parent } else { rn }, _ => -1 };
       if pn >= 0 && pn < len(e.b.data.definitions) && an >= 0 && an < len(e.b.data.definitions) && el::def(e, pn).instance_of >= 0 && el::def(e, pn).instance_of == el::def(e, an).instance_of && len(el::def(e, pn).instance_args) == len(el::def(e, an).instance_args) {

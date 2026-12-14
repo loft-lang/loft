@@ -1,4 +1,4 @@
-uncarried	2
+uncarried	0
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
@@ -21,3 +21,5 @@ registered	@C185	The port refuses a template body holding a `tvparamset` block (
 registered	loft#1078	The port's `lower_open_object` mints its work ref from the pass-2 sequence (`el_vars::work_ref_p2`).	selfhost/src/el_ex_name.loft
 registered	loft#1689	An instance's update of a vector field replaces it (`OpReplaceVector`) in the port's `lower_open_object`.	selfhost/src/el_ex_name.loft
 registered	loft#1868	The port refuses a template body holding a `tvtupleelem` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvtupleelem` block").
+registered	loft#2831	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-lambda-in-a-generic-answers-its-captured-variable-at-every-instance.loft shows it
+registered	@C73	a dormant completion that fires on no program (a `for` over a vector ends on its length, so no `OpConvBoolFromRef` on a type-variable local is emitted); the port needs no twin

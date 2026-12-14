@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	0
 port	selfhost/src/debug_log.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
@@ -15,3 +15,6 @@ registered	loft#907	Linking a library's native symbol under its Rust name for a 
 registered	loft#948	Duplicate diagnostic lines and the advice of a broken build are kept, and cited, in the test kit's diagnostic evaluation (lib/loft_testkit/src/lil_test_diag.loft), a library the register's port set does not include.
 registered	tests/doc_commands.rs	The guard over the transcripts the reference pages show of the Rust runner; the port's runner is not the one those pages show.
 registered	tests/greet.loft	An example path in a comment, not a citation.
+registered	@FR-R-InlineLeaf	the port owes it: a missing coverage count (a leaf the inliner replaced reads as never entered); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	RUN_BOUNDS.md	the port owes it: the test runner's hang guard restarted per file; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-N-Shape	the peel before the `void` test changes no answer, since a `void` cannot be optional; the port's runner asks `is TyVoid` directly

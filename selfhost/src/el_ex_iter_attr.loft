@@ -541,7 +541,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   coll = vars.active_values[k] ?? ir::NdNull;
   lc = find_loop_coll(vars, lv);
-  // Snapshot walk (`hash`, `spatial`, `trie` — `src/parser/collections.rs:3519-3568`).
+  // Snapshot walk (`hash`, `spatial`, `trie`; `@FR-I-Snapshot`): the record is removed from
+  // the collection the program wrote, never from the scratch the walk reads.
   if lc != null && lc!.scratch_var >= 0 {
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
