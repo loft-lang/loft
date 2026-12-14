@@ -1,4 +1,4 @@
-uncarried	14
+uncarried	10
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_format.loft
 port	selfhost/src/el_ex_if.loft
@@ -45,3 +45,7 @@ registered	loft#1670	The port refuses an `insert` into a vector member of a link
 registered	@FR-F-Args	The port refuses an `insert` whose element reads the vector it goes into (`vector_insert` declines it; `insert_call`: "an `insert` into this collection or of this element: …").
 registered	loft#1548	The port refuses an `insert` whose element reads the vector it goes into (`insert_call`: "an `insert` into this collection or of this element: …"), so nothing is staged.
 registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft
+registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft shows it
+registered	@FR-H-Move	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Hold/a-generator-held-in-a-field-or-an-element-is-released-once-by-its-holder.loft shows it
+registered	loft#1367	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no-keyed-view.loft shows it
+registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it

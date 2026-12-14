@@ -1,4 +1,4 @@
-uncarried	12
+uncarried	9
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
@@ -131,3 +131,6 @@ registered	loft#1276	A captured collection written through a closure is found by
 registered	loft#949	The port refuses `use self::` (`use_decl`: "a `use self::` of a package's own module").
 registered	loft#1849	The port refuses a library found only by a manifest or the registry (`use_decl`), so no package is bound by a declared range.
 registered	loft#665	An internal panic reported at the user's line is the Rust host's crash report; the port, a loft program, has none.
+registered	GOALS.md	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-CapWrite/two-closures-reassigning-one-scalar-are-refused.loft shows it
+registered	loft#1286	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it
+registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it

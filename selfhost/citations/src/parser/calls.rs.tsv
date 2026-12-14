@@ -1,4 +1,4 @@
-uncarried	11
+uncarried	7
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_expressions.loft
 registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
@@ -22,3 +22,7 @@ registered	@PLN219	Parser::call is ported in el_ex_member.loft, which keeps a fi
 registered	@PLN86	the #default parameter locks are ported in sandbox.loft	selfhost/src/sandbox.loft
 registered	loft#1538	the port refuses a template at its declaration (el_dispatch.loft template_ranks: a refused header refuses the program), so no call of one is answered	selfhost/src/el_dispatch.loft
 registered	loft#826	the port refuses this shape: el_diag.loft unknown_function raises "a call of an unknown function" where another library holds the name	selfhost/src/el_diag.loft
+registered	@FR-F-Surface	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Surface/a-non-pub-method-is-refused-from-outside-its-library-refused.loft shows it
+registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-written-break-reaches-pub-lambdas-and-values.loft shows it
+registered	@FR-I-Keep	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Keep/a-cursor-keeps-the-count-it-was-made-to-keep.loft shows it
+registered	loft#2115	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Surface/a-non-pub-method-is-refused-from-outside-its-library-refused.loft shows it

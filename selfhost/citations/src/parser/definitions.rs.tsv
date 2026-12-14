@@ -1,4 +1,4 @@
-uncarried	35
+uncarried	22
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
@@ -25,3 +25,16 @@ registered	@FR-L-Upgrade-Routine	The port refuses a store load in a program with
 registered	@FR-C-Tuple	A tuple field default that is not hoisted is refused by name (`field_default_value`: "a field default of this kind"), and a hoisted one converts in its own function.
 registered	loft#703	A keyed collection field default builds a value, and the port refuses it by name (`field_default_value`: "a field default of this kind").
 registered	@FR-H-Copy-Refuse	The refusal of a copy that reaches a generator handle is the port's post-scope lint, so the copy cascade has no iterator arm to skip.	selfhost/src/post_scope_lints.loft
+registered	@C113	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Null/1428-a-nullable-index-field-is-still-an-index.loft shows it
+registered	@C116	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-Escape/inferred-collection-of-closure-carrying-struct-refused.loft shows it
+registered	@C175	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft shows it
+registered	@FR-Cap-Write	the port owes it: the loft-in-loft holdout loft-suite/rules/capabilities/Cap-Write/a-write-outside-its-right-is-refused.loft shows it
+registered	@FR-Col-Group	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-groups-members-are-found-by-their-element-type-whatever-the-order-or-the-nullability.loft shows it
+registered	@FR-Col-Key	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Key/a-struct-key-field-is-refused.loft shows it
+registered	@FR-Const-VirtualReject	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft shows it
+registered	@FR-G-NoRefParam	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-NoRefParam/a-generator-refuses-a-reference-to-a-record-a-text-or-self.loft shows it
+registered	@FR-G-Scope	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft shows it
+registered	@FR-H-RefElem	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-RefElem/1972-a-collection-refuses-reference-elements.loft shows it
+registered	@FR-L-Narrow	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
+registered	@FR-L-Narrow-Alias	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Narrow-Alias/167-a-size-is-written-in-a-type-alias.loft shows it
+registered	DESIGN_DECISIONS.md	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Null/1428-a-nullable-index-field-is-still-an-index.loft shows it

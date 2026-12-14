@@ -1,4 +1,4 @@
-uncarried	11
+uncarried	7
 port	selfhost/src/el_ex_into.loft
 registered	@PLN165	A field of an open instance is deferred to the monomorph (`tvfield`) by the port's `field_get`.	selfhost/src/el_ex_base.loft
 registered	@PLN114	A fn-ref field's split read (its closure child, else the null sentinel) is the port's `field_get`.	selfhost/src/el_ex_base.loft
@@ -28,3 +28,7 @@ registered	@C75	The refusal of a copy of a type that owns a release is the port'
 registered	@FR-H-Move	A stored reference's owned field taking the record is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	@FR-L-CapRebind	A closure's capture record sharing the local it captures is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	STORE_RECORDS.md	Names the use of a `LOFT_*` switch, which the port does not carry.
+registered	@C182	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft shows it
+registered	@FR-H-LongRef	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vector-is-refused.loft shows it
+registered	@FR-T-Ref-Src	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.loft shows it
+registered	loft#1278	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vector-is-refused.loft shows it
