@@ -768,16 +768,6 @@ impl Scopes<'_> {
     }
 }
 
-/// @PLN85 skip_free-orphan (case a): collect the `skip_free` text `__ncc_N` temps
-/// whose null-coalesce value-block is nested (as a sub-expression) inside `node` —
-/// i.e. the temps this statement CONSUMES IN PLACE.  Descends through expression
-/// constructs (`Call`/`If`/`Insert`/…) and INTO `ncc`-named value-blocks (to reach
-/// a nested `??`), but STOPS at any other `Block`/`Loop`: those run their own
-/// `convert` and free their own temps, so descending would double-free.  A bare
-/// `Set(__ncc, …)` outside an `ncc` block (the temp's own declaration inside the
-/// ncc block) is deliberately NOT matched — only the value-block's presence counts,
-/// which is why the ncc block's own `convert` attributes no free (its statement is
-/// the declaration, not a nested ncc consumer).
 /// The `OpFreeText` releases a node's CONSUMED `__ncc_` text temps need, ready to splice in.
 ///
 /// One home for `collect_consumed_ncc_text` plus the loop that turns its answer into frees —
@@ -811,6 +801,18 @@ fn ncc_text_preinits(node: &Value, function: &Function) -> Vec<Value> {
         .collect()
 }
 
+/// @PLN85 skip_free-orphan (case a): collect the `skip_free` text `__ncc_N` temps
+/// whose null-coalesce value-block is nested (as a sub-expression) inside `node` —
+/// i.e. the temps this statement CONSUMES IN PLACE — each with whether it sits under an `If`
+/// arm (it runs on only some paths).  Descends through expression constructs
+/// (`Call`/`If`/`Insert`/…).  At an `ncc`-named value-block it collects that block's own
+/// subject temp and does NOT descend further: a nested `??` is an inner ncc block, freed by
+/// its own `convert`.  It STOPS at any other `Block`/`Loop` too: those run their own
+/// `convert` and free their own temps, so descending would double-free.  A bare
+/// `Set(__ncc, …)` outside an `ncc` block (the temp's own declaration inside the
+/// ncc block) is deliberately NOT matched — only the value-block's presence counts,
+/// which is why the ncc block's own `convert` attributes no free (its statement is
+/// the declaration, not a nested ncc consumer).
 fn collect_consumed_ncc_text(
     node: &Value,
     function: &Function,

@@ -2522,20 +2522,14 @@ impl Stores {
     /// rec-nrs from the hash's records, sorted ascending by key.
     ///
     /// Called by the `on=4` hash-iteration arm in `OpIterate` at
-    /// runtime.  The returned DbRef points at a header record whose
-    /// offset-4 word is the data-record number; the data record's
-    /// offset-4 word is the element count (n), and offset 8 onwards
-    /// holds n `u32` rec-nrs at 4-byte stride.
-    ///
-    /// **Layout matches `Ordered`-style vectors** (see
-    /// `src/state/io.rs:777` and `src/vector.rs:448`) — that's why the
-    /// `step` handler for on=4 can walk this vector with the same
-    /// u32-stride logic Ordered uses, yielding
-    /// `DbRef{store=hash_store, rec=<u32>, pos=8}` per iteration.
-    ///
-    /// Note: `elem_store` is NOT encoded in the scratch; the runtime
-    /// retains the original hash's `store_nr` via the companion
-    /// iterator-local allocated by `parse_for_iter_setup`.
+    /// runtime.  The returned DbRef points at a header record that names
+    /// the entry vector (offset 4), the SOURCE store number (offset 8) and
+    /// the entry width (`SCRATCH_TAG_FLD`): a hash entry is a
+    /// `(record, offset)` slot in the arena, so the entries are pairs at an
+    /// 8-byte stride.  The shape is an `Ordered` vector's, so
+    /// `vector::step_ordered` walks it, yielding each element in the source
+    /// store the header records (DATABASE_INDEXES.md § What a walk over the
+    /// buckets holds).
     #[allow(dead_code)]
     pub fn build_hash_sorted_vec(&mut self, hash_ref: &DbRef, tp: u16) -> DbRef {
         // A holder with no record — reached through `nullref` — holds no collection, and
