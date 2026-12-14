@@ -599,6 +599,7 @@ fn top_item(p: Syntax) -> integer? {
 }
 
 // Capability <- 'capability' Ident ('.' Ident)*                       definitions.rs (no `;`)
+// A capability group's declaration, its dotted name the namespace (@PLN86 P6.1).
 fn capability(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -675,6 +676,8 @@ fn fn_decl(p: Syntax) -> integer? {
   }
 }
 
+// `fn`, or `operator` in its place: a function in its definition, an operator in its use
+// (@PLN182).
 fn fn_keyword(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -777,6 +780,8 @@ fn init(p: Syntax) -> integer? {
 }
 
 // CapLink <- Ident ('.' Ident)* '#' Ident                        try_cap_link
+// A `group#right` link, optional after a signature's result and after a field's type (@PLN86
+// P6.2, P6.4).
 fn cap_link(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -857,6 +862,8 @@ fn field_decl(p: Syntax) -> integer? {
   }
 }
 
+// `#lexeme` before a field's name: the field a token variant's surface text fills, which a bare
+// literal in a slice pattern (`[ "fn", … ]`) matches against (@PLN35).
 fn lexeme_mark(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -910,6 +917,8 @@ fn enum_decl(p: Syntax) -> integer? {
 }
 
 // Variant <- Ident ('{' VField (',' VField)* ','? '}')?                 parse_enum_values
+// A variant carries NAMED fields only: a positional payload (`Ok(a)`) matches no alternative,
+// declined (@C89).
 fn variant(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -962,6 +971,8 @@ fn interface_decl(p: Syntax) -> integer? {
 
 // IMember <- 'type' Ident (':' Ident ('+' Ident)*)? ';'?
 //          / ('op' OpTok / 'operator' Ident / 'fn' Ident) '(' Params ')' ('->' Type)? ';'?
+// Subscripting is spelled `op [] (…)`: the two brackets are separate tokens, as `v[i]` needs, so
+// the pair is read here, after an `op`, where a `[` can be nothing else (@PLN125 arc C).
 fn interface_member(p: Syntax) -> integer? {
   at = p.pos;
   match p {

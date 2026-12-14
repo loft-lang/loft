@@ -1,4 +1,4 @@
-uncarried	183
+uncarried	36
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
@@ -8,3 +8,21 @@ port	selfhost/src/el_types.loft
 port	selfhost/src/el_upgrade.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
+registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft
+registered	@FR-H-WriteLocked-Static	A struct constant's element handed to a writing parameter is copied at the call, not at the constant's declaration.	selfhost/src/el_ex_call.loft
+registered	@C123	The port refuses a `both` first parameter by name (`parse_function`'s "a method: both"), so it owes no deprecation warning for one.
+registered	@FR-I-Break	The port refuses a `c#break` that has no loop in this frame by name (`var_attr`'s "a variable attribute: #break"), so a parameter that declares `#break` takes no hidden `__brk_` flag.	selfhost/src/el_ex_null.loft
+registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_call.loft
+registered	@PLN107	The site is a dead-store debug dump behind a switch the port does not have, and a switch is never carried.
+registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
+registered	loft#1538	The port has no refused templates: a template refused at its declaration refuses the program.	selfhost/src/el_dispatch.loft
+registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a field, an element, a tuple member) by name in its syntax diagnostics, not in the type reader.	lib/loft_syntax/src/lex_syntax_diag.loft
+registered	@C110	The port's keyed arms take one record element and its key fields, so `hash<K, V>` reaches the named refusal "a type with arguments, keys, a limit or a member" in `el_types::type_of`.
+registered	@FR-N-Dense	The port refuses a `vector<S?>` beside a keyed collection of `S` in one struct by name, so a dense and a nullable member never meet in one group.	selfhost/src/el_schema.loft
+registered	@C117	The port refuses a `vector<S?>` beside a keyed collection of `S` in one struct by name, so a group whose members differ in element layout never forms.	selfhost/src/el_schema.loft
+registered	@FR-F-Return	The empty-body warning (`empty-body-return`) is the port's syntax-diagnostics walk, not the definitions' elaborator.	selfhost/src/el_diag.loft
+registered	@FR-L-Upgrade-Source	The port records no default sources: their one reader, the layout baseline check, is not ported.
+registered	@FR-L-Upgrade-Routine	The port refuses a store load in a program with `upgrade` routines by name (`synth_upgrade_drain`), so it makes no routine.
+registered	@FR-C-Tuple	A tuple field default that is not hoisted is refused by name (`field_default_value`: "a field default of this kind"), and a hoisted one converts in its own function.
+registered	loft#703	A keyed collection field default builds a value, and the port refuses it by name (`field_default_value`: "a field default of this kind").
+registered	@FR-H-Copy-Refuse	The refusal of a copy that reaches a generator handle is the port's post-scope lint, so the copy cascade has no iterator arm to skip.	selfhost/src/post_scope_lints.loft

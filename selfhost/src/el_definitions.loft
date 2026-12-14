@@ -1,10 +1,20 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F12 — Struct records: a struct's fields, their defaults, computed fields and limits
+// (`parse_struct`, `parse_fields`).
+// @F26 — Interfaces and bounded generics: an interface's members and the stubs a bounded
+// variable takes (`parse_interface`, `bound_stubs`).
+// @F13, @F14, @F15 — Enums: simple ones, struct variants with their own fields, and variant
+// names scoped to their enum (`parse_enum`, `parse_enum_values`).
+// @F46 — Type aliases, `type X = …` (`parse_typedef`).
+// @F16 — Functions and their declarations: `pub`, parameters, the result (`parse_function`).
 //
 // The declarations of a file (src/parser/definitions.rs and the item loop of src/parser/mod.rs
 // `parse_file`), elaborated from the syntax tree.  Each function is named after the Rust one it
 // ports, and keeps its order of effects: a definition is added where the Rust parser adds it,
 // at the position the Rust lexer stands on then (`el::pos_at` of the token it is peeking).
+// @F19 — method dispatch via `self`: a function whose first parameter is `self` is a method,
+// keyed by its receiver's type.
 use ir;
 use el_vp_census;
 use lex::*;
@@ -36,7 +46,10 @@ use own;
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
 // `__tuple<…>` record instead, so the record delivery applies and every member is copied out.
-// A tuple of plain values, and one with a member not resolved yet, stays the tuple it is.
+// A tuple of plain values, and one with a member not resolved yet, stays the tuple it is: boxed,
+// it would claim and free a store record on every call (loft#808).  A generic template's result
+// is boxed alike where its shape names no type variable (`-> (text, text)`), so its instances
+// inherit the delivery (@PLN85 generic-tuple-return-fix.md).
 pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
@@ -1335,7 +1348,8 @@ fn publish(e: el::El, it: integer, before: integer) {
 // `Parser::claim_declared_type_names`: before the first pass reads a file, each type it
 // declares (`struct`, `enum`, `type`, a capitalised name) that would shadow a standard-library
 // name takes a stub of its own, so the file's lookups find it first and the declaration adopts
-// it — which numbers such a type ahead of every other definition of the file.
+// it — which numbers such a type ahead of every other definition of the file.  So an enum or a
+// type alias of the program's own shadows the prelude's (@PLN22 Phase 2).
 fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   if !e.first_pass || e.source == el::STD_SOURCE {
     return;
@@ -1355,8 +1369,8 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
 
 #long "inherited"
 fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
-  // (A `value struct` is a struct as any other in the parsed image: its register treatment is
-  // a later pass's.)
+  // (A `value struct` is a struct as any other in the parsed image, marked a value kind once its
+  // definition is confirmed (@PLN101): its register treatment is a later pass's.)
   if len(tvars) > 0 {
     if value {
       el::refuse(e, "a value struct or a struct template");
@@ -1446,6 +1460,8 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
     return;
   }
   nt = el::name_tok(e, at, name);
+  // A struct of the program's own shadows a standard-library or imported one of the same name
+  // (@PLN22 Phase 2): it is a new definition, not a clash.
   d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
   if e.first_pass {
     // A stub this file claimed for the name (`claim_declared_type_names`) is adopted — and so is
@@ -1505,7 +1521,8 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           // minted here on the first pass and re-read into it on the second; the stored default
           // is the call (`default_value_fn`).  A template's field is not hoisted.
           // (A default reading `$` that no construction site can replay — anything but plain
-          // arithmetic over the record's fields — is a function OF THE RECORD in Rust,
+          // arithmetic over the record's fields — is a function OF THE RECORD
+          // (`@FR-F-Default-Field`) in Rust,
           // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
           // the default itself not carried.)
           if e.first_pass && reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
@@ -1563,7 +1580,8 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           continue;
         }
         tp = t!;
-        // A pointer field (`reference<T>`, the marker dep) holds null whatever it is spelled.
+        // A field is nullable as it is declared, of every kind (loft#995): `τ?` is, `τ` is not —
+        // and a pointer field (`reference<T>`, the marker dep) holds null whatever it is spelled.
         nullable = tp is TyOptional || el_types::is_pointer(tp);
         match tp {
           TyInteger { spec } => {
@@ -1582,10 +1600,11 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           a.value = [dv!];
         }
         a.nullable = nullable;
+        // A `pub` field is readable and writable wherever its type is visible (`@FR-F-Visible`).
         a.pub_field = public;
         // `Parser::mark_const_field` (src/parser/definitions.rs ~7615): a `const` field that is not
-        // computed is write-once, and the image says so (`Attribute::const_field`) for the
-        // passes and backends that read it.  A computed (virtual) field is refused above.
+        // computed is write-once at construction (@PLN40), and the image says so
+        // (`Attribute::const_field`) for the passes and backends that read it.  A computed (virtual) field is refused above.
         a.const_field = fixed;
         a.value_const = field_value_const(e, mods);
         // (A computed field holds no slot: its value is its expression, read on the second pass.)
@@ -1685,6 +1704,8 @@ fn computed_value(e: el::El, cx: integer, ft: ir::TypeT) -> ir::Node? {
   el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false)
 }
 
+// A `const` before the field's type (`v: const T`): the field's contents are read-only, deep —
+// apart from the `const` before its name, which freezes the slot (@PLN40 Phase 2).
 fn field_value_const(e: el::El, mods: vector<integer>) -> boolean {
   for m in mods {
     match e.p.nodes[m] {
@@ -1711,6 +1732,9 @@ fn field_init_node(e: el::El, mods: vector<integer>) -> integer? {
 // `default_replayable_in_place`, read off the syntax for the kinds carried: a vector literal for
 // a vector field, a text with a hole for a text field, a struct literal or a call for a field of
 // a plain struct — none of them reading `$` (that one is a method of the record: not carried).
+// A default is replayed where it stands or lowered into a function of its own, and neither
+// changes what it answers (`@FR-F-Default`, `@FR-F-Default-Field`): what decides is whether it
+// builds a value no replay site can build in place.
 fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if reads_dollar(e, init) {
     return false;
@@ -1729,8 +1753,9 @@ fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
     return true;
   }
   // (`takes_checked_narrow`: a nullable narrow integer field — `u8?`, `i32?` — takes its default
-  // through the checked narrowing, which only a function of its own carries; any value but
-  // `null`, a literal included.  An `integer?` field narrows nothing.)
+  // through the checked narrowing (`@FR-I-Narrow-Opt`), which only a function of its own carries; any value but
+  // `null`, a literal included — read off the syntax, so a call to a function declared below is
+  // hoisted as one above is (`@FR-F-Order`).  An `integer?` field narrows nothing.)
   match t {
     TyOptional { inner: ni } => match el_types::base(ni) {
       TyInteger { spec: nsp } => {
@@ -1850,7 +1875,9 @@ fn reads_dollar(e: el::El, n: integer) -> boolean {
 
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
-// delivered through its hidden buffer).  Answers the call that stands for the default.
+// delivered through its hidden buffer).  Answers the call that stands for the default: every
+// temporary the default needs is numbered in that function's own variables, so none crosses into
+// the frame that replays it (`@FR-F-Default-Field`).
 fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
   // (Rust reads a record literal default in place before it hoists it: its build takes the
   // next slot of the file's default table.)
@@ -2014,6 +2041,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   if unit_variant {
     return x.code;
   }
+  // A default is a store into the field, so it meets the field's conversion (`@FR-C-Num`).
   el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false)
 }
 
@@ -2027,11 +2055,14 @@ fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<Argu
     el_vars::become_argument(vars, ev);
   }
   base_vars = len(vars.vars);
+  // A lambda default is typed by its parameter's function type, as the same lambda passed as
+  // the argument is (`@FR-F-Default`).
   if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
     vars.lambda_node = init;
     vars.lambda_hint = el_types::base(pt);
   }
   x = el_ex_assign::expression(e, vars, init);
+  // A `null` default is the parameter's absent value, held in band (@C80), for any type.
   if x.tp is TyNull {
     return ir::NdNull;
   }
@@ -2140,7 +2171,9 @@ fn fold_text(e: el::El, n: integer) -> text? {
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
-// which every use inlines.  The value is read with no frame of its own.  A declared type, and a
+// which every use inlines.  The value is read with no frame of its own, on both passes, and the
+// second pass's value and type replace the first's, which read an incomplete definition table
+// (`@FR-F-Order`).  A declared type, and a
 // value other than a plain scalar or a literal text — a vector, a record, a text assembled in a
 // buffer, anything that names a slot — are refused by name.
 #long "inherited"
@@ -2230,7 +2263,7 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     el::set_returned(e, d, ctp);
     e.b.data.definitions[d].code = [x.code];
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
-    // never read back as null.)
+    // never read back as null at every use, loft#1090.)
     if !e.first_pass && consts::literal(e.b, d) == null {
       el::refuse(e, "a vector constant with an element the constant store cannot build");
     }
@@ -2271,7 +2304,8 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     }
   }
   plain = el_convert::plain_scalar(x.tp) || (x.tp is TyText && el_ir::unspan(x.code) is NdText);
-  // A value that names a slot of the scratch frame needs a temporary the use site does not have.
+  // A value that names a slot of the scratch frame needs a temporary the use site does not have
+  // (loft#744).
   slot = false;
   for v in 0..len(vars.vars) {
     if el_ir::reads_var(x.code, v) {
@@ -2472,6 +2506,8 @@ fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, varian
     }
   }
   parse_enum_values(e, d, variants);
+  // An instance the template's own variants minted takes the fields read after that mention
+  // (loft#2171).
   if len(tvars) > 0 {
     if !e.first_pass || template_is_regular(e, d, [], variants, true, at) {
       el_types::refresh_instances(e, d);
@@ -2661,6 +2697,8 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
           }
           e.b.data.definitions[v].parent = d;
         } else {
+          // The second pass finds the variant through its enum, never through the bare name
+          // (@PLN22 Phase 1).
           v = el::variant_of(e, d, name);
         }
         if len(fields) > 0 {
@@ -2793,6 +2831,8 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
   for m in members {
     match e.p.nodes[m] {
       SIType { at: mat, name: aname, bounds: abounds } => {
+        // An associated type, `<Interface>.<Name>`: a type variable the interface owns, given the
+        // stubs its bounds declare as a bounded `<T: I>` is (@PLN125 arc A).
         if e.first_pass && d >= 0 {
           an = "{el::def(e, d).name}.{aname}";
           if el::def_nr(e, an) < 0 {
@@ -2877,6 +2917,8 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
               }
             }
           }
+          // The member's stub, keyed by its arity; one written `operator` is marked so, and only an
+          // `operator` definition of a type meets it (`@FR-Op-Iface`, @PLN182).
           stub = "__iface_{d}#{len(params)}_{member}";
           if el::def_nr(e, stub) < 0 {
             sn = el::add_def(e, stub, el::pos_at(e, mend), el::DT_FUNCTION);
@@ -2887,6 +2929,8 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
+          // An `operator` member stands for its symbol too: `operator compare` brings `OpLt`,
+          // `operator plus` brings `OpAdd`, so a generic body's `a < b` reaches it (`@FR-Op-Bound`).
           sym = symbolic_member(method, len(params));
           if kind == "operator" && sym != "" {
             alias = "__iface_{d}#{len(params)}_{sym}";
@@ -3360,7 +3404,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if init != null {
           // A default that builds a value is hoisted (`n___dflt_<fn>_<param>`), minted here —
           // before the function it belongs to — where it reads none of the earlier parameters
-          // (those it would take as arguments of its own: not carried).
+          // (those it would take as arguments of its own: not carried).  A call site cannot
+          // replay a value built in this function's frame, so the function of its own is what
+          // lets the default answer what the same expression passed as the argument would
+          // (`@FR-F-Default`).  Lowered, it answers what
+          // the same argument would (`@FR-F-Default`): it takes the earlier parameters it names,
+          // and a method's is named by its owner, as the method is.
           // (A `&` parameter keeps its default raw, and an untyped `[]` builds nothing: the
           // default is the "built nothing" marker, the parameter's own slot — `Var(<index>)`.)
           empty_amp = amp && match e.p.nodes[init!] { SVecLit { items: dvi } => len(dvi) == 0, _ => false };
@@ -3384,6 +3433,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             }
             used_args: vector<Argument> = [];
             call_args: vector<ir::Node> = [];
+            // The second pass takes the first pass's decision and signature, so a name declared
+            // below the default reads the same either way (`@FR-F-Order`); a hidden attribute
+            // is the minted function's return buffer, no parameter (`@FR-T-Syn`).
             if !e.first_pass {
               md = el::made_nr(e, "n_{dflt_nm}");
               if md < 0 && len(arguments) > 0 {
@@ -3561,7 +3613,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     declared = t!;
     if ret_amp {
-      // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.
+      // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.  The
+      // `base` peel meets no `?` on a tuple, which is never nullable (`@FR-T-Absent`).
       rb0 = el_types::base(t!);
       if rb0 is TyTuple {
         rel0 = match rb0 { TyTuple { elems } => elems, _ => [] };
@@ -3661,6 +3714,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if vars.vars[v].uses > 0 {
           el_vars::in_use(vars, v, false);
         }
+        // A `p: const T` parameter is value-const from the first pass on, a read-only borrow
+        // that a rebind may still re-point (@PLN40 const-model.md).
         if a.constant {
           el_vars::set_value_const(vars, v, lam_site);
         }
@@ -3704,8 +3759,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // A template whose result depends on its variable takes no buffer: its instances decide
     // their own delivery (`generic_return_promotable`).
     // A lambda's is reserved between the passes (`reserve_late_return_buffers`).
-    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base`, `buffered_payload`); a nullable
-    // vector's delivery is not carried: refused by name.
+    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base` peels the `?` for the buffer,
+    // loft#938; `buffered_payload`); a nullable vector's delivery is not carried: refused by name.
     rp = match rt { TyOptional { inner } => inner, _ => rt };
     dflt_boxed_tuple = (made && starts_with(name, "__dflt_")) && match el_types::base(rp) { TyReference { n: drn } => starts_with(el::def(e, drn).name, "__tuple<"), _ => false };
     if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && starts_with(name, "__lambda_")) && !dflt_boxed_tuple {
@@ -3974,14 +4029,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
 // operator's body for the loft runner (`el::El.loft_ops`), `#native` the
 // symbol a native crate answers (the function's own name where none is given), `#c` a C
 // binding, `#hot` / `#cold` an operator's dispatch class, `#null_safe`, `#builtin`,
-// `#superseded`, `#pure` and `#impure(category)` (`purity_code`: 0 none, 1 pure, 2 + the
+// `#superseded` (the successor a superseded callable steers to, @PLN102 arc C), `#pure` and `#impure(category)` (`purity_code`: 0 none, 1 pure, 2 + the
 // category).  The templates and `#builtin` are the standard library's alone; anything else is
 // refused by name.  False where refused.
 fn apply_annotations(e: el::El, d: integer, annots: vector<integer>) -> boolean {
   for a in annots {
     match e.p.nodes[a] {
       SAnnot { name, args } => {
-        // `@C87`: the templates are the standard library's own; a program's is its error.
+        // `@C87`: the templates are the standard library's own; a program's is its error.  It
+        // is also the door a program would observe representation through, kept shut (@C135).
         if (name == "rust" || name == "iterator") && !e.default {
           if !e.first_pass {
             el::diag_error(e, -1, if name == "rust" { "#rust is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" } else { "#iterator is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" });
@@ -4172,11 +4228,15 @@ pub fn placeholder_key(e: el::El, d: ir::Definition) -> text {
   bounds_key(names)
 }
 
+// A header introduces its variables (`@FR-G-Gen`), and a placeholder is reused only under the
+// same bound set, for it is what keys the bound-method stubs.
 // `Parser::bind_header_var`: the placeholder the spelling already has under these bounds — the
 // lowest-numbered `<spelling>#n` definition whose own bounds key is `key`
 // (`holder_for_spelling`), minted by any earlier header, the standard library's included — or,
 // on the first pass, for an unbounded variable, a new `<spelling>#n` under the first `n` no
-// source holds, a struct answering a record of itself.  A new bounded one needs the bound's
+// source holds, a struct answering a record of itself.  No source can write `<spelling>#n`, so
+// the placeholder holds no spelling and a declaration's lookup of a name never meets it
+// (`@FR-G-Gen-Scope`).  A new bounded one needs the bound's
 // method stubs (`create_bound_method_stubs`): refused by name.  -1 where none exists on the
 // second pass (the first refused the header).
 fn header_var(e: el::El, spelling: text, bounds: vector<text>, pos: ir::Position) -> integer {
@@ -4233,7 +4293,12 @@ fn placeholder_taken(e: el::El, name: text) -> boolean {
 // `Parser::create_bound_method_stubs` for a header's bounded variable: each method an interface
 // of its bounds declares gets a stub on the holder, `t_<LEN><holder>#g<arity>_<method>`
 // (`bound_stub_name`), the interface method's signature with `Self` replaced by the holder
-// (`set_bound_stub_signature`) and no body, at `pos` — made once, on the first pass.
+// (`set_bound_stub_signature`) and no body, at `pos` — made once, on the first pass.  A stub is
+// keyed by its holder's placeholder name, `<spelling>#n`, which no source spells, so a struct
+// named like the variable keeps its own methods (`@FR-G-Gen-Scope`); and by the method's arity,
+// for a bound is met per signature (`@FR-G-Sat`): two arities of one named method are refused,
+// an operator's two (`-a` beside `a - b`) are two stubs.  The stub keeps its member's `operator`
+// mark, so a generic handing its own `U: Printable` on meets `operator to_text` (`@FR-Op-Iface`).
 fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
   self_nr = el::def_nr(e, "Self");
   if self_nr < 0 {
