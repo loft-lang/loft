@@ -1639,7 +1639,9 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
     v.unique[name].n = n;
   }
   // `Function::unique`: an element temp or a literal accumulator met again at another shape is a
-  // different site of the pass before, whose type is no fact — this pass's wins (loft#2340).
+  // different site of the pass before, whose type is no fact — this pass's wins (loft#2340); an
+  // accumulator's borrows are this pass's too, so a literal never takes another site's view
+  // and mints no store (loft#2406).
   if name == "elm" || name == "discard" || name == "vec" || name == "_vplace" {
     old = find(v, "_{name}_{n}", NameKind::Made);
     diff = if old < 0 { false } else if name == "vec" || name == "_vplace" { tp(v, old) != t } else { shape(tp(v, old)) != shape(t) };
