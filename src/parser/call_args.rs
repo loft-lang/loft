@@ -1235,7 +1235,7 @@ impl Parser {
             self.note_cursor_hand_on(&callee, &supplied_args);
         }
         // @PLN249 B5 — a callee's trailing work buffers are handed out by Phase B
-        // (`patch_work_buffer_callers`), after every body is parsed and every local promoted,
+        // (`patch_callers_in`), after every body is parsed and every local promoted,
         // so its refs are numbered after the arguments Phase A adds and pooled per frame.  In
         // a whole-program build no callee has one yet while its callers parse; a callee placed
         // from its header has them already, and its calls take them there too.

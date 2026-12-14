@@ -273,7 +273,8 @@ bodies are 95 % of a used file — so the plan does not count on it.
     another order.  A per-file build has one order — a used file's header is read before the
     file that uses it — so this is the whole-program build's loss, not the header's.  Open: whether
     pass 1 should see every callee's return buffer, so that the whole-program build promotes
-    as the per-file one does.
+    as the per-file one does.  The transitive clause no longer depends on the order: it runs
+    callees first (design.md § B5, `callee_first_groups`).
 13. **`Q13` — an interpreted run builds every library's unit before it starts.**  A plain
     `loft --interpret prog.loft` compiles each library it loads from the package's own tree
     into a C unit and links it (`native_artifact::adopt_for_session`,

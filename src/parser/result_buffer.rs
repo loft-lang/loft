@@ -183,6 +183,17 @@ impl Parser {
             return Err("handed to other than a vector return buffer");
         }
         if reaches(calls, callee, self.context) {
+            if crate::keys::trace_work_buffer() {
+                eprintln!(
+                    "[work-buffer] fn={} cycle through {}",
+                    self.data.def(self.context).name(),
+                    super::work_buffer::call_path(calls, callee, self.context)
+                        .iter()
+                        .map(|&p| self.data.def(p).name())
+                        .collect::<Vec<_>>()
+                        .join(" → ")
+                );
+            }
             return Err("its callee is on a cycle with this function");
         }
         // `@FR-R-LazySplit` and `@FR-R-SplitTable` read a constant split without building

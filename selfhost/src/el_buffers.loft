@@ -62,37 +62,131 @@ pub fn promote_work_buffers(e: el::El) {
   }
   pool: vector<Pool> = [];
   fresh: vector<integer> = [];
-  _ = patch_callers(e, promoted, pool, fresh);
-  // The transitive clause: a buffer a caller only hands down climbs one frame per round.  The
-  // first round reads every definition, a later one only those the last patch changed: no
-  // other definition's refs or calls moved, so it would answer as before.
-  patched: vector<integer> = [];
-  for d in e.b.data.definitions {
-    patched += [d#index];
+  // The transitive clause: a buffer a caller only hands down climbs to the frame that loops.
+  // Callees first, one strongly connected group at a time (`callee_first_groups`): a caller is
+  // patched once every callee outside its group is final, so it takes each callee's buffers in
+  // one patch, as it does a callee placed from a header.  A group is patched and promoted again
+  // while a round promotes something; every round ends on a patch.
+  for g in callee_first_groups(e) {
+    round = 0;
+    #decreases 16 - round
+    while round < 16 {
+      round += 1;
+      patch_callers(e, g.members, promoted, pool, fresh);
+      grew = false;
+      for d in g.members {
+        if def_decline(e, d, taken) {
+          continue;
+        }
+        if promote_refs_in(e, d, fresh) > 0 {
+          grew = true;
+          if !promoted.contains(d) {
+            promoted += [d];
+          }
+        }
+      }
+      if !grew {
+        break;
+      }
+      if round == 16 {
+        patch_callers(e, g.members, promoted, pool, fresh);
+      }
+    }
   }
-  round = 0;
-  #decreases 16 - round
-  while round < 16 {
-    round += 1;
-    next: vector<integer> = [];
-    for d in patched {
-      if def_decline(e, d, taken) {
+}
+
+// One strongly connected group of the call graph.
+struct Group {
+  members: vector<integer>
+}
+
+// A definition's direct callees, as `callees` finds them.
+struct Callees {
+  cs: vector<integer>
+}
+
+// A frame of the walk `callee_first_groups` keeps by hand: a definition, and the position of
+// the next callee of it to visit.
+struct Visit {
+  d: integer,
+  at: integer
+}
+
+// port: work_buffer.rs fn callee_first_groups — the definitions in groups, callees first:
+// each group is a strongly connected part of the call graph, and every definition a group
+// calls outside itself is in an earlier group.  Members keep definition order.  Tarjan's
+// algorithm, kept iterative.
+fn callee_first_groups(e: el::El) -> vector<Group> {
+  n = len(e.b.data.definitions);
+  graph: vector<Callees> = [];
+  for d in e.b.data.definitions {
+    graph += [Callees { cs: callees(e, d.code[0] ?? ir::NdNull) }];
+  }
+  index: vector<integer> = [for _ in 0..n { -1 }];
+  low: vector<integer> = [for _ in 0..n { 0 }];
+  on_stack: vector<boolean> = [for _ in 0..n { false }];
+  stack: vector<integer> = [];
+  groups: vector<Group> = [];
+  next = 0;
+  for root in 0..n {
+    if index[root] >= 0 {
+      continue;
+    }
+    work: vector<Visit> = [Visit { d: root, at: 0 }];
+    index[root] = next;
+    low[root] = next;
+    next += 1;
+    stack += [root];
+    on_stack[root] = true;
+    #ends "each definition is pushed once (its index is set when pushed) and popped once; each pop or callee step shortens what is left"
+    while len(work) > 0 {
+      top = len(work) - 1;
+      d = work[top].d;
+      at = work[top].at;
+      cs = graph[d].cs;
+      if at < len(cs) {
+        work[top].at = at + 1;
+        c = cs[at];
+        if c < 0 || c >= n {
+          continue;
+        }
+        if index[c] < 0 {
+          index[c] = next;
+          low[c] = next;
+          next += 1;
+          stack += [c];
+          on_stack[c] = true;
+          work += [Visit { d: c, at: 0 }];
+        } else if on_stack[c] && index[c] < low[d] {
+          low[d] = index[c];
+        }
         continue;
       }
-      if promote_refs_in(e, d, fresh) > 0 {
-        next += [d];
+      work.remove(top);
+      if top > 0 {
+        p = work[top - 1].d;
+        if low[d] < low[p] {
+          low[p] = low[d];
+        }
+      }
+      if low[d] == index[d] {
+        members: vector<integer> = [];
+        #ends "pops the stack down to `d`, which is on it"
+        while len(stack) > 0 {
+          m = stack[len(stack) - 1];
+          stack.remove(len(stack) - 1);
+          on_stack[m] = false;
+          members += [m];
+          if m == d {
+            break;
+          }
+        }
+        members.sort();
+        groups += [Group { members: members }];
       }
     }
-    if len(next) == 0 {
-      return;
-    }
-    for n in next {
-      if !promoted.contains(n) {
-        promoted += [n];
-      }
-    }
-    patched = patch_callers(e, promoted, pool, fresh);
   }
+  groups
 }
 
 // A call in `n` handed a local `__ref_N` vector of scalars for a hidden result parameter — or of
@@ -724,19 +818,17 @@ fn is_trio(e: el::El, ops: vector<ir::Node>, i: integer, v: integer, db: integer
 // Phase B: every call of a promoted definition takes the buffers its callee now declares — a
 // `__ref_N` pooled per frame, element and slot — and each buffer minted gets the top-level
 // null-init the parser's preamble would have given it.
-fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) -> vector<integer> {
-  patched: vector<integer> = [];
-  for c in e.b.data.definitions {
-    cd = c#index;
-    // (Every definition's calls, as `patch_work_buffer_callers` walks them: a program calling a
+fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) {
+  for cd in callers {
+    // (Every definition's calls, as `patch_callers_in` walks them: a program calling a
     // library's promoted function hands its buffer too.)
-    if el_ir::is_null(c.code[0] ?? ir::NdNull) || !calls_short(e, c.code[0] ?? ir::NdNull, promoted) {
+    body = e.b.data.definitions[cd].code[0] ?? ir::NdNull;
+    if el_ir::is_null(body) || !calls_short(e, body, promoted) {
       continue;
     }
-    patched += [cd];
-    vars = el_vars::load(c.variables);
+    vars = el_vars::load(e.b.data.definitions[cd].variables);
     before = len(vars.vars);
-    code = patch_node(e, cd, vars, c.code[0] ?? ir::NdNull, promoted, pool);
+    code = patch_node(e, cd, vars, body, promoted, pool);
     match el_ir::unspan(code) {
       NdBlock { block } => {
         bl = block[0];
@@ -757,7 +849,6 @@ fn patch_callers(e: el::El, promoted: vector<integer>, pool: vector<Pool>, fresh
     e.b.data.definitions[cd].code = [code];
     e.b.data.definitions[cd].variables = el_vars::stored(vars);
   }
-  patched
 }
 
 fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {

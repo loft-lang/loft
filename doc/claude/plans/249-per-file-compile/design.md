@@ -258,7 +258,7 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   definitions typed through the header equal the whole-program ones, and differ when the fact
   is left out.
 - **Built — the hidden buffers.**  A call takes a callee's trailing work buffers from Phase B
-  (`patch_work_buffer_callers`) whatever declared them: `add_defaults` leaves them out while
+  (`patch_callers_in`) whatever declared them: `add_defaults` leaves them out while
   parsing, and every function declaring one when Phase B starts is patched.  So a caller's
   refs are numbered after the arguments Phase A adds and pooled per frame, as with the callee
   parsed.  What a caller asks of a callee's body is a declaration fact: `@bodied` in `.keys`
@@ -269,18 +269,27 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   so the call-graph questions (`work_buffer::reaches`) are sound only when nothing it can
   reach is parsed.  A file used by a parsed file that uses it back is parsed.  And a file
   keeps one source on both passes (`Parser::use_add_file`), whichever name reached it.
+- **A caller takes a callee's buffers once, after the callee is final.**  A placed callee
+  comes with every buffer it will have, so its caller takes them all in one patch.  The
+  transitive clause runs callees first, one strongly connected group of the call graph at a
+  time (`work_buffer::callee_first_groups`), so a parsed callee is final before its caller
+  is patched too, and the caller's refs are numbered as with the callee placed.  When the
+  clause went in definition order, a caller took a parsed callee's buffers in instalments,
+  one per round; the refs then numbered differently and the cycle and "numbered before an
+  argument" verdicts fell on different refs (lil_elab's `n_member_inner`, `n_scan_block`,
+  `n_eval_remove`, `n_use_decl`).  `LOFT_TRACE_WORK_BUFFER=1` names the call path behind
+  each "on a cycle" verdict.
 - **Measured on lil_elab** (`--check`, 39 libraries placed, the rest parsed for cycles or
-  for using a parsed file): 145 of 163 files declare what the whole parse declares.  The
-  rest: 12 functions whose buffers differ in files parsed in both runs, decided by the order
-  the files are reached (README `Q12`); 4 closures whose reference dependencies list one
-  entry instead of two; `el_cell::n_value_of`; and the fill hook `n___fill_El__loop_walks`,
-  made only in the whole parse.
+  for using a parsed file): 162 of 163 files declare what the whole parse declares.  The
+  one left is `main`'s fill hook `n___fill_El__loop_walks`, made only in the whole parse.
 - **What a callee writes through** travels in the header too (`@writes`, from
   `use_analysis::callee_written_params`): a caller copies a view it hands to a callee that
   may write it.  A placed function has no code here, and `call_written_roots` read a
   function with no code as a native one that writes every argument: the view was copied, and
   a closure capturing it adopted the copy where the parse borrowed the view (lil_elab's four
-  closures).  Guard: `probes/ids/p6.loft`.  Open: 103 sites in `src/` test a function's code
+  closures).  Guard: `probes/ids/p6.loft`; `p9.loft` for a closure handing a capture to a
+  placed reader (`Data::is_native_callee`), `p7.loft` for an element read through a placed
+  accessor's answer (`Data::loft_defined`).  Open: 103 sites in `src/` test a function's code
   against `Value::Null`.  Each asks one of three things — is it native (`Data::has_loft_body`
   answers that for a placed one), what does its body do (a header fact, as `@writes`), or is
   its body HERE (unchanged).  Each placed-file difference so far was one of them; the rest are
