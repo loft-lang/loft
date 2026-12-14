@@ -45,6 +45,21 @@ use el_ex_tuple;
 use el_walk_replace;
 use el_vp_census;
 
+// `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
+// written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
+// would sit under the wrong key; a record is made instead.  `host` is the written member's struct
+// as its read found it, `name` the member.
+fn check_key_field_write(e: el::El, host: integer, name: text) {
+  if e.first_pass || host < 0 || name == "" {
+    return;
+  }
+  def = el::def(e, host);
+  a = attr_nr(def, name);
+  if a >= 0 && !def.attributes[a]!.mutable {
+    el::diag_error(e, -1, "Cannot write to key field {def.name}.{name} create a record instead");
+  }
+}
+
 // `Parser::note_key_field_write`: a write to a key field through a local that views an element
 // of a keyed collection would leave the element under the wrong key, so the local stops viewing
 // it — it is made independent of the collection (the write then reaches a copy).  This is the
@@ -72,6 +87,17 @@ pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
         }
         for k in names {
           if field_position(e, content, k) == off {
+            // @PLN130 F9, `@FR-B-Ref-Reshape`, @C79 — an explicit `&` is an ownership
+            // decision, so it may not be quietly downgraded to a copy: where the write cannot
+            // reach the source, it is refused (`note_key_field_write`).
+            if vars.vars[w]!.amp_link {
+              if !e.first_pass {
+                vname = el_vars::name_of(vars, w);
+                cname = el_vars::name_of(vars, dep);
+                el::diag_error(e, -1, "cannot write the key field `{k}` through `{vname}` — `{k}` is one of `{cname}`'s keys, and changing it would leave the element reachable by no key, so the write cannot reach `{cname}`. Re-insert with `{cname}[key] = value`, or bind without `&` to work on a copy");
+              }
+              break;
+            }
             el_vars::make_independent(vars, w, dep);
             break;
           }
@@ -348,6 +374,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     return ex(tw!, ir::TyVoid);
   }
   vars.last_place = [el_ir::unspan(p.code)];
+  check_key_field_write(e, place_host, match e.p.nodes[target] { SMember { name: kmn } => kmn, _ => "" });
   note_key_write(e, vars, p.code);
   // A compound write to a narrow field of a keyed collection's record is range-checked at the
   // field's full width there (no null reserved) — not carried: refused by name.
