@@ -2258,6 +2258,14 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_COMPOUND_OLD_VALUE=1` — `@FR-E-Asgn-Compound`: a text or vector `+=` whose right
+/// side writes the place reads the place after it, keeping the right side's write and losing
+/// the old value (`s += { s = "X"; "y" }` answers `Xy`).
+pub fn compound_old_value_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COMPOUND_OLD_VALUE"))
+}
+
 /// `LOFT_NO_AMP_BLOCK_VALUE=1` — `@FR-B-Ref-Write`: a `&vector` written from a block that writes
 /// it in a statement and answers a vector of its own is taken as built into it, and becomes a
 /// plain `Set` that points the link into the block's store (`v = { v = [9]; [4] }`).

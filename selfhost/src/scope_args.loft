@@ -1605,6 +1605,178 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
   }
 }
 
+// port: args.rs fn writes_vector — can evaluating `n` change the CONTENTS of vector variable `x`
+// (`@FR-E-Left`): a rebind of `x`, a call through a fn-ref, a mutating operator or an `OpSet*`
+// whose target is reached from `x`, or a call handed `x` (or its `&`) at a parameter that is not
+// `const` and that the callee may write — a `&` parameter, a native, a loft body that writes it
+// by this test.  A chain deeper than six calls answers yes.
+fn writes_vector(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
+  writes_vector_at(b, n, x, 0)
+}
+
+fn names_var(n: ir::Node, x: integer) -> boolean {
+  match n {
+    NdVar { n: y } => if y == x { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if names_var(c, x) {
+      return true;
+    }
+  }
+  false
+}
+
+fn hands_var(b: ir::Bundle, a: ir::Node, x: integer) -> boolean {
+  match scope_fn::unspan(a) {
+    NdVar { n: y } => y == x,
+    NdCall { def_nr, args } => def_name(b, def_nr) == "OpCreateStack" && len(args) > 0 && match scope_fn::unspan(args[0]!) { NdVar { n: y } => y == x, _ => false },
+    _ => false
+  }
+}
+
+fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == x { return true; },
+    NdCallRef => { return true; },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) {
+      d = b.data.definitions[def_nr]!;
+      nm = d.name;
+      if nm.starts_with("Op") {
+        if (is_vector_mutator(nm) || nm.starts_with("OpSet")) && len(args) > 0 && names_var(args[0]!, x) {
+          return true;
+        }
+        if nm == "OpMoveVector" && len(args) > 1 && names_var(args[1]!, x) {
+          return true;
+        }
+      } else {
+        for a in args {
+          k = a#index;
+          if !hands_var(b, a, x) {
+            continue;
+          }
+          if k >= len(d.attributes) {
+            return true;
+          }
+          p = d.attributes[k]!;
+          if p.constant {
+            continue;
+          }
+          native = len(d.code) == 0 || scope_fn::unspan(d.code[0]!) is NdNull;
+          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, depth + 1) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if writes_vector_at(b, c, x, depth) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: args.rs fn copy_vector_into_lift — a vector's contents taken into a `__lift_N` store of
+// its own (`main_vector<T>`), pushed on `preamble`; answers the copy's vector field, null where
+// the program has no `main_vector<T>` for the element type.
+fn copy_vector_into_lift(s: scope_scan::Scopes, b: ir::Bundle, src: ir::Node, elem: ir::TypeT, tp: ir::Node, preamble: vector<ir::Node>, f: ir::Function) -> ir::Node? {
+  key = vector_type_key(b, elem);
+  if key == null {
+    return null;
+  }
+  wrapper = scope_fn::def_nr(b, "main_vector<{key!}>");
+  vec_def = scope_fn::def_nr(b, "vector<{key!}>");
+  if wrapper < 0 || vec_def < 0 {
+    return null;
+  }
+  tmp = scope_scan::new_lift_var(s, f, ir::TyReference { n: wrapper, dep: [] });
+  field = scope_fn::op(b, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: b.data.definitions[vec_def]!.known_type }]);
+  preamble += [scope_fn::op(b, "OpDatabase", [ir::NdVar { n: tmp }, ir::NdInt { n: b.data.definitions[wrapper]!.known_type }])];
+  preamble += [scope_fn::op(b, "OpSetInt4", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+  preamble += [scope_fn::op(b, "OpAppendVector", [field, src, tp])];
+  field
+}
+
+// port: args.rs fn read_compound_place_first — `@FR-E-Asgn-Compound` for a text or vector
+// append whose right side writes the place's root: the place's value is read first.  A text
+// variable takes its value and the right side into temps and is set back before the append; a
+// vector place is copied, the right side appended to the copy, and the place cleared and given
+// the copy after the call (@PLN236 P15-D3).  `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves it.
+fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>, f: ir::Function) {
+  if len(ls) < 2 || env_variable("LOFT_NO_COMPOUND_OLD_VALUE") != null {
+    return;
+  }
+  nm = def_name(b, callee);
+  if nm == "OpAppendText" || nm == "OpAppendStackText" {
+    x = match scope_fn::unspan(ls[0]!) { NdVar { n } => n, _ => -1 };
+    if x < 0 {
+      return;
+    }
+    t = scope_fn::base(scope_fn::tp(f, x));
+    text_var = match t {
+      TyText => true,
+      TyRefVar { inner } => scope_fn::base(inner) is TyText,
+      _ => false
+    };
+    if !text_var || !writes_var(b, ls[1]!, x) {
+      return;
+    }
+    old = new_value_lift(s, f, ir::TyText { dep: [] });
+    preamble += [scope_fn::v_set(old, ir::NdVar { n: x })];
+    rhs = new_value_lift(s, f, ir::TyText { dep: [] });
+    preamble += [scope_fn::v_set(rhs, ls[1]!)];
+    preamble += [scope_fn::v_set(x, ir::NdVar { n: old })];
+    ls[1] = ir::NdVar { n: rhs };
+    return;
+  }
+  if nm != "OpAppendVector" || len(ls) != 3 {
+    return;
+  }
+  root = place_root(b, ls[0]!);
+  if root < 0 || !writes_vector(b, ls[1]!, root) {
+    return;
+  }
+  elem = ir::TyVoid;
+  found = false;
+  for o in [ls[1]!, ls[0]!] {
+    if found {
+      continue;
+    }
+    rt = operand_raw_type(b, o, f);
+    if rt == null {
+      continue;
+    }
+    pt = scope_fn::base(rt!);
+    match pt {
+      TyRefVar { inner } => { pt = scope_fn::base(inner); },
+      _ => {}
+    }
+    match pt {
+      TyVector { inner } => {
+        elem = inner;
+        found = true;
+      },
+      _ => {}
+    }
+  }
+  if !found {
+    return;
+  }
+  ls[0] = lift_place_indices(s, b, ls[0]!, preamble, f, true);
+  place = ls[0]!;
+  tp = ls[2]!;
+  copy = copy_vector_into_lift(s, b, place, elem, tp, preamble, f);
+  if copy == null {
+    return;
+  }
+  ls[0] = copy!;
+  postamble += [scope_fn::op(b, "OpClearVector", [place])];
+  postamble += [scope_fn::op(b, "OpAppendVector", [place, copy!, tp])];
+}
+
 // port: args.rs fn keep_operand_order — `@FR-E-Left`: an earlier argument a hoisted operation
 // could change is evaluated into a temp before it.
 fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::Node>, hoisted_from: vector<integer>, ls: vector<ir::Node>, f: ir::Function) {
@@ -1857,6 +2029,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   if outer_call >= 0 && len(ls) == len(args) {
     copy_written_text_operands(s, b, outer_call, preamble, ls, f);
     lift_rebound_place(s, b, outer_call, preamble, ls, f);
+    read_compound_place_first(s, b, outer_call, preamble, ls, postamble, f);
     // `copy_written_vector_operands`: a vector operand of an element read that a later
     // operand may write is copied into a `__lift_N` first.
     cn = def_name(b, outer_call);
