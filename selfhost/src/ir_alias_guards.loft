@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I60 — the deps tracker: a guard whose answer the compiler knows.
 // @PLN91 / @PLN239 P2 S2 — `src/opt/alias_guards.rs` transcribed: lower every store guard
 // (`OpFreeRefIfDistinct(w, r)` and `if OpDistinctStore(w, r) { if OpConvBoolFromRef(w) <hook> }`)
 // between two names in different may-alias classes.
