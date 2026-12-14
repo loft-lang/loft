@@ -14,7 +14,8 @@ use el_vars;
 use scope_fn;
 
 // `IntegerSpec::is_full_integer`: the one target nothing narrows to — no forced size, and either
-// full template's bounds (`signed32`, or the `wide` one ending at u32::MAX).
+// full template's bounds (`signed32`, or the `wide` one ending at u32::MAX), the two bound
+// encodings of the full integer `formal/types.md` names.
 fn full_integer(s: ir::IntegerSpec) -> boolean {
   s.forced_size == 0 && s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295)
 }

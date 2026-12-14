@@ -345,7 +345,7 @@ impl IntegerSpec {
         }
     }
 
-    /// @PLN204 — `i64` and an `l` literal: the WIDE template ([`Self::wide`], the type a
+    /// `i64` and an `l` literal: the WIDE template ([`Self::wide`], the type a
     /// literal past `i32` already has).  Its `u32::MAX` bound is what tells a 64-bit value a
     /// file asked for apart from a plain `integer`, which is 64-bit only outside the 32-bit
     /// regime ([`Self::is_width32`]).  Not a forced width: a forced width means a NARROW alias
@@ -354,7 +354,7 @@ impl IntegerSpec {
         Self::wide()
     }
 
-    /// @PLN204 — does a value of this type fit 32 bits by its declaration: a forced width
+    /// Does a value of this type fit 32 bits by its declaration: a forced width
     /// of 4 bytes or less (`i32`, `u16`, `u8`, …) or a `limit` range inside `i32`?  A plain
     /// `integer` (the default template, no forced width) and an `i64` do not; nor does
     /// `u32`, whose upper half does not fit an `int32_t`.
@@ -448,7 +448,6 @@ impl IntegerSpec {
     /// The ONE home, because there were three and they agreed only where the range contains
     /// zero, which is nearly every width anyone tests: the parser's `range_default` (this
     /// answer), `data::to_default` and the native `default_native_value` (both `0` flat).
-    /// loft#1246 already recorded two of them drifting apart; loft#1254 found the third.
     #[must_use]
     pub fn default_value(&self) -> i64 {
         let (lo, hi) = (i64::from(self.min), self.max);
@@ -500,8 +499,9 @@ impl IntegerSpec {
     /// The reason `i32` is in clause 1 is that
     /// the owner allowed the exemption on COST (one value in 2^32, for the only narrow type
     /// whose overflow is detectable), so this boundary moves by decision and not by a fact
-    /// about representations (C127 § Decision; `tests/scripts/1615-…`'s `templates()` row
-    /// pins all three types across all three slot kinds for exactly that reason).
+    /// about representations (C127 § Decision; `loft-suite/attic/scripts/1615-…`'s
+    /// `templates()` row pins all three types across all three slot kinds for exactly that
+    /// reason).
     ///
     /// ⚠ Before C127 clause 2 read *"kept a code back inside its width"* — a predicate
     /// (`reserves_sentinel_unconditionally`) that made the lint's answer depend on whether
@@ -515,7 +515,7 @@ impl IntegerSpec {
     /// what the REPRESENTATION keeps a code for, and a field declared `c: i32` still has the
     /// range `[i32::MIN + 1, MAX]`, so `i32::MIN` is still spare in its bytes.  Measured when
     /// they were unified: the `i32` FIELD stored `0` where its local and its element stored
-    /// null — loft#1296's disagreement reopened from the other side.  An earlier version of
+    /// null — a field and a local disagreeing again, from the other side.  An earlier version of
     /// this comment claimed *"two readers, one fact"*; that was never true.
     /// Is this the FULL `integer` — the one range nothing narrows to?  `IntegerSpec`'s i32/u32
     /// bounds cannot hold the i64 range, so it has two bound encodings (the `signed32`
@@ -589,7 +589,7 @@ impl IntegerSpec {
     /// place avoids the narrow-read / wide-storage skew that bit the
     /// first Phase 3 attempt.
     ///
-    /// loft#1036 — the width comes from [`Self::byte_width`], the ONE
+    /// The width comes from [`Self::byte_width`], the ONE
     /// range→width home, NOT from `forced_size` alone.  `formal/layout.md`
     /// settles which: `(L-Narrow)` stores a range-annotated integer in the
     /// smallest width that holds its RANGE, and `(L-Ref)` makes a collection's
@@ -907,7 +907,7 @@ impl NarrowIntKind {
     /// `Parts::Int` (sign-extending, `i32::MIN` for absence).  Every schema-driven route
     /// — the record render, `to_json`, the store round-trip, and every keyed lookup —
     /// then answered a `u32` at or above 2147483648 as a negative number, while a direct
-    /// field read of the same field was correct (loft#1437).
+    /// field read of the same field was correct.
     ///
     /// `None` for [`NarrowIntKind::Int`], the wide 8-byte default, which has no narrow
     /// Part: the caller keeps its own wide path.
@@ -940,7 +940,7 @@ impl NarrowIntKind {
     /// the SAME string: the generator reconstructing it by hand is how `vector<u32>`
     /// came out as `int<0,false>` in generated `init()` while the compiler had
     /// registered `int_raw<0,false>`, which mints an extra type and renames every id
-    /// after it (`LOFT_STRICT_SCHEMA_IDS` reports it; loft#739 is the class).
+    /// after it (`LOFT_STRICT_SCHEMA_IDS` reports it).
     ///
     /// `None` for [`NarrowIntKind::Int`], which has no narrow Part.
     #[must_use]
@@ -972,7 +972,7 @@ impl NarrowIntKind {
     ///
     /// It comes from here so the generated schema and the interpreter's are chosen by
     /// the SAME rule.  Registering a different Part in `init()` renames every type id
-    /// after it, which `LOFT_STRICT_SCHEMA_IDS` reports as schema-id drift (loft#739).
+    /// after it, which `LOFT_STRICT_SCHEMA_IDS` reports as schema-id drift.
     ///
     /// `None` for [`NarrowIntKind::Int`], which has no narrow Part.
     #[must_use]

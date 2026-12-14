@@ -256,7 +256,9 @@ fn bound(e: el::El, n: integer?) -> integer? {
 
 // The name a vector of `t` is registered under (`vector<integer>`, `main_vector<P>`), or "".
 // The width a narrow integer is stored in as an element (`int_part`'s rule, not nullable):
-// 1 or 2 bytes, or 0 for any other integer.
+// 1 or 2 bytes, or 0 for any other integer.  It comes from the range, as a field's width does,
+// so the element's stride is its width (`@FR-L-Ref`) and a type has one layout wherever it is
+// read (`@FR-L-Total`, `formal/layout.md`).
 pub fn narrow_width(spec: ir::IntegerSpec) -> integer {
   if spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
     return 0;
