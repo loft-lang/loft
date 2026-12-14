@@ -14,6 +14,7 @@ use ir;
 use el;
 use el_types;
 use el_diag;
+use diagnostics;
 
 // One field's storage, as `finish_type` collects it.
 pub struct SizeAlign {
@@ -662,7 +663,7 @@ pub fn fill_wrapper(e: el::El, d: integer) {
 // loaded under — the most qualified spelling, ties alphabetical — else `src<N>::<name>`.  The
 // schema registers a second definition of a name under it (a program's struct named like a
 // closure record the compiler made, two libraries' structs of one name: @PLN22).
-fn qualified_type_name(e: el::El, d: integer) -> text {
+pub fn qualified_type_name(e: el::El, d: integer) -> text {
   def = el::def(e, d);
   best = "";
   for u in e.use_names {
@@ -803,6 +804,7 @@ fn fill_database(e: el::El, d: integer) {
       }
       c = child_rec(e, el::def(e, sd).known_type);
     } else {
+      report_unknown_key_fields(e, d, a.name, ft);
       c = match ft {
         TyInteger { spec } => int_part(e, spec, a.alias_d_nr, a.nullable),
         _ => content_type(e, ft)
@@ -1252,6 +1254,38 @@ fn key_names(names: vector<ir::NameRef>) -> vector<text> {
     r += [k.name];
   }
   r
+}
+
+// port: set_mutable's record + report_unknown_key_fields — loft#874: a key field a
+// struct field's keyed collection names that its ELEMENT does not have is refused at the field's
+// struct, naming the element and its fields (the `hash<K, V>` spelling reads `K` as a FIELD).
+// `keyed_by_names` / `sorted_type` drop such a key from the row; this is its report.
+fn report_unknown_key_fields(e: el::El, decl_d: integer, field: text, ft: ir::TypeT) {
+  n = el_types::keyed_elem(ft);
+  if n < 0 {
+    return;
+  }
+  elem_d = el_types::key_bearing_def(e, n);
+  elem = el::def(e, elem_d).name;
+  dt = el::def(e, elem_d).def_type;
+  structured = dt == el::DT_STRUCT || dt == el::DT_ENUM_VALUE || dt == el::DT_ENUM;
+  candidates: vector<text> = [];
+  if structured {
+    for a in el::def(e, elem_d).attributes {
+      if !starts_with(a.name, "__") && !starts_with(a.name, "#") {
+        candidates += [a.name];
+      }
+    }
+  }
+  for name in el_types::key_names(ft) {
+    if len([for a in el::def(e, elem_d).attributes if a.name == name { 1 }]) > 0 {
+      continue;
+    }
+    s = diagnostics::suggest_similar_capped(name, candidates);
+    hint = if s != "" { " — did you mean `{s}`?" } else if !structured { " — `{elem}` is not a struct, so it has no fields." } else if len(candidates) == 0 { "." } else { " — the fields of `{elem}` are: {join(candidates, ", ")}." };
+    pos = el::def(e, decl_d).position;
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "Field `{field}`: `{name}` is not a field of `{elem}`, so it cannot be a key{hint} A keyed collection names its keys as FIELDS OF ITS ELEMENT — write `hash<Element[key_field]>`, not `hash<key, Element>`", pos.file, pos.line, pos.pos);
+  }
 }
 
 // `Stores::hash` / `spatial` / `trie`: the row named `kind<content[k1,k2]>`, keyed on the
