@@ -612,6 +612,46 @@ pub fn file_read(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, tp:
   file_read_as(e, vars, fv, arg, rt0!, at: tat)
 }
 
+// `Stores::binary_size` (@C138): the bytes a value of store type `tp` takes in a file — the
+// placed fields of a record one after another, with no alignment padding.  A struct read with
+// no size takes this WIRE width, as `#write` lays it out — never the record's size in the
+// store, which carries `@FR-L-Align`'s padding.
+fn binary_size(e: el::El, tp: integer) -> integer {
+  if tp == 2 || tp == 6 {
+    return 4;
+  }
+  if tp == 0 || tp == 1 || tp == 3 {
+    return 8;
+  }
+  if tp == 4 {
+    return 1;
+  }
+  if tp == 5 || tp < 0 || tp >= len(e.b.types) {
+    return 0;
+  }
+  match e.b.types[tp]!.parts[0] ?? ir::PtBase {
+    PtStruct { fields } => wire_fields(e, fields),
+    PtEnumValue { value: _, fields } => wire_fields(e, fields),
+    PtEnum { values: _ } => 1,
+    PtByte { start: _, nullable: _ } => 1,
+    PtShort { start: _, nullable: _ } => 2,
+    PtShortRaw { start: _, nullable: _ } => 2,
+    PtInt { start: _, nullable: _ } => 4,
+    PtIntRaw { start: _, nullable: _ } => 4,
+    _ => 0
+  }
+}
+
+fn wire_fields(e: el::El, fields: vector<ir::DbField>) -> integer {
+  total = 0;
+  for f in fields {
+    if f.name != "enum" && f.position != 65535 {
+      total += binary_size(e, f.content);
+    }
+  }
+  total
+}
+
 // The read itself, of type `rt` — the cast's, or (`read_target_type`) the type its destination
 // expects.  A struct read allocates its record (`OpDatabase`) before `OpReadFile` fills it
 // (@PLN47 W9); a type binary I/O cannot serialise is refused here rather than baked into the op
@@ -666,7 +706,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
   }
   rd_read = struct_ref(e, rt);
   if rd_read >= 0 && el::def(e, rd_read).def_type == el::DT_STRUCT {
-    n_rec = if arg != null { el_ex_assign::expression(e, vars, arg!).code } else { ir::NdInt { n: el_ex_base::record_size(e, rt) } };
+    n_rec = if arg != null { el_ex_assign::expression(e, vars, arg!).code } else { ir::NdInt { n: if e.first_pass { 0 } else { binary_size(e, el::def(e, rd_read).known_type) } } };
     el_vars::in_use(vars, fv, true);
     el_ex_literal::io_rows(e, rt);
     tmp_rec = el_vars::create_unique(vars, "read", rt);

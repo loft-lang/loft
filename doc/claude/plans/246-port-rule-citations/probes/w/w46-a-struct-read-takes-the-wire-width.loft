@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @C138, `@FR-L-Align` — `f#read as S` reads the WIRE width of `S`: its fields one after
+// another as `#write` lays them out (a `u8` then an `integer`: 9 bytes), not the record's size
+// in the store, which carries the alignment padding.  Two records written back to back read
+// back as written.  Hand-computed: x = 11,1111 and y = 22,2222.
+
+struct S { a: u8, b: integer }
+
+fn main() {
+  p = "{temp_dir()}/w46-wire-width-cell.bin";
+  _ = delete(p);
+  {
+    f = file(p);
+    f#format = LittleEndian;
+    f += (11 as u8); f += (1111 as integer);
+    f += (22 as u8); f += (2222 as integer);
+  }
+  g = file(p);
+  g#format = LittleEndian;
+  x = g#read as S;
+  y = g#read as S;
+  r = "x={x.a},{x.b} y={y.a},{y.b}";
+  println(r);
+  assert(r == "x=11,1111 y=22,2222", r);
+}
