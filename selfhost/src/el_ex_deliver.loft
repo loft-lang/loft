@@ -3617,8 +3617,9 @@ pub fn ncc_over_capture(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
-// A lambda body whose tail is a read of its closure record's field: the tail copied into the
-// buffer `rb` (`{ rb = null; OpDatabase(rb, kt); OpCopyRecord(cap, rb, kt); rb }`) where the
+// A lambda body whose tail is a read of its closure record's field — a value that belongs to the
+// frame that built the closure, so handing it back would be no fresh one (loft#1485): the tail
+// copied into the buffer `rb` (`{ rb = null; OpDatabase(rb, kt); OpCopyRecord(cap, rb, kt); rb }`) where the
 // capture is present, the null sentinel where not; null for any other tail.
 fn closure_rooted(e: el::El, n: ir::Node) -> boolean {
   if e.closure_var < 0 {

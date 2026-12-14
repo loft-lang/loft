@@ -4981,8 +4981,8 @@ impl Parser {
                 // of its OWN and never writes the `__retbuf` it was handed. `AsIs`
                 // claims the tail already wrote the buffer, so the call was emitted as
                 // a bare statement and the untouched buffer returned — a null-filled
-                // struct out of `text as Struct` on native (loft#867). Copy the
-                // forwarded record into the buffer instead.
+                // struct out of `text as Struct` on native.  @FR-O-Buffer: the callee may
+                // hand back a store of its own.  Copy the forwarded record into the buffer.
                 if Self::tail_forwards_own_store(last, &self.data) {
                     return RefDelivery::ForwardCopy;
                 }
@@ -5037,9 +5037,9 @@ impl Parser {
             // on it fired on ONE pass while the promotion ran on the other — the lambda then
             // grew a pass-2-only attribute and tripped the H5 two-pass contract
             // (`1179-a-fn-ref-return-buffer-has-an-owner`).  Deciding on pass 2 alone is
-            // decided ONCE, which is what that contract asks; loft#1468's own shape carries
-            // the same deps on both passes, so nothing it needs is lost.
-            // loft#1468, `@FR-F-Ret` — the tail borrows an ARGUMENT's store, so handing it
+            // decided ONCE, which is what that contract asks; the argument-borrowing shape
+            // below carries the same deps on both passes, so nothing it needs is lost.
+            // `@FR-F-Ret` — the tail borrows an ARGUMENT's store, so handing it
             // back is a view where the rule promises a fresh, independent value.  The leg
             // above does not catch it because it does not DANGLE: the store is the caller's
             // and outlives the frame.  It aliases instead, and a write through the result
@@ -8471,9 +8471,9 @@ impl Parser {
     /// Both halves matter and both come from the parse-time site.  The tail must be a
     /// value-yielding `if`/`match` over text (`if_tail_yields_text` — a guard arm that
     /// `return`s or yields `null` is excluded, so the missing-return diagnostic still
-    /// fires).  And the nullability test reads the DECLARED RETURN, not the tail
-    /// (loft#741): performing the per-arm store for a nullable tail into a non-null
-    /// return is the nullable-into-non-null store `(N-Store)` exists to report, so it
+    /// fires).  And the nullability test reads the DECLARED RETURN, not the tail:
+    /// performing the per-arm store for a nullable tail into a non-null
+    /// return is the nullable-into-non-null store @FR-N-Store exists to report, so it
     /// must stay unpromoted and be reported rather than silently written.
     fn monomorph_if_acc_ok(&self, d_nr: u32, l: &[Value], block_result: &Type) -> bool {
         let returned = self.data.def(d_nr).returned();
@@ -8641,7 +8641,7 @@ impl Parser {
     /// (@FR-O-Oracle, a pure borrow), every such leaf is copied into one fresh local the frame
     /// then returns, so the caller adopts a mint as it does for the concrete twin.  Runs in the
     /// MONOMORPH's frame, like the other two.
-    /// loft#1387 / `@FR-F-Ret` — give a MONOMORPH's return tail the per-arm copy the
+    /// `@FR-F-Ret` — give a MONOMORPH's return tail the per-arm copy the
     /// non-generic path takes (loft#1368).
     ///
     /// A return whose tail is a value BRANCH over two or more PARAMETERS hands back each
@@ -10949,7 +10949,7 @@ impl Parser {
                     || self.vars.is_argument(*v)
                     // …but a LOCAL that views a parameter is not owned either, and it was
                     // read as owned because `return_views_local` walks PAST an argument dep
-                    // (that store outlives the frame, so nothing dangles).  loft#1468: it
+                    // (that store outlives the frame, so nothing dangles).  It
                     // aliases instead — `match p { [a, ..] => a, … }` binds the element to a
                     // local whose dep is `p`, and the view escaped into the caller, where a
                     // write through the result landed on the argument.  `@FR-F-Ret` asks for
@@ -12597,7 +12597,7 @@ impl Parser {
         }
     }
 
-    /// loft#1468 — do the tail's bindings BORROW an argument's store?
+    /// Do the tail's bindings BORROW an argument's store?
     ///
     /// The `ls` twin of [`Self::return_views_a_caller_store`], and the one that fires for the
     /// filed shape: a `match` arm binds the element to `a` and the tail is then the bare `a`,

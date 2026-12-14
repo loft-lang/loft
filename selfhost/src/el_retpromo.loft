@@ -348,7 +348,9 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
   expanded = ls;
   direct = len(ls);
   // `copies_into_buffer` (loft#1482): a direct candidate that views an argument is copied into
-  // the buffer, which severs the borrow — its deps are not walked into the return.
+  // the buffer, which severs the borrow — its deps are not walked into the return.  Decided
+  // here, at the rename, because a delivery deciding it once the rename ran would copy from its
+  // own destination (@PLN160).
   bv = buffer_attr(e);
   buf_v = if bv >= 0 { el_vars::var(vars, ctx.names[bv] ?? "") } else { -1 };
   copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
