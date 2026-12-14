@@ -17,7 +17,6 @@ registered	@PLN107	The site is a dead-store debug dump behind a switch the port 
 registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
 registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a field, an element, a tuple member) by name in its syntax diagnostics, not in the type reader.	lib/loft_syntax/src/lex_syntax_diag.loft
 registered	@C110	The port's keyed arms take one record element and its key fields, so `hash<K, V>` reaches the named refusal "a type with arguments, keys, a limit or a member" in `el_types::type_of`.
-registered	@FR-N-Dense	The port refuses a `vector<S?>` beside a keyed collection of `S` in one struct by name, so a dense and a nullable member never meet in one group.	selfhost/src/el_schema.loft
 registered	@C117	The port refuses a `vector<S?>` beside a keyed collection of `S` in one struct by name, so a group whose members differ in element layout never forms.	selfhost/src/el_schema.loft
 registered	@FR-F-Return	The empty-body warning (`empty-body-return`) is the port's syntax-diagnostics walk, not the definitions' elaborator.	selfhost/src/el_diag.loft
 registered	@FR-L-Upgrade-Source	The port records no default sources: their one reader, the layout baseline check, is not ported.

@@ -1,6 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I59 — the type resolver: forward references resolved, and each definition's store type
+// registered and laid out.
+//
 // The store schema a file's definitions register (src/typedef.rs `fill_all` / `fill_database`,
 // src/database/types.rs `Stores::structure` / `field` / `finish_type`, src/calc.rs
 // `calculate_positions`), over the image's `types`.  A type's number is its position in that
@@ -62,8 +65,9 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
 // no type number yet is registered, in definition order, then the schema is finished.
 #long "inherited"
 pub fn fill_all(e: el::El, start_def: integer = 0) {
-  // Re-resolve forward references on definitions still waiting for a layout (`typedef.rs:564`)
-  // and register any plain enums not yet registered.
+  // Re-resolve forward references on definitions still waiting for a layout — a struct of a
+  // module loaded earlier keeps its stub until here (loft#797) — and register any plain enum
+  // not yet registered, a hand-written one the per-file registration missed too (loft#803).
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
@@ -294,7 +298,8 @@ fn copy_unknown_fields(e: el::El, d: integer) {
 }
 
 // `t` with a stub `Unknown(n)` (bare, under a `?` or as a vector's element) replaced by what
-// definition `n` answers once adopted; null where `t` names no adopted stub.
+// definition `n` answers once adopted; null where `t` names no adopted stub.  Under a `?` a target
+// that is itself nullable keeps its one `?` (`@FR-N-Idem`).
 fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => {
@@ -469,6 +474,8 @@ pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
   }
 }
 
+// An enum's store row: its values are its variants alone, numbered from one in declaration
+// order — a method's dispatcher on the same attribute list is no value (loft#2100).
 fn register_enum(e: el::El, d: integer) {
   num = len(e.b.types);
   e.b.types += [ir::DbType {
@@ -538,10 +545,11 @@ pub fn link_word_row(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `typedef::synth_nullable_struct_fields` (`@FR-L-Null-Which`): an embedded record
-// field `item: S?` becomes the tagged `__nullable<S>`, so absence is discriminant 0 and has
-// somewhere to live; a `reference<S>?` keeps the pointer's own null.  Then every enum still
-// without a store type is registered — the synthetic ones this made.
+// @PLN25 — the nullable struct fields (`@FR-L-Null-Which`): an embedded record field `item: S?`
+// becomes the tagged `__nullable<S>` (`@FR-L-Null-Tag`), so absence is discriminant 0 and has
+// somewhere to live; a `reference<S>?` keeps the pointer's own null.  A type the compiler made
+// (`__tuple<…>`) is no exception: its `S?` member takes the tag too (formal/layout.md).  Then
+// every enum still without a store type is registered — the synthetic ones this made.
 fn synth_nullable_struct_fields(e: el::El) {
   #ends "the walk stops at the end of the definitions; the `__nullable<S>` defs it adds are synthetic, which it skips"
   for host in e.b.data.definitions {
@@ -556,7 +564,7 @@ fn synth_nullable_struct_fields(e: el::El) {
       if sd < 0 {
         continue;
       }
-      // `@FR-L-OutOfLine`: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
+      // `@FR-L-OutOfLine`, @C182: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
       if holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
         continue;
       }
@@ -650,7 +658,7 @@ pub fn fill_wrapper(e: el::El, d: integer) {
 // `Data::qualified_type_name`: definition `d`'s name qualified by the library its source was
 // loaded under — the most qualified spelling, ties alphabetical — else `src<N>::<name>`.  The
 // schema registers a second definition of a name under it (a program's struct named like a
-// closure record the compiler made, two libraries' structs of one name).
+// closure record the compiler made, two libraries' structs of one name: @PLN22).
 fn qualified_type_name(e: el::El, d: integer) -> text {
   def = el::def(e, d);
   best = "";
@@ -708,8 +716,9 @@ fn fill_database(e: el::El, d: integer) {
   if def.name == "main_vector<unknown>" || (def.name == "main_vector<vector>" && len(def.attributes) > 0 && el_types::is_unknown(def.attributes[0]!.typedef[0])) {
     return;
   }
-  // An OPEN instance (`Box<T>` inside a template) gets a ROW and no layout: the
-  // fieldless entry a type variable's placeholder has, a variant named by its instance.
+  // An OPEN instance (`Box<T>` inside a template, @PLN165 D5) gets a ROW and no layout: the
+  // fieldless entry a type variable's placeholder has, a variant named by its instance.  Its
+  // fields are typed by a variable, and laying them out gives a zero-width field (loft#1536).
   if el_types::is_open_instance(e, d) {
     if def.known_type == NO_TYPE {
       rn = if def.def_type == el::DT_ENUM_VALUE { "__typevar_{el::def(e, def.parent).name}::{def.name}" } else { "__typevar_{def.name}" };
@@ -1111,7 +1120,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
     TyCharacter => known(e, "character"),
-    // (A generator handle is stored as the 12-byte `DbRef` it is: the library's `type iterator`
+    // (A generator handle is stored as the 12-byte `DbRef` it is (loft#1585): the library's `type iterator`
     // takes that row the first time a layout asks for it, as Rust's `fill_database` gives it.)
     TyIterator { step: _ } => {
       itd = el::source_nr(e, 0, "iterator");
@@ -1425,9 +1434,11 @@ fn sorted_type(e: el::El, kind: text, n: integer, keys: vector<ir::SortKey>, fie
 }
 
 // `fill_database`'s integer field: the width its alias's `size(n)`, its own forced size or its
-// range gives; the kind that width and the field's nullability pick (`NarrowIntKind::of`, never a
-// narrow-vector element here); the Part that kind stores, under its `min` (`part_min`) — the
-// wide kind keeps `integer`'s 8 bytes.
+// range gives — a tuple member has no alias, and reads the width its type carries (@PLN114); the
+// kind that width and the field's nullability pick (`NarrowIntKind::of`, never a narrow-vector
+// element here); the Part that kind stores, under its `min` (`part_min`) — the wide kind keeps
+// `integer`'s 8 bytes.  The Part is the encoding the field's ops use, or a read through the
+// schema answers what a direct access does not (loft#812 at two bytes, loft#1437 at four).
 // `Parser::write_to_file`'s row for a value cast to a narrow alias: `database.byte` /
 // `database.short` (a `short`, not the `short_raw` a field stores) or the 4-byte encoding
 // `narrow_io_part` picks — at the alias's width `w`.  The width does not say how the bytes
@@ -1759,8 +1770,9 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   set_fields(e, s, fields);
 }
 
-// `typedef::fold_declared_default`: a field's constant default folded into `DbField.default`
-// for JSON/prefill (`@FR-D-NoEnumF`).
+// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-NoEnumF`)
+// when it is a literal, else null: a constant default is part of the type, a computed one part
+// of construction (LOFT.md).  An enum default is its 1-based discriminant (loft#2079).
 fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
   match val {
     NdSpan { inner } => fold_declared_default(e, inner),
@@ -2019,7 +2031,8 @@ fn finish_enum(e: el::El, t: integer) {
 
 // `Stores::finish_type` for a struct without linked groups: its fields' contents first, then
 // the fields placed by `calculate_positions` from each content's size and alignment.  An enum is
-// sized by its variants.
+// sized by its variants.  Each registered type gets its one size, alignment and set of positions
+// here (`@FR-L-Total`).
 fn finish_type(e: el::El, t: integer) {
   if e.b.types[t].size != NO_TYPE {
     return;
