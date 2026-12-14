@@ -31,6 +31,7 @@ use ir_vr_shape;
 use ir_loop_records;
 use ir_ctor_literal;
 use opt_vr_leaves;
+use scope_witness;
 
 // `variants::LET_GO`: the block a bound move places after its statement.
 pub const LET_GO = "bound move let-go";
@@ -98,8 +99,31 @@ struct Cx {
   setk: integer,
   // The caller's definitions, walked once per function: every site's ownership question
   // reads them (variants.rs opens the defs memo over the deciding walk for the same reason).
-  defs: own::Defs
+  defs: own::Defs,
+  // The caller's locals whose binds mix ownership, read by the first site that asks
+  // (`mixes_ownership`).
+  mixed: vector<integer>,
+  mixed_read: boolean
 }
+
+// port: variants.rs fn SiteCx::mixes_ownership — `@FR-O-Witness`: some bind of `v` hands it a
+// store of its own and another a view of other storage, so its store is not always the frame's
+// to hand over: a callee that took it would free a view (another place's record), or a store
+// the local's witness releases again.  The move is declined; the shared body's after-call test
+// is right for both.
+fn mixes_ownership(b: ir::Bundle, cx: Cx, f: ir::Function, v: integer) -> boolean {
+  if env_variable("LOFT_NO_WITNESS_MOVE_DECLINE") != null {
+    return false;
+  }
+  if !cx.mixed_read {
+    cx.mixed = scope_witness::witnessed_mix_locals(b, cx.caller, b.data.definitions[cx.caller]!.code[0]!, f);
+    cx.mixed_read = true;
+  }
+  contains(cx.mixed, v)
+}
+
+// The refusal of a local whose binds mix ownership (`mixes_ownership`).
+const MIXED = "a bind of the local views other storage (@FR-O-Witness)";
 
 // One variant built: the key and the definition.
 struct Built {
@@ -131,7 +155,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     at += 1;
     f = b.data.definitions[caller]!.variables;
     body = b.data.definitions[caller]!.code[0]!;
-    cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops) };
+    cx = Cx { caller: caller, kept: loop_kept(b, caller, from), out: [], setk: 0, defs: own::function_defs(b, caller, ops), mixed: [], mixed_read: false };
     sites(b, ops, from, cx, f, body);
     any = false;
     for dd in cx.out {
@@ -234,7 +258,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
         _ => {}
       }
       d = if stored_back || !is_call {
-        m = decide(b, ops, from, cx.caller, f, v, val);
+        m = decide(b, ops, from, cx, f, v, val);
         if m.why == "" || m.why == REBIND_SITE || copy_bracket_off() {
           m
         } else {
@@ -552,7 +576,8 @@ fn fnref_shared(f: ir::Function, v: integer) -> boolean {
 // port: variants.rs fn decide — `v = val` takes the moved variant: a call to a user function
 // handed `v` once at a visible by-value record parameter, `v` a local owning its store, and the
 // callee answering that parameter only as itself.
-fn decide(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, v: integer, val: ir::Node) -> Dec {
+fn decide(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, v: integer, val: ir::Node) -> Dec {
+  caller = cx.caller;
   g = -1;
   args: vector<ir::Node> = [];
   match scope_fn::unspan(val) {
@@ -582,6 +607,9 @@ fn decide(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::F
   }
   if !owns_store(f, v, fn_ref) {
     return no("the local does not own its store");
+  }
+  if mixes_ownership(b, cx, f, v) {
+    return no(MIXED);
   }
   if fills_plain_retbuf(b, f, v, g) {
     return no(REBIND_SITE);
@@ -770,6 +798,9 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
   t = handed[0]!;
   if !owns_store(f, t, false) {
     return no("the local does not own its store");
+  }
+  if mixes_ownership(b, cx, f, t) {
+    return no(MIXED);
   }
   // S5c: `@FR-R-LoopRecord` keeps a record a loop declares afresh on every pass, minted once and
   // refilled; the moved parameter would free it, so every pass would mint it again.

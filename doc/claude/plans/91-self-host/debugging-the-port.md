@@ -91,6 +91,19 @@ lingers between sites, the port carries the hint per node.  The gate does not co
 - a positive control and a self-check on every run: the layer must be able to fail, and
   neither side's `stmt`, `stmt-end`, `var`, `fn-end` may be missing.
 
+Two readings of a corpus run are not about the program:
+
+- **A run cut off by its time budget reads `differ`, not `refused`.**  A single program gets
+  300 s; a batch gets `max(300, 60 × its programs)` for all of them, and a program the batch
+  did not finish is run again alone.  `lib/loft_vm` and `lib/loft_opt` take longer than 300 s,
+  so their verdict depends on which batch they land in: `differ` when the budget cuts them
+  off, their real refusals when it does not.  Before reading a large program's move between
+  `differ` and `refused` as a change, gate it alone with a larger budget.
+- **A cached lil_check verdict can be wrong.**  A FAIL that a fresh run does not reproduce is
+  checked with `selfhost/bench/lil_check.py --cache-audit 1 <file>`, which re-derives the
+  cached verdict and says when the two differ.  The full-corpus answer is the uncached run
+  (`--no-verdict-cache`).
+
 ## Before promoting: the try-gate
 
 `scripts/try_gate.sh` HANDS the work in a checkout — committed or not — to the testing side

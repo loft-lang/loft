@@ -306,6 +306,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   that another bind hands a borrow the copy does not reach (a stored reference read,
   `s = a.next`) out of the owner witness (`scopes::witness`): the local frees the record it
   borrows.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
+- **`LOFT_NO_WITNESS_MOVE_DECLINE=1`** (variant pass, BOTH backends) lets a local whose binds
+  mix ownership be moved into a callee that may answer it (`variants::SiteCx::mixes_ownership`):
+  the callee frees `h`'s record on a run where the local viewed it, or a store its witness
+  releases again.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
 - **`LOFT_NO_LINK_ARG_WRITE_BACK=1`** (scope pass, BOTH backends) leaves a record `&` link
   handed to a `&` parameter re-pointed by the callee's whole-value write
   (`scopes::args`): the link follows the new record and its source keeps the old value, where

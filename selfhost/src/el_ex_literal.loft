@@ -268,7 +268,11 @@ fn mint_nested_elms(e: el::El, vars: el_vars::Vars, outer: integer, n: integer, 
   // (The expected element where it is known: reading the items evaluates them — a call among
   // them would mint its work ref a second time.)
   et = if !first_vec { ir::TyUnknown { n: 0 } } else if inner_want is TyVector { el_types::without_deps(inner_want) } else { el_types::without_deps(nested_item_type(e, vars, items[0]!, inner_want)) };
-  inner = el_vars::create_unique(vars, "elm", if et is TyVector { el_types::with_deps(et, [outer]) } else { ir::TyReference { n: 0, dep: [outer] } });
+  // (Items that are struct literals, or a declared element: `unique_elm_var` types the temp by
+  // that element — `ref(S)["_elm_1"]` for `[[S { … }], …]`.)
+  first_sd = if len(items) > 0 && !first_vec { struct_literal_def(e, items[0]!) } else { -1 };
+  assign = if first_vec { et } else if first_sd >= 0 { ir::TyReference { n: first_sd, dep: [] } } else { el_types::without_deps(inner_want) };
+  inner = el_vars::create_unique(vars, "elm", el_ex_object::unique_elm_type(e, assign, 0, [outer]));
   for it in items {
     if e.p.nodes[it] is SVecLit {
       mint_nested_elms(e, vars, inner, it, inner_want);
@@ -397,7 +401,17 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
               fvi2 = match at { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
               for it in items {
                 if struct_literal_def(e, it) >= 0 {
-                  literal_field_exprs(e, vars, it);
+                  literal_field_exprs(e, vars, it, holder: fpe);
+                } else if variant_literal_def(e, it) >= 0 {
+                  // (A variant item is built into the element as a record item is: its own field
+                  // literals borrow the element, `["_elm_1"]`.)
+                  match e.p.nodes[it] {
+                    SStructLit { fields: vfs } => {
+                      name_fields(e, variant_literal_def(e, it), vfs);
+                      first_pass_fields(e, vars, variant_literal_def(e, it), vfs, holder: fpe);
+                    },
+                    _ => {}
+                  }
                 } else if fvi2 is TyVector && e.p.nodes[it] is SVecLit && fpe >= 0 {
                   mint_nested_elms(e, vars, fpe, it, fvi2);
                   nit = nested_item_type(e, vars, it, fvi2);
@@ -416,8 +430,10 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         } else if at is TyVector && e.p.nodes[fe!] is SComprehension {
           // A field's comprehension is read as the field form on this pass too: it names no
           // vector type of its own.
+          // (Its element temp is typed by the field's element and borrows the record's holder,
+          // as a field literal's does: `ref(Pt)`, `["a"]`.)
           vars.comp_place = [ir::NdNull];
-          _ = el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } });
+          _ = el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } }, field_deps: if holder >= 0 { [holder] } else { [] });
           vars.comp_place = [];
         } else {
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
@@ -692,7 +708,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     elm_rec = match el_types::base(declared) { TyReference { n: drn } => if drn > 0 && el::def(e, drn).def_type == el::DT_STRUCT { drn } else { 0 }, _ => 0 };
     // (…a struct enum's as its enum, `ref(E)`.)
     elm_enum = match el_types::base(declared) { TyEnum { n: den, is_ref } => if is_ref { den } else { -1 }, _ => -1 };
-    elm = if elm_made >= 0 { elm_made } else { el_vars::create_unique(vars, "elm", if elm_enum >= 0 { ir::TyEnum { n: elm_enum, is_ref: true, dep: [v] } } else { ir::TyReference { n: elm_rec, dep: [v] } }) };
+    // (…a nullable record's as its present variant, `ref(Some)`, as `unique_elm_var` types it.)
+    elm_some = if elm_enum >= 0 && el::def(e, elm_enum).name.starts_with("__nullable<") { el::variant_of(e, elm_enum, "Some") } else { -1 };
+    elm = if elm_made >= 0 { elm_made } else { el_vars::create_unique(vars, "elm", if elm_some >= 0 { ir::TyReference { n: elm_some, dep: [v] } } else if elm_enum >= 0 { ir::TyEnum { n: elm_enum, is_ref: true, dep: [v] } } else { ir::TyReference { n: elm_rec, dep: [v] } }) };
     // The first pass makes each item through the local (`OpNewRecord(v, …)` into this temp):
     // one record made through it, what `child_allocs` counts.
     if e.first_pass && !value {
@@ -1264,6 +1282,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   if rows == null {
     return refused_build();
+  }
+  // (The context's element types the temp from its mint, `unique_elm_var`, on this pass too: the
+  // right operand of `xs == [10, 20]` is `ref(integer)`.)
+  // (Only a temp minted bare: one the mint already typed — a generic `ref(T)` — keeps it.)
+  if e.first_pass && value && elm >= 0 && len(recs) == 0 && n == vars.lit_hint_node && match el_vars::tp(vars, elm) { TyReference { n: hn } => hn == 0, _ => false } {
+    el_vars::set_var_type(vars, elm, ir::TyReference { n: type_def_of(e, vars.lit_hint), dep: if v >= 0 { [v] } else { [] } });
   }
   if e.first_pass {
     codes1: vector<ir::Node> = [];
@@ -1949,7 +1973,8 @@ fn empty_elm_type(e: el::El, t: ir::TypeT, v: integer) -> ir::TypeT {
       TyEnum { n: en, is_ref } => if is_ref { ir::TyEnum { n: en, is_ref: true, dep: [v] } } else { ir::TyReference { n: 0, dep: [v] } },
       _ => ir::TyReference { n: 0, dep: [v] }
     },
-    _ => ir::TyReference { n: 0, dep: [v] }
+    // (A keyed collection's content is a reference to its record: `ref(H)`.)
+    _ => if el_types::keyed_elem(el_types::base(t)) > 0 { ir::TyReference { n: el_types::keyed_elem(el_types::base(t)), dep: [v] } } else { ir::TyReference { n: 0, dep: [v] } }
   }
 }
 

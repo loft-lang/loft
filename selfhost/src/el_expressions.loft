@@ -1026,7 +1026,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
     }
   }
-  if rb >= 0 && !mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
+  // (`generic_promote_ok`: a generic template's body tail is not promoted onto its buffer —
+  // its instances are, each its own function — except a `__tuple<…>` answer.)
+  if rb >= 0 && !mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 && generic_promote_ok(e) {
     // (`leaves_on_every_path`: a body whose last statement leaves through a `return` on every
     // path has no tail value to deliver — its exits are judged together below,
     // `literal_exits_into_buffer`.)
@@ -3359,6 +3361,18 @@ pub fn arms_build_into_refs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> bool
 // it: a parameter is borrowed (`MergeAttr` — the result's deps name it); a local viewing only
 // parameters is copied into the caller's buffer (`Bind`, `materialize_return_into`), a choice
 // made on the first pass and kept by the second (`bound_already`).  Null for any other tail.
+// `generic_promote_ok` (`Parser::block` at "return from block"): the return promotion runs in a
+// plain function, and in a generic template only for a `__tuple<…>` answer.
+fn generic_promote_ok(e: el::El) -> boolean {
+  if el::def(e, e.context).def_type != el::DT_GENERIC {
+    return true;
+  }
+  match el::def(e, e.context).returned[0] ?? ir::TyVoid {
+    TyReference { n: gd } => gd >= 0 && el::def(e, gd).name.starts_with("__tuple<"),
+    _ => false
+  }
+}
+
 pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -> ir::Node? {
   d = e.context;
   bl = match code { NdBlock { block } => block[0], _ => return null };
@@ -3411,6 +3425,10 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
     if e.first_pass {
       if attr_nr(el::def(e, d), "__retbuf") >= 0 && !buffer_bound(e) {
         rename_onto(e, vars, rb, mw);
+        // (A buffer the copy's work ref took is no chain's: a literal `return` keeps its own.)
+        if !e.view_renamed.contains(d) {
+          e.view_renamed += [d];
+        }
       } else {
         el_trace::retpromo(e, vars, mw, "Bind");
         el_vars::unregister_work_ref(vars, mw);

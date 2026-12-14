@@ -1224,7 +1224,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       return null;
     }
     if e.first_pass {
-      el_ex_literal::literal_field_exprs(e, vars, it);
+      el_ex_literal::literal_field_exprs(e, vars, it, holder: elm);
       continue;
     }
     el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: [if link >= 0 { link } else { v }] });

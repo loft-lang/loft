@@ -415,7 +415,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     return ex(fw!, ir::TyVoid);
   }
-  if el_types::is_unknown(p.tp) {
+  // (A literal appended to a field whose element is named by a forward reference — `items:
+  // vector<Late>` above `struct Late` — is built into the field on the first pass, as
+  // `parse_vector` builds it: `field_append` reads the stub as the type it became.)
+  stub_field_append = e.first_pass && op == "+=" && e.p.nodes[rhs] is SVecLit && match el_types::base(p.tp) { TyVector { inner: sti } => match sti { TyUnknown { n: stn } => stn > 0, _ => false }, _ => false };
+  if el_types::is_unknown(p.tp) && !stub_field_append {
     if e.first_pass {
       _ = el_ex_assign::expression(e, vars, rhs);
     }
@@ -447,6 +451,19 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   is_tvfield = match el_ir::unspan(p.code) { NdBlock { block: tvb } => tvb[0].name == "tvfield", _ => false };
   if op == "+=" && !is_tvfield && e.p.nodes[rhs] is SVecLit && el_types::is_collection(el_types::base(p.tp)) {
     return el_ex_append::field_append(e, vars, p, rhs);
+  }
+  // A comprehension appended to a vector FIELD (`b.ops += [for o in b.ops { … }]`): the first pass
+  // reads it into the field, as `parse_vector_for` enters with `is_field` — the element temp
+  // borrowing the field's place, no buffer of its own.
+  if e.first_pass && op == "+=" && !is_tvfield && e.p.nodes[rhs] is SComprehension && el_types::base(p.tp) is TyVector && !(p.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") {
+    caplace = el_ir::unspan(p.code);
+    caholder = match caplace { NdCall { args: caa } => if len(caa) == 3 { el_ir::unspan(caa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+    caroot = place_root(e, caholder);
+    cain = match el_types::base(p.tp) { TyVector { inner: cai } => cai, _ => ir::TyUnknown { n: 0 } };
+    vars.comp_place = [caplace];
+    _ = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cain, field_deps: if caroot >= 0 { [caroot] } else { el_types::deps(p.tp) });
+    vars.comp_place = [];
+    return ex(ir::NdNull, ir::TyVoid);
   }
   // (A FIELD declared `vector<T>?` given a vector literal is written as its dense twin — Rust's
   // build is the same, the literal's items making it present — where the `?` is the field's own:
@@ -563,13 +580,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     cfholder = match cfplace { NdCall { args: cfa } => if len(cfa) == 3 { el_ir::unspan(cfa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
     cfroot = place_root(e, cfholder);
     cfin = match el_types::base(p.tp) { TyVector { inner: cfi } => cfi, _ => ir::TyUnknown { n: 0 } };
+    // (The first pass reads every one of them into the field, self-reading or not.)
+    if cfroot >= 0 && e.first_pass {
+      vars.comp_place = [cfplace];
+      _ = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin, field_deps: [cfroot]);
+      vars.comp_place = [];
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     if cfroot >= 0 && el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) {
-      if e.first_pass {
-        vars.comp_place = [cfplace];
-        _ = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin);
-        vars.comp_place = [];
-        return ex(ir::NdNull, ir::TyVoid);
-      }
       cfeld = if struct_ref(e, cfin) >= 0 { struct_ref(e, cfin) } else { 0 };
       cfelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: cfeld, dep: [cfroot] });
       el_vars::set_skip_free(vars, cfelm, "parse_vector_inner");

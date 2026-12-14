@@ -493,7 +493,13 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           }
         }
         if el_trace::on() {
-          el_trace::value(e, vars, at, t);
+          // Rust's first pass answers a struct literal as its record marked built in place
+          // (`Rewritten`: `parse_object` with no fresh record yet).  This port answers the record
+          // and keeps that fact out of the type, so no reader has to look through it; the trace
+          // states it as Rust does.
+          lit_stmt = se != null && e.p.nodes[se!] is SStructLit;
+          tt = if e.first_pass && lit_stmt && el_ir::unspan(x.code) is NdNull && t is TyReference { ir::TyRewritten { inner: t } } else { t };
+          el_trace::value(e, vars, at, tt);
           el_trace::vars(e, vars, at);
         }
         el_ex_proof::statement_proofs(e, vars, x.code);
@@ -2651,7 +2657,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if link && link_rd >= 0 && !declaring {
     link_inner = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     is_senum = el_types::base(link_inner) is TyEnum;
-    x = expression(e, vars, rhs!);
+    // (A record literal written through the link is built into it — `parse_object` with the link
+    // as `dest` — so on the first pass a field literal's element temp borrows the link: `["s"]`.)
+    x = if e.first_pass && !is_senum && el_ex_into::literal_of(e, rhs!, link_rd) { link_literal_first_pass(e, vars, v, link_rd, rhs!) } else { expression(e, vars, rhs!) };
     rec_tp = if is_senum { ir::TyEnum { n: link_rd, is_ref: true, dep: [] } } else { ir::TyReference { n: link_rd, dep: [] } };
     // C18 step 4, `@C185`, `@FR-F-ParamRef` (`param_writes_into` + `write_into_param`): a whole
     // write `p = val` through a `&R` / `&R?` / `&E` / `&E?` parameter copies INTO the linked
@@ -4205,6 +4213,19 @@ fn assign_amp_keyed_replace(e: el::El, vars: el_vars::Vars, v: integer, kcur: ir
   rep_args: vector<ir::Node> = [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt + kbit }] + held;
   ops += [el::cl(e, "OpReplaceKeyed", rep_args)];
   ex(ir::NdInsert { items: ops }, ir::TyVoid)
+}
+
+// The first-pass read of a record literal of `d` written through link `v`: its fields read with
+// the link as their holder, answering the record's type as `object_fresh` does.
+fn link_literal_first_pass(e: el::El, vars: el_vars::Vars, v: integer, d: integer, n: integer) -> Ex {
+  match e.p.nodes[n] {
+    SStructLit { fields: lfs } => {
+      el_ex_literal::name_fields(e, d, lfs);
+      el_ex_literal::first_pass_fields(e, vars, d, lfs, holder: v);
+    },
+    _ => {}
+  }
+  ex(ir::NdNull, ir::TyReference { n: d, dep: [] })
 }
 
 fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, rhs: integer) -> Ex {

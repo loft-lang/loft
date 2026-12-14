@@ -161,7 +161,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             return ex(el_ir::v_set(v, o_fb.code), ir::TyRewritten { inner: el_types::without_deps(o_fb.tp) });
           }
         }
-        o = update_value(e, vars, ud0, ufs, ub!);
+        o = update_value(e, vars, ud0, ufs, ub!, has_dest: v >= 0);
         if vars.bind_declares && !el_types::is_unknown(o.tp) && !(o.tp is TyNever) {
           _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o.tp));
         }
@@ -2939,7 +2939,11 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
       return null;
     }
     vars.comp_place = [fp!];
-    c = el_ex_loop::comprehension_into(e, vars, -1, n, declared: inner);
+    // (Its element temp borrows the record when the record is a local, `unique_elm_var` over the
+    // field: `["a"]` for `a = Inner { v: [for …] }`; a record built into a field place borrows
+    // nothing, as `field_vector`'s temp.)
+    cfr = match el_ir::unspan(r) { NdVar { n: crv } => crv, _ => -1 };
+    c = el_ex_loop::comprehension_into(e, vars, -1, n, declared: inner, field_deps: if cfr >= 0 { [cfr] } else { [] });
     vars.comp_place = [];
     if !e.first_pass && len(vars.lit_place) == 1 {
       cop = match c.code { NdInsert { items: cis } => mask_field_receiver(cis, fp!), _ => c.code };
@@ -3143,7 +3147,7 @@ pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at
 }
 
 // port: objects.rs parse_object_update (`S { f: v, ..base }` as a value)
-pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<integer>, base: integer) -> Ex {
+pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<integer>, base: integer, has_dest: boolean = false) -> Ex {
   d = d0;
   if !el_ex_object::literal_def(e, d) {
     li = el_ex_object::literal_instance(e, vars, d, fields, base: base);
@@ -3176,6 +3180,12 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
   }
   ret_bare = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   if e.first_pass {
+    // (An update with no local to build into mints its own work reference on this pass too,
+    // typed as the update — a variant's as the variant — ahead of its fields:
+    // `(None, _) => work_refs_p2(&ret)`.)
+    if !has_dest {
+      _ = el_vars::work_ref_p2(vars, ret_bare);
+    }
     el_ex_literal::first_pass_fields(e, vars, d, fields);
     _ = el_ex_assign::expression(e, vars, base);
     return ex(ir::NdNull, ret_bare);

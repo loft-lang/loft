@@ -30,6 +30,8 @@ use el_ex_vector;
 use el_expressions;
 use el_ex_copy;
 use el_retpromo;
+use ir_pass_tree;
+use scope_fn;
 
 // A `vector<T>?` local's type.
 fn nullable_vector(t: ir::TypeT) -> boolean {
@@ -3886,16 +3888,14 @@ pub fn leaves_on_every_path(v: ir::Node) -> boolean {
 
 // Every `return` value of `n`, in source order.
 fn returns_of(n: ir::Node, out: vector<ir::Node>) {
+  // (Every node, as Rust's `Value::walk` visits them: a `return` met inside an assignment's
+  // value or a call's argument is an exit as much as one standing as a statement.)
   match n {
     NdReturn { inner } => { out += [inner]; },
-    NdSpan { pos: _, inner } => returns_of(inner, out),
-    NdIf { cond, t, f } => { returns_of(cond, out); returns_of(t, out); returns_of(f, out); },
-    NdBlock { block } => { for o in block[0].operators { returns_of(o, out); } },
-    NdLoop { block } => { for o in block[0].operators { returns_of(o, out); } },
-    NdInsert { items } => { for o in items { returns_of(o, out); } },
-    NdSet { var: _, inner } => returns_of(inner, out),
-    NdCall { def_nr: _, args } => { for o in args { returns_of(o, out); } },
     _ => {}
+  }
+  for c in scope_fn::children(n) {
+    returns_of(c, out);
   }
 }
 
@@ -3919,20 +3919,9 @@ fn build_literal_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer,
       }
       n
     },
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: build_literal_exits(e, vars, inner, rb, result) },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: build_literal_exits(e, vars, t, rb, result), f: build_literal_exits(e, vars, f, rb, result) },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { build_literal_exits(e, vars, x, rb, result) }] },
-    NdBlock { block } => {
-      b = block[0];
-      b.operators = [for x in b.operators { build_literal_exits(e, vars, x, rb, result) }];
-      ir::NdBlock { block: [b] }
-    },
-    NdLoop { block } => {
-      b = block[0];
-      b.operators = [for x in b.operators { build_literal_exits(e, vars, x, rb, result) }];
-      ir::NdLoop { block: [b] }
-    },
-    _ => n
+    // (Every child down to a `return`, as Rust's `for_each_return_mut` walks them: the exits
+    // `returns_of` found are the exits rebuilt.)
+    _ => ir_pass_tree::with_children(n, [for c in scope_fn::children(n) { build_literal_exits(e, vars, c, rb, result) }])
   }
 }
 
@@ -3962,6 +3951,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
   exits: vector<ir::Node> = [];
   returns_of(code, exits);
   refs: vector<integer> = [];
+  all_literal = true;
   for x in exits {
     arms: vector<integer> = [];
     if exit_literal_refs(x, arms) {
@@ -3974,7 +3964,7 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
             refs += [w];
           }
         } else {
-          return code;
+          all_literal = false;
         }
       }
       continue;
@@ -3986,11 +3976,17 @@ pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node,
     if pv >= 0 && params.contains(pv) {
       continue;
     }
+    all_literal = false;
+  }
+  // (Any exit that is not a literal keeps every exit's own store; the trace says so only when
+  // there were literals to build in.)
+  if !all_literal || len(refs) == 0 {
+    if len(refs) > 0 {
+      el_trace::literal_exits(e, vars, 0, -1);
+    }
     return code;
   }
-  if len(refs) == 0 {
-    return code;
-  }
+  el_trace::literal_exits(e, vars, len(refs), rb);
   build_literal_exits(e, vars, code, rb, result)
 }
 
