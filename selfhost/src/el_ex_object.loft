@@ -36,6 +36,8 @@ use el_ex_into;
 use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
+use el_ex_operator;
+use el_ex_if;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -1543,7 +1545,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
       el_vars::set_skip_free(vars, fw, "parse_part_inner");
       // (The read bound for the call borrows nothing: the temporary lives for the call alone.)
-      return ex(el_ir::v_block([el_ir::v_set(fw, el_ex_null::block_typed(read.code, el_types::with_deps(read.tp, []))), cr.code], cr.tp, "fn_call_tmp"), cr.tp);
+      return ex(el_ir::v_block([el_ir::v_set(fw, el_ex_if::block_typed(read.code, el_types::with_deps(read.tp, []))), cr.code], cr.tp, "fn_call_tmp"), cr.tp);
     }
   }
   // The same through a CALL's result (`mk(1).f(21)`): the record held in a work ref first
@@ -4520,7 +4522,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
       kr_stub = key_rest(el::def(e, def_nr).name);
       is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
       is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
-      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },

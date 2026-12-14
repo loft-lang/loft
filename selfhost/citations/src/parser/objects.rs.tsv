@@ -6,13 +6,16 @@ port	selfhost/src/el_ex_bind.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_format.loft
+port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_into.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_name.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_operator.loft
 port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_vector.loft
 registered	@FR-R-FormatAppend	Writing a format string appended to a text into that text is the port's `format_append`.	selfhost/src/el_expressions.loft
 registered	loft#1408	A boxed local's value read keeps its `?` in the port's cell module.	selfhost/src/el_cell.loft

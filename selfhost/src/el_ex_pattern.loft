@@ -28,6 +28,8 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_if;
+use el_ex_return;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -1658,7 +1660,7 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
     bkn = vars.expect_node;
     bkt = vars.expect;
     if keyed_kind(el_types::base(vars.arm_expect)) {
-      el_ex_null::arm_expect(e, vars, body!, vars.arm_expect);
+      el_ex_if::arm_expect(e, vars, body!, vars.arm_expect);
     }
     b = el_ex_assign::parse_block(e, vars, body!, "match_arm", expected);
     vars.expect_node = bkn;
@@ -1685,7 +1687,7 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
           if len(block[0].operators) > 0 {
             c = el_convert::convert_admitting(e, vars, block[0].operators[-1]!, b.tp, expected);
             if c != null {
-              fixed = el_ex_null::retail(b.code, c!, expected);
+              fixed = el_ex_if::retail(b.code, c!, expected);
               if fixed != null {
                 return ex(fixed!, expected);
               }
@@ -1706,7 +1708,7 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
     vars.expect = vars.arm_expect;
   } else if el_types::base(vars.arm_expect) is TyVector || keyed_kind(el_types::base(vars.arm_expect)) {
     // (A literal of records answering the arm is read against the expected vector too.)
-    el_ex_null::arm_expect(e, vars, body!, vars.arm_expect);
+    el_ex_if::arm_expect(e, vars, body!, vars.arm_expect);
   }
   if el_ex_base::is_nullable_wrapper(e, el_types::base(expected)) {
     ns_syn = el_types::struct_enum_def(el_types::base(expected));
@@ -1722,7 +1724,7 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
   vars.expect_node = kept_node;
   vars.expect = kept_tp.tp;
   // An arm answering a call that may hand back an argument, in a bind's value: its copy.
-  lifted = el_ex_null::lift_borrowing_call(e, vars, x.code, x.tp);
+  lifted = el_ex_return::lift_borrowing_call(e, vars, x.code, x.tp);
   if lifted != null {
     return lifted!;
   }
@@ -1738,7 +1740,7 @@ pub fn arm_body(e: el::El, vars: el_vars::Vars, body: integer?, expected: ir::Ty
   // A tuple arm whose members join into the expected tuple (`(5, 7)` beside `(integer?,
   // integer?)`) is no conversion: it stands, and the match joins it (`join_tuple_arms`).
   if el_types::base(x.tp) is TyTuple && el_types::base(expected) is TyTuple {
-    tj = el_ex_null::join_tuple_arms(e, expected, x.tp);
+    tj = el_ex_if::join_tuple_arms(e, expected, x.tp);
     if tj != null && el_types::is_equal(e, tj!, expected) {
       return x;
     }

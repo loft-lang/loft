@@ -30,6 +30,7 @@ use scope_pure;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
 use el_ex_vector;
@@ -1661,7 +1662,7 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   e.context = d;
   built = el_ex_deliver::build_into_buffer(e, pv, code, rb, ret);
   if built == null {
-    built = el_ex_null::bind_tail_call(e, pv, code, rb);
+    built = el_ex_return::bind_tail_call(e, pv, code, rb);
   }
   if built != null {
     code = el_ex_deliver::literal_exits_into_buffer(e, pv, built!, rb, ret);

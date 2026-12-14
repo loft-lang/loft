@@ -29,6 +29,8 @@ use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
 use el_ex_null;
+use el_ex_operator;
+use el_ex_if;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_link;
@@ -1264,7 +1266,7 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
       if (nm == "OpEqContent" || nm == "OpNeContent") && len(a2) == 3 && a2[2]! == ir::NdInt { n: stale } {
         vsn = match el_types::base(bound) { TyReference { n: vn } => if e.value_structs.contains(vn) { vn } else { -1 }, _ => -1 };
         eq = if heap { el::cl(e, "OpEqContent", [a2[0]!, a2[1]!, a2[2]!]) } else if vsn >= 0 {
-          vx = el_ex_null::value_struct_eq(e, vars, "==", vsn, ex(a2[0]!, bound), ex(a2[1]!, bound));
+          vx = el_ex_operator::value_struct_eq(e, vars, "==", vsn, ex(a2[0]!, bound), ex(a2[1]!, bound));
           if vx != null && vx!.tp is TyBoolean { vx!.code } else { ir::NdNull }
         } else if el_types::base(bound) is TyTuple {
           // (A tuple compares member by member, as its concrete `==` does.)
@@ -1626,9 +1628,9 @@ pub fn resolve_order_stubs(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
       a2: vector<ir::Node> = [for a in args { resolve_order_stubs(e, vars, a, h, bound) }];
       form = order_form(el::def(e, def_nr).name);
       if form != "" && len(a2) == 2 && stub_call(e, def_nr, h) {
-        cmp = el_ex_null::operator_member(e, "compare", bound, bound);
+        cmp = el_ex_operator::operator_member(e, "compare", bound, bound);
         if cmp >= 0 {
-          x = el_ex_null::order_through_compare(e, vars, form, cmp, ex(a2[0]!, bound), ex(a2[1]!, bound));
+          x = el_ex_operator::order_through_compare(e, vars, form, cmp, ex(a2[0]!, bound), ex(a2[1]!, bound));
           if x.tp is TyBoolean && !(x.code is NdNull) {
             return x.code;
           }
@@ -3588,10 +3590,10 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
     b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
   }
-  x = el_ex_null::builtin_op(e, vars, op, a, b);
+  x = el_ex_operator::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
-  el_ex_null::arithmetic_span(e, at, op, x)
+  el_ex_operator::arithmetic_span(e, at, op, x)
 }
 
 // `Parser::width32_call_result` (`@FR-W-Call`, the answer's side, and `@FR-W-Count`): in a file
@@ -3980,7 +3982,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   // A default that halts (`?? panic("…")`, `?? exit(1)`) runs where the subject is absent, as
   // a jump does, and the coalesce is typed from the subject (@PLN179 finding 019); the first
   // pass takes every void default that way.
-  if (d.tp is TyVoid || d.tp is TyNever) && (e.first_pass || el_ex_null::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
+  if (d.tp is TyVoid || d.tp is TyNever) && (e.first_pass || el_ex_if::ends_in_halt(e, d.code)) && !(x.tp is TyVoid) {
     // (A struct-enum local read first into a bind's destination borrows nothing, as at a jump.)
     if strip_into && x.code is NdVar && el_convert::struct_enum(el_types::base(x.tp)) {
       x.tp = el_types::with_deps(x.tp, []);
@@ -4106,7 +4108,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // bind's destination: then no call arm is homed.)
     rxv = match el_ir::unspan(x.code) { NdVar { n: rx } => rx, _ => -1 };
     rjt = el_types::with_deps(res_base, [rxv]);
-    rdc = if !e.first_pass && rxv >= 0 && !vars.coalesce_is_bind { el_ex_null::own_join_arm(e, vars, d.code, rjt) } else { d.code };
+    rdc = if !e.first_pass && rxv >= 0 && !vars.coalesce_is_bind { el_ex_if::own_join_arm(e, vars, d.code, rjt) } else { d.code };
     return ex(el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [x.code]), x.code, rdc), if dtp is TyOptional { ir::TyOptional { inner: res_base } } else { res_base });
   }
   // (A variant subject's holder is the second pass's alone: Rust's first pass mints none — for
@@ -4254,7 +4256,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [hv]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [hv, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
     // The join VIEWS the slot's root, so a call default gets its home in this frame
     // (`join-arm-owner`, the call's own buffer reused: `materialise_owned_call`), a bind's too.
-    pdc = el_ex_null::own_join_arm(e, vars, d.code, pt);
+    pdc = el_ex_if::own_join_arm(e, vars, d.code, pt);
     return ex(el_ir::v_block(spre + [el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
   if !match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false } {

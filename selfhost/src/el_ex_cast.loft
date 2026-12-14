@@ -28,6 +28,7 @@ use el_ex_call;
 use el_op_def;
 use el_ex_format;
 use el_ex_null;
+use el_ex_if;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_for;
@@ -892,7 +893,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
             if open_end || last_fit || el_types::is_unknown(tx.tp) {
               item = pfb;
             } else {
-              ju = el_ex_null::int_arm_union(e, pfb, el_types::base(p_till));
+              ju = el_ex_if::int_arm_union(e, pfb, el_types::base(p_till));
               item = if ju != null { el_types::base(ju!) } else { pfb };
             }
           } else {
