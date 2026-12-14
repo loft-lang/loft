@@ -15,6 +15,7 @@ use syntax;
 use el;
 use el_types;
 use el_vars;
+use el_ir;
 use diagnostics;
 
 struct ConstBind {
@@ -34,6 +35,8 @@ struct SynDiagState {
   ended_vars: vector<text>,
   known_globals: vector<text>,
   skip_scope_name: text,
+  unread_writes: vector<text>,
+  unread_ats: vector<integer>,
 }
 
 fn is_scalar_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -139,7 +142,10 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
     return;
   }
   nd = e.p.nodes[tp_idx!]!;
-  if nd is STy { at, name, args, keys } {
+  if nd is STy { at, name, args, keys, not_null } {
+    if not_null {
+      el::diag_advice(e, "not-null-deprecated", at, "`not null` is deprecated and has no effect — a type is non-null by default now");
+    }
     if is_keyed_collection_name(name) && len(args) > 0 && len(keys) == 0 {
       el::diag_error(e, at, "a keyed collection needs at least one key field");
     }
@@ -318,6 +324,7 @@ fn pop_block_live(st: &SynDiagState, saved_live: integer, saved_plain: integer, 
   while len(st.live_vars) > saved_live {
     nm = st.live_vars[len(st.live_vars) - 1]!;
     st.live_vars.remove(len(st.live_vars) - 1);
+    clear_unread_write(st, nm);
     if record_ended && !st.known_globals.contains(nm) && !st.ended_vars.contains(nm) {
       st.ended_vars += [nm];
     }
@@ -578,6 +585,169 @@ fn walk_call_arg_diag(
   }
 }
 
+fn is_all_upper_ident(nm: text) -> boolean {
+  if nm == "" || nm.starts_with("_") {
+    return false;
+  }
+  has_up = false;
+  for ch in nm {
+    if ch >= 'a' && ch <= 'z' {
+      return false;
+    }
+    if ch >= 'A' && ch <= 'Z' {
+      has_up = true;
+    }
+  }
+  has_up
+}
+
+fn clear_unread_write(st: &SynDiagState, nm: text) {
+  if !st.unread_writes.contains(nm) {
+    return;
+  }
+  nw: vector<text> = [];
+  na: vector<integer> = [];
+  for w in st.unread_writes {
+    if w != nm {
+      nw += [w];
+      na += [st.unread_ats[w#index]!];
+    }
+  }
+  st.unread_writes = nw;
+  st.unread_ats = na;
+}
+
+fn clear_all_unread(st: &SynDiagState) {
+  st.unread_writes = [];
+  st.unread_ats = [];
+}
+
+fn is_var_captured_in_def(def: ir::Definition?, nm: text) -> boolean {
+  if def == null {
+    return false;
+  }
+  for mc in def!.mutated_captures {
+    if mc.name == nm {
+      return true;
+    }
+  }
+  for v in def!.variables.variables {
+    if v.name == nm && v.captured {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_var_const_in_def(def: ir::Definition?, nm: text) -> boolean {
+  if def == null {
+    return false;
+  }
+  for v in def!.variables.variables {
+    if v.name == nm && v.value_const {
+      return true;
+    }
+  }
+  false
+}
+
+fn note_var_write(cx: el::El, def: ir::Definition?, st: &SynDiagState, nm: text, at: integer) {
+  if nm == "" || nm.starts_with("_") || st.amp_vars.contains(nm) || find_const_bind(st.consts, nm) >= 0 || is_var_const_in_def(def, nm) || is_var_captured_in_def(def, nm) {
+    return;
+  }
+  for w in st.unread_writes {
+    if w == nm {
+      prev_at = st.unread_ats[w#index]!;
+      el::diag_warn(cx, "dead-assignment", prev_at, "Dead assignment — '{nm}' is overwritten before being read");
+      st.unread_ats[w#index] = at;
+      return;
+    }
+  }
+  st.unread_writes += [nm];
+  st.unread_ats += [at];
+}
+
+fn expr_roots_in_const_place_call(p: syntax::Syntax, b: ir::Bundle, idx: integer?) -> text {
+  cur = idx;
+  #ends "each step peels a field, subscript or paren to a child syntax node"
+  while cur != null {
+    ci = cur!;
+    if ci < 0 || ci >= len(p.nodes) {
+      return "";
+    }
+    match p.nodes[ci]! {
+      SParen { e } => { cur = e; continue; }
+      SMember { e, name: mnm, call } => {
+        if !call {
+          cur = e;
+          continue;
+        }
+        for cd in b.data.definitions {
+          if cd.def_type == el::DT_FUNCTION && cd.name.starts_with("t_") && cd.name.ends_with("_{mnm}") && cd.returned_const {
+            return mnm;
+          }
+        }
+        return "";
+      }
+      SIndex { e } => { cur = e; continue; }
+      SCall { f } => {
+        if f != null {
+          match p.nodes[f!]! {
+            SName { name: cfn, member: cm } => if cm == "" {
+              for cd in b.data.definitions {
+                if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cfn}" && cd.returned_const {
+                  return cfn;
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+        return "";
+      }
+      _ => { return ""; }
+    }
+  }
+  ""
+}
+
+fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Definition?, target: integer) -> boolean {
+  if def == null || target < 0 || target >= len(p.nodes) {
+    return false;
+  }
+  match p.nodes[target]! {
+    SMember { e: recv, name: fnm, call } => {
+      if call || recv == null {
+        return false;
+      }
+      match p.nodes[recv!]! {
+        SName { name: rnm, member: rm } => {
+          if rm != "" {
+            return false;
+          }
+          for v in def!.variables.variables {
+            if v.name == rnm && len(v.type_def) > 0 {
+              bt = el_types::base(el_types::peel_link(v.type_def[0]!));
+              if bt is TyReference { n } {
+                if n >= 0 && n < len(b.data.definitions) {
+                  for fa in b.data.definitions[n]!.attributes {
+                    if fa.name == fnm {
+                      return !el_types::is_pointer(fa.typedef[0] ?? ir::TyVoid);
+                    }
+                  }
+                }
+              }
+            }
+          }
+          false
+        }
+        _ => false
+      }
+    }
+    _ => false
+  }
+}
+
 #long "inherited"
 fn walk_fn_syn_diags(
   cx: el::El,
@@ -594,16 +764,34 @@ fn walk_fn_syn_diags(
   nd = cx.p.nodes[idx]!;
   match nd {
     SName { at, name, member } => {
-      if member == "" && name != st.skip_scope_name && !st.live_vars.contains(name) && st.ended_vars.contains(name) {
-        el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended");
+      if member == "" && name != st.skip_scope_name {
+        clear_unread_write(st, name);
+        if !st.live_vars.contains(name) && st.ended_vars.contains(name) {
+          el::diag_error_coded(cx, "local-out-of-scope", at, "`{name}` was bound inside a block that has ended");
+        }
       }
     }
     SBlock { stmts } => {
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
+      term_kind = "";
       for s in stmts {
+        if term_kind != "" {
+          el::diag_warn(cx, "unreachable-code", cx.p.nodes[s].at, "Unreachable code after {term_kind}");
+          term_kind = "";
+        }
         walk_fn_syn_diags(cx, b, def, s, is_gen, true, st);
+        match cx.p.nodes[s]! {
+          SStmt { e: se } => if se != null {
+            match cx.p.nodes[se!]! {
+              SJump { kind } => { term_kind = kind; },
+              _ => {}
+            }
+          },
+          SJump { kind } => { term_kind = kind; },
+          _ => {}
+        }
       }
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
@@ -632,6 +820,7 @@ fn walk_fn_syn_diags(
       if ye != null {
         walk_fn_syn_diags(cx, b, def, ye!, is_gen, false, st);
       }
+      clear_all_unread(st);
     }
     SJump { at, kind, e: je } => {
       if kind == "return" && is_gen && je != null {
@@ -640,9 +829,11 @@ fn walk_fn_syn_diags(
       if je != null {
         walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
       }
+      clear_all_unread(st);
     }
     SFor { binds: fbinds, source, par, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
+      clear_all_unread(st);
       src_root = match cx.p.nodes[source]! { SName { name: sn } => sn, _ => "" };
       saved_loops = len(st.loop_vars);
       saved_consts = len(st.consts);
@@ -671,6 +862,7 @@ fn walk_fn_syn_diags(
       if body != null {
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
       }
+      clear_all_unread(st);
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
       #decreases len(st.consts) - saved_consts
@@ -679,6 +871,7 @@ fn walk_fn_syn_diags(
     }
     SComprehension { binds: fbinds, source, filter, body } => {
       walk_fn_syn_diags(cx, b, def, source, is_gen, false, st);
+      clear_all_unread(st);
       saved_loops = len(st.loop_vars);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
@@ -689,11 +882,13 @@ fn walk_fn_syn_diags(
       }
       if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
       if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
+      clear_all_unread(st);
       #decreases len(st.loop_vars) - saved_loops
       while len(st.loop_vars) > saved_loops { st.loop_vars.remove(len(st.loop_vars) - 1); }
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
     SWhile { cond, body } => {
+      clear_all_unread(st);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
@@ -702,10 +897,14 @@ fn walk_fn_syn_diags(
       if body != null {
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
       }
+      clear_all_unread(st);
       pop_block_live(st, saved_live, saved_plain, saved_amp, true);
     }
     SLet { at, fixed, name: lname, amp, tp, e: rhs } => {
       check_syn_type(cx, tp);
+      if !fixed && !st.live_vars.contains(lname) && !st.known_globals.contains(lname) && is_all_upper_ident(lname) {
+        el::diag_advice(cx, "upper-case-local", at, "Variable '{lname}' is UPPER_CASE — that style is reserved for constants");
+      }
       existing_ci = find_const_bind(st.consts, lname);
       if existing_ci >= 0 {
         emit_const_modify_err(cx, at, st.consts[existing_ci]!);
@@ -721,6 +920,9 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
+            if !fixed && expr_roots_in_const_place_call(cx.p, b, inner_u) != "" {
+              el::diag_error(cx, uat, "Cannot bind mutable link '{lname}' to a `const &` return place — declare `const {lname} = &…` or copy without `&`");
+            }
             if inner_u != null {
               lwa = loop_word_of(cx.p, b, def, inner_u!, st);
               if lwa != "" {
@@ -739,6 +941,9 @@ fn walk_fn_syn_diags(
         if !st.live_vars.contains(lname) { st.skip_scope_name = lname; }
         walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
         st.skip_scope_name = prev_skip;
+        if !amp && !fixed {
+          note_var_write(cx, def, st, lname, at);
+        }
       }
       add_live_var(st, lname);
       if amp || is_amp_rhs {
@@ -770,8 +975,12 @@ fn walk_fn_syn_diags(
         }
       }
     }
-    SAssign { at, op, target, e: rhs } => {
+    SAssign { at, fixed, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
+      cp_target_fn = expr_roots_in_const_place_call(cx.p, b, target);
+      if cp_target_fn != "" {
+        el::diag_error(cx, at, "Cannot modify place returned by '{cp_target_fn}': it is declared `-> const &…`");
+      }
       is_amp_lhs = is_amp_unary(cx.p, target);
       if is_amp_lhs {
         el::diag_error(cx, at, "`&` cannot appear on the left of an assignment");
@@ -809,14 +1018,18 @@ fn walk_fn_syn_diags(
         SName { name: tn, member: tm } => if op == "=" && tm == "" { tn } else { "" },
         _ => ""
       };
+      if plain_lhs != "" && !fixed && !st.live_vars.contains(plain_lhs) && !st.known_globals.contains(plain_lhs) && is_all_upper_ident(plain_lhs) {
+        el::diag_advice(cx, "upper-case-local", at, "Variable '{plain_lhs}' is UPPER_CASE — that style is reserved for constants");
+      }
       if plain_lhs != "" && rhs != null && !st.live_vars.contains(plain_lhs) {
         self_at = expr_reads_var_at(cx.p, rhs!, plain_lhs, st.known_globals);
         if self_at >= 0 {
           el::diag_error(cx, self_at, "`{plain_lhs}` is read in the statement that binds it");
         }
       }
+      allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, target));
       // Check rebinding a plain non-`&` variable to `&place` (`x = &p`):
-      if is_amp_rhs {
+      if is_amp_rhs && allow_amp_rhs {
         match tnd {
           SName { name: tn2 } => {
             if st.plain_vars.contains(tn2) && !st.amp_vars.contains(tn2) {
@@ -833,10 +1046,13 @@ fn walk_fn_syn_diags(
       if plain_lhs == "" && !is_amp_lhs {
         walk_fn_syn_diags(cx, b, def, target, is_gen, false, st);
       }
-      if is_amp_rhs && rhs != null {
+      if is_amp_rhs && allow_amp_rhs && rhs != null {
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
+            if plain_lhs != "" && !fixed && expr_roots_in_const_place_call(cx.p, b, inner_u) != "" {
+              el::diag_error(cx, uat, "Cannot bind mutable link '{plain_lhs}' to a `const &` return place — declare `const {plain_lhs} = &…` or copy without `&`");
+            }
             if inner_u != null {
               lwa = loop_word_of(cx.p, b, def, inner_u!, st);
               if lwa != "" {
@@ -855,6 +1071,9 @@ fn walk_fn_syn_diags(
         if plain_lhs != "" && !st.live_vars.contains(plain_lhs) { st.skip_scope_name = plain_lhs; }
         walk_fn_syn_diags(cx, b, def, rhs!, is_gen, false, st);
         st.skip_scope_name = prev_skip;
+        if plain_lhs != "" {
+          note_var_write(cx, def, st, plain_lhs, at);
+        }
       }
       if plain_lhs != "" {
         add_live_var(st, plain_lhs);
@@ -916,6 +1135,7 @@ fn walk_fn_syn_diags(
       if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
     }
     SVarAttr { at, var, attr, arg, tp } => {
+      clear_unread_write(st, var);
       check_syn_type(cx, tp);
       if arg != null {
         walk_fn_syn_diags(cx, b, def, arg!, is_gen, false, st);
@@ -992,9 +1212,7 @@ fn walk_fn_syn_diags(
         if spec < spec_end {
           sp = hole_spec_text(cx.p, spec, spec_end);
           k = infer_simple_syn_kind(cx, b, def, he);
-          if k == "text" && sp.starts_with("0") && sp.size() > 1 && sp.byte_at(1) >= 48 && sp.byte_at(1) <= 57 {
-            el::diag_error(cx, at, "Zero-padding has no effect on text");
-          } else if k == "integer" && sp.find(".") != null {
+          if k == "integer" && sp.find(".") != null {
             el::diag_error(cx, at, "a precision has no effect on integer");
           }
         }
@@ -1002,11 +1220,13 @@ fn walk_fn_syn_diags(
     }
     SIf { cond, then, other } => {
       walk_fn_syn_diags(cx, b, def, cond, is_gen, false, st);
+      clear_all_unread(st);
       saved_then = len(st.live_vars);
       saved_p1 = len(st.plain_vars);
       saved_a1 = len(st.amp_vars);
       collect_is_binders(cx.p, cond, false, st);
       walk_fn_syn_diags(cx, b, def, then, is_gen, false, st);
+      clear_all_unread(st);
       pop_block_live(st, saved_then, saved_p1, saved_a1, true);
       if other != null {
         saved_else = len(st.live_vars);
@@ -1014,6 +1234,7 @@ fn walk_fn_syn_diags(
         saved_a2 = len(st.amp_vars);
         collect_is_binders(cx.p, cond, true, st);
         walk_fn_syn_diags(cx, b, def, other!, is_gen, false, st);
+        clear_all_unread(st);
         pop_block_live(st, saved_else, saved_p2, saved_a2, true);
       } else {
         // `if x is not V { r } { return ...; }`: captures from a negated `is not` guard remain live after a diverging `then`.
@@ -1084,6 +1305,7 @@ fn walk_fn_syn_diags(
     }
     SLambda { params: lparams, ret: lret, body: lbody, names: lnames } => {
       check_syn_type(cx, lret);
+      clear_all_unread(st);
       saved_live = len(st.live_vars);
       saved_plain = len(st.plain_vars);
       saved_amp = len(st.amp_vars);
@@ -1106,11 +1328,13 @@ fn walk_fn_syn_diags(
         lam_gen = is_iterator_syn_type(cx.p, lret);
         walk_fn_syn_diags(cx, b, def, lbody!, lam_gen, false, st);
       }
+      clear_all_unread(st);
       pop_block_live(st, saved_live, saved_plain, saved_amp, false);
       st.ended_vars = prev_ended;
     }
     SMatch { subject, arms } => {
       walk_fn_syn_diags(cx, b, def, subject, is_gen, false, st);
+      clear_all_unread(st);
       for a in arms {
         if cx.p.nodes[a]! is SArm { pats, guard, body } {
           saved_arm = len(st.live_vars);
@@ -1121,6 +1345,7 @@ fn walk_fn_syn_diags(
           }
           if guard != null { walk_fn_syn_diags(cx, b, def, guard!, is_gen, false, st); }
           if body != null { walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st); }
+          clear_all_unread(st);
           pop_block_live(st, saved_arm, saved_p, saved_a, true);
         }
       }
@@ -1196,11 +1421,16 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
               } else {
                 field_names += [fnm];
               }
+              has_const_mod = fixed;
+              has_virtual_mod = false;
               for mi in mods {
                 match e.p.nodes[mi]! {
                   SFieldMod { kind: mkind } => {
-                    if fixed && mkind == "virtual" {
-                      el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
+                    if mkind == "const" {
+                      has_const_mod = true;
+                    }
+                    if mkind == "virtual" {
+                      has_virtual_mod = true;
                     }
                   }
                   SFieldType { tp } => {
@@ -1208,6 +1438,9 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
                   }
                   _ => {}
                 }
+              }
+              if has_const_mod && has_virtual_mod {
+                el::diag_error(e, fat, "`const virtual(…)` is redundant — a virtual field is already computed and read-only");
               }
             }
             SFieldType { tp } => {
@@ -1280,6 +1513,8 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
           ended_vars: [],
           known_globals: known_globals,
           skip_scope_name: "",
+          unread_writes: [],
+          unread_ats: [],
         };
         for pi in params {
           match e.p.nodes[pi]! {
@@ -1321,6 +1556,23 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
             }
           }
           walk_fn_syn_diags(e, b, def_opt, body!, is_gen, false, st);
+        }
+      }
+      SInterface { members } => {
+        for mi in members {
+          match e.p.nodes[mi]! {
+            SIFn { at: mat, name: mfnm, ret: mret, body: mbody } => {
+              if mbody != null && mret != null && !is_iterator_syn_type(e.p, mret) {
+                if e.p.nodes[mbody!]! is SBlock { stmts } {
+                  if len(stmts) == 0 {
+                    mrnm = match e.p.nodes[mret!]! { STy { name: mtn } => mtn, _ => "default" };
+                    el::diag_warn(e, "empty-body-return", mat, "empty body on `{mfnm}` implicitly returns the default `{mrnm}`");
+                  }
+                }
+              }
+            }
+            _ => {}
+          }
         }
       }
       _ => {}
@@ -1488,5 +1740,182 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
     el::diag_error_coded(e, "unknown-variable", e.at, "Unknown variable '{name}' — did you mean '{s}'?");
   } else {
     el::diag_error(e, e.at, "Unknown variable '{name}'");
+  }
+}
+
+fn fn_body_writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdSet { var } => if var == x { return true; },
+    NdTuplePut { var } => if var == x { return true; },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCreateStack" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: x } { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if fn_body_writes_var(e, c, x) {
+      return true;
+    }
+  }
+  false
+}
+
+fn syn_mentions_ident(p: syntax::Syntax, idx: integer, want: text) -> boolean {
+  if idx < 0 || idx >= len(p.nodes) { return false; }
+  nd = p.nodes[idx]!;
+  match nd {
+    syntax::SName { name, member } => if member == "" && name == want { return true; },
+    syntax::SBin { l, r } => { return syn_mentions_ident(p, l, want) || syn_mentions_ident(p, r, want); },
+    syntax::SUnary { e: ue } => if ue != null { return syn_mentions_ident(p, ue!, want); },
+    syntax::SParen { e: pe } => if pe != null { return syn_mentions_ident(p, pe!, want); },
+    syntax::SCall { f, args } => {
+      if f != null && syn_mentions_ident(p, f!, want) { return true; }
+      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
+    },
+    syntax::SArg { e: ae } => if ae != null { return syn_mentions_ident(p, ae!, want); },
+    syntax::SMember { e: me, args } => {
+      if me != null && syn_mentions_ident(p, me!, want) { return true; }
+      for a in args { if syn_mentions_ident(p, a, want) { return true; } }
+    },
+    syntax::SIndex { e: ie, keys } => {
+      if ie != null && syn_mentions_ident(p, ie!, want) { return true; }
+      for k in keys { if syn_mentions_ident(p, k, want) { return true; } }
+    },
+    syntax::SIf { cond, then, other } => {
+      if syn_mentions_ident(p, cond, want) || syn_mentions_ident(p, then, want) { return true; }
+      if other != null && syn_mentions_ident(p, other!, want) { return true; }
+    },
+    _ => {}
+  }
+  false
+}
+
+fn param_read_by_default(e: el::El, params: vector<integer>, pnm: text) -> boolean {
+  for pi in params {
+    match e.p.nodes[pi]! {
+      syntax::SParam { init } => if init != null && syn_mentions_ident(e.p, init!, pnm) {
+        return true;
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
+fn is_hidden_attr(e: el::El, d: integer, nm: text) -> boolean {
+  for a in el::def(e, d).attributes {
+    if a.hidden && a.name == nm {
+      return true;
+    }
+  }
+  false
+}
+
+fn ref_type_has_drop_hook(e: el::El, tp: ir::TypeT) -> boolean {
+  match el_types::base(tp) {
+    TyReference { n: drd } => {
+      if drd >= 0 && drd < len(e.b.data.definitions) {
+        tnm = el::def(e, drd).name;
+        return el::def_nr(e, "t_{len(tnm)}{tnm}_#drop") >= 0 || el::def_nr(e, "t_{len(tnm)}{tnm}_OpDropAll") >= 0;
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn is_amp_param_syn(e: el::El, params: vector<integer>, pnm: text) -> boolean {
+  for pi in params {
+    match e.p.nodes[pi]! {
+      syntax::SParam { name: snm, amp } => if snm == pnm && amp { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
+// Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
+pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>) {
+  body_node = el::def(e, d).code[0] ?? ir::NdNull;
+  body_at = e.p.nodes[body_syn].at;
+  for v in vars.vars {
+    nr = v#index;
+    spelled = el_vars::written_name_of(vars, nr);
+    if vars.promoted_shadows.contains(nr) || v.name.starts_with("_") || spelled.contains("#") {
+      continue;
+    }
+    if v.argument && (is_hidden_attr(e, d, v.name) || param_read_by_default(e, params, v.name)) {
+      continue;
+    }
+    if !v.argument && !el_ir::reads_var(body_node, nr) {
+      continue;
+    }
+    vtp = v.type_def[0] ?? ir::TyUnknown { n: 0 };
+    if el_vars::is_unknown(vtp) {
+      continue;
+    }
+    if v.argument && (el_ir::reads_var(body_node, nr) || fn_body_writes_var(e, body_node, nr)) {
+      continue;
+    }
+    if !v.argument && ref_type_has_drop_hook(e, vtp) {
+      continue;
+    }
+    mut_cap = len([for mc in el::def(e, d).mutated_captures if mc.name == spelled { 1 }]) > 0;
+    if v.uses == 0 && !v.captured && !vars.captured.contains(nr) && !mut_cap && (!v.argument || spelled != "self") && el::def_nr(e, spelled) < 0 {
+      tok_at = body_at;
+      if v.argument {
+        for pi in params {
+          match e.p.nodes[pi]! {
+            syntax::SParam { at: pat, name: pnm } => if pnm == spelled { tok_at = el::name_tok(e, pat, spelled); },
+            _ => {}
+          }
+        }
+      } else {
+        tok_at = el::name_tok(e, body_at, spelled);
+      }
+      el::diag_warn(e, "never-read", tok_at, "{if v.argument { "Parameter" } else { "Variable" }} {spelled} is never read");
+    }
+  }
+  for pi in params {
+    match e.p.nodes[pi]! {
+      syntax::SParam { at: pat, name: pnm, fixed } => {
+        if fixed {
+          p_nr = el_vars::var(vars, pnm);
+          if p_nr >= 0 {
+            btp = el_types::peel_link(el_vars::tp(vars, p_nr));
+            is_prim = btp is TyInteger || btp is TyFloat || btp is TySingle || btp is TyBoolean || btp is TyCharacter;
+            mut_cap_p = len([for mc in el::def(e, d).mutated_captures if mc.name == pnm { 1 }]) > 0;
+            if is_prim && !mut_cap_p && !fn_body_writes_var(e, body_node, p_nr) {
+              el::diag_warn(e, "needless-const-parameter", pat, "Parameter '{pnm}' is const but is never modified; 'const' has no effect on an unmodified primitive parameter");
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+pub fn report_struct_constant_refusal(e: el::El, at: integer, name: text, what: text, tn: text) {
+  fn_name = name.to_lowercase();
+  el::diag_error(e, at, "constant '{name}' {what} — a struct constant is pre-built in the constant store from its literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
+}
+
+pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text) {
+  fn_name = name.to_lowercase();
+  is_slice = val_syn >= 0 && val_syn < len(e.p.nodes) && match e.p.nodes[val_syn]! { syntax::SIndex { range } => range, _ => false };
+  if is_slice {
+    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
+  } else {
+    el::diag_error(e, at, "constant '{name}' is built from an expression the constant store cannot pre-build — its elements are pre-built in the constant store from their literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
+  }
+}
+
+pub fn report_scalar_or_text_constant_refusal(e: el::El, at: integer, name: text, tp: ir::TypeT, slot: boolean, kind_nm: text) {
+  fn_name = name.to_lowercase();
+  if el_types::base(tp) is TyText && slot {
+    el::diag_error(e, at, "text constant '{name}' is assembled in a way that cannot be pasted at a use site — a constant is inlined at every reference, and this initialiser builds its value across more than one buffer.  Use a zero-argument function instead: `fn {fn_name}() -> text {{ … }}`, then call `{fn_name}()`");
+  } else if slot {
+    el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");
+  } else {
+    el::refuse(e, "a constant of this kind: {kind_nm}");
   }
 }

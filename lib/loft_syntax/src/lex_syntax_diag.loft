@@ -76,9 +76,10 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   // parameter, or return type (`-> &T`).  Scan tokens on the failing line `ln` because PEG
   // fallback to expression parsing (`vector < &T >`) can advance `p.farthest` past `&`.
   ti = 0;
+  found_bad_amp = false;
   #decreases len(p.src) - ti
   while ti < len(p.src) {
-    if (p.line[ti] ?? 0) == ln && (p.src[ti]! is Amp) {
+    if p.src[ti]! is Amp {
       p1 = tok_at(p, ti - 1);
       p2 = tok_at(p, ti - 2);
       n1 = tok_at(p, ti + 1);
@@ -97,19 +98,23 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
         }
       }
       if bad_amp {
+        amp_ln = p.line[ti] ?? ln;
         amp_col = p.col[ti] ?? cl;
         diagnostics::add_at(
           d,
           diagnostics::DG_ERROR,
           "`&` marks a variable, a parameter or a return type as a link to a place",
           target_file,
-          ln,
+          amp_ln,
           amp_col
         );
-        return;
+        found_bad_amp = true;
       }
     }
     ti += 1;
+  }
+  if found_bad_amp {
+    return;
   }
 
   if cur is Amp && ((prev is KwAs) || (prev is Lt) || (prev is Comma && !(prev2 is LParen)) || (prev is Colon) || (prev is Assign && (prev2 is Ident))) {

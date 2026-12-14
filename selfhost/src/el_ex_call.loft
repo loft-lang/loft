@@ -1139,7 +1139,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
   match u {
     NdBlock { block } => {
       nm = block[0].name;
-      if nm == "tvfield" || nm == "tvfieldset" || nm == "tvobject" || nm == "materialized_amp_field" {
+      if nm == "tvfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "materialized_amp_field" {
         return true;
       }
     },
@@ -1319,6 +1319,47 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if bl.name == "tvfieldset" {
         bl.operators = ops;
         return el_ex_name::lower_open_field_set(e, vars, bl, h, bound);
+      }
+      if !is_tv_bound && bl.name == "tvparamset" && len(ops) == 3 {
+        pv = match el_ir::unspan(ops[0]!) { NdInt { n: pvn } => pvn, _ => -1 };
+        vbl = match el_ir::unspan(ops[2]!) { NdBlock { block: pvb } => if len(pvb) > 0 { pvb[0] } else { null }, _ => null };
+        if pv >= 0 && pv < len(vars.vars) && vars.vars[pv].argument && vbl != null && len(vbl!.operators) > 0 {
+          vtp = el_vars::tp(vars, pv);
+          linner = match el_types::base(vtp) { TyRefVar { inner: pvi } => pvi, _ => ir::TyVoid };
+          lbase = el_types::base(linner);
+          lrd = match lbase {
+            TyReference { n: lrn } => if starts_with(el::def(e, lrn).name, "__tuple<") { -1 } else { lrn },
+            TyEnum { n: len_n, is_ref: len_r } => if len_r { len_n } else { -1 },
+            _ => -1
+          };
+          val_code = vbl!.operators[0]!;
+          val_tp = vbl!.result[0] ?? ir::TyVoid;
+          is_se = lbase is TyEnum;
+          opt_in = linner is TyOptional;
+          writes_in = lrd >= 0
+            && el_types::type_var(e, lbase) < 0
+            && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null
+            && (!is_se || env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null)
+            && !(val_tp is TyNull)
+            && (!opt_in || (binds::slot_link_def(e.b, vtp) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(val_tp is TyOptional)));
+          if writes_in {
+            rec_tp = if is_se { ir::TyEnum { n: lrd, is_ref: true, dep: [] } } else { ir::TyReference { n: lrd, dep: [] } };
+            kt = el::def(e, lrd).known_type;
+            bit = if (el_ir::unspan(val_code) is NdCall) && el_ex_link::gives_away_its_store(e, val_code) { 32768 } else { 0 };
+            src_c = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: pv }, val_code, lrd, kt);
+            dst_p = el_ex_place::release_displaced_closures(e, vars, ir::NdVar { n: pv }, ir::NdVar { n: pv }, rec_tp);
+            copy_op = el::cl(e, "OpCopyRecord", [src_c, dst_p, ir::NdInt { n: kt + bit }]);
+            if !opt_in {
+              return copy_op;
+            }
+            iw = el_vars::work_ref_p2(vars, rec_tp);
+            el_vars::set_skip_free(vars, iw, "install_into_empty_param");
+            fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], rec_tp, "param_install");
+            install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: pv }])]), el_ir::v_set(pv, fresh), ir::NdNull);
+            return ir::NdInsert { items: [install, copy_op] };
+          }
+        }
+        return ops[1]!;
       }
       if bl.name == "tvobject" {
         bl.operators = ops;
@@ -2919,6 +2960,18 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
         el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
       }
+      match at {
+        TyOptional { inner: ain } => {
+          p_inner = el_types::peel_link(pt);
+          if !(p_inner is TyOptional) {
+            cn_a = el_dispatch::original_name(def.name);
+            what_a = "parameter {a#index + 1} of `{cn_a}`";
+            cure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_a, el_convert::source_type_name(e, ain), true) };
+            _ = el_convert::nstore_unwrap_report(e, ain, p_inner, what_a, e.at, cure_for: cure_a);
+          }
+        },
+        _ => {}
+      }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {
         return null;
@@ -3403,6 +3456,9 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
     b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
   }
+  if !e.first_pass && (op == "/" || op == "%") && (el_ir::unspan(b.code) == ir::NdInt { n: 0 } || el_ir::unspan(b.code) == ir::NdLong { n: 0 }) {
+    el::diag_warn(e, "divide-by-constant-zero", at, "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
+  }
   x = el_ex_null::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
@@ -3695,6 +3751,14 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
+  if !e.first_pass && (el_types::base(x.tp) is TyBoolean) && match e.p.nodes[l] { SBin { op: clop } => is_comparison(clop) || clop == "&&" || clop == "and" || clop == "||" || clop == "or", _ => false } {
+    el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
+  } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
+    nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
+    if nn_fld != "" {
+      el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
+    }
+  }
   // A record local read first into a bind's destination borrows nothing (`parse_var`'s `into`
   // arm: the bind copies); any other read of it borrows the local.  Where the subject is the
   // bind's copy leaf, `name_expression` has already asked that arm — which copies only into a

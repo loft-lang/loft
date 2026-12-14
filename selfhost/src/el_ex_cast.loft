@@ -761,6 +761,12 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           SRange => {
             ae_src = pe!;
           },
+          SCall { f: pcf, args: pcargs } => {
+            if pcf != null && len(pcargs) == 1 && el::def_nr(e, "n_rev") < 0 && match e.p.nodes[pcf!] { SName { name: pcn, member: pcm } => pcn == "rev" && pcm == "", _ => false } {
+              rev_pending = true;
+              ae_src = match e.p.nodes[pcargs[0]!] { SArg { e: psae } => psae ?? pcargs[0]!, _ => pcargs[0]! };
+            }
+          },
           _ => {}
         }
       }
@@ -771,20 +777,12 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
         ae_src = wi!;
       }
     },
-    // (`rev(Dir)` reads as a call where its operand is no range: with no `rev` of the program's
-    // own, an enum type's name is the reversed walk of its variants.)
+    // (`rev(…)` reads as a call where its operand is no range: with no `rev` of the program's
+    // own, it reverses a slice, a collection or an enum's variants.)
     SCall { f: cf, args: cargs } => {
       if cf != null && len(cargs) == 1 && el::def_nr(e, "n_rev") < 0 && match e.p.nodes[cf!] { SName { name: cn, member: cm } => cn == "rev" && cm == "", _ => false } {
-        match e.p.nodes[cargs[0]!] {
-          SName { name: rn, member: rm } => {
-            rd = if rm == "" && el_vars::var(vars, rn) < 0 { el::def_nr(e, rn) } else { -1 };
-            if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM {
-              rev_pending = true;
-              ae_src = cargs[0]!;
-            }
-          },
-          _ => {}
-        }
+        rev_pending = true;
+        ae_src = match e.p.nodes[cargs[0]!] { SArg { e: sae } => sae ?? cargs[0]!, _ => cargs[0]! };
       }
     },
     _ => {}
@@ -949,6 +947,24 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           lo_x = if len(slo) > 0 { el_ex_assign::expression(e, vars, slo[0]!) } else { ex(ir::NdInt { n: 0 }, cnt_tp) };
           open_hi = len(shi) == 0;
           hi_x = if !open_hi { el_ex_assign::expression(e, vars, shi[0]!) } else { ex(ir::NdInt { n: 0 }, cnt_tp) };
+          if !e.first_pass {
+            match lo_x.tp {
+              TyOptional { inner: loin } => {
+                lcure = el_convert::null_cure(e, vars, lo_x.code, "a slice bound", el_convert::source_type_name(e, loin), false);
+                _ = el_convert::nstore_unwrap_report(e, loin, cnt_tp, "a slice bound", if len(slo) > 0 { e.p.nodes[slo[0]!].at } else { cast_at }, cure_for: lcure);
+              },
+              _ => {}
+            }
+            if !open_hi {
+              match hi_x.tp {
+                TyOptional { inner: hiin } => {
+                  hcure = el_convert::null_cure(e, vars, hi_x.code, "a slice bound", el_convert::source_type_name(e, hiin), false);
+                  _ = el_convert::nstore_unwrap_report(e, hiin, cnt_tp, "a slice bound", e.p.nodes[shi[0]!].at, cure_for: hcure);
+                },
+                _ => {}
+              }
+            }
+          }
           if !el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(want)) && !el_types::is_unknown(want) && !el_types::is_unknown(inner) {
             if !e.first_pass {
               fnm = el_dispatch::source_type_name(e, sx.tp);

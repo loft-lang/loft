@@ -1015,6 +1015,7 @@ fn walk_fn_lints(
     }
     SFor { binds: fbinds, source, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, "");
+      walk_expr_structures(cx, b, def, source, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       saved_len = len(loop_vars);
       saved_def_len = len(loop_defined);
       for bn in fbinds {
@@ -1039,6 +1040,7 @@ fn walk_fn_lints(
     }
     SWhile { cond, body } => {
       check_reads_of_spent(cx, cond, moved_vars, "");
+      walk_expr_structures(cx, b, def, cond, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       saved_def_len = len(loop_defined);
       add_loop_refills(cx.p, body, loop_defined);
       if body != null {
@@ -1052,6 +1054,7 @@ fn walk_fn_lints(
     }
     SIf { cond, then, other } => {
       check_reads_of_spent(cx, cond, moved_vars, "");
+      walk_expr_structures(cx, b, def, cond, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       m_then: vector<VarMove> = [for mv in moved_vars { mv }];
       m_else: vector<VarMove> = [for mv in moved_vars { mv }];
       walk_fn_lints(cx, b, def, then, in_loop, is_tail, loop_vars, loop_defined, view_owners, m_then, superseded_fns);
@@ -1064,6 +1067,7 @@ fn walk_fn_lints(
     }
     SMatch { subject, arms } => {
       check_reads_of_spent(cx, subject, moved_vars, "");
+      walk_expr_structures(cx, b, def, subject, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       for a in arms {
         match cx.p.nodes[a]! {
           SArm { body: abody } => {
@@ -1118,35 +1122,18 @@ fn walk_fn_lints(
     }
     SAssign { at, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
-      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`):
+      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`, `s.top().hp -= 10`):
       match tnd {
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
-            match cx.p.nodes[recv!]! {
-              SCall { f: cf } => {
-                is_ref_ret = false;
-                if cf != null {
-                  match cx.p.nodes[cf!]! {
-                    SName { name: cfn } => {
-                      for cd in b.data.definitions {
-                        if cd.def_type == 1 && cd.name == "n_{cfn}" && cd.returned_ref {
-                          is_ref_ret = true;
-                        }
-                      }
-                    }
-                    _ => {}
-                  }
-                }
-                if !is_ref_ret {
-                  el::diag_warn(
-                    cx,
-                    "lost-write",
-                    at,
-                    "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
-                  );
-                }
-              }
-              _ => {}
+            rc_fn = temp_copy_return_callee(cx.p, b, recv!);
+            if rc_fn != "" {
+              el::diag_warn(
+                cx,
+                "lost-write",
+                at,
+                "this writes into the value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; write the element itself, or bind the result and read it back."
+              );
             }
           }
         }
@@ -1239,6 +1226,98 @@ fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
   0
 }
 
+fn body_writes_param_field(b: ir::Bundle, n: ir::Node, pvar: integer) -> boolean {
+  un = el_ir::unspan(n);
+  match un {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        onm = b.data.definitions[def_nr]!.name;
+        is_set = onm.starts_with("OpSet") || onm == "OpCopyRecord" || onm.starts_with("OpPush") || onm == "OpAppendVector" || onm == "OpClearVector" || onm == "OpClearKeyed" || onm == "OpHashRemove";
+        if is_set && len(args) > 0 {
+          dst = if onm == "OpCopyRecord" && len(args) > 1 { args[1]! } else { args[0]! };
+          if el_ir::reads_var(dst, pvar) {
+            return true;
+          }
+        }
+      }
+    }
+    _ => {}
+  }
+  for c in el_ir::children(un) {
+    if body_writes_param_field(b, c, pvar) {
+      return true;
+    }
+  }
+  false
+}
+
+fn find_callee_def(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> integer {
+  if idx < 0 || idx >= len(p.nodes) {
+    return -1;
+  }
+  match p.nodes[idx]! {
+    SCall { f: cf } => {
+      if cf != null {
+        match p.nodes[cf!]! {
+          SName { name: cfn, member: cm } => if cm == "" {
+            for cd in b.data.definitions {
+              if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cfn}" {
+                return cd#index;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    }
+    SMember { name: mnm, call: mcall } => {
+      if mcall {
+        found = -1;
+        for cd in b.data.definitions {
+          if cd.def_type == el::DT_FUNCTION && cd.name.starts_with("t_") && cd.name.ends_with("_{mnm}") {
+            if found >= 0 {
+              return -1;
+            }
+            found = cd#index;
+          }
+        }
+        return found;
+      }
+    }
+    _ => {}
+  }
+  -1
+}
+
+fn temp_copy_return_callee(p: syntax::Syntax, b: ir::Bundle, idx: integer) -> text {
+  d = find_callee_def(p, b, idx);
+  if d < 0 {
+    return "";
+  }
+  cd = b.data.definitions[d]!;
+  if cd.returned_ref {
+    return "";
+  }
+  rtp = el_types::base(cd.returned[0] ?? ir::TyVoid);
+  if !(rtp is TyReference || (rtp is TyEnum && match rtp { TyEnum { is_ref } => is_ref, _ => false })) {
+    return "";
+  }
+  has_heap_arg = false;
+  for a in cd.attributes {
+    if !a.hidden && len(a.typedef) > 0 {
+      atp = el_types::base(el_types::peel_link(a.typedef[0]!));
+      if atp is TyReference || el_types::is_collection(atp) {
+        has_heap_arg = true;
+      }
+    }
+  }
+  if !has_heap_arg {
+    return "";
+  }
+  cd.name
+}
+
+#long "exhaustive match over every expression syntax node"
 fn walk_expr_structures(
   cx: el::El,
   b: ir::Bundle,
@@ -1299,12 +1378,22 @@ fn walk_expr_structures(
       return;
     }
     SCall { at, f: cf, args } => {
+      callee_d = -1;
+      callee_nm = "";
       if cf != null {
         match cx.p.nodes[cf!]! {
-          SName { name: cname } => {
-            for sf in superseded_fns {
-              if sf.name == cname {
-                el::diag_advice(cx, "superseded-call", at, "`{cname}` is superseded — (the old form keeps working)");
+          SName { name: cname, member: cmem } => {
+            if cmem == "" {
+              callee_nm = cname;
+              for sf in superseded_fns {
+                if sf.name == cname {
+                  el::diag_advice(cx, "superseded-call", at, "`{cname}` is superseded — (the old form keeps working)");
+                }
+              }
+              for cd in b.data.definitions {
+                if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
+                  callee_d = cd#index;
+                }
               }
             }
           }
@@ -1312,26 +1401,85 @@ fn walk_expr_structures(
         }
       }
       for a in args {
-        match cx.p.nodes[a]! {
-          SArg { e: ae } => {
-            if ae != null {
-              walk_expr_structures(cx, b, def, ae!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+        ai = a#index;
+        ae_idx = match cx.p.nodes[a]! { SArg { e: ae } => ae ?? a, _ => a };
+        if callee_d >= 0 && temp_copy_return_callee(cx.p, b, ae_idx) != "" {
+          cdef = b.data.definitions[callee_d]!;
+          if ai < len(cdef.attributes) && !cdef.attributes[ai]!.hidden && !((cdef.attributes[ai]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+            pname = cdef.attributes[ai]!.name;
+            pvar = -1;
+            for cv in cdef.variables.variables {
+              if cv.argument && cv.name == pname {
+                pvar = cv#index;
+              }
+            }
+            cbody = cdef.code[0] ?? ir::NdNull;
+            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) {
+              el::diag_warn(
+                cx,
+                "lost-write",
+                syn_node_at(cx.p, ae_idx),
+                "`{callee_nm}` writes to `{pname}`, but the argument here is a value RETURNED by a call — a temporary that is freed at the end of this statement, so the write is LOST. Returning a struct hands back a COPY; pass the element itself, or bind the result and read it back."
+              );
             }
           }
-          _ => {
-            walk_expr_structures(cx, b, def, a, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
-          }
         }
+        walk_expr_structures(cx, b, def, ae_idx, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       }
       return;
+    }
+    SArg { e: ae } => {
+      if ae != null { walk_expr_structures(cx, b, def, ae!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SIntrinsic { args } => {
+      for a in args {
+        walk_expr_structures(cx, b, def, a, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      }
     }
     SBin { l, r } => {
       walk_expr_structures(cx, b, def, l, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
       walk_expr_structures(cx, b, def, r, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
     }
-    SMember { e: se, args } => {
+    SUnary { e: se } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
-      for a in args { walk_expr_structures(cx, b, def, a, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SPostfix { e: se } => {
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SIndex { e: se, keys, hi } => {
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+      for k in keys { walk_expr_structures(cx, b, def, k, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+      for h in hi { walk_expr_structures(cx, b, def, h, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    STupleGet { e: se } => {
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SIf { cond, then, other } => {
+      walk_expr_structures(cx, b, def, cond, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      walk_expr_structures(cx, b, def, then, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns);
+      if other != null { walk_expr_structures(cx, b, def, other!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SString { parts } => {
+      for pt in parts { walk_expr_structures(cx, b, def, pt, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SHole { e: se } => {
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+    }
+    SMember { at: mat, e: se, name: mname, args, call } => {
+      if call {
+        for sf in superseded_fns {
+          if sf.name == mname {
+            el::diag_advice(cx, "superseded-call", mat, "`{mname}` is superseded — (the old form keeps working)");
+          }
+        }
+      }
+      if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+      for a in args {
+        match cx.p.nodes[a]! {
+          SArg { e: ae } => { if ae != null { walk_expr_structures(cx, b, def, ae!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); } }
+          _ => { walk_expr_structures(cx, b, def, a, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }
+        }
+      }
     }
     SParen { e: se } => {
       if se != null { walk_expr_structures(cx, b, def, se!, in_loop, loop_vars, loop_defined, view_owners, moved_vars, superseded_fns); }

@@ -43,6 +43,7 @@ use el_ex_literal;
 use el_ex_for;
 use el_ex_vector;
 use el_cell;
+use diagnostics;
 use el_ex_closure;
 use el_ex_tuple;
 use el_ex_name;
@@ -287,10 +288,11 @@ fn loop_marker(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
         _ => null
       };
       if body != null && !alone {
+        loop_at = e.p.nodes[n].at;
         if name == "bound" {
-          bound_check(e, vars, at, bx.code, body!);
+          bound_check(e, vars, loop_at, bx.code, body!);
         } else {
-          decreases_check(e, vars, at, bx.code, body!);
+          decreases_check(e, vars, loop_at, bx.code, body!);
         }
       }
     } else {
@@ -446,9 +448,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if loop_marker(e, vars, se!) {
           continue;
         }
-        if !e.first_pass {
-          l += vars.bound_before;
-        }
+        before_loop = vars.bound_before;
         vars.bound_before = [];
         settle_loop_write(e, vars, se!);
         if el_trace::on() {
@@ -458,6 +458,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         outer_walk_mark = vars.walk_write_mark;
         vars.walk_write_mark = false;
         x = el_ex_stmt::statement(e, vars, se ?? 0, orelse);
+        if !e.first_pass && len(before_loop) > 0 && !(x.code is NdNull) {
+          x = ex(el_ir::v_block(before_loop + [x.code], ir::TyVoid, "bound"), x.tp);
+        }
         walk_marked = vars.walk_write_mark;
         vars.walk_write_mark = outer_walk_mark;
         // The `if` after an armed step has been read: where its condition took the fit temp,
@@ -2705,7 +2708,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       // (`convert`'s link arm: a `null` written through the link is the record's null, the
       // reference sentinel — `slot = null` on a `&Tree?` empties the place it names.)
       wv = if x.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { x.code };
-      return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(v, wv) }, ir::TyVoid);
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      set_wv = el_ir::v_set(v, wv);
+      if vars.vars[v].argument && el_types::type_var(e, el_types::base(link_inner)) >= 0 && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null {
+        return ex(el_ir::v_block([ir::NdInt { n: v }, set_wv, el_ir::v_block([x.code], x.tp, "tvselectarg")], ir::TyVoid, "tvparamset"), ir::TyVoid);
+      }
+      return ex(set_wv, ir::TyVoid);
     }
     tmp = el_vars::work_ref(vars, rec_tp);
     el_vars::set_skip_free(vars, tmp, "assign_refvar_reference");
@@ -2719,7 +2729,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: tmp }, ir::NdInt { n: kt }]),
       ir::NdVar { n: tmp }
     ], el_types::with_deps(rec_tp, [tmp]), "materialized_amp_field");
-    return ex(el_ir::v_set(v, copy), ir::TyVoid);
+    set_copy = el_ir::v_set(v, copy);
+    if vars.vars[v].argument && el_types::type_var(e, el_types::base(link_inner)) >= 0 && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null {
+      return ex(el_ir::v_block([ir::NdInt { n: v }, set_copy, el_ir::v_block([x.code], x.tp, "tvselectarg")], ir::TyVoid, "tvparamset"), ir::TyVoid);
+    }
+    return ex(set_copy, ir::TyVoid);
   }
   // `@FR-B-Ref-Write` for a vector: a literal written through a `&vector` link replaces the
   // contents in the vector's own store — cleared, then the literal appended as `+=` appends it.
@@ -2824,8 +2838,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   // `@FR-N-Join` for a vector local: `v = null` gives it a fresh backing marked absent
-  // (`vector_db_init`'s absent form: the length word -1) and widens the local to `vector<T>?`.
-  if e.p.nodes[rhs!] is SNull && !link && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) {
+  // (`vector_db_init`'s absent form: the length word -1) and widens an INFERRED local to
+  // `vector<T>?`; a declared local keeps its non-null type (`@FR-N-Decl`).
+  if e.p.nodes[rhs!] is SNull && !link && !vars.vars[v].argument && !vars.annotated.contains(v) && !el_vars::is_compiler_generated(vars, v) {
     match el_vars::tp(vars, v) {
       TyVector { inner: nvi } => {
         if e.first_pass {
@@ -3466,18 +3481,31 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el_vars::set_var_type(vars, v, ir::TyInteger { spec: wide_spec() });
   }
   // `@FR-N-Decl` (`declared_nullable_write`): a local the author declared, or a parameter,
-  // written a `τ?` keeps its type, the value stored into it as `convert_store` stores — on
-  // both passes, so the first never retypes it.
+  // written a `τ?` or bare `null` keeps its type, the value stored into it as `convert_store`
+  // stores — on both passes, so the first never retypes it.
   author_declared = vars.annotated.contains(v) || (vars.vars[v].argument && !hidden_param(e, vars, v));
-  if author_declared && x.tp is TyOptional {
+  if author_declared && (x.tp is TyOptional || x.tp is TyNull) {
     slot = el_vars::tp(vars, v);
-    if !(slot is TyOptional) && !(slot is TyRefVar) && !el_types::is_unknown(slot) && el_types::is_equal(e, slot, el_types::base(x.tp)) {
+    slot_takes = match el_types::base(slot) {
+      TyEnum { n: sen, is_ref: sir } => sir && (el_types::struct_enum_def(el_types::base(x.tp)) == sen || match el_types::base(x.tp) { TyReference { n: svd } => svd >= 0 && el::def(e, svd).def_type == el::DT_ENUM_VALUE && el::def(e, svd).parent == sen, _ => false }),
+      _ => false
+    };
+    if !(slot is TyOptional) && !(slot is TyRefVar) && !el_types::is_unknown(slot) && (x.tp is TyNull || slot_takes || el_types::is_equal(e, slot, el_types::base(x.tp))) {
       prev_dw = e.nstore_what;
       e.nstore_what = "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::written_name_of(vars, v)}`";
       c = el_convert::convert_store(e, vars, x.code, x.tp, slot);
       e.nstore_what = prev_dw;
+      if c == null && x.tp is TyNull {
+        db = el_types::base(slot);
+        c = if db is TyVector || el_convert::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
+      }
       if c != null {
+        was_null = x.tp is TyNull;
         x.code = c!;
+        x.tp = if was_null && (el_types::base(slot) is TyText || el_types::base(slot) is TyVector) { el_types::with_deps(slot, [v]) } else { slot };
+      } else if !e.first_pass && diagnostics::has_errors(e.diags) {
+        return ex(ir::NdNull, ir::TyVoid);
+      } else if slot_takes {
         x.tp = slot;
       }
     }

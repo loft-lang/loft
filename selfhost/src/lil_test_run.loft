@@ -17,6 +17,7 @@ use syntax;
 use el;
 use el_definitions;
 use el_ex_call;
+use el_loop_walk;
 use el_buffers;
 use el_store_text;
 use el_tret;
@@ -243,6 +244,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
+  el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
@@ -975,6 +977,9 @@ pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<tex
     return if rep.stop_code != 0 { rep.stop_code } else { 1 };
   }
   b = compiled!;
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);
@@ -1015,6 +1020,9 @@ pub fn run_pure_dump(std_path: text, prog_path: text, cli_libs: vector<text>, cl
     return if rep.stop_code != 0 { rep.stop_code } else { 1 };
   }
   b = compiled!;
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);

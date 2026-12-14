@@ -78,6 +78,8 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
       bgen::add_op(g, "OpFreeRef");
     }
     g.owned_reassigned += [v];
+  } else if rb.exchange {
+    g.owned_reassigned += [v];
   }
   if rb.arm == "R2c" {
     bgen::var_copy(g, v, rb.src, rb.rec);
@@ -344,15 +346,14 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
 fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash: boolean) {
   known = g.b.data.definitions[rb.rec]!.known_type;
   bgen::reserve_ref_slot(g, v);
-  if !(stash || (rb.witnessed && rb.reads_v)) {
-    at = bgen::var_pos(g, v);
-    bgen::add_op(g, "OpInitRef");
-    bgen::put_u16(g.o, at);
-    bgen::add_op(g, "OpDatabase");
-    bgen::put_u16(g.o, at);
-    bgen::put_u16(g.o, known);
+  alloc_after = stash || (rb.witnessed && rb.reads_v) || (rb.moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null);
+  if !alloc_after && !rb.exchange {
+    bgen::init_slot(g, v, "OpInitRef");
   }
-  frees = binds::call_return_frees_source(g.b, g.ops, g.d, g.defs, value);
+  has_src_free = binds::call_return_frees_source(g.b, g.ops, g.d, g.defs, value);
+  tp_val = if has_src_free { known | 32768 } else if rb.exchange { known | 49152 } else { known };
+  frees = (tp_val & 32768) != 0;
+  tp_base = tp_val & 32767;
   all = binds::bracketed_ref_args(g.b, g.ops, g.d, g.defs, value);
   protects_old = rb.reads_v && own::has(all, v) && (rb.witnessed || rb.fresh);
   ref_args: vector<integer> = [];
@@ -371,11 +372,13 @@ fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash
   if rb.fresh {
     bgen::init_slot(g, v, "OpInitRef");
   }
-  at = bgen::var_pos(g, v);
-  bgen::add_op(g, "OpDatabase");
-  bgen::put_u16(g.o, at);
-  bgen::put_u16(g.o, known);
-  bgen::copy_answer_freeing_unless_held(g, v, known, frees, ref_args, prot_stash);
+  if !rb.exchange {
+    at = bgen::var_pos(g, v);
+    bgen::add_op(g, "OpDatabase");
+    bgen::put_u16(g.o, at);
+    bgen::put_u16(g.o, known);
+  }
+  bgen::copy_answer_freeing_unless_held(g, v, tp_base, frees, ref_args, prot_stash);
   if protects_old {
     bgen::add_op(g, "OpFreeStack");
     bgen::put_u16(g.o, 0);

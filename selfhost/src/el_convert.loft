@@ -1194,7 +1194,7 @@ fn leaf_text(e: el::El, vars: el_vars::Vars, leaf: ir::Node, declare: text, plac
     NdCall { def_nr } => {
       df = el::def(e, def_nr);
       if df.def_type == el::DT_FUNCTION && !df.name.starts_with("Op") {
-        return "`{original_fn_name(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
+        return "`{ir::source_name_of_key(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
       }
     },
     _ => {}

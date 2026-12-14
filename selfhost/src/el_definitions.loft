@@ -2212,14 +2212,16 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     rows = el_ex_base::vector_rows(e, cst, value!, false);
     built = if rows == null { null } else { struct_constant_as_vector(e, x.code, cst, rows!) };
     if built == null {
-      el::refuse(e, "a struct constant not built from its literal fields");
+      el_diag::report_struct_constant_refusal(e, at, name, "is not built from its fields", el_dispatch::source_type_name(e, cst));
       return;
     }
     e.b.data.definitions[d].code = [built!];
     // (Rust's `const_vector_blocker`: a field the constant store cannot write — a value known
     // only at run time, a nullable field — is refused, never pre-built empty.)
     if consts::literal(e.b, d) == null {
-      el::refuse(e, "a struct constant with a field the constant store cannot build");
+      el_diag::report_struct_constant_refusal(e, at, name, "has a field the constant store cannot hold", el_dispatch::source_type_name(e, cst));
+    } else {
+      advise_const_reevaluated(e, at, name, built!);
     }
     return;
   }
@@ -2233,7 +2235,9 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
     // never read back as null.)
     if !e.first_pass && consts::literal(e.b, d) == null {
-      el::refuse(e, "a vector constant with an element the constant store cannot build");
+      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp));
+    } else if !e.first_pass {
+      advise_const_reevaluated(e, at, name, x.code);
     }
     return;
   }
@@ -2280,11 +2284,41 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     }
   }
   if !plain || slot {
-    el::refuse(e, "a constant of this kind: {el_ex_base::type_kind(x.tp)}");
+    el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
     return;
   }
   el::set_returned(e, d, el_types::without_deps(x.tp));
   e.b.data.definitions[d].code = [x.code];
+  if !e.first_pass {
+    advise_const_reevaluated(e, at, name, x.code);
+  }
+}
+
+fn const_initialiser_cost(e: el::El, val: ir::Node) -> text {
+  match el_ir::unspan(val) {
+    NdCall { def_nr, args } => {
+      df = el::def(e, def_nr);
+      if df.def_type == el::DT_FUNCTION && starts_with(df.name, "n_") && (df.source != el::STD_SOURCE || df.purity >= 2) {
+        return "{df.name[2..len(df.name)]}()";
+      }
+      for a in args { c = const_initialiser_cost(e, a); if c != "" { return c; } }
+      ""
+    },
+    NdBlock { block } => { for o in block[0].operators { c = const_initialiser_cost(e, o); if c != "" { return c; } } "" },
+    NdInsert { items } => { for o in items { c = const_initialiser_cost(e, o); if c != "" { return c; } } "" },
+    NdSet { inner } => const_initialiser_cost(e, inner),
+    NdReturn { inner } => const_initialiser_cost(e, inner),
+    NdDrop { inner } => const_initialiser_cost(e, inner),
+    _ => ""
+  }
+}
+
+fn advise_const_reevaluated(e: el::El, at: integer, name: text, val: ir::Node) {
+  if env_variable("LOFT_NO_CONST_EFFECT") != null { return; }
+  callee = const_initialiser_cost(e, val);
+  if callee != "" {
+    el::diag_advice(e, "const-reevaluated", at, "constant '{name}' is re-evaluated at EVERY reference — a file-scope constant is an inlined expression, not a once-computed value, so `{callee}` runs again for each use");
+  }
 }
 
 // The constant's definition (`DefType::Constant`), made on the first pass where the parser
@@ -3952,6 +3986,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_trace::fn_end(e, vars, e.context);
   }
   el_walk_replace::store(e, vars, e.context);
+  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made && len(tvars) == 0 {
+    el_diag::check_fn_used_and_const(e, vars, e.context, body!, params);
+  }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
   if e.first_pass {
     // A lambda's nested lambdas outlive its body; a function's value captures settle now.

@@ -396,6 +396,18 @@ fn elaborate_one_spec(
     break;
   }
 
+  if row.is_script && len(buckets.errors) == 0 && !(deny_warnings && len(buckets.warnings) > 0) {
+    if final_bundle != null && out_raw_store != "" {
+      if !load::save(final_bundle!, out_raw_store) {
+        row.stop_code = 2;
+        row.stop_reason = "stopped: cannot write image {out_raw_store}";
+        return row;
+      }
+      row.raw_store = out_raw_store;
+    }
+    return row;
+  }
+
   verdict = lil_test_diag::evaluate_file_diagnostics(
     display_f,
     file_short,
@@ -727,6 +739,9 @@ fn main() {
         }
         eprintln(row.stop_reason);
         exit(if row.stop_code != 0 { row.stop_code } else { 2 });
+      }
+      for dl in row.diag_lines {
+        eprintln(dl);
       }
       return;
     }

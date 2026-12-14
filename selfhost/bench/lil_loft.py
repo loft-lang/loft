@@ -337,11 +337,14 @@ def main(argv=None):
 
     if args and (args[0] in ("introspect", "--introspect") or "--introspect" in args):
         sub_args = [a for a in args if a not in ("introspect", "--introspect")]
+        no_warn = os.environ.get("LOFT_NO_WARNINGS", "") in ("1", "true") or "--no-warnings" in sub_args
         canon_args = []
         j = 0
         while j < len(sub_args):
             tok = sub_args[j]
-            if tok in ("--fn", "--lib", "--project", "--why", "--diff", "--bytecode-out", "--slots-out", "--types-out") and j + 1 < len(sub_args):
+            if tok == "--no-warnings":
+                j += 1
+            elif tok in ("--fn", "--lib", "--project", "--why", "--diff", "--bytecode-out", "--slots-out", "--types-out") and j + 1 < len(sub_args):
                 canon_args.extend([tok, sub_args[j + 1]])
                 j += 2
             elif not tok.startswith("-") and os.path.exists(tok):
@@ -351,6 +354,10 @@ def main(argv=None):
                 canon_args.append(tok)
                 j += 1
         run_env = dict(env, LOFT_LIL_STD_STORE=std)
+        if no_warn:
+            run_env["LOFT_NO_WARNINGS"] = "1"
+        else:
+            run_env.pop("LOFT_NO_WARNINGS", None)
         p = subprocess.run([runner, "introspect", *canon_args], env=run_env, timeout=timeout)
         return p.returncode
 

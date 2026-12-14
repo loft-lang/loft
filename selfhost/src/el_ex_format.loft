@@ -298,11 +298,16 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         // to the whole.  A format loop (`"{for x in v { x }}"`) is no slice target and keeps its
         // element-by-element rendering below.
         if hole_slice >= 0 && match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
-          hr0 = len(e.refused);
-          hv = el_vars::create_unique(vars, "slice_hole", ir::TyVector { inner: match x.tp { TyIterator { step } => step, _ => ir::TyVoid }, dep: [] });
-          hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
-          if len(e.refused) == hr0 {
-            x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "slice_hole"), el_vars::tp(vars, hv));
+          hs_elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+          if e.first_pass {
+            x = ex(ir::NdNull, ir::TyVector { inner: hs_elem, dep: [] });
+          } else {
+            hr0 = len(e.refused);
+            hv = el_vars::create_unique(vars, "__iter_vec", ir::TyVector { inner: hs_elem, dep: [] });
+            hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
+            if len(e.refused) == hr0 {
+              x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "iter_vec"), el_vars::tp(vars, hv));
+            }
           }
         }
         if match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
@@ -322,10 +327,6 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           }
           continue;
         }
-        if !e.first_pass && match el_ir::unspan(x.code) { NdBlock { block: ivb } => ivb[0].name == "iter_vec", _ => false } {
-          el::refuse(e, "a formatted slice");
-          return ex(ir::NdNull, ir::TyText { dep: [] });
-        }
         // (A value whose type's `operator to_text` takes a spec owns it: its field-shaping front
         // pads the text, the rest reaches the operator as written.)
         f = if custom_format(e, x.tp) { owned_spec(e, vars, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
@@ -335,6 +336,12 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         tp = x.tp;
         if !e.first_pass && el_types::is_unknown(tp) {
           tp = ir::TyNever;
+        }
+        if !e.first_pass && !custom_format(e, tp) && f!.pad == 48 {
+          zbase = el_types::base(el_types::peel_link(tp));
+          if !(zbase is TyInteger || zbase is TyFloat || zbase is TySingle || zbase is TyIterator || el_types::is_unknown(tp) || tp is TyNever || el_types::type_var(e, zbase) >= 0) {
+            el::diag_error(e, e.p.nodes[h].at, "Zero-padding has no effect on {el_dispatch::source_type_name(e, el_types::peel_link(tp))}");
+          }
         }
         stack = el_vars::tp(vars, var) is TyRefVar;
         // (Registered where this hole ends — before the text after it — not at the string's end.)

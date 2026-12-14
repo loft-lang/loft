@@ -4587,6 +4587,33 @@ pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer
   el::diag_warn(e, "loop-source-written", pw.at, "the loop read {pw.what} once, before its first round, so this write does not change what the loop walks — to loop until a condition changes, use `while`");
 }
 
+fn loop_source_root(e: el::El, n: ir::Node) -> integer {
+  cur = n;
+  for _ in 0..32 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar { n: v } => { return v; },
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if (nm.starts_with("OpGet") || nm == "OpVarRef") && len(args) > 0 {
+          cur = args[0]!;
+        } else {
+          return place_root(e, cur);
+        }
+      },
+      NdBlock { block } => {
+        if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) >= 3 {
+          cur = block[0]!.operators[2]!;
+        } else {
+          return place_root(e, cur);
+        }
+      },
+      _ => { return place_root(e, cur); }
+    }
+  }
+  place_root(e, cur)
+}
+
 // `@FR-I-For` (`expressions.rs:2073`): hold a `loop-source-written` notice when a loop body writes a place its loop's source read.
 pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: ir::Node, op: text, f_type: ir::TypeT) {
   if e.first_pass || len(vars.loop_source_places) == 0 {
@@ -4633,7 +4660,7 @@ pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: 
         }
       }
       if matched {
-        root = place_root(e, lsp.place);
+        root = loop_source_root(e, lsp.place);
         if root < 0 || root >= len(vars.vars) {
           return;
         }

@@ -677,46 +677,6 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         _ => {}
       }
     }
-    // Record-element literals inside the abandoned attempt staged any field read of `v` into a
-    // `__ref_N` via `parse_object_field`, before `abandon_work_refs` retired them.
-    wviewers = el_ex_copy::store_viewers(vars, v) + [v];
-    for wop in ops {
-      match el_ir::unspan(wop) {
-        NdInsert { items: wis } => {
-          for wi in wis {
-            match el_ir::unspan(wi) {
-              NdCall { def_nr: wid, args: wia } => {
-                if starts_with(el::def(e, wid).name, "OpSet") && len(wia) >= 3 {
-                  wel = match el_ir::unspan(wia[0]!) { NdVar { n: wvn } => wvn, _ => -1 };
-                  wel_rec = wel >= 0 && starts_with(el_vars::label(vars, wel), "_elm_") && match el_types::base(el_vars::tp(vars, wel)) { TyReference { n: wrn } => wrn > 0, _ => false };
-                  wreads = false;
-                  for wvw in wviewers {
-                    if el_ir::reads_var(wia[-1]!, wvw) {
-                      wreads = true;
-                    }
-                  }
-                  if wel_rec && wreads {
-                    wtp = match el_ir::unspan(wia[-1]!) {
-                      NdBlock { block: wb } => wb[0].result[0] ?? el::def(e, wid).attributes[len(wia) - 1]!.typedef[0],
-                      _ => el::def(e, wid).attributes[len(wia) - 1]!.typedef[0]
-                    };
-                    if el_types::base(wtp) is TyText && match el_ir::unspan(wia[-1]!) { NdCall { def_nr: wtd } => el::def(e, wtd).name == "OpGetText", _ => false } {
-                      wtp = ir::TyText { dep: [v] };
-                    }
-                    wtm = el_vars::work_ref(vars, wtp);
-                    if el_types::base(wtp) is TyText && len(el_types::deps(wtp)) > 0 {
-                      el_vars::set_skip_free(vars, wtm, "parse_object_field");
-                    }
-                  }
-                }
-              },
-              _ => {}
-            }
-          }
-        },
-        _ => {}
-      }
-    }
     abandon_work_refs(vars, ref_mark, p2_mark);
     keep_declined = vars.hint_declined;
     vars.hint_declined = true;

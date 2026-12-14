@@ -374,11 +374,17 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     // (A vector else keeps the store its literal mints: Rust types both arms `["__vdb_N"]`.)
     et = if el_types::base(f.tp) is TyVector { f.tp } else { el_types::with_deps(f.tp, outside_deps(e, f.code, el_types::deps(f.tp))) };
     t = ex(block_typed(tc, et), et);
-    f = ex(f.code, et);
-    // DN1's literal arm (`null_arm_widens`): a keyed else beside the `{ null }` then arm joins
-    // to the collection `?`.
-    if keyed_kind(el_types::base(et)) && !(et is TyOptional) {
-      return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: et });
+    f = ex(block_typed(f.code, et), et);
+    // DN1's literal arm (`null_arm_widens`): a non-optional else beside the `{ null }` then arm
+    // joins to `et?` — lifted to the parent struct-enum when this `if` is the body's own tail.
+    if !(et is TyOptional) {
+      nt_vtail = if vars.body >= 0 { el_ex_deliver::tail_syntax(e, vars.body) } else { -1 };
+      nt_tail_if = nt_vtail >= 0 && match e.p.nodes[nt_vtail] { SIf { cond: nvc } => nvc == cond, _ => false };
+      nt_vrt = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
+      nt_vre = match nt_vrt { TyUnknown { n: nvun } => nvun, _ => el_types::struct_enum_def(nt_vrt) };
+      nt_vp = el_ex_deliver::variant_parent(e, et);
+      nt_jt = if nt_tail_if && nt_vre >= 0 && nt_vre == nt_vp { ir::TyEnum { n: nt_vp, is_ref: true, dep: el_types::deps(et) } } else { et };
+      return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: nt_jt });
     }
   }
   // `@FR-C-Never`: a then arm that never finishes answers nothing, so it takes the else's type

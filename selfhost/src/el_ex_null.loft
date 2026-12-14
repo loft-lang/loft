@@ -1002,6 +1002,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  nn_field = not_null_field_name(e, pe!, x.tp);
   // An `S?` slot is read as the `S?` it holds first (`handle_present`'s `read_through_tag`).
   // On pass 1 the field still has its declared `S?` type: `fill_all` tags it at the pass's end.
   rx = el_ex_into::read_through_tag(e, vars, x);
@@ -1009,6 +1010,9 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   x = rx!;
+  if !e.first_pass && nn_field != "" && !(x.tp is TyOptional) {
+    el::diag_warn(e, "redundant-present", at, "Redundant `!` — '{nn_field}' is 'not null', so it is never absent");
+  }
   b = el_types::base(x.tp);
   // A plain struct local: the block answers the local as its read does — borrowing it, unless
   // the read is a bind's first (`parse_var`'s rule) — with `OpConvBoolFromRef` its test
@@ -1953,6 +1957,37 @@ fn keyed_field_read(e: el::El, n: ir::Node) -> boolean {
       _ => false
     },
     _ => false
+  }
+}
+
+// Can a non-nullable slot of `spec` ever read back as null (@C127)?
+pub fn int_spec_reads_null(spec: ir::IntegerSpec) -> boolean {
+  spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)
+}
+
+// Can a non-nullable slot of `tp` ever read back as null (@C127)?
+pub fn non_null_slot_reads_null(tp: ir::TypeT) -> boolean {
+  match tp {
+    TyOptional { inner: _ } => true,
+    TyInteger { spec } => int_spec_reads_null(spec),
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText { dep: _ } => true,
+    TyEnum { n: _ } => true,
+    _ => false
+  }
+}
+
+// Field name when `node` is a direct `.field` read whose non-nullable slot cannot read null.
+pub fn not_null_field_name(e: el::El, node: integer, tp: ir::TypeT) -> text {
+  if tp is TyOptional || el_ex_base::is_nullable_wrapper(e, tp) || non_null_slot_reads_null(tp) {
+    return "";
+  }
+  match e.p.nodes[node] {
+    SMember { e: mre, name: mfn, call: mc } => if mre != null && !mc { mfn } else { "" },
+    _ => ""
   }
 }
 

@@ -2219,6 +2219,8 @@ pub struct ReBind {
   pub base: integer,
   pub src: integer,
   pub fresh: boolean,
+  pub exchange: boolean,
+  pub moved_in: boolean,
 }
 
 fn is_call_node(n: ir::Node, through_value: boolean) -> boolean {
@@ -2616,23 +2618,60 @@ fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::
   }
 }
 
+fn recompute_fresh(rb: ReBind) -> boolean {
+  (rb.witnessed && rb.reads_v)
+    || (rb.moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null)
+    || (rb.free == "stash" && (rb.alias_v || (!rb.reads_v && env_variable("LOFT_NO_STASH_FRESH") == null)))
+}
+
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
+  f = b.data.definitions[d]!.variables;
+  var = f.variables[v]!;
   rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
+  reads_view = rhs_reads_a_view_of(f, value, v);
+  stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
+  frees_displaced = rb.owned_ref && (!var.argument || rb.entry_w != null);
+  has_pre = frees_displaced && !rb.s1;
+  pre_cand = if has_pre { projection_container_var(b, value) ?? (rb.buffer_w ?? -1) } else { -1 };
+  first = if rb.free == "pre" {
+    rb.pre_witness < 0 || rb.pre_witness == (rb.buffer_w ?? -1)
+  } else if rb.free == "stash" && stash_for_null_only && has_pre {
+    pre_cand < 0 || pre_cand == (rb.buffer_w ?? -1)
+  } else {
+    false
+  };
+  if first && rb.arm == "R2b" && rb.entry_w == null && rb.owned_ref && !rb.witnessed
+      && env_variable("LOFT_NO_SWAP_REBIND") == null {
+    callee = callee_of(b, defs, value);
+    if call_return_frees_source(b, own_ops, d, defs, value)
+        || (callee != null && never_mints(b, own_ops, callee!)) {
+      rb.free = "none";
+      rb.pre_witness = -1;
+      rb.exchange = true;
+    }
+  }
+  if rb.free == "pre" && rb.pre_witness >= 0 && env_variable("LOFT_NO_SOLE_WITNESS") == null
+      && sole_witness(b, d, f, v, value, rb.pre_witness) {
+    rb.pre_witness = -1;
+  }
   // @PLN239 P3 S5 — the slot holds no live store at this bind on any path: the free, first or
   // stashed, frees nothing; only where it decides nothing else (a plain bind, or a free first).
   if (rb.free == "pre" || (rb.free == "stash" && rb.arm == "R3"))
-    && env_variable("LOFT_NO_RELEASED_BIND") == null
-    && released_at(b, d, b.data.definitions[d]!.variables, v, value) {
+      && env_variable("LOFT_NO_RELEASED_BIND") == null
+      && released_at(b, d, f, v, value) {
     rb.free = "none";
     rb.pre_witness = -1;
-    rb.fresh = rb.witnessed && rb.reads_v;
   }
-  // @PLN239 P3 S5 — the call is handed `v` as its return buffer and answers that buffer on every
+  if rb.free == "pre" && env_variable("LOFT_NO_BOUND_ONCE") == null && bound_once(b, d, f, v) {
+    rb.free = "none";
+    rb.pre_witness = -1;
+  }
+  // @PLN239 P3 S5 — the call is handed `v` at its return buffer and answers that buffer on every
   // exit: `v` gets back its own store, or one minted into its null, so there is no stashed free.
   if rb.free == "stash" && rb.arm == "R3" && s1_buffer_call(b, v, value) {
     rb.free = "none";
-    rb.fresh = rb.witnessed && rb.reads_v;
   }
+  rb.fresh = recompute_fresh(rb);
   rb
 }
 
@@ -2659,7 +2698,7 @@ pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, valu
   reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(f, value, v);
   mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
     && (own::ownership_of(b, ops, d, value) is Owned);
-  rb.free == "stash" && rb.arm == "R3" && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
+  rb.free == "stash" && rb.arm == "R3" && !rb.exchange && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
     && !rb.witnessed && rb.entry_w == null && !is_captured(f, v)
     && env_variable("LOFT_NO_STASH_DISTINCT") == null
     && stash_carrier_clear(b, d, f, v, value, rb.buffer_w)
@@ -2702,35 +2741,28 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   buffer_kept = !reads_v && rebind_keeps_displaced(f, v) && owns_its_binding(b, f, v, value);
   buffer_w = displaced_buffer_witness(b, f, v, value);
   temp_null_reset = is_compiler_generated(f, v) && is_null_value(b, value);
+  reads_view = rhs_reads_a_view_of(f, value, v);
+  stash_for_null_only = owned_r && nullable_loc && !reads_v && !new_record && !reads_view;
+  moved_in = moves_in(b, value, v);
+  null_stash_of_arg = stash_for_null_only && !frees_displaced;
   free = "none";
   pre_witness = -1;
   // @PLN239 P4 S4 — the call MOVES `v` in: the callee owns the store `v` held and frees it on
   // every exit that does not answer it, so this assignment displaces nothing.
-  if temp_null_reset || moves_in(b, value, v) {
+  if temp_null_reset || moved_in || null_stash_of_arg {
     free = "none";
-  } else if owned_r && (reads_v || new_record || nullable_loc || rhs_reads_a_view_of(f, value, v)) {
+  } else if owned_r && (reads_v || new_record || nullable_loc || reads_view) {
     free = "stash";
   } else if frees_displaced && !s1 {
     free = "pre";
     pre_witness = projection_container_var(b, value) ?? (buffer_w ?? -1);
-    // @PLN239 P3 S5 — a witness whose store reaches `v` only through this bind, which runs once
-    // per frame, never holds the displaced store: the free tests nothing.
-    if pre_witness >= 0 && env_variable("LOFT_NO_SOLE_WITNESS") == null
-      && sole_witness(b, d, f, v, value, pre_witness) {
-      pre_witness = -1;
-    }
-    // @PLN239 P3 S5 — a slot bound once holds only its declaration's null here: the free that
-    // goes first frees nothing.
-    if env_variable("LOFT_NO_BOUND_ONCE") == null && bound_once(b, d, f, v) {
-      free = "none";
-      pre_witness = -1;
-    }
   }
   rb = ReBind {
     arm: "R3", free: free, pre_witness: pre_witness, s1: s1, reads_v: reads_v, rhs_base: rhs_base,
     alias_v: alias_v, entry_w: entry_w, owned_ref: owned_r, new_record: new_record,
     witnessed: witnessed, buffer_kept: buffer_kept, buffer_w: buffer_w, rec: -1, base: -1, src: -1,
-    fresh: (witnessed && reads_v) || (free == "stash" && (alias_v || !reads_v))
+    fresh: (witnessed && reads_v) || (moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null) || (free == "stash" && (alias_v || (!reads_v && env_variable("LOFT_NO_STASH_FRESH") == null))),
+    exchange: false, moved_in: moved_in
   };
   if owns_keyed_store(tp) && raw_null_node(value) {
     rb.arm = "B0";

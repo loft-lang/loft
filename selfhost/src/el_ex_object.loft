@@ -1853,7 +1853,11 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       partial = false;
     }
   }
-  if match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false } {
+  non_place_recv = match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false };
+  if partial && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
+    warn_unchecked_variant_field(e, vars, ed, name, owning, total, raw_place, !non_place_recv);
+  }
+  if non_place_recv {
     if len(offsets) < 2 {
       return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
     }
@@ -1884,6 +1888,41 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     chain = if !partial && oi == 0 { arm } else { el_ir::v_if(tag_in(e, place, vs), arm, chain) };
   }
   ex(el_ir::v_block([chain], t, "variant field"), t)
+}
+
+// loft#980: warn when a partial struct-enum field access does not establish which variant holds.
+fn warn_unchecked_variant_field(e: el::El, vars: el_vars::Vars, enum_d: integer, field: text, owning: vector<integer>, total: integer, recv: ir::Node, guarded: boolean) {
+  names: vector<text> = [];
+  for v in owning {
+    vn = ir::source_name_of_key(el::def(e, v).name);
+    pos = len(names);
+    for ex_nm in names {
+      if pos == len(names) && vn < ex_nm {
+        pos = ex_nm#index;
+      }
+    }
+    names = names[0..pos] + [vn] + names[pos..len(names)];
+  }
+  if len(names) == 0 {
+    return;
+  }
+  have = join(names, "`, `");
+  display = ir::source_name_of_key(el::def(e, enum_d).name);
+  subject = match el_ir::unspan(recv) {
+    NdVar { n: sv } => if sv >= 0 && sv < len(vars.vars) {
+      raw_nm = el_vars::name_of(vars, sv);
+      cut = raw_nm.find("#") ?? len(raw_nm);
+      raw_nm[0..cut]
+    } else { "the value" },
+    _ => "the value"
+  };
+  first = names[0]!;
+  effect = if guarded {
+    "on any other one the read answers null and a write to it is IGNORED"
+  } else {
+    "and it is not a place, so the tag cannot be read without evaluating it twice — on any other variant this reads THAT variant's bytes at `{field}`'s offset, and a write lands there leaving the tag alone. Bind it to a local first"
+  };
+  el::diag_warn(e, "variant-field-unchecked", -1, "only `{have}` of `{display}`'s {total} variants declare `{field}`, and this access does not check which variant `{subject}` holds — {effect}. Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `match`");
 }
 
 // `tag(place) == d₁ || tag(place) == d₂ …` over the variants' ordinals.
@@ -2171,9 +2210,14 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         },
         _ => {}
       }
+      prev_dw = e.nstore_what;
+      e.nstore_what = "the local `{nm}`";
       dc = el_convert::convert_store(e, vars, dsrc, et, dt);
+      e.nstore_what = prev_dw;
       if dc == null {
-        el::refuse(e, "a destructure into a declared local of another type");
+        if !diagnostics::has_errors(e.diags) {
+          el::refuse(e, "a destructure into a declared local of another type");
+        }
         return ex(ir::NdNull, ir::TyVoid);
       }
       steps += [el_ir::v_set(v, dc!)];
@@ -2247,7 +2291,7 @@ fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
 
 // `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
 // or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
-fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
+pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   b = el_types::peel_link(t);
   vector = b is TyVector;
   txt = b is TyText;

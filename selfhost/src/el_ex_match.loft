@@ -859,6 +859,15 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // The result's null is the fallback only where no arm always matches (`has_wildcard`); a
   // function type's is the empty fn-ref.
   ends_wild = len(out) > 0 && out[len(out) - 1]!.cond == null;
+  // `@FR-M-Total`: a scalar match with no catch-all arm advises at the match site unless silenced.
+  if !ends_wild && (st is TyInteger || st is TyCharacter || st is TyText) && env_variable("LOFT_NO_SCALAR_HOLE") == null {
+    names = len(out);
+    plural = if names == 1 { "" } else { "s" };
+    subject_name = el_convert::source_type_name(e, st);
+    what = if rbase is TyVoid || rbase is TyNull { "the statement does nothing" } else { "the match answers null (its type is `{el_convert::source_type_name(e, rbase)}?`)" };
+    mat = if node >= 0 { e.p.nodes[node].at } else { -1 };
+    el::diag_advice(e, "match-scalar-hole", mat, "this `match` over {subject_name} names {names} value{plural} and no `_` arm — a value none of them names selects no arm, and {what}");
+  }
   // (A match whose every arm leaves — `never` — falls back to a bare `null`, as a void one.)
   if !ends_wild && !(rbase is TyVoid) && !(rbase is TyNull) && !(rbase is TyNever) {
     fb = match_fallback(e, rbase);

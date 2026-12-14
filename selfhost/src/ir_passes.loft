@@ -92,15 +92,19 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
   }
 }
 
-pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vector<text> {
+pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_ivs: vector<scope::Intervals> = []) -> vector<text> {
   sops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, sops);
   ivs: vector<scope::Intervals> = [];
-  for d in b.data.definitions {
-    if d#index < upto || !ir_pass_tree::has_body(d) {
-      ivs += [empty_iv];
-    } else {
-      ivs += [scope::intervals(d.code[0]!, d.variables, sops)];
+  if len(seed_ivs) == len(b.data.definitions) {
+    ivs = seed_ivs;
+  } else {
+    for d in b.data.definitions {
+      if d#index < upto || !ir_pass_tree::has_body(d) {
+        ivs += [empty_iv];
+      } else {
+        ivs += [scope::intervals(d.code[0]!, d.variables, sops)];
+      }
     }
   }
   refused: vector<text> = [];

@@ -610,6 +610,115 @@ fn detach_type(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// `@FR-Col-Key` — the part of a `hash` / `sorted` / `index` key type that is NOT an immutable
+// value, or `""` when the whole type is immutable.
+fn key_type_display(e: el::El, tp: ir::TypeT) -> text {
+  np = nullable_record_of(e, tp);
+  if np >= 0 {
+    return "{el::def(e, np).name}?";
+  }
+  match tp {
+    TyOptional { inner } => "{key_type_display(e, inner)}?",
+    TyInteger { spec } => if spec.forced_size == 1 && spec.min == 0 { "u8" } else if spec.forced_size == 1 { "i8" } else if spec.forced_size == 2 && spec.min == 0 { "u16" } else if spec.forced_size == 2 { "i16" } else if spec.forced_size == 4 && spec.min == 0 { "u32" } else if spec.forced_size == 4 { "i32" } else { "integer" },
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText => "text",
+    TyReference { n } => if n >= 0 {
+      rnm = el::def(e, n).name;
+      if rnm.starts_with("__nullable<") && rnm.ends_with(">") { "{rnm[11..len(rnm) - 1]}?" } else { rnm }
+    } else { "reference" },
+    TyEnum { n } => if n >= 0 {
+      enm = el::def(e, n).name;
+      if enm.starts_with("__nullable<") && enm.ends_with(">") { "{enm[11..len(enm) - 1]}?" } else { enm }
+    } else { "enum" },
+    TyVector { inner } => "vector<{key_type_display(e, inner)}>",
+    TyTuple { elems } => "({[for m in elems { key_type_display(e, m) }].join(", ")})",
+    _ => "unknown"
+  }
+}
+
+fn mutable_key_part(e: el::El, tp: ir::TypeT) -> text {
+  np = nullable_record_of(e, tp);
+  if np >= 0 {
+    return "{el::def(e, np).name}?";
+  }
+  match tp {
+    TyOptional { inner } => mutable_key_part(e, inner),
+    TyInteger | TyBoolean | TyFloat | TySingle | TyCharacter | TyText | TyUnknown => "",
+    TyEnum { is_ref } => if !is_ref { "" } else { key_type_display(e, tp) },
+    TyTuple { elems } => {
+      for m in elems {
+        mp = mutable_key_part(e, m);
+        if mp != "" {
+          return mp;
+        }
+      }
+      ""
+    },
+    _ => key_type_display(e, tp)
+  }
+}
+
+fn check_key_is_value(e: el::El, at: integer, sub: integer, field: text, kind: text) {
+  if e.first_pass || sub <= 0 || el::def(e, sub).def_type != el::DT_STRUCT {
+    return;
+  }
+  for a in el::def(e, sub).attributes {
+    if a.name == field && len(a.typedef) > 0 {
+      tp = a.typedef[0]!;
+      part = mutable_key_part(e, tp);
+      if part != "" {
+        shown = key_type_display(e, tp);
+        whole = if part == shown { "" } else { " (its `{part}` part)" };
+        rec = el::def(e, sub).name;
+        el::diag_error(e, at, "the key field `{field}` of `{kind}<{rec}[…]>` is `{shown}`{whole}, and a key must be an immutable value — structs are mutable and keys are not.\n  fix: key on a scalar field the record carries — `{kind}<{rec}[ms]>` looked up by `d.ms` rather than by `d`; a key may be a scalar, a plain enum, a tuple of those, or `?` of one — and `?` of a refused type is refused with it (`Dt?` is a struct)");
+      }
+      return;
+    }
+  }
+}
+
+fn check_key_is_text_or_axis(e: el::El, at: integer, sub: integer, field: text, want_text: boolean) {
+  if e.first_pass || sub <= 0 || el::def(e, sub).def_type != el::DT_STRUCT {
+    return;
+  }
+  for a in el::def(e, sub).attributes {
+    if a.name == field && len(a.typedef) > 0 {
+      tp = a.typedef[0]!;
+      if el_types::is_unknown(tp) {
+        return;
+      }
+      is_txt = base(tp) is TyText;
+      if !want_text && (tp is TyOptional || nullable_record_of(e, tp) >= 0) {
+        shown = key_type_display(e, tp);
+        el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, and the axis `{field}` is `{shown}` — an absent coordinate has no position on the curve; declare it `integer`, or key on the VALUE with `sorted` / `index`, which order an absent key before every present one");
+        return;
+      }
+      if !want_text && !is_txt && !(base(tp) is TyInteger) {
+        shown = key_type_display(e, tp);
+        el::diag_error(e, at, "a spatial index interleaves integer coordinates into a Morton code, and the axis `{field}` is `{shown}` — store the coordinate as an integer in a unit fine enough for it (millimetres, not metres), or key on the VALUE with `sorted` / `index`");
+        return;
+      }
+      if is_txt == want_text {
+        return;
+      }
+      shown2 = key_type_display(e, tp);
+      if want_text {
+        if tp is TyTuple {
+          el::diag_error(e, at, "a trie keys on the BYTES of ONE text field, and `{field}` is {shown2} — a tuple key needs `sorted<…>` / `index<…>` (ordered lexicographically, element by element) or `hash<…>` (exact lookup)");
+        } else {
+          el::diag_error(e, at, "a trie keys on the BYTES of a text field, and `{field}` is {shown2} — use `spatial<…>` for coordinates, or `sorted<…>` / `index<…>` to order on a number");
+        }
+      } else {
+        el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, which needs numbers, and `{field}` is text — use `trie<{el::def(e, sub).name}[{field}]>`, which keys on text and answers a prefix");
+      }
+      return;
+    }
+  }
+}
+
 // The type node `n` resolved; `attach` false reads it with its dependency list set aside.
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
@@ -636,6 +745,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
       }
       if name == "vector" && member == "" && len(args) == 1 && !elem_null && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
+        if !e.first_pass && match e.p.nodes[args[0]] { STy { name: arn, member: arm } => arn == "reference" && arm == "", _ => false } {
+          el::diag_error(e, at, "a vector cannot hold `reference<…>` elements — it would hold copies of the records; wrap the reference in a struct field instead: `struct Ref {{ r: reference<T> }}` and `vector<Ref>`");
+        }
         // `sub_type_inner`'s vector arm: the element read as a type, no deps yet.
         inner = parse_type(e, args[0]);
         if inner == null {
@@ -706,6 +818,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               el::refuse(e, "a descending hash key");
               return null;
             }
+            check_key_is_value(e, at, sub, k, name);
             names += [ir::NameRef { name: k }];
           }
           h = ir::TyHash { n: sub, names: names, dep: [] };
@@ -713,6 +826,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         sk: vector<ir::SortKey> = [];
         for k in keys {
+          kfield = if starts_with(k, "-") { k[1..] } else { k };
+          check_key_is_value(e, at, sub, kfield, name);
           sk += [if starts_with(k, "-") { ir::SortKey { name: k[1..], asc: false } } else { ir::SortKey { name: k, asc: true } }];
         }
         c = if name == "sorted" { ir::TySorted { n: sub, keys: sk, dep: [] } } else { ir::TyIndex { n: sub, keys: sk, dep: [] } };
@@ -742,6 +857,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             el::refuse(e, "a descending {name} key");
             return null;
           }
+          check_key_is_text_or_axis(e, at, sub, k, name == "trie");
           names += [ir::NameRef { name: k }];
         }
         if name == "trie" && len(keys) != 1 {
