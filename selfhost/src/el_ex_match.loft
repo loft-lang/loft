@@ -1688,8 +1688,8 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.  Carried for a plain integer element; any other is refused.
-// The pull stops with a defined error past `max_lookahead` elements (`@FR-P-IterBound`), so an
-// endless source cannot hang the match.
+// The pull stops with a defined error past `max_lookahead` elements (`@FR-P-IterBound`,
+// loft#1678), so an endless source cannot hang the match.
 #long "inherited"
 pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, node: integer) -> Ex {
   if el_trace::on() {

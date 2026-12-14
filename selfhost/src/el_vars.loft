@@ -89,7 +89,7 @@ pub struct LoopCounter {
   pub count: integer
 }
 
-// `@FR-B-Scope`: where a variable's binding was last recorded — the innermost open
+// `@FR-B-Scope` (loft#1700): where a variable's binding was last recorded — the innermost open
 // block's ordinal (0: the function's own scope) — on this pass.
 pub struct BoundAt {
   pub nr: integer,

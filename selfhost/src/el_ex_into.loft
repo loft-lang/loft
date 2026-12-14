@@ -307,7 +307,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // local viewing its store, would read what the in-place re-init clears (`@FR-E-Asgn`: the
   // right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read the
   // old value through a view of the same place) — the literal is then parsed again built apart,
-  // and this attempt's work refs are abandoned (below).  Watched on the second pass, for a
+  // and this attempt's work refs are abandoned (below, loft#1574).  Watched on the second pass, for a
   // literal of the local's own record or a variant of its enum.
   watch_hit = false;
   p1_watch_hit = false;
