@@ -1299,7 +1299,8 @@ fn value_is_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node, scope: vector<i
 }
 
 // `binds_foreign_value`: does the statement bind `target` to foreign data — a value that is no
-// other local's (a whole-local bind copies), or a slice view of a foreign-bound local?
+// other local's (a whole-local bind copies), or a slice view of a foreign-bound local?  A slice
+// view of a foreign local is foreign itself, as `@PLN174` lets a view stand in for the copy.
 fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: integer) -> boolean {
   match el_ir::unspan(n) {
     NdSet { var, inner } => var == target && !(el_ir::unspan(inner) is NdVar) && value_is_foreign(e, vars, inner, [], []),

@@ -1,4 +1,4 @@
-uncarried	109
+uncarried	97
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -60,3 +60,11 @@ registered	loft#1486	A guarded backing (an append's conditional mint) is the por
 registered	loft#2131	The store a call arm delivers into is joined with the other arms in the port's scope pass (`lift_join_arm_tails`).	selfhost/src/scope_args.loft
 registered	loft#2306	A slice with a nullable bound is absent in the port's `slice`.	selfhost/src/el_ex_vector.loft
 registered	loft#906	The port's return buffer, released once per loop iteration, is unregistered as a work ref in `unregister_work_ref`.	selfhost/src/el_vars.loft
+registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals pass.	selfhost/src/el_length.loft
+registered	@PLN152	The port's range guard and the `??` that answers an unfitting value are `guard_discharge`.	selfhost/src/el_convert.loft
+registered	@PLN163	The copy census (`copy_manifest`) is a Rust-side tool the port does not have.
+registered	@PLN164	The port hands a call the destination place as its return buffer where it delivers the call.	selfhost/src/el_ex_deliver.loft
+registered	@PLN167	The port binds a `&` to a text field or element by its store kind in `link_argument`.	selfhost/src/el_ex_link.loft
+registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft
+registered	@PLN219	The port's slot-link argument is built in `call_expression_inner`.	selfhost/src/el_ex_object.loft
+registered	@PLN86	The port's sandbox admission walks the syntax tree and judges a host write and a `while` there.	selfhost/src/sandbox.loft

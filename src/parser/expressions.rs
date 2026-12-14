@@ -1539,7 +1539,7 @@ impl Parser {
             self.parse_return(val);
             Type::Never
         } else if self.lexer.peek_token("debug_assert") {
-            // `debug_assert` is a RESERVED name with no definition behind it yet: @PLN53 A2.3
+            // `debug_assert` is a RESERVED name with no definition behind it yet: a later step
             // adds `debug_assert(test, message)` as the `assert` companion that `--release`
             // elides, and reserving the word early is what keeps user code from taking it in
             // the meantime.  Every other keyword either has a parser arm or is defined in the

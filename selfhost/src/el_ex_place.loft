@@ -44,7 +44,8 @@ use el_vp_census;
 
 // `Parser::note_key_field_write`: a write to a key field through a local that views an element
 // of a keyed collection would leave the element under the wrong key, so the local stops viewing
-// it — it is made independent of the collection (the write then reaches a copy).
+// it — it is made independent of the collection (the write then reaches a copy).  This is the
+// key-write question `@PLN130` F4 asks of an element view.
 pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
   match el_ir::unspan(place) {
     NdCall { args } => {
