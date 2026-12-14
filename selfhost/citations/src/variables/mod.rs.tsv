@@ -1,4 +1,4 @@
-uncarried	52
+uncarried	40
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -37,3 +37,15 @@ registered	loft#1664	The port refuses a materialised group-member vector view ("
 registered	@FR-T-Syn	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
 registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place.loft
+registered	loft#1073	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	loft#944	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	loft#1034	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	formal/tuples.md	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	loft#1071	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	loft#1616	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	@C182	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	@PLN153	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
+registered	@FR-N-Opt	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
+registered	loft#859	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
+registered	loft#934	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
+registered	loft#1146	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
