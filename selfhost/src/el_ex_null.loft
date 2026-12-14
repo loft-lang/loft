@@ -2522,7 +2522,7 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   }
   // An else that never finishes leaves the then arm's type (`merge_dependencies`).  A statement
   // `if` with a void then arm drops the else's value; a then arm's value beside a void else is
-  // the join's, which the statement drops.  `@FR-N-Join`: `τ` beside `τ?` joins to `τ?`.
+  // the join's, which the statement drops: both orders compile (loft#1382).  `@FR-N-Join`: `τ` beside `τ?` joins to `τ?`.
   if !e.first_pass && !el_types::is_equal(e, t.tp, f.tp) {
     if f.tp is TyNever {
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);

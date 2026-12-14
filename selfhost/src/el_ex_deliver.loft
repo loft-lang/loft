@@ -69,7 +69,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     want = match el_types::base(result) { TyVector { inner: wi } => wi, _ => ir::TyVoid };
     have = match code { NdBlock { block: cb } => match el_types::base(cb[0].result[0] ?? ir::TyVoid) { TyVector { inner: hi } => hi, _ => ir::TyVoid }, _ => ir::TyVoid };
     // (A record literal answered by a function whose vector is NULLABLE keeps its element temp
-    // bare, `vars.bare_literal`, as Rust's: delivered as any `vector<T>?` literal tail.)
+    // bare, `vars.bare_literal`, as Rust's: delivered as any `vector<T>?` literal tail — a
+    // nullable vector result is delivered through the buffer as a dense one is, loft#938.)
     wn = el_types::elem_name(e, want);
     hn = el_types::elem_name(e, have);
     if wn != "" && hn != "" && wn != hn {

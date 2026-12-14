@@ -548,8 +548,8 @@ fn heap_return(t: ir::TypeT) -> boolean {
   }
 }
 
-// A keyed collection result (`hash`, `sorted`, `index`): delivered by the collection tail, as a
-// vector is, not by the record one.
+// A keyed collection result (`hash`, `sorted`, `index` — the kinds of @FR-Col-Hash and its
+// siblings): delivered by the collection tail, as a vector is, not by the record one.
 fn keyed_return(t: ir::TypeT) -> boolean {
   match el_types::base(t) { TyHash { n: _ } => true, TySorted { n: _ } => true, TyIndex { n: _ } => true, _ => false }
 }
@@ -1328,7 +1328,8 @@ fn syn_field_base(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
 }
 
 // `var_defined_by_projection`: some bind of `v` reads a field or an element of a LOCAL (not a
-// parameter, not a literal's backing) — `e = vv[0]`.
+// parameter, not a literal's backing) — `e = vv[0]`.  The defining statement is read because
+// such a local's deps need not say it views anything: it is delivered by a copy (loft#1101).
 fn defined_by_projection(e: el::El, vars: el_vars::Vars, code: ir::Node, ctx: Ctx, v: integer, name: text) -> boolean {
   if e.first_pass {
     return syn_defined_by_projection(e, vars, ctx.body, name);
@@ -1347,7 +1348,8 @@ fn ir_defined_by_projection(e: el::El, vars: el_vars::Vars, n: ir::Node, v: inte
 }
 
 // `expr_borrows_local`: a field or an element read rooted at a local that is no parameter and
-// no literal's backing store (or at a call's result).
+// no literal's backing store (or at a call's result: `own = def(e, h).bounds` views the lifted
+// copy the frame frees, so it is copied, loft#2443).
 fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   gf = el::def_nr(e, "OpGetField");
   gv = el::def_nr(e, "OpGetVector");

@@ -1,4 +1,4 @@
-uncarried	163
+uncarried	148
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
@@ -28,3 +28,5 @@ registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), whic
 registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	@FR-G-Call	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
 registered	@FR-G-Done	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
+registered	@FR-I-Widen	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft shows it
+registered	@FR-G-Return	the valued \`return\` in a generator is refused in el_diag.loft (walk_fn_syn_diags); the bare \`return\` and the tail value the port owes: the loft-in-loft holdout loft-suite/rules/coroutines/G-Return/a-tail-value-at-any-shape-or-a-nested-return-is-refused.loft shows it	selfhost/src/el_diag.loft

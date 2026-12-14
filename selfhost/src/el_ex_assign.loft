@@ -800,7 +800,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     }
   }
   // `lift_borrowing_call_value`: in a bind's value, a block answering a call that may hand back
-  // one of its arguments answers a copy of it in a store of this frame.
+  // one of its arguments answers a copy of it in a store of this frame (`@FR-F-Ret`).
   if context != "return from block" && len(l) > 0 {
     lifted = el_ex_null::lift_borrowing_call(e, vars, l[-1] ?? ir::NdNull, t);
     if lifted != null {
@@ -828,6 +828,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     td = heap_def(el_types::base(t));
     if defined && td >= 0 {
       rt = ir::TyReference { n: td, dep: [] };
+      // The first pass types it as the owned copy the second lowers it to, so a bind takes no
+      // borrow of the block's local (loft#2188).
       if e.first_pass {
         t = rt;
       } else {
