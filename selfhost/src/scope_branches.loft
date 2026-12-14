@@ -399,7 +399,9 @@ fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, re
     NdSet { var } => {
       r = scope_scan::mapped(s, var);
       ready = true;
-      for d in scope_fn::deps(f, r) {
+      // A vector's null-init reads no dep, so a dep still to come does not refuse it.
+      reads_no_dep = scope_fn::base(scope_fn::tp(f, r)) is TyVector && env_variable("LOFT_NO_VECTOR_PREINIT_ANY_DEP") == null;
+      for d in if reads_no_dep { [] } else { scope_fn::deps(f, r) } {
         if d != r && !scope_scan::in_scope(s, d) && !scope_fn::has(result, d) {
           ready = false;
         }
