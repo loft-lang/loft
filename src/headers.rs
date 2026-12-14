@@ -563,6 +563,11 @@ pub struct Header {
     /// that places the file makes the upgrade drain that call is wrapped in, and the fill
     /// functions the drain calls (`Parser::synth_upgrade_drain`).
     pub loads: bool,
+    /// Each of the file's closure records' attributes that shares a captured vector, by the
+    /// record's place among the declarations, with the vector's type
+    /// (`Data::closure_shared_vectors`): the record's drop walks the vector, and only the
+    /// body that made the record knows it is one.
+    pub shared: Vec<(u32, String, Type)>,
 }
 
 /// The header of file `source` of a compiled program.
@@ -581,29 +586,15 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
     let mut type_keys: Vec<String> = Vec::new();
     let mut type_of: HashMap<u16, u16> = HashMap::new();
     let mut defs: Vec<Definition> = Vec::new();
+    let mut shared_of = shared_by_place(data, &local);
+    let mut shared: Vec<(u32, String, Type)> = Vec::new();
     // The file's declarations, then the stubs they name — a tuple stub's fields name more.
     let mut at = 0;
     while at < own.len() + stubs.len() {
         let mut decl = if at < own.len() {
             declaration(data.def(own[at]))
         } else {
-            let d = stubs[at - own.len()];
-            let mut s = stub(data, &keys, d);
-            let def = data.def(d);
-            if def.name.starts_with("__tuple<") {
-                s.attributes.clone_from(&def.attributes);
-                s.attr_names.clone_from(&def.attr_names);
-            } else if let Some(inner) = def
-                .name
-                .strip_prefix("__nullable<")
-                .and_then(|n| n.strip_suffix('>'))
-            {
-                let st = data.source_nr(def.source, inner);
-                if st != u32::MAX {
-                    s.returned = Type::Reference(st, crate::data::Deps::none());
-                }
-            }
-            s
+            header_stub(data, &keys, stubs[at - own.len()])
         };
         at += 1;
         let mut def_fn = |n: u32| {
@@ -632,6 +623,20 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         );
         if at <= own.len() {
             decl.source = HEADER_SOURCE;
+            let mut mine = shared_of.remove(&(at as u32 - 1)).unwrap_or_default();
+            mine.sort_by(|a, b| a.0.cmp(b.0));
+            for (attr, tp) in mine {
+                let mut tp = tp.clone();
+                map_type(
+                    &mut tp,
+                    &mut Numbers {
+                        def: &mut def_fn,
+                        db_type: &mut type_fn,
+                        rows: None,
+                    },
+                );
+                shared.push((at as u32 - 1, attr.clone(), tp));
+            }
         }
         defs.push(decl);
     }
@@ -665,7 +670,44 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
             .collect(),
         writes: written_params(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
+        shared,
     }
+}
+
+/// The stub a header holds for outside definition `d`: its key, and what makes a tuple or a
+/// nullable record the reader mints again (its fields, its record).
+fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
+    let mut s = stub(data, keys, d);
+    let def = data.def(d);
+    if def.name.starts_with("__tuple<") {
+        s.attributes.clone_from(&def.attributes);
+        s.attr_names.clone_from(&def.attr_names);
+    } else if let Some(inner) = def
+        .name
+        .strip_prefix("__nullable<")
+        .and_then(|n| n.strip_suffix('>'))
+    {
+        let st = data.source_nr(def.source, inner);
+        if st != u32::MAX {
+            s.returned = Type::Reference(st, crate::data::Deps::none());
+        }
+    }
+    s
+}
+
+/// [`Header::shared`] before its types are mapped: each shared vector capture of a closure
+/// record of the file, by the record's place among the file's declarations (`local`).
+fn shared_by_place<'a>(
+    data: &'a Data,
+    local: &HashMap<u32, u32>,
+) -> HashMap<u32, Vec<(&'a String, &'a Type)>> {
+    let mut out: HashMap<u32, Vec<(&String, &Type)>> = HashMap::new();
+    for ((rec, attr), tp) in &data.closure_shared_vectors {
+        if let Some(&l) = local.get(rec) {
+            out.entry(l).or_default().push((attr, tp));
+        }
+    }
+    out
 }
 
 /// Does `d`'s body call a store loader?  A placed function answers from its header.
@@ -937,11 +979,23 @@ fn read_with(
     placed: &[u32],
     layout_later: bool,
 ) -> Result<Vec<Definition>, String> {
-    read_marked(header, data, stores, source, placed, layout_later, false)
+    read_marked(
+        header,
+        data,
+        stores,
+        source,
+        placed,
+        layout_later,
+        false,
+        &HashMap::new(),
+    )
+    .map(|(decls, _)| decls)
 }
 
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
-/// to make the tuple and patch the number.
+/// to make the tuple and patch the number.  `group` numbers the declarations of the other
+/// files placed with this one (`place_group`), by key: the program has none of them yet.
+#[allow(clippy::too_many_arguments)]
 fn read_marked(
     header: &Header,
     data: &Data,
@@ -950,7 +1004,8 @@ fn read_marked(
     placed: &[u32],
     layout_later: bool,
     mark: bool,
-) -> Result<Vec<Definition>, String> {
+    group: &HashMap<String, u32>,
+) -> Result<(Vec<Definition>, Vec<(u32, String, Type)>), String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
     let rows = Rows::of(data, true);
@@ -959,30 +1014,33 @@ fn read_marked(
         types.entry(keys.ty(t)).or_insert(t);
     }
     let missing: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let mut def_fn = |n: u32| {
+        if n < header.own {
+            return placed[n as usize];
+        }
+        if mark && made_by_reader(header.data.def(n)) {
+            return TUPLE_MARK | n;
+        }
+        let key = &header.data.def(n).name;
+        if let Some(&d) = group.get(key) {
+            return d;
+        }
+        if shared.contains(key) {
+            missing
+                .borrow_mut()
+                .get_or_insert_with(|| format!("two definitions share the key {key}"));
+            return u32::MAX;
+        }
+        by_key.get(key).copied().unwrap_or_else(|| {
+            missing
+                .borrow_mut()
+                .get_or_insert_with(|| format!("no definition of {key}"));
+            u32::MAX
+        })
+    };
     let mut out = Vec::new();
     for i in 0..header.own {
         let mut decl = header.data.def(i).clone();
-        let mut def_fn = |n: u32| {
-            if n < header.own {
-                return placed[n as usize];
-            }
-            if mark && made_by_reader(header.data.def(n)) {
-                return TUPLE_MARK | n;
-            }
-            let key = &header.data.def(n).name;
-            if shared.contains(key) {
-                missing
-                    .borrow_mut()
-                    .get_or_insert_with(|| format!("two definitions share the key {key}"));
-                return u32::MAX;
-            }
-            by_key.get(key).copied().unwrap_or_else(|| {
-                missing
-                    .borrow_mut()
-                    .get_or_insert_with(|| format!("no definition of {key}"));
-                u32::MAX
-            })
-        };
         let mut type_fn = |t: u16| {
             let key = &header.type_keys[usize::from(t - BASE_TYPES)];
             types.get(key).copied().unwrap_or_else(|| {
@@ -1005,9 +1063,15 @@ fn read_marked(
         decl.source = source;
         out.push(decl);
     }
+    let mut shared = Vec::new();
+    for (i, attr, tp) in &header.shared {
+        let mut tp = tp.clone();
+        map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
+        shared.push((placed[*i as usize], attr.clone(), tp));
+    }
     match missing.into_inner() {
         Some(why) => Err(why),
-        None => Ok(out),
+        None => Ok((out, shared)),
     }
 }
 
@@ -1053,6 +1117,13 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
+    for (i, attr, tp) in &header.shared {
+        let _ = writeln!(
+            keys,
+            "@shared {i}\t{attr}\t{}",
+            crate::ir_schema::type_to_json(tp)
+        );
+    }
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -1088,6 +1159,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         bodied: Vec::new(),
         writes: Vec::new(),
         loads: false,
+        shared: Vec::new(),
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -1125,6 +1197,13 @@ pub fn load(path: &str) -> std::io::Result<Header> {
                     .writes
                     .push((i, n.filter_map(|p| u16::try_from(p).ok()).collect()));
             }
+        } else if let Some(s) = line.strip_prefix("@shared ") {
+            let f: Vec<&str> = s.splitn(3, '\t').collect();
+            if let [i, attr, tp] = f[..]
+                && let (Ok(i), Ok(tp)) = (i.parse(), crate::ir_schema::type_from_json(tp))
+            {
+                header.shared.push((i, attr.to_string(), tp));
+            }
         } else {
             header.type_keys.push(line.to_string());
         }
@@ -1155,16 +1234,12 @@ pub fn fresh(path: &str, file: &str) -> Result<Header, String> {
 }
 
 /// @PLN249 B4 — `header` placed into program `data` as library `id`, read from source file
-/// `file`, in place of parsing the file: its declarations appended, each outside name bound
-/// to the program's definition of its key, the library's source registered and kept bound
-/// across the parser's second pass (`Data::preload_use`), its directives and the imports
-/// applied into it replayed.  `used` gives the program's source of each library the file
-/// uses, by the label the header names it by; the caller has loaded them.  Answers the
-/// source.
+/// `file`, in place of parsing the file: [`place_group`] with a group of one.  `used` gives
+/// the program's source of each library the file uses, by the label the header names it by;
+/// the caller has loaded them.  Answers the source.
 ///
 /// # Errors
-/// A key the header names that the program has no definition of, or a used library the
-/// program has not loaded: the file is parsed instead.
+/// As [`place_group`].
 #[cfg(feature = "mmap")]
 pub fn place(
     data: &mut Data,
@@ -1175,22 +1250,200 @@ pub fn place(
     id: &str,
     used: &HashMap<String, u16>,
 ) -> Result<u16, String> {
-    let first = data.definitions();
-    let placed: Vec<u32> = (first..first + header.own).collect();
-    let decls = read_marked(header, data, stores, u16::MAX, &placed, true, true)?;
-    let parsing = data.source;
-    data.use_add(id);
-    let source = data.source;
-    data.source = parsing;
-    data.note_source_file(source, crate::lexer::intern_file(file));
-    for mut d in decls {
-        d.source = source;
-        data.definitions.push(d);
+    let by_file: HashMap<String, u16> = header
+        .uses
+        .iter()
+        .filter_map(|(label, f)| Some((f.clone(), *used.get(label)?)))
+        .collect();
+    let placement = place_group(data, stores, lexer, &[(header, file, id)], &|f| {
+        by_file.get(f).copied()
+    })?;
+    Ok(placement.sources[0])
+}
+
+/// What [`place_group`] placed: each member's source and the definitions it numbered for
+/// the member's own declarations, and the group's keys.  [`read_values_again`] reads them.
+pub struct Placement {
+    pub sources: Vec<u16>,
+    pub defs: Vec<Vec<u32>>,
+    pub keys: std::rc::Rc<HashMap<String, u32>>,
+}
+
+/// A placed file: its header, the definitions its own declarations became and the keys of
+/// the group it was placed with, kept until the program has laid out its types.
+pub struct PlacedFile {
+    pub header: Header,
+    pub defs: Vec<u32>,
+    pub keys: std::rc::Rc<HashMap<String, u32>>,
+}
+
+/// @PLN249 — the values in placed file `p`'s declarations (a field default, a check, a
+/// constant) read again from its header once the program has laid out its types, and its
+/// closure records' shared vector captures noted (`Data::closure_shared_vectors`).  A file is
+/// placed in the first pass, before the program has a type for any file's declarations, so
+/// a default that builds a record or an enum value (`node: Node = Nil`) was placed with its
+/// type row unset; every other number in a declaration is a definition's, or one the layout
+/// sets itself (`known_type`).
+///
+/// # Errors
+/// A key the header names that the program still has no definition or type of.
+#[cfg(feature = "mmap")]
+pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Result<(), String> {
+    let (decls, shared) = read_marked(
+        &p.header,
+        data,
+        stores,
+        u16::MAX,
+        &p.defs,
+        false,
+        false,
+        &p.keys,
+    )?;
+    data.closure_shared_vectors
+        .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
+    for (decl, &d) in decls.into_iter().zip(&p.defs) {
+        let def = &mut data.definitions[d as usize];
+        if def.def_type == crate::data::DefType::Constant {
+            def.code = decl.code;
+        }
+        for (a, b) in def.attributes.iter_mut().zip(decl.attributes) {
+            a.value = b.value;
+            a.check = b.check;
+            a.check_message = b.check_message;
+        }
     }
-    note_bodies(data, header, &placed);
+    Ok(())
+}
+
+/// @PLN249 B4, B7 — the files of `group`, each `(header, file, id)`, placed into program
+/// `data` together in place of parsing them: their declarations appended, each outside name
+/// bound to the program's definition of its key or to a member's, each member's source
+/// registered and kept bound across the parser's second pass (`Data::preload_use`), its
+/// directives and the imports applied into it replayed.  A group is a cycle of files that use
+/// each other (or one file): a member's header names the other members' definitions by key,
+/// so every member's declarations are numbered before any member is read.  `loaded` gives the
+/// program's source of a used file outside the group, by its path as the header records it;
+/// the caller has loaded them.  Answers what it placed: the caller keeps each member's header
+/// for [`read_values_again`].
+///
+/// # Errors
+/// A key a header names that neither the program nor the group defines, or a used library
+/// the program has not loaded: the files are parsed instead.
+#[cfg(feature = "mmap")]
+pub fn place_group(
+    data: &mut Data,
+    stores: &Stores,
+    lexer: &mut crate::lexer::Lexer,
+    group: &[(&Header, &str, &str)],
+    loaded: &dyn Fn(&str) -> Option<u16>,
+) -> Result<Placement, String> {
+    // Every member's own declarations, numbered before any is read.
+    let mut next = data.definitions();
+    let mut placed_of: Vec<Vec<u32>> = Vec::new();
+    let mut group_keys: HashMap<String, u32> = HashMap::new();
+    for (header, _, _) in group {
+        let placed: Vec<u32> = (next..next + header.own).collect();
+        for (i, &d) in placed.iter().enumerate() {
+            group_keys.insert(header_key(header, i as u32), d);
+        }
+        next += header.own;
+        placed_of.push(placed);
+    }
+    let mut decls_of = Vec::new();
+    for ((header, _, _), placed) in group.iter().zip(&placed_of) {
+        decls_of.push(
+            read_marked(
+                header,
+                data,
+                stores,
+                u16::MAX,
+                placed,
+                true,
+                true,
+                &group_keys,
+            )?
+            .0,
+        );
+    }
+    let mut sources = Vec::new();
+    let mut member_files: HashMap<String, u16> = HashMap::new();
+    for ((header, file, id), (decls, placed)) in
+        group.iter().zip(decls_of.into_iter().zip(&placed_of))
+    {
+        let parsing = data.source;
+        data.use_add(id);
+        let source = data.source;
+        data.source = parsing;
+        data.note_source_file(source, crate::lexer::intern_file(file));
+        for mut d in decls {
+            d.source = source;
+            data.definitions.push(d);
+        }
+        note_bodies(data, header, placed);
+        sources.push(source);
+        member_files.insert(crate::file_access::plain_canonical_str(file), source);
+    }
     data.rebuild_indices();
-    // The tuples the declarations name, made as the parser makes them: innermost first,
-    // which is last in the header (a tuple's fields name the tuples inside it after it).
+    for ((header, _, _), placed) in group.iter().zip(&placed_of) {
+        make_tuples(data, stores, lexer, header, placed)?;
+    }
+    for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
+        if header.package {
+            data.note_package_file(file);
+        }
+        data.set_width32(source, header.width32);
+        data.loads_elsewhere |= header.loads;
+        data.rebuild_indices();
+        let used: HashMap<&str, u16> = header
+            .uses
+            .iter()
+            .filter_map(|(label, f)| {
+                let s = member_files
+                    .get(&crate::file_access::plain_canonical_str(f))
+                    .copied()
+                    .or_else(|| loaded(f))?;
+                Some((label.as_str(), s))
+            })
+            .collect();
+        for (q, label) in &header.aliases {
+            if let Some(&lib) = used.get(label.as_str())
+                && !data.use_exists(q)
+            {
+                data.use_alias(q, lib);
+                data.preload_use(q, lib);
+            }
+        }
+        for (label, name, public) in &header.imports {
+            let lib = *used
+                .get(label.as_str())
+                .ok_or_else(|| format!("imports from {label}, which is not loaded"))?;
+            match name {
+                None => data.import_all(lib, source, *public),
+                Some((name, bind)) => {
+                    data.import_name(lib, source, name, bind, *public);
+                }
+            }
+        }
+        data.preload_use(id, source);
+    }
+    Ok(Placement {
+        sources,
+        defs: placed_of,
+        keys: std::rc::Rc::new(group_keys),
+    })
+}
+
+/// The tuples member `header`'s declarations name, made as the parser makes them, and each
+/// declaration's tuple mark patched to the tuple's number: innermost first, which is last in
+/// the header (a tuple's fields name the tuples inside it after it).
+#[cfg(feature = "mmap")]
+fn make_tuples(
+    data: &mut Data,
+    stores: &Stores,
+    lexer: &mut crate::lexer::Lexer,
+    header: &Header,
+    placed: &[u32],
+) -> Result<(), String> {
     let keys = Keys::new(data, stores);
     let (by_key, _) = definitions_by_key(data, &keys);
     let mut minted: HashMap<u32, u32> = HashMap::new();
@@ -1233,7 +1486,7 @@ pub fn place(
         }
         minted.insert(n, d);
     }
-    for d in placed {
+    for &d in placed {
         let mut decl = data.definitions[d as usize].clone();
         map_definition(
             &mut decl,
@@ -1250,33 +1503,7 @@ pub fn place(
         );
         data.definitions[d as usize] = decl;
     }
-    if header.package {
-        data.note_package_file(file);
-    }
-    data.set_width32(source, header.width32);
-    data.loads_elsewhere |= header.loads;
-    data.rebuild_indices();
-    for (q, label) in &header.aliases {
-        if let Some(&lib) = used.get(label)
-            && !data.use_exists(q)
-        {
-            data.use_alias(q, lib);
-            data.preload_use(q, lib);
-        }
-    }
-    for (label, name, public) in &header.imports {
-        let lib = *used
-            .get(label)
-            .ok_or_else(|| format!("imports from {label}, which is not loaded"))?;
-        match name {
-            None => data.import_all(lib, source, *public),
-            Some((name, bind)) => {
-                data.import_name(lib, source, name, bind, *public);
-            }
-        }
-    }
-    data.preload_use(id, source);
-    Ok(source)
+    Ok(())
 }
 
 /// `header`, read into program `data` as file `source`, against the program's own

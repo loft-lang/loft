@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — half of a cycle (`ca` uses `cb`, `cb` uses `ca`): a struct defaults a field to
+// the other half's enum, and a function calls back into it.
+use cb;
+pub enum Kind { None, Some { v: integer } }
+pub struct CaH { pub n: integer, k: cb::Mode = cb::Off }
+pub fn mk(n: integer) -> CaH { CaH { n: n } }
+pub fn show(h: CaH) -> text { "{h.n} {h.k} {cb::twice(h.n)}" }

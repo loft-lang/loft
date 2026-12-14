@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a struct whose field default is a value of another file's enum (`en::Nil`).
+use en;
+pub struct Holder { n: integer, node: en::Node = en::Nil }
+pub fn mk(n: integer) -> Holder { Holder { n: n } }
+pub fn show(h: Holder) -> text { "{h.n} {h.node}" }

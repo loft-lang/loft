@@ -571,21 +571,31 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// `d`, which the parse borrows).
 /// @falsified-at: da7d4fdbda — `p12.loft` fails (`main::n___fill_Box__ks` only in the header:
 /// with `ld` placed the program saw no caller of `store_load` and made no fill function).
+/// @falsified-at: da7d4fdbda — `p4.loft` and `p14.loft` fail (a cycle is parsed, not placed as a
+/// group), `p13.loft` fails (`us::Holder differs`: a default's type row left unset), `p15.loft`
+/// fails (`tw::t_17__closure_small_0_OpDropAll` only in the program: the retired cascade made
+/// again).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("doc/claude/plans/249-per-file-compile/probes/ids");
-    for (program, libs, parsed) in [
-        ("p1.loft", &["x"][..], &[][..]),
-        ("p2.loft", &["x", "y"][..], &[][..]),
-        ("p3.loft", &["w"][..], &[][..]),
-        ("p4.loft", &[][..], &["n", "p", "m"][..]),
-        ("p5.loft", &["k", "f"][..], &["c1", "c2"][..]),
-        ("p6.loft", &["g"][..], &[][..]),
-        ("p7.loft", &["h"][..], &[][..]),
-        ("p9.loft", &["g"][..], &[][..]),
-        ("p12.loft", &["ld"][..], &[][..]),
+    // (program, placed, parsed, the headers removed before placing: a file without one is
+    // parsed, and so is every file in a cycle with it or using it)
+    for (program, libs, parsed, unfit) in [
+        ("p1.loft", &["x"][..], &[][..], &[][..]),
+        ("p2.loft", &["x", "y"][..], &[][..], &[][..]),
+        ("p3.loft", &["w"][..], &[][..], &[][..]),
+        ("p4.loft", &["n", "p", "m"][..], &[][..], &[][..]),
+        ("p4.loft", &[][..], &["n", "p", "m"][..], &["n"][..]),
+        ("p5.loft", &["k", "f"][..], &["c1", "c2"][..], &["c1"][..]),
+        ("p6.loft", &["g"][..], &[][..], &[][..]),
+        ("p7.loft", &["h"][..], &[][..], &[][..]),
+        ("p9.loft", &["g"][..], &[][..], &[][..]),
+        ("p12.loft", &["ld"][..], &[][..], &[][..]),
+        ("p13.loft", &["en", "us", "ow"][..], &[][..], &[][..]),
+        ("p14.loft", &["ca", "cb"][..], &[][..], &[][..]),
+        ("p15.loft", &["tn", "tw"][..], &[][..], &[][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));
@@ -602,6 +612,9 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
             String::from_utf8_lossy(&out.stderr).into_owned()
         };
         let written = run(&[("LOFT_WRITE_HEADERS", &headers)]);
+        for lib in unfit {
+            fa::remove_file(headers.join(format!("{lib}.hdr"))).expect("an unfit header");
+        }
         let err = run(&[
             ("LOFT_HEADERS", &headers),
             ("LOFT_CHECK_HEADERS", &headers),
@@ -625,7 +638,7 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
         let checked: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
         assert_eq!(
             checked.len(),
-            libs.len() + parsed.len() + 1,
+            libs.len() + parsed.len() - unfit.len() + 1,
             "{program}: files checked:\n{err}"
         );
         for line in checked {

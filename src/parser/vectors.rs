@@ -4286,12 +4286,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     /// Record that the closure record `rec`'s attribute `name` shares the captured vector of
-    /// type `tp` — see [`Parser::closure_shared_vectors`].  A `&vector<τ>` capture shares its
+    /// type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture shares its
     /// pointee, as `closure_attr_type` stores it.
     fn note_shared_vector(&mut self, rec: u32, name: &str, tp: &Type) {
         let tp = tp.peel_link();
         if matches!(tp, Type::Vector(_, _)) {
-            self.closure_shared_vectors
+            self.data
+                .closure_shared_vectors
                 .insert((rec, name.to_string()), tp.clone());
         }
     }

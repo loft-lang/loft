@@ -1150,11 +1150,14 @@ impl Parser {
             let at = self.data.add_attribute(&mut self.lexer, into, &slot, tp);
             self.data.definitions[into as usize].attributes[at].value_const = value_const;
             if let Some(shared) = self
+                .data
                 .closure_shared_vectors
                 .get(&(from, name.clone()))
                 .cloned()
             {
-                self.closure_shared_vectors.insert((into, slot), shared);
+                self.data
+                    .closure_shared_vectors
+                    .insert((into, slot), shared);
             }
         }
     }

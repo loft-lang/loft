@@ -284,8 +284,8 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   store loader (`Parser::synth_upgrade_drain`), and a placed body is not here to be read.
   lil loads its images only in `loft_ir::load`, which is placed, so the program made no fill
   function at all.  Guard: `probes/ids/p12.loft`.
-- **Measured on lil_elab** (`--check`, 39 libraries placed, the rest parsed for cycles or
-  for using a parsed file): 163 of 163 files declare what the whole parse declares.  A
+- **Measured on lil_elab** (`--check`): 162 files placed, every one but the program's own,
+  84 of them in cycles; 163 of 163 files declare what the whole parse declares.  A
   measurement counts the files placed (`LOFT_TRACE_HEADERS=1`, `placed from`): a header
   written by another build is not placed (`written by another build`), and every file then
   agrees because every file was parsed.
@@ -324,8 +324,29 @@ count decides between "a cycle compiles as one file with one header" and a refus
 - **Counted in lil** (`selfhost/src`, 190 files): 76 files sit in 4 cycles — the
   elaborator's 48 (`el_*`), the scope pass's 24 (`scope_*`), and two pairs.  An elaborator
   recurses through expressions by nature, so a refusal would keep lil from ever building per
-  file: **a cycle compiles as one unit with one header.**  Today a file in a cycle, and every
-  file that uses one, is parsed (`place_file`); that is why lil_elab places 39 of 163.
+  file: **a cycle compiles as one unit**, its members placed together, each from its own
+  header.
+- **Placing a cycle.**  Each member keeps its own header: a header names every outside
+  definition by key, and a member's keys name definitions of the other members.  So the
+  group is placed in two steps (`headers::place_group`): every member's own declarations are
+  appended first, which numbers them, and then each member's keys are read against the
+  program's definitions and the group's.  The parser finds the groups as `work_buffer` does
+  its call graph's: the use graph of the headers a `use` reaches that the program has not
+  loaded, in strongly connected groups, callees first (`Parser::place_file`).  A group that
+  uses a parsed file is parsed whole, as a single file is.  Guards: `probes/ids/p4.loft` (and
+  with one header removed, the whole cycle and its user parsed), `probes/ids/p14.loft`.
+- **A placed default's type is read after the layout.**  Files are placed in the first pass,
+  before the program has laid out any type, so a field default that builds an enum value or
+  a record (`node: Node = Nil`) was placed with its type row unset, whether the type is the
+  file's own or another's.  The parser keeps each placed header and reads the declarations'
+  values again once the types exist (`headers::read_values_again`, `between_passes`).
+  Guard: `probes/ids/p13.loft`.
+- **What a placed file's bodies decided about its closure records travels with them.**  Which
+  capture of a closure record shares a vector is the body's fact
+  (`Data::closure_shared_vectors`, the header's `@shared`), and a cascade the scope pass
+  retired as releasing nothing (captures it found borrowed) arrives retired: the program
+  makes no cascade of its own for the record (`Parser::cascade_declared`).
+  Guard: `probes/ids/p15.loft`.
 
 ### B8 — one file's front end and C (L) — README `P4`
 
@@ -398,8 +419,10 @@ seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `
 (`headers::place`, the tuples it makes), the API stamp (`headers::api_stamp`), and the
 work buffers a placed callee declares (`seed_placed_work_buffers`, `add_defaults` leaving
 them to Phase B, `Data::has_loft_body`), and a placed function's written parameters
-(`@writes`, `Data::written_elsewhere`), and a placed file's store loads (`@loads`,
-`Data::loads_elsewhere`, read by `el_upgrade::synth_upgrade_drain`).  A field default's table has its twin
+(`@writes`, `Data::written_elsewhere`), a placed file's store loads (`@loads`,
+`Data::loads_elsewhere`, read by `el_upgrade::synth_upgrade_drain`), its closure records'
+shared vectors (`@shared`), the group placement of a cycle (`headers::place_group`) and the
+second read of its values after the layout (`headers::read_values_again`).  A field default's table has its twin
 (`el_definitions::field_table`), but a default lowered into a function of its own
 (`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.

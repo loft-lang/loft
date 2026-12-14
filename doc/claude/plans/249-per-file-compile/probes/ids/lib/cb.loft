@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — the other half of the `ca`/`cb` cycle.
+use ca;
+pub enum Mode { Off, On { v: integer } }
+pub struct CbH { n: integer, k: ca::Kind = ca::None }
+pub fn twice(n: integer) -> integer { if n > 100 { ca::mk(n).n } else { n * 2 } }
+pub fn show(h: CbH) -> text { "{h.n} {h.k}" }
+pub fn mk(n: integer) -> CbH { CbH { n: n } }

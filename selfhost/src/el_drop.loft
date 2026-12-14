@@ -126,7 +126,10 @@ fn synth_cascades(e: el::El, h: Hook) {
   unfilled: vector<integer> = [];
   for d in e.b.data.definitions {
     t = d#index;
-    if el::source_nr(e, d.source, cascade_name(e, t, h)) >= 0 {
+    // `Parser::cascade_declared`: one the scope pass retired as releasing nothing is declared
+    // too, as a file placed from its header brings it.
+    nm = cascade_name(e, t, h);
+    if el::source_nr(e, d.source, nm) >= 0 || el::source_nr(e, d.source, "{nm}_retired") >= 0 {
       continue;
     }
     wanted = false;

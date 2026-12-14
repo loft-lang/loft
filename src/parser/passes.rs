@@ -1044,6 +1044,22 @@ impl Parser {
         }
     }
 
+    /// @PLN249 — every placed file's declaration values read again now that the program has
+    /// a type for each (`headers::read_values_again`).
+    fn read_placed_values_again(&mut self) {
+        #[cfg(feature = "mmap")]
+        for p in std::mem::take(&mut self.placed_headers) {
+            if let Err(why) = crate::headers::read_values_again(&mut self.data, &self.database, &p)
+            {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Could not place a library from its header: {why}"
+                );
+            }
+        }
+    }
+
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
@@ -1053,6 +1069,7 @@ impl Parser {
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);
         }
+        self.read_placed_values_again();
         self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser

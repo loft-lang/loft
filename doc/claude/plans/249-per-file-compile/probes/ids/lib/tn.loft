@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a tree and a walk that calls a function on every node.
+pub enum Tn { TLeaf { pub v: integer }, TPair { pub l: Tn, pub r: Tn }, TList { pub items: vector<Tn> } }
+pub fn walk(n: Tn, f: fn(Tn)) {
+  match n {
+    TPair { l, r } => { f(n); walk(l, f); walk(r, f); },
+    TList { items } => { f(n); for a in items { walk(a, f); } },
+    _ => f(n),
+  }
+}

@@ -9799,8 +9799,16 @@ impl Parser {
 
     /// Is the synthesized function `name` of type `t` declared in `t`'s OWN source — where
     /// every lookup of it (`Data::drop_cascade_nr`, `lease::copy_cascade_nr`) finds it?
+    /// One the scope pass retired as releasing nothing (`capture_adoption`, a closure record
+    /// whose captures it found borrowed) is declared too: a file placed from its header brings
+    /// its cascades in already decided, by the bodies that file's own build read.
     fn cascade_declared(&self, t: u32, name: &str) -> bool {
-        self.data.source_nr(self.data.def(t).source, name) != u32::MAX
+        let src = self.data.def(t).source;
+        self.data.source_nr(src, name) != u32::MAX
+            || self
+                .data
+                .source_nr(src, &format!("{name}{}", crate::data::RETIRED))
+                != u32::MAX
     }
 
     /// Declare the synthesized function `name` of type `t` in `t`'s own source.  The passes run
@@ -10913,7 +10921,8 @@ impl Parser {
             // over, whose root is the caller's record, not an element: its elements' hooks are
             // `cascade_shared_vectors`' walk over the capture, and the slot itself is only freed.
             if owner_of.is_some_and(|base| {
-                self.closure_shared_vectors
+                self.data
+                    .closure_shared_vectors
                     .contains_key(&(d_nr, base.to_string()))
             }) {
                 continue;
@@ -10924,6 +10933,7 @@ impl Parser {
             // A shared VECTOR capture wears its element's `Reference` spelling; it is walked by
             // `cascade_shared_vectors`, never released as one record.
             if self
+                .data
                 .closure_shared_vectors
                 .contains_key(&(d_nr, self.data.attr_name(d_nr, a_nr)))
             {
@@ -11055,7 +11065,7 @@ impl Parser {
     }
 
     /// A CLOSURE record's shared vector captures (loft#1606): `(byte offset, vector type,
-    /// element type, element definition)` for each attribute [`Parser::closure_shared_vectors`]
+    /// element type, element definition)` for each attribute [`Data::closure_shared_vectors`]
     /// names whose elements own a droppable.  The attribute holds the captured vector's own
     /// `DbRef`, so the walk reads it with `OpGetDbRef` where [`Self::cascade_vectors`] reads an
     /// inline field.
@@ -11064,7 +11074,7 @@ impl Parser {
         let mut out = Vec::new();
         for a_nr in 0..self.data.def(d_nr).attributes().len() {
             let name = self.data.attr_name(d_nr, a_nr);
-            let Some(vec_tp) = self.closure_shared_vectors.get(&(d_nr, name.clone())) else {
+            let Some(vec_tp) = self.data.closure_shared_vectors.get(&(d_nr, name.clone())) else {
                 continue;
             };
             let Type::Vector(elm, _) = vec_tp.base() else {

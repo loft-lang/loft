@@ -851,7 +851,7 @@ impl Parser {
         if !self.first_pass || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
-        if let Err(why) = self.place_file(&dir, id, f, &mut Vec::new())
+        if let Err(why) = self.place_file(&dir, id, f)
             && std::env::var_os("LOFT_TRACE_HEADERS").is_some()
         {
             eprintln!("[headers] {id} parsed: {why}");
@@ -859,22 +859,17 @@ impl Parser {
     }
 
     /// Place library `id`, read from `f`, from its header in `dir`: first each library it
-    /// uses that the program has not loaded, then the file.  `placing` holds the files on the
-    /// way here, so a file that reaches itself again is refused (README `Q3`).
+    /// uses that the program has not loaded, then the file.  The headers a `use` reaches form a
+    /// graph; its strongly connected groups — files that use each other, or one file — are
+    /// placed callees first, a group at a time (`headers::place_group`, README `Q3`).
     ///
-    /// A placed file uses placed files only: one that uses a file the program parsed is
-    /// parsed too.  A placed function has no body to follow, and the call-graph questions
+    /// A placed file uses placed files only: a group that uses a file the program parsed, or
+    /// a group that could not be placed, is parsed, and so is every group that uses it.  A
+    /// placed function has no body to follow, and the call-graph questions
     /// (`work_buffer::reaches`: can this callee come back here?) are sound only because no
-    /// placed function can reach a parsed one; a file parsed for a cycle (`el_ex_null`) that
-    /// uses a file using it back (`el_ex_name`) would otherwise place the other half.
+    /// placed function can reach a parsed one.
     #[cfg(feature = "mmap")]
-    fn place_file(
-        &mut self,
-        dir: &str,
-        id: &str,
-        f: &str,
-        placing: &mut Vec<String>,
-    ) -> Result<(), String> {
+    fn place_file(&mut self, dir: &str, id: &str, f: &str) -> Result<(), String> {
         // A file already loaded under another name is that library, as a parse binds it
         // (loft#1080): the name is aliased onto it, never placed a second time.
         if let Some(lib) = self.source_loaded_from(f) {
@@ -885,47 +880,155 @@ impl Parser {
             }
             return Ok(());
         }
-        let canonical = crate::file_access::plain_canonical_str(f);
-        if placing.contains(&canonical) {
-            return Err(format!("{id} uses itself through {}", placing.join(", ")));
-        }
         if self.data.use_exists(id) {
             return Err(format!("{id} names another loaded library"));
         }
-        let path = crate::headers::header_path(dir, f, id);
-        let header = crate::headers::fresh(&path, f)?;
-        placing.push(canonical.clone());
-        for (lib, file) in &header.uses {
-            if self.source_loaded_from(file).is_none() {
-                self.place_file(dir, lib, file, placing)
-                    .map_err(|e| format!("uses {lib}: {e}"))?;
-            } else if !self
-                .placed_files
-                .contains(&crate::file_access::plain_canonical_str(file))
-            {
-                placing.pop();
-                return Err(format!("uses {lib}, which this program parses"));
+        let mut nodes = self.reachable_headers(dir, id, f);
+        let graph: Vec<Vec<u32>> = nodes
+            .iter()
+            .map(|n| n.uses.iter().map(|&u| u as u32).collect())
+            .collect();
+        let groups = crate::opt::frame_calls::sccs_of_all(nodes.len() as u32, &|n| {
+            graph[n as usize].clone()
+        });
+        let mut failed: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+        for group in groups {
+            let group: Vec<usize> = group.into_iter().map(|m| m as usize).collect();
+            if let Err(why) = self.place_header_group(dir, &mut nodes, &group, &failed) {
+                for &m in &group {
+                    failed.insert(m, why.clone());
+                }
             }
         }
-        placing.pop();
-        let used: std::collections::HashMap<String, u16> = header
-            .uses
+        match failed.get(&0) {
+            Some(why) => Err(why.clone()),
+            None => Ok(()),
+        }
+    }
+
+    /// The files reachable from `f` (library `id`) through the headers in `dir` that the
+    /// program has not loaded, `f` first: each by the name the first header to reach it uses,
+    /// with its header or why it has none fit to place, and the files it uses among them.
+    #[cfg(feature = "mmap")]
+    fn reachable_headers(&self, dir: &str, id: &str, f: &str) -> Vec<HeaderNode> {
+        let mut nodes: Vec<HeaderNode> = Vec::new();
+        let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut todo = vec![(id.to_string(), f.to_string())];
+        while let Some((lib, file)) = todo.pop() {
+            let canonical = crate::file_access::plain_canonical_str(&file);
+            if at.contains_key(&canonical) {
+                continue;
+            }
+            at.insert(canonical, nodes.len());
+            let path = crate::headers::header_path(dir, &file, &lib);
+            let mut header = crate::headers::fresh(&path, &file);
+            if let Ok(h) = &header {
+                for (used, used_file) in &h.uses {
+                    if self.source_loaded_from(used_file).is_none() {
+                        todo.push((used.clone(), used_file.clone()));
+                    } else if !self
+                        .placed_files
+                        .contains(&crate::file_access::plain_canonical_str(used_file))
+                    {
+                        header = Err(format!("uses {used}, which this program parses"));
+                        break;
+                    }
+                }
+            }
+            nodes.push(HeaderNode {
+                id: lib,
+                file,
+                header,
+                uses: Vec::new(),
+            });
+        }
+        for n in &mut nodes {
+            if let Ok(h) = &n.header {
+                n.uses = h
+                    .uses
+                    .iter()
+                    .filter_map(|(_, uf)| {
+                        at.get(&crate::file_access::plain_canonical_str(uf))
+                            .copied()
+                    })
+                    .collect();
+            }
+        }
+        nodes
+    }
+
+    /// Place the files `group` of `nodes` names, a strongly connected group whose every
+    /// outside use is loaded or in `failed` (callees first): parsed instead, with why, when a
+    /// member has no header fit to place or uses a file that could not be placed.
+    #[cfg(feature = "mmap")]
+    fn place_header_group(
+        &mut self,
+        dir: &str,
+        nodes: &mut [HeaderNode],
+        group: &[usize],
+        failed: &std::collections::HashMap<usize, String>,
+    ) -> Result<(), String> {
+        for &m in group {
+            if let Err(e) = &nodes[m].header {
+                return Err(e.clone());
+            }
+            if let Some(u) = nodes[m]
+                .uses
+                .iter()
+                .find(|u| !group.contains(u) && failed.contains_key(u))
+            {
+                return Err(format!("uses {}, which this program parses", nodes[*u].id));
+            }
+        }
+        let members: Vec<(&crate::headers::Header, &str, &str)> = group
             .iter()
-            .filter_map(|(lib, file)| Some((lib.clone(), self.source_loaded_from(file)?)))
+            .filter_map(|&m| {
+                let n = &nodes[m];
+                n.header
+                    .as_ref()
+                    .ok()
+                    .map(|h| (h, n.file.as_str(), n.id.as_str()))
+            })
             .collect();
-        crate::headers::place(
+        // The program's source of each file the group uses outside itself: every one is
+        // loaded, by a parse or an earlier group.
+        let outside: std::collections::HashMap<String, u16> = members
+            .iter()
+            .flat_map(|(h, _, _)| h.uses.iter())
+            .filter_map(|(_, uf)| Some((uf.clone(), self.source_loaded_from(uf)?)))
+            .collect();
+        let placement = crate::headers::place_group(
             &mut self.data,
             &self.database,
             &mut self.lexer,
-            &header,
-            f,
-            id,
-            &used,
+            &members,
+            &|uf| outside.get(uf).copied(),
         )?;
-        self.placed_files.insert(canonical);
-        self.record_use_path(id, f);
-        if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
-            eprintln!("[headers] {id} placed from {path}");
+        for (&m, defs) in group.iter().zip(placement.defs) {
+            let n = &mut nodes[m];
+            if let Ok(header) = std::mem::replace(&mut n.header, Err(String::new())) {
+                self.placed_headers.push(crate::headers::PlacedFile {
+                    header,
+                    defs,
+                    keys: placement.keys.clone(),
+                });
+            }
+            let n = &nodes[m];
+            self.placed_files
+                .insert(crate::file_access::plain_canonical_str(&n.file));
+            self.record_use_path(&n.id, &n.file);
+            if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                eprintln!(
+                    "[headers] {} placed from {}{}",
+                    n.id,
+                    crate::headers::header_path(dir, &n.file, &n.id),
+                    if group.len() > 1 {
+                        format!(" (a cycle of {})", group.len())
+                    } else {
+                        String::new()
+                    }
+                );
+            }
         }
         Ok(())
     }
@@ -1354,4 +1457,15 @@ impl Parser {
             pos.line
         ))
     }
+}
+
+/// @PLN249 — a file a `use` reaches through the headers, while the parser places it
+/// (`Parser::place_file`): the name it is used by, its path, its header or why it has none fit
+/// to place, and the files it uses among those reached.
+#[cfg(feature = "mmap")]
+struct HeaderNode {
+    id: String,
+    file: String,
+    header: Result<crate::headers::Header, String>,
+    uses: Vec<usize>,
 }

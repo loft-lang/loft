@@ -154,6 +154,29 @@ impl GuardFree {
     }
 }
 
+/// The strongly connected components of a whole graph of nodes `0..n` (`edges` names a node's
+/// edges; an edge past `n` leads nowhere), callees first: every node a component reaches
+/// outside itself is in an earlier one.  Each component's members are in increasing order.
+/// [`call_sccs`] from each node no earlier component holds.
+pub(crate) fn sccs_of_all(n: u32, edges: &dyn Fn(u32) -> Vec<u32>) -> Vec<Vec<u32>> {
+    let listed = std::cell::RefCell::new(vec![false; n as usize]);
+    let mut out = Vec::new();
+    for root in 0..n {
+        if listed.borrow()[root as usize] {
+            continue;
+        }
+        let found = call_sccs(root, edges, &|d| d >= n || listed.borrow()[d as usize]);
+        for mut group in found {
+            for &m in &group {
+                listed.borrow_mut()[m as usize] = true;
+            }
+            group.sort_unstable();
+            out.push(group);
+        }
+    }
+    out
+}
+
 /// The strongly connected components of the call graph reachable from `root` (`callees` names a
 /// function's edges), in reverse topological order — every component after the ones it calls.
 /// A function `known` answers already is a leaf: neither entered nor listed.  Tarjan's

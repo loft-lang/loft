@@ -712,65 +712,9 @@ pub(super) fn static_calls(data: &Data) -> CallGraph {
 /// rather than a hashed set: a call graph holds every definition of the program.
 /// The definitions `0..n` in groups, callees first: each group is a strongly connected part
 /// of the call graph (a single definition that does not call itself is a group of one), and
-/// every definition a group calls outside itself is in an earlier group.  Members of a group,
-/// and groups with no call between them, keep definition order.  Tarjan's algorithm, kept
-/// iterative because a long call chain would overflow a recursive walk.
+/// every definition a group calls outside itself is in an earlier group.
 pub(super) fn callee_first_groups(calls: &CallGraph, n: u32) -> Vec<Vec<u32>> {
-    const NONE: u32 = u32::MAX;
-    let n = n as usize;
-    let mut index = vec![NONE; n];
-    let mut low = vec![0u32; n];
-    let mut on_stack = vec![false; n];
-    let mut stack: Vec<u32> = Vec::new();
-    let mut groups = Vec::new();
-    let mut next = 0u32;
-    let callees = |d: u32| calls.of(d).iter().copied().filter(|&c| (c as usize) < n);
-    for root in 0..n as u32 {
-        if index[root as usize] != NONE {
-            continue;
-        }
-        // (definition, position in its callee list)
-        let mut work: Vec<(u32, usize)> = vec![(root, 0)];
-        index[root as usize] = next;
-        low[root as usize] = next;
-        next += 1;
-        stack.push(root);
-        on_stack[root as usize] = true;
-        while let Some(&mut (d, ref mut at)) = work.last_mut() {
-            if let Some(c) = callees(d).nth(*at) {
-                *at += 1;
-                let ci = c as usize;
-                if index[ci] == NONE {
-                    index[ci] = next;
-                    low[ci] = next;
-                    next += 1;
-                    stack.push(c);
-                    on_stack[ci] = true;
-                    work.push((c, 0));
-                } else if on_stack[ci] {
-                    low[d as usize] = low[d as usize].min(index[ci]);
-                }
-                continue;
-            }
-            work.pop();
-            if let Some(&(parent, _)) = work.last() {
-                low[parent as usize] = low[parent as usize].min(low[d as usize]);
-            }
-            if low[d as usize] == index[d as usize] {
-                let mut group = Vec::new();
-                while let Some(m) = stack.pop() {
-                    on_stack[m as usize] = false;
-                    group.push(m);
-                    if m == d {
-                        break;
-                    }
-                }
-                group.sort_unstable();
-                groups.push(group);
-            }
-        }
-    }
-    groups
+    crate::opt::frame_calls::sccs_of_all(n, &|d| calls.of(d).to_vec())
 }
 
 /// The calls [`reaches`] follows from `from` to `to`, both ends included; empty when it does

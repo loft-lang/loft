@@ -6441,6 +6441,13 @@ pub struct Data {
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
     pub loads_elsewhere: bool,
+    /// The closure-record attributes that SHARE a captured vector, by `(record, attribute)`,
+    /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
+    /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
+    /// drop cascade reads this to walk the vector rather than release one element-typed
+    /// record at the vector's slot (loft#1606).  A placed file's come from its header
+    /// (`headers::Header::shared`): a closure record is a declaration, the fact is its body's.
+    pub closure_shared_vectors: std::collections::HashMap<(u32, String), Type>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
     /// read facts the scope pass leaves on each function that the program cache's image does
     /// not carry (scopes, loops, intervals), so a program is closed BEFORE its image is taken
@@ -7544,6 +7551,7 @@ impl Data {
             bodied_elsewhere: HashSet::new(),
             written_elsewhere: HashMap::new(),
             loads_elsewhere: false,
+            closure_shared_vectors: std::collections::HashMap::new(),
             inline_open_lambdas: false,
             program_closed: false,
             ledger_sites: Vec::new(),

@@ -984,6 +984,9 @@ pub struct Parser {
     /// @PLN249 — the files placed from their headers (canonical paths): a file placed must
     /// use placed files only (`place_file`).
     placed_files: std::collections::HashSet<String>,
+    /// @PLN249 — each placed file's header, kept until the program has laid out its types
+    /// (`headers::read_values_again`, `between_passes`).
+    placed_headers: Vec<crate::headers::PlacedFile>,
     /// The source the first pass gave each file it loaded (canonical path): the second pass
     /// loads the file at the same number (`use_add_file`).
     file_sources: std::collections::HashMap<String, u16>,
@@ -1792,12 +1795,6 @@ pub struct Parser {
     /// hidden parameter, and the value form assigns the arms' temps into the buffer var.
     /// Keyed by name because a pass rebuilds the variable table; recorded on both passes.
     pub(crate) branch_sunk_vectors: std::collections::HashSet<(u32, String)>,
-    /// The closure-record attributes that SHARE a captured vector, by `(record, attribute)`,
-    /// with the vector's type.  `closure_attr_type` stores such a capture as a 12-byte `DbRef`
-    /// spelled `Reference(element)` — the spelling a shared RECORD capture has too — so the
-    /// drop cascade reads this to walk the vector rather than release one element-typed
-    /// record at the vector's slot (loft#1606).
-    pub(crate) closure_shared_vectors: std::collections::HashMap<(u32, String), Type>,
     /// loft#1874 — `(lambda, captured name)` → the attribute of the fn field's UNION closure
     /// record that holds it, where another lambda of the field captures the same name as a
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
@@ -2769,6 +2766,7 @@ impl Parser {
             pkg_dep_cache: std::collections::HashMap::new(),
             use_paths: std::collections::HashMap::new(),
             placed_files: std::collections::HashSet::new(),
+            placed_headers: Vec::new(),
             file_sources: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             undeclared_reported: std::collections::HashSet::new(),
@@ -2841,7 +2839,6 @@ impl Parser {
             vp_capture_assigns: Vec::new(),
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
-            closure_shared_vectors: std::collections::HashMap::new(),
             capture_alias: std::collections::HashMap::new(),
             lambda_frames: std::collections::HashMap::new(),
             union_slot_frames: std::collections::HashMap::new(),
