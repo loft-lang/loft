@@ -973,7 +973,9 @@ pub fn nstore_narrow(tp: ir::TypeT) -> boolean {
 // junction every `τ? ⤳ τ` peel passes (@PLN153 phase 3): a nullable value into a non-null slot warns (the store proceeds and the slot holds null), and into a narrow
 // integer width, which has no bit pattern left for null, is refused.  Answers whether it was.
 // A declared `x: τ` is a commitment (`@FR-N-Decl`): this split is where its promise is kept.
-pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "") -> boolean {
+// `never_error` is the lenient seam's (`convert_store_lenient`, loft#1232: a collection-literal
+// element) — it warns at every width (`nstore_narrow(…, never_error)`).
+pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what: text, at: integer, consequence: text = "it becomes null there", cure_for: text = "", never_error: boolean = false) -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
@@ -983,7 +985,7 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
   if len(members) > 0 && len(members) == len(tuple_members(e, inner)) && len([for m in members if !is_nullable_slot(e, m) { 1 }]) == 0 {
     return false;
   }
-  narrow_target = nstore_narrow(should);
+  narrow_target = !never_error && nstore_narrow(should);
   nm = source_type_name(e, inner);
   dst_nm = source_type_name(e, should);
   decl_clause = if !what.starts_with("parameter") && what != "the yielded value" && what != "the index" && !dst_nm.starts_with("(") {

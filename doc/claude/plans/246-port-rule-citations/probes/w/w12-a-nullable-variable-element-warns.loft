@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-N-Dense — a `vector<t>`'s elements are non-null unless the type is written
+// `vector<t?>`, so a nullable variable written into a literal of `vector<t>` is the
+// `@FR-N-Store` breach, warned at the element (the seam is lenient: a narrow `u8` warns too).
+// The store proceeds: a full `integer` element holds the null, a `u8` element its zero.
+//
+// Plan 246 W12: the self-hosted front end agreed on the values but gave no warning.
+//
+// CHANNEL: the two warnings and the asserts.
+
+// @EXPECT_WARNING: a nullable `integer?` is stored into element 0 of this vector literal of the non-null type `integer`
+// @EXPECT_WARNING: a nullable `u8?` is stored into element 0 of this vector literal of the non-null type `u8`
+
+#test
+fn test_a_nullable_integer_element_holds_null() {
+  n: integer? = null;
+  v: vector<integer> = [n];
+  assert(!v[0] && len(v) == 1, "v0={v[0]} len={len(v)}");
+}
+
+#test
+fn test_a_nullable_u8_element_holds_its_zero() {
+  b: u8? = null;
+  w: vector<u8> = [b];
+  assert(w[0] == 0 && len(w) == 1, "w0={w[0]} len={len(w)}");
+}

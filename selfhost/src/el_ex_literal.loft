@@ -1115,6 +1115,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       if x.tp is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(in_t)), el_types::without_deps(el_types::base(x.tp))) {
+        // `@FR-N-Dense` / `@FR-N-Store` at the element (`Parser::parse_item`, loft#1232): the
+        // store face is LENIENT here (`convert_store_lenient`) — a nullable value into a non-null
+        // element warns at every width, a narrow one too, and the store proceeds.
+        if !e.first_pass && !(in_t is TyOptional) {
+          ew = "element {x#index} of this vector literal";
+          ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
+        }
         conv += [ex(x.code, in_t)];
         continue;
       }
