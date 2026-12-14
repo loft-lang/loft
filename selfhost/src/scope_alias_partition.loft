@@ -61,6 +61,19 @@ pub fn holds_store(f: ir::Function, v: integer) -> boolean {
   !is_scalar_or_text(f.variables[v]!.type_def[0] ?? ir::TyVoid)
 }
 
+// port: scan_set.rs `derived_locals`' `carries` — a variable that can hold a store's identity,
+// a `&` place counted as what it points at (a format buffer `&text` carries none).
+pub fn carries_store(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  t = f.variables[v]!.type_def[0] ?? ir::TyVoid;
+  match t {
+    TyRefVar { inner } => !is_scalar_or_text(inner),
+    _ => !is_scalar_or_text(t)
+  }
+}
+
 fn moves_no_identity(nm: text) -> boolean {
   nm.starts_with("OpFreeRef")
     || nm == "OpDistinctStore"

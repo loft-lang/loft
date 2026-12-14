@@ -66,6 +66,12 @@ pub fn is_skip_free(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.skip_free }
 }
 
+// port: variables/mod.rs fn is_join_moved — an owned-join `??` temp a bind took (`@FR-H-Move`)
+pub fn is_join_moved(f: ir::Function, v: integer) -> boolean {
+  x = f.variables[v];
+  if x == null { false } else { x.join_moved }
+}
+
 // port: variables/mod.rs fn is_captured
 pub fn is_captured(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -553,6 +559,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.materialised = v.materialised;
   n.place_argument_link = v.place_argument_link;
   n.made = v.made;
+  n.join_moved = v.join_moved;
   n.owner_witness = v.owner_witness;
   n.rebind_orig = v.rebind_orig;
   n.scope = v.scope;

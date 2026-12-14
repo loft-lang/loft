@@ -855,6 +855,16 @@ impl Pass<'_> {
             self.found = after.map_or(AtSite::Dead, AtSite::Live);
         }
         if self.is_scaffold(node) {
+            // A scaffold reads nothing, so the liveness at a site inside it is the liveness
+            // after it.  Left unvisited, such a site (a guarded release in an exit sequence)
+            // read as unreached, which a caller takes as "read": the C writer then took a
+            // deferred copy there that nothing released.  `LOFT_NO_SCAFFOLD_SITE=1` leaves it
+            // unreached.
+            if !crate::env_once!(std::env::var_os("LOFT_NO_SCAFFOLD_SITE").is_some())
+                && node.any_node(&mut |n| std::ptr::eq(n, self.target))
+            {
+                self.found = after.map_or(AtSite::Dead, AtSite::Live);
+            }
             return after;
         }
         match node {

@@ -428,6 +428,7 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
             f.const_views.contains(&(i as u16)),
         );
         r.set_field_bool(stores, ds::VAR_MADE, f.made(i as u16));
+        r.set_field_bool(stores, ds::VAR_JOIN_MOVED, f.is_join_moved(i as u16));
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));

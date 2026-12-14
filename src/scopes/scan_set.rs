@@ -4,6 +4,7 @@
 
 //! One ASSIGNMENT: `scan_set` decides what a `Set` owns, borrows, releases and witnesses.
 
+use super::alias_partition::type_holds_store;
 use super::backings::{
     bind_backing_of, construction_work_ref, construction_work_refs, delivered_lift,
     delivered_work_ref, member_backing,
@@ -958,8 +959,11 @@ impl Scopes<'_> {
             // literal bound directly is owned through its tracked work-ref, which the
             // transition free disarms (`construction_backing`).
             // `LOFT_NO_TEMP_HELD_VIEW=1` records it as owned again.
+            // A `??` whose temps the bind TOOK (`Parser::bind_moves_owned_join`, `@FR-H-Move`)
+            // is no such view: the temps are reset behind the bind and the store is `v`'s.
             let temp_held = crate::keys::temp_held_view()
-                && super::witness::coalesce_subject_temp(value, function).is_some()
+                && super::witness::coalesce_subject_temp(value, function)
+                    .is_some_and(|t| !function.is_join_moved(t))
                 && super::witness::held_by_compiler_temp(value, function, data);
             if self.copy_flagged_on_target(function, data, v, value)
                 || var_bind_copies(function, data, v, value)
@@ -2000,6 +2004,18 @@ impl Scopes<'_> {
                 !moves
             });
         }
+        // `@FR-H-Move` — the owned-join `??` a bind took (`Parser::bind_moves_owned_join`)
+        // moves into `v`: its subject temp and the compiler temps holding its defaults (a call
+        // default's owner, a literal's work-ref) are reset behind the bind, so none of them
+        // releases what `v` now owns.
+        let moved_joins = moved_join_holders(value, function);
+        viewed.retain(|t| !moved_joins.contains(t));
+        for t in moved_joins {
+            self.moved_join_vars.insert(t);
+            if !self.moved_temps.contains(&(ov, t)) {
+                self.moved_temps.push((ov, t));
+            }
+        }
         // @PLN239 P3 S5 (A2) — an arm that reads a projection out of a lifted call (`d = if c {
         // mk(5).x } else { fresh(6) }`) leaves `d` naming the lift's store on that path, and `d`
         // owns what the other arms hand it.  The lift MOVES into `d` — reset behind the bind,
@@ -2798,7 +2814,6 @@ impl Scopes<'_> {
                     witness_ops.push(plain_release);
                 }
                 WitnessSet::Other => {
-                    witness_ops.push(guarded_release);
                     // loft#2699, `@FR-O-Witness`, `@FR-O-Owner` — a `??` in a LOOP whose local
                     // outlives the pass: on the run that takes the subject temp's store the local
                     // views it, and the temp releases it at its re-entry, which comes BEFORE the
@@ -2808,9 +2823,9 @@ impl Scopes<'_> {
                     // `LOFT_NO_NCC_WITNESS_HANDOVER=1` leaves it the temp's.
                     // Only a temp that OWNS its store hands it over: a projection subject views
                     // its container and is never freed (`@FR-O-Override`).  And only where the
-                    // value reads the local: otherwise nothing reads it between the re-entry
-                    // free and the rebind, and the temp's release stands.
-                    if crate::keys::ncc_witness_handover()
+                    // value reads the local: otherwise nothing reads it between the re-entry free
+                    // and the rebind, and the temp's release stands.
+                    let hand_over = if crate::keys::ncc_witness_handover()
                         && (value.reads_var(v) || value.reads_var(ov))
                         && let Some(t) = super::witness::coalesce_subject_temp(value, function)
                         // @FR-O-Proxy asks free — the temp's store moves to the witness, which
@@ -2819,6 +2834,30 @@ impl Scopes<'_> {
                         && let Some(&loop_scope) = self.loops.last()
                         && self.var_scope.get(&v).is_some_and(|&vs| vs < loop_scope)
                     {
+                        Some(t)
+                    } else {
+                        None
+                    };
+                    // @PLN239 P3 S6 (A2) — a view whose store the compiler cannot place leaves
+                    // the witness as it is: what it holds goes at the next owning assignment, a
+                    // null rebind, a plain release or the scope's end (`@FR-O-Witness`).
+                    // Holding is never earlier than the store-identity test, so no value still
+                    // in the store loses it.  It is later, which two readers see, so those keep
+                    // the test: a drop hook runs at the displacement (`@FR-H-Drop`), and a
+                    // captured local or the hand-over repoints the witness.  A returned local
+                    // needs nothing: its return copies a view into the caller's buffer and the
+                    // witness is released at the exit, and a mint before the return released
+                    // what the witness held.
+                    // `LOFT_NO_WITNESS_HOLD=1` keeps the test.
+                    let holds = hand_over.is_none()
+                        && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_HOLD").is_some())
+                        && self.witness_hook(function, data, v, w).is_none()
+                        && !function.is_captured(v)
+                        && !function.is_captured(w);
+                    if !holds {
+                        witness_ops.push(guarded_release);
+                    }
+                    if let Some(t) = hand_over {
                         let same = v_if(
                             Value::Call(
                                 data.def_nr("OpDistinctStore"),
@@ -3485,8 +3524,12 @@ impl Scopes<'_> {
         let unspanned = rhs.unspan();
         let mut adopted: Vec<u16> = Vec::new();
         adopted_work_refs(unspanned, function, data, &mut adopted);
+        // `@FR-H-Move` — a work-ref an owned-join bind took (`moved_join_holders`) is reset
+        // behind the bind: it names nothing afterwards, so it is neither paired with `v` nor a
+        // reason to veto `v`'s displacement free.
+        let moved_joins = moved_join_holders(rhs, function);
         for av in adopted {
-            if av == v {
+            if av == v || moved_joins.contains(&av) {
                 continue;
             }
             // loft#2689, `@FR-O-Witness` — a WITNESSED local releases its stores through its
@@ -3647,13 +3690,20 @@ impl Scopes<'_> {
         let d_nr = self.d_nr;
         self.witness_reach
             .entry(v)
-            .or_insert_with(|| derived_locals(&data.def(d_nr).code, &[v, ov]))
+            .or_insert_with(|| {
+                let def = data.def(d_nr);
+                derived_locals(&def.code, def.variables(), &[v, ov])
+            })
             .as_ref()
     }
 }
 
 /// [`Scopes::witness_reach_of`]'s walk: iterate to a fixpoint over the whole body.
-fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSet<u16>> {
+fn derived_locals(
+    code: &Value,
+    vars: &Function,
+    seeds: &[u16],
+) -> Option<crate::fxhash::FxHashSet<u16>> {
     let mut closures = false;
     code.walk(&mut |n| {
         closures |= matches!(
@@ -3664,6 +3714,13 @@ fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSe
     if closures {
         return None;
     }
+    // Only a variable that can hold a store's identity carries one: a scalar, a text, or a `&`
+    // place of either (a format buffer `__work_N: &text`) does not, so a call that writes a
+    // member into one and later reads it does not join the container it reads.
+    let carries = |w: u16| match vars.tp(w) {
+        Type::RefVar(inner) => type_holds_store(inner),
+        tp => type_holds_store(tp),
+    };
     let mut reach: crate::fxhash::FxHashSet<u16> = seeds.iter().copied().collect();
     loop {
         let mut add: Vec<u16> = Vec::new();
@@ -3672,13 +3729,14 @@ fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSe
         };
         code.walk(&mut |n| match n {
             Value::Set(o, rhs) | Value::TuplePut(o, _, rhs)
-                if !reach.contains(o) && reads(rhs, &reach) =>
+                if !reach.contains(o) && carries(*o) && reads(rhs, &reach) =>
             {
                 add.push(*o);
             }
             Value::Call(..) | Value::Iter(..) if reads(n, &reach) => n.walk(&mut |m| {
                 if let Some(w) = m.var_named_here()
                     && !reach.contains(&w)
+                    && carries(w)
                 {
                     add.push(w);
                 }
@@ -3690,4 +3748,42 @@ fn derived_locals(code: &Value, seeds: &[u16]) -> Option<crate::fxhash::FxHashSe
         }
         reach.extend(add);
     }
+}
+
+/// The compiler temps of each owned-join `??` in `value` a bind took (`Function::is_join_moved`):
+/// the subject temp and the temps its default arms are held in.  The walk follows what
+/// `Scopes::bound_ncc_temps` follows — `if` arms, a block's or insert's tail — and a `??` whose
+/// temp the bind did not take adds nothing, so its holders keep their own releases.
+fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
+    fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
+        match val.unspan() {
+            Value::If(_, t, f) => {
+                walk(t, function, out);
+                walk(f, function, out);
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    walk(last, function, out);
+                }
+            }
+            Value::Block(b) => {
+                if b.name == "ncc"
+                    && let Some(Value::Set(t, _)) = b.operators.first().map(Value::unspan)
+                    && function.is_join_moved(*t)
+                {
+                    out.push(*t);
+                    out.extend(Scopes::ncc_fallback_holders(b).into_iter().filter(|&h| {
+                        function.label(h).starts_with("__") && !function.is_skip_free(h)
+                    }));
+                }
+                if let Some(last) = b.operators.last() {
+                    walk(last, function, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(value, function, &mut out);
+    out
 }

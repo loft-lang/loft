@@ -698,6 +698,10 @@ pub struct Parser {
     /// position of the statement whose left-hand side CREATED the variable, and both passes
     /// read it back to tell a first binding from a rebinding.
     pub(crate) first_bind_at: HashMap<(u32, u16), (u32, u32)>,
+    /// `@FR-H-Move` — per pass, function and local: the stores an EARLIER bind left the local
+    /// viewing that it does not own (`Parser::bind_moves_owned_join`).  A moved bind keeps them,
+    /// so a local that is a view on one bind is never read as the owner of every bind.
+    pub(crate) earlier_views: HashMap<(bool, u32, u16), Vec<u16>>,
     /// `@FR-B-Copy` — the struct literals that are UPDATES (`S { f: e, ..base }`), as
     /// `(function, line, column)` of the literal's `{`: pass 1 meets the `..` after reading the
     /// fields as a fresh record's and records it; pass 2 reads it back and takes the update
@@ -2582,6 +2586,7 @@ impl Parser {
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
+            earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
             effect_free_rhs: HashSet::new(),
             demote_literals: HashMap::new(),

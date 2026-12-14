@@ -14,6 +14,7 @@ use ir_pass_tree;
 use own;
 use binds;
 use scope_fn;
+use scope_alias_partition;
 use scope_scan;
 use scope_args;
 use scope_branches;
@@ -312,7 +313,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   // Track the LATEST assignment's ownership for this var.
   if scope_fn::is_record(t) {
-    if copy_flagged_on_target(s, b, f, v, value) || var_bind_copies(b, f, v, value) || ref_rhs_owned(s, b, value) {
+    // loft#2698, `@FR-O-Witness`, `@FR-O-Owner` — a `??` every store of which a compiler temp
+    // holds is a view of that temp, which releases it; one whose temps the bind TOOK
+    // (`@FR-H-Move`) is not.  `LOFT_NO_TEMP_HELD_VIEW=1` records it as owned again.
+    held_subject = scope_witness::coalesce_subject_temp(value, f);
+    temp_held = env_variable("LOFT_NO_TEMP_HELD_VIEW") == null
+      && held_subject >= 0 && !scope_fn::is_join_moved(f, held_subject)
+      && scope_witness::held_by_compiler_temp(b, value, f);
+    if copy_flagged_on_target(s, b, f, v, value) || var_bind_copies(b, f, v, value) || (ref_rhs_owned(s, b, value) && !temp_held) {
       scope_scan::put(s.owned_refs, v, len(s.loops));
     } else {
       scope_scan::unput(s.owned_refs, v);
@@ -716,6 +724,53 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     },
     _ => {}
   }
+  // port: scan_set.rs — @PLN239 P3 S3: a `?? return` arm's chain temp (`_ncr_N`) the value
+  // hands `v` whole moves into `v`, reset behind the bind, so `v` releases it plainly.  Only
+  // where every arm's tail is such a temp, for a record or struct-enum `v` that is neither
+  // witnessed nor captured.  `LOFT_NO_NCR_ARM_MOVE=1` keeps the view.
+  ncr_t = scope_fn::base(scope_fn::tp(f, v));
+  ncr_tails = branch_tail_vars(value);
+  all_ncr = true;
+  for nt in ncr_tails {
+    if !scope_fn::fn_label(f, nt).starts_with("_ncr_") {
+      all_ncr = false;
+    }
+  }
+  if env_variable("LOFT_NO_NCR_ARM_MOVE") == null
+    && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::is_captured(f, v)
+    && (ncr_t is TyReference || match ncr_t { TyEnum { is_ref } => is_ref, _ => false })
+    && all_ncr {
+    kept_views: vector<integer> = [];
+    for vt in viewed {
+      if scope_fn::fn_label(f, vt).starts_with("_ncr_") && scope_fn::has(ncr_tails, vt) {
+        s.moved_temps += [ov, vt];
+      } else {
+        kept_views += [vt];
+      }
+    }
+    viewed = kept_views;
+  }
+  // port: scan_set.rs — `@FR-H-Move`: the owned-join `??` a bind took moves into `v`; its
+  // subject temp and the temps holding its defaults are reset behind the bind.
+  moved_joins = moved_join_holders(value, f);
+  if len(moved_joins) > 0 {
+    unmoved: vector<integer> = [];
+    for vt in viewed {
+      if !scope_fn::has(moved_joins, vt) {
+        unmoved += [vt];
+      }
+    }
+    viewed = unmoved;
+    for mt in moved_joins {
+      if !scope_fn::has(s.moved_join_vars, mt) {
+        s.moved_join_vars += [mt];
+      }
+      if !pair_listed(s.moved_temps, ov, mt) {
+        s.moved_temps += [ov, mt];
+      }
+    }
+  }
   // port: scan_set.rs — @PLN239 P3 S5 (A2): a lift an arm's tail names moves into `v`, reset
   // behind the bind, so `v` releases it plainly.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
   lvt = scope_fn::base(scope_fn::tp(f, v));
@@ -1043,23 +1098,39 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       // never the one the witness minted in this frame: released plainly (@PLN239 P3 S5).
       witness_ops += [plain_release];
     } else if kind == scope_witness::SET_OTHER {
-      witness_ops += [guarded_release];
+      // port: scan_set.rs — the loop hand-over, decided first: it repoints the witness, so the
+      // release before it stays.
+      ct = -1;
       if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null && (scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov)) {
         ct = scope_witness::coalesce_subject_temp(value, f);
         k_lp = len(s.loops);
         vs_lp = scope_scan::get(s.var_scope, v);
-        if ct >= 0 && scope_fn::proxy_says_owned(f, ct) && k_lp > 0 && vs_lp >= 0 && vs_lp < s.loops[k_lp - 1]! {
-          same = ir::NdIf { cond: distinct(s, v, ct), t: ir::NdBoolean { b: false }, f: ir::NdBoolean { b: true } };
-          not_null = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
-          witness_ops += [ir::NdIf {
-            cond: ir::NdIf { cond: not_null, t: same, f: ir::NdBoolean { b: false } },
-            t: ir::NdInsert { items: [
-              scope_witness::witness_points_at(s, w, v),
-              ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: ct }] }
-            ] },
-            f: ir::NdNull
-          }];
+        if !(ct >= 0 && scope_fn::proxy_says_owned(f, ct) && k_lp > 0 && vs_lp >= 0 && vs_lp < s.loops[k_lp - 1]!) {
+          ct = -1;
         }
+      }
+      // port: scan_set.rs — a view the compiler cannot place holds the witness's store
+      // (@PLN239 P3 S6, `@FR-O-Witness`); a hook, a captured local and the hand-over keep the
+      // test.
+      holds = ct < 0
+        && env_variable("LOFT_NO_WITNESS_HOLD") == null
+        && scope_drops::witness_hook(s, b, f, v, w) == null
+        && !scope_fn::is_captured(f, v)
+        && !scope_fn::is_captured(f, w);
+      if !holds {
+        witness_ops += [guarded_release];
+      }
+      if ct >= 0 {
+        same = ir::NdIf { cond: distinct(s, v, ct), t: ir::NdBoolean { b: false }, f: ir::NdBoolean { b: true } };
+        not_null = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
+        witness_ops += [ir::NdIf {
+          cond: ir::NdIf { cond: not_null, t: same, f: ir::NdBoolean { b: false } },
+          t: ir::NdInsert { items: [
+            scope_witness::witness_points_at(s, w, v),
+            ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: ct }] }
+          ] },
+          f: ir::NdNull
+        }];
       }
     } else {
       // The witness takes the store only where no temp of the choice holds it.
@@ -1511,8 +1582,10 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   unspanned = scope_fn::unspan(rhs);
   adopted: vector<integer> = [];
   scope_capture_builds::adopted_work_refs(b, unspanned, f, s.ops.database, adopted);
+  // `@FR-H-Move` — a work-ref an owned-join bind took is reset behind it: never paired.
+  moved_joins = moved_join_holders(rhs, f);
   for av in adopted {
-    if av == v {
+    if av == v || scope_fn::has(moved_joins, av) {
       continue;
     }
     if scope_scan::get(s.owner_witness, v) >= 0 && env_variable("LOFT_NO_WITNESS_DELIVERED_MOVE") == null
@@ -2291,17 +2364,17 @@ fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   if code == null || has_fn_value(code!) {
     return false;
   }
-  !scope_fn::has(derived_locals(code!, [v, ov]), r!)
+  !scope_fn::has(derived_locals(f, code!, [v, ov]), r!)
 }
 
 // port: scan_set.rs fn derived_locals — iterate to a fixpoint over the whole body.
-fn derived_locals(code: ir::Node, seeds: vector<integer>) -> vector<integer> {
+fn derived_locals(f: ir::Function, code: ir::Node, seeds: vector<integer>) -> vector<integer> {
   reach = seeds;
   grew = true;
   #ends "inherited"
   while grew {
     grew = false;
-    for x in derive_add(code, reach) {
+    for x in derive_add(f, code, reach) {
       if !scope_fn::has(reach, x) {
         reach += [x];
         grew = true;
@@ -2312,20 +2385,25 @@ fn derived_locals(code: ir::Node, seeds: vector<integer>) -> vector<integer> {
 }
 
 // One pass: a `Set` / `TuplePut` whose value reads a member adds its target; a call or an
-// iteration that reads a member adds every variable it names.
-fn derive_add(n: ir::Node, reach: vector<integer>) -> vector<integer> {
+// iteration that reads a member adds every variable it names.  Only a variable that carries a
+// store joins (`scope_alias_partition::carries_store`).
+fn derive_add(f: ir::Function, n: ir::Node, reach: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   if n is NdSet || n is NdTuplePut {
     t = binds::var_named_here(n);
     inner = binds::children(n)[0];
-    if t != null && !scope_fn::has(reach, t!) && inner != null && names_any(inner!, reach) {
+    if t != null && !scope_fn::has(reach, t!) && scope_alias_partition::carries_store(f, t!) && inner != null && names_any(inner!, reach) {
       out += [t!];
     }
   } else if (n is NdCall || n is NdIter) && names_any(n, reach) {
-    out += named_vars(n);
+    for w in named_vars(n) {
+      if scope_alias_partition::carries_store(f, w) {
+        out += [w];
+      }
+    }
   }
   for c in binds::children(n) {
-    out += derive_add(c, reach);
+    out += derive_add(f, c, reach);
   }
   out
 }
@@ -2366,6 +2444,59 @@ fn has_fn_value(n: ir::Node) -> boolean {
     if has_fn_value(c) {
       return true;
     }
+  }
+  false
+}
+
+// port: scan_set.rs fn moved_join_holders — the compiler temps of each owned-join `??` in `value`
+// a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
+fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  moved_join_walk(value, f, out);
+  out
+}
+
+fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
+  match scope_fn::unspan(val) {
+    NdIf { t, f: e } => {
+      moved_join_walk(t, f, out);
+      moved_join_walk(e, f, out);
+    },
+    NdInsert { items } => if len(items) > 0 {
+      moved_join_walk(items[len(items) - 1]!, f, out);
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncc" && len(bl.operators) > 0 {
+        jt = match scope_fn::unspan(bl.operators[0]!) {
+          NdSet { var: t } => t,
+          _ => -1
+        };
+        if jt >= 0 && scope_fn::is_join_moved(f, jt) {
+          out += [jt];
+          for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
+            if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
+              out += [h];
+            }
+          }
+        }
+      }
+      if len(bl.operators) > 0 {
+        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// Is the pair (`a`, `x`) one of the flat pairs in `pairs`?
+fn pair_listed(pairs: vector<integer>, a: integer, x: integer) -> boolean {
+  k = 0;
+  while k + 1 < len(pairs) {
+    if pairs[k]! == a && pairs[k + 1]! == x {
+      return true;
+    }
+    k += 2;
   }
   false
 }

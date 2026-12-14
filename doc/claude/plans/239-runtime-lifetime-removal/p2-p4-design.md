@@ -181,7 +181,9 @@ wrong; every other join keeps the guarded leg.  The conditions:
   `OpFreeRefOrHandUp` return.
 
 `LOFT_NO_ARM_RELEASE=1` keeps the guarded leg everywhere.  In j1 and j7 the deciders that remain
-are the entry witness alone.
+are the entry witness alone.  The port is `scope_free_vars::join_released_per_arm`: of the 55 suite cells
+the switch changes, the final IR agrees with Rust's on 22, and on the rest the difference is
+the same with the switch on and off on both sides (other rewrites the port lacks).
 
 - Falsified: a build that releases the delivered source instead of the others fails j1 with a
   double release and j7 with six stores never freed.
@@ -445,7 +447,7 @@ which keeps its own let-go at the build (2756's `in_a_loop` freed twice without 
 2550 cell moves six times; a build that drops the reset frees a store twice on both
 backends.  H-FreeTwice, H-Drop, F-Return, F-Ret, O-Witness and L-CapOwn pass on both
 backends (436 runs); 2550 and 2552 read CLEAN under `own_sweep --cell`; over 600
-`tests/scripts` programs only functions holding an `_ncr_` temp change.  The projection
+`tests/scripts` programs only functions holding an `_ncr_` temp change.  The port moves it in `scope_scan_set::scan_set`; its final IR agrees with Rust's on the three cells the switch changes (2550, 2552, 2756).  The projection
 binds go with S5.
 
 **S4 — view temporaries the same way (S).** `view_temps` (`scan_set.rs:2309`,
@@ -494,7 +496,7 @@ its multi-assigned binding, the way S3 moves a `?? return` chain temp. It applie
 the binding is a record that no witness, capture or dep list holds: a borrower (`x = alt(p) ??
 p` views its `??` temps) releases nothing, and moving into it leaked in 6 cells. It reaches one
 program (the 2475 cell, −9 deciders); the full suite (2220 cells × 2) and loft-in-loft pass on
-it. The other 48 guards fall into three classes, each its own sub-step: witnessed bindings
+it. The port is `scope_args::lift_arm_moves`; 2475's final IR agrees with Rust's on the move, with the switch on and off. The other 48 guards fall into three classes, each its own sub-step: witnessed bindings
 (O-Witness 2372, 2689, 2691), borrowers (2698), and a binding that views a call's lift on one
 bind (`scan_set.rs` `call_view_root`; H-Free 2477, B-View 2489).
 
@@ -732,7 +734,13 @@ records alone missed `x = w(x)`, whose callee answers its parameter while the re
 the answer as a store of its own.  The port: `binds::stash_distinct`, asked by `bgen_set`'s R3
 branch.  The loft writer writes the same 9615 functions with the cut on and off, 9570 with only
 the port cutting.  lil_check over the 20 programs that changed most passes the same 15 (5 known
-failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.
+failing) with the cut on and off.  `LOFT_NO_STASH_DISTINCT=1`.  A value with no call buffer
+is distinct only when its own delivered temp is this bind's alone (`stash_carrier`,
+`LOFT_NO_STASH_DISTINCT_TAIL=1`): a loop's `x = if c { P { … } } else { null }` adopts the
+record arm's frame buffer each pass, so stash and value were one store and the plain free
+released the record just bound.  The guard is `tests/later_call_return_buffer.rs`
+(`a_loop_exit_ahead_of_an_adopting_literal_rebind_frees_once`), which the suite run does not
+include: run it after any change to the stash decision.
 
 Then the rebinds whose value reads the local.  Tagged by the oracle's answer and `s1`, the plain
 ones split into S1 calls the oracle reads as `Owned` (78, and 73 with an entry witness), minted
@@ -761,6 +769,19 @@ on six chapters are clean.  The port: `binds::answers_its_buffer` and `s1_buffer
 9615 functions with both cuts on and off, 9533 with only the port cutting.  lil_check over the
 20 programs that changed most passes the same 18 (2 known failing) with both cuts on and off.
 
+*Record (2026-12-12) — the reach holds only what carries a store.*  `derived_locals` joined
+every variable a call that reads a member names, a format buffer `__work_N: &text` among them,
+so a text written from `x` and `o` made `o` part of `x`'s reach.  Only a variable that can hold
+a store's identity joins now (`alias_partition::type_holds_store`, a `&` place read as what it
+points at; port: `scope_alias_partition::carries_store`).  −3 tests, all in one R-InPlaceLiteral
+cell.  The reach was unguarded: a build where no local joins (15a7a63ac5) passed every suite
+cell, poison and strict included, because most locals derived from `x` hold copies (`y = x.sub`
+appends into a fresh vector, a call's borrow lands in the caller's buffer).  Two shapes do view
+`x`'s store, a record bound to a projection (`p = x.sub[1]`) and a loop variable over `x`'s
+vector; the O-Witness cell `a-witnessed-local-rebound-below-its-own-store-keeps-that-store`
+rebinds `x` below each, then makes a record that takes any store the rebind freed.  It fails
+that build on both backends, and the static checker reports `x` read after its store ended.
+
 *Record (2026-12-12) — what the remaining owner-witness tests are.*  The census now counts all
 four test ops (`OpDistinctStore`, `OpFreeRefIfDistinct`, `OpFreeRefUnlessEntry`,
 `OpFreeRefOrHandUp`): IR 7044, bytecode 9458 at 5a7fd7684e.  80 IR tests are `if
@@ -783,6 +804,83 @@ only a lowering that hands `d` itself as the buffer would remove.
 variable field, with the program-cache format version bumped, ownership.md:496); under the
 owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
 identity test, its cells re-asserted.  Byte-identical: the corpus, against S5's binary.
+
+*Design (2026-12-12) — the residue holds.*  S6's byte-identical restatement assumes S5 left
+no witness test, and 77 remain where the rebind's store is chosen at run time (a `??` chain, a
+stored reference, a literal in a pooled buffer, a projection of a local in the reach).  A2's own
+text answers them: a view of another store leaves the slot as it is, and its store goes at the
+next owning assignment or the scope's end.  Holding is never earlier than today's test, so it
+cannot free a store a value still lies in; it can only free later, and two readers observe
+later:
+
+- a drop hook runs when its record is displaced (`@FR-H-Drop`), so a hooked type keeps the test;
+- a captured local hands its witness to the closure record at the build, and the loft#2699
+  hand-over and `MintUnless` repoint the witness right after the release: those keep it too.
+
+A returned local was a third suspect (its return skips the witness's release) and is not one:
+its return copies a view into the caller's buffer and releases the witness at the exit, and a
+mint before the return released what the witness held.  Four return shapes (a hold on one path,
+in a loop, a mint after the hold, an early return) answer the hand-computed values and are
+clean under strict stores with and without that exclusion, so it was removed.
+
+Every other reader already treats the slot as possibly a view (the C writer's
+`fresh_unless_owned` and `call-copy` arms), and the deferred copy writes the witness only right
+after a whole-local bind, whose release emptied it.  The cost is memory: at most one store per
+witnessed local, held until its next mint, null rebind or plain release, or the scope's end.
+`LOFT_NO_WITNESS_HOLD=1` keeps the test.  Red: a leak (a captured shape the exclusions miss), a
+hook running late, or a double free where a later release assumed the sentinel.
+
+### Found by the hold's probes (2026-12-12) — a choice of named locals, and a moved store
+
+Three defects of one mismatch, all on main before this step except the last, which this
+branch's owner-typed locals exposed:
+
+- **The witness read a choice before its arms were lifted.**  `x = alt(n) ?? d` gives the
+  arm `d` a copy in a `__lift_N` (`Scopes::arm_bind`), so once lowered `x` views compiler
+  temps on every path.  The witness scan runs before that lift, saw `Var(d)`, and the oracle
+  called the bind an owned copy: `x` was never mixed.  A view-typed `x` then leaked the store
+  it held before; an owner-typed `x` (a later mint makes it one) released the choice's store
+  beside the temp that holds it.  `witness::held_after_arm_lift` reads such a choice as a
+  view (`LOFT_NO_WITNESS_ARM_LIFT`).
+- **A witnessed local aliased the arm.**  `arm_bind` skipped the lift for a witnessed
+  binding, and nothing else copies into one, so `x.k = …` wrote `d.k` (silent; main crashed
+  on the same shapes first).  A witnessed binding now lifts on every assignment, except where
+  the copy carries a drop hook: that is a move (`@FR-H-Move`), `d` is not read again, and the
+  hook must run at `x`'s displacement (`LOFT_NO_WITNESSED_ARM_LIFT`).
+- **A bound move left the witness holding the moved store.**  `y = keep(x)` with `x` not
+  read again moves `x`'s store into the call; the let-go nulled `x` and its buffer but not
+  `__own_x`, which released `y`'s record at `x`'s next mint.  The let-go now resets the
+  witness too, unreleased (`LOFT_NO_LET_GO_WITNESS`).
+
+Guards: `O-Witness/a-local-bound-from-a-choice-naming-another-local-has-one-owner` (the
+leak, the double frees, the move) and `B-Copy/a-choice-arm-naming-a-local-copies-into-a-
+witnessed-binding` (the alias); the slot matrix's sequence axis reaches the shape through
+its new `co.y` row (`alt_<t>(p) ?? y`).  The static checker reports the first and third
+with the cure off; the second is a value defect it does not model.
+
+### Found by the `??` loop families (2026-12-12) — a bound owned join is a move
+
+`x = rk(i) ?? R { … }` binds a fresh value, so `@FR-H-Move` makes `x` its owner; the parser
+typed `x` as a view of the `??`'s temps instead, and only loft#2737's return leg read it as an
+owner.  On main both backends leaked at a rebind, lost a hook where a renamed return buffer was
+rebuilt over the record, ran a hook twice in a non-renamed loop, and freed a record a capturing
+closure still read (heap-history.md D-heap-53).  The bind now moves the join
+(`Parser::bind_moves_owned_join`, `Function::is_join_moved`, image flag `join_moved`): the
+scope pass resets the subject temp and the default's holders behind the bind, the witness reads
+a mint, the `owned_refs` record keeps the owner, and the literal-buffer pairing skips the moved
+work-ref (`LOFT_NO_OWNED_JOIN_BIND`).  A moved temp holds no store at any exit, so the exit
+sweep releases nothing for it (`Scopes::moved_join_vars`): without that, each kept a guarded
+drop hook, and the ten functions the move reached rose from 143/234 deciders (IR/bytecode) to
+more; with it they fall to 119/205.  A local an earlier bind left viewing a parameter keeps that
+view through the move (`Parser::earlier_views`), so it stays a witnessed mixed local and is never
+renamed onto the return buffer — renamed, its first bind's record was freed twice.  A moved
+join answers a store of its own on every path, so it is no view to copy
+(`bind_lowering::binds_a_moved_join`, asked inside `answers_a_view_to_copy` by both writers):
+copied into a fresh store while the temps were reset, `m = lft(m) ?? N { … }` in a loop left
+the store the copy read with no owner.  The port
+carries every clause, loft#2698's temp-held view and loft#2737's owned-join chain (the flag on
+`??`, the rebind clearing, the return leg), which it had lacked, with it.  Guard:
+`H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
 
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 

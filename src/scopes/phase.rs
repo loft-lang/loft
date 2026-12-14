@@ -241,6 +241,7 @@ pub(super) fn run_scan_phase(
         linked_moves,
         moved_buffer: None,
         moved_temps: Vec::new(),
+        moved_join_vars: HashSet::default(),
         split_binds: HashMap::default(),
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),

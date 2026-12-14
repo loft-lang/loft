@@ -525,13 +525,30 @@ impl Scopes<'_> {
             // store the callee had already freed or handed up.  The local is in scope here, so
             // it starts no binding; it is spelled as this pass now names it (`(B-Scope)`'s
             // split), or the null lands on another binding of the same name.
+            // `@FR-O-Witness`, `@FR-O-Owner` — a local with an owner witness holds its store in
+            // that witness too, so the witness lets it go as well, back to the sentinel and with
+            // no release: left pointing at the moved store, it released the store the callee
+            // had handed on (`y = w(x)` answering `x`'s store) at `x`'s next bind.
+            // `LOFT_NO_LET_GO_WITNESS=1` leaves the witness as it was.
             Value::Block(b) if b.name == crate::variants::LET_GO => {
                 let mut out = (**b).clone();
+                let mut witnesses = Vec::new();
                 for op in &mut out.operators {
-                    if let Value::Set(ov, _) = op
-                        && let Some(&v) = self.var_mapping.get(ov)
-                    {
-                        *ov = v;
+                    if let Value::Set(ov, _) = op {
+                        if let Some(&v) = self.var_mapping.get(ov) {
+                            *ov = v;
+                        }
+                        if let Some(&w) = self.owner_witness.get(ov) {
+                            witnesses.push(w);
+                        }
+                    }
+                }
+                if !crate::env_once!(std::env::var_os("LOFT_NO_LET_GO_WITNESS").is_some()) {
+                    for w in witnesses {
+                        out.operators.push(v_set(
+                            w,
+                            Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                        ));
                     }
                 }
                 Value::Block(Box::new(out))

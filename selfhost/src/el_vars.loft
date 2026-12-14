@@ -564,6 +564,12 @@ pub struct Vars {
   // C23-R7 — the variables whose `made` follows `user_named`, as Rust's `made_var` asks it
   // live (`sync_made`): every `Made` one, and a `Spelled` one starting with `_`.
   pub spelled: vector<integer> = [],
+  // `@FR-H-Move` (`Function::owned_joins`, loft#2737): the `??` temps whose join borrows
+  // nothing — an owned call's store, every default a store this frame mints.
+  pub owned_joins: vector<integer> = [],
+  // `Parser::earlier_views`, flat `(local, store)` pairs: the stores a bind left a local viewing
+  // that it does not own, for a later moved bind of the local to keep (`bind_moves_owned_join`).
+  pub earlier_views: vector<integer> = [],
   // C23-R7 — `Function::made_loop_labels`: the loop variables' names the compiler minted (a
   // destructuring `for`'s `__destructure_t_<line>_<pos>`), so `loop_kind` gives them their kind.
   pub made_loop_labels: vector<text> = [],
@@ -1644,6 +1650,52 @@ pub fn set_place_argument_link(v: Vars, nr: integer) {
 pub fn set_amp_link(v: Vars, nr: integer) {
   if nr >= 0 && nr < len(v.vars) {
     v.vars[nr].amp_link = true;
+  }
+}
+
+// `Function::set_owned_join`: mark (or clear) the `??` temp `tmp` as an owned join.
+pub fn set_owned_join(v: Vars, tmp: integer, owned: boolean) {
+  v.owned_joins = [for x in v.owned_joins if x != tmp { x }];
+  if owned {
+    v.owned_joins += [tmp];
+  }
+}
+
+// `Function::is_owned_join`: is `nr` a `??` temp whose join has no borrowed arm?
+pub fn is_owned_join(v: Vars, nr: integer) -> boolean {
+  v.owned_joins.contains(nr)
+}
+
+// `Function::set_join_moved`: a bind took the store of the owned-join temp `tmp` (`@FR-H-Move`);
+// kept on the variable, which the scope pass reads (`Variable::join_moved`).
+pub fn set_join_moved(v: Vars, tmp: integer) {
+  if tmp >= 0 && tmp < len(v.vars) {
+    v.vars[tmp].join_moved = true;
+  }
+}
+
+// `Function::is_join_moved`: did a bind take the store of the owned-join temp `nr`?
+pub fn is_join_moved(v: Vars, nr: integer) -> boolean {
+  nr >= 0 && nr < len(v.vars) && v.vars[nr].join_moved
+}
+
+// `Parser::earlier_views` of local `nr`: the stores its earlier binds left it viewing.
+pub fn earlier_views_of(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  i = 0;
+  while i + 1 < len(v.earlier_views) {
+    if v.earlier_views[i]! == nr {
+      out += [v.earlier_views[i + 1]!];
+    }
+    i += 2;
+  }
+  out
+}
+
+// Record that local `nr` views store `d` (`note_earlier_views`), once.
+pub fn note_earlier_view(v: Vars, nr: integer, d: integer) {
+  if !earlier_views_of(v, nr).contains(d) {
+    v.earlier_views += [nr, d];
   }
 }
 

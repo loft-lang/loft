@@ -878,6 +878,13 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     its own, which the IR the records read does not carry.  Owed: decide its home — a record of
     a local whose value moved on to another name (the slot names a store it no longer owns), or
     a lowering-census row for a first bind the C writer lowers into its held store.
+  - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
+    taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
+    The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
+    writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
+    read is the same with the switch on.  Owed: a record of each copy point the C writer takes
+    (a store minted into the witness), or the points decided in the IR where the records read
+    them.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness

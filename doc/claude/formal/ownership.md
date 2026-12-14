@@ -466,16 +466,19 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 and another hands it a VIEW, no static reading is right for both.  Such a
                 local is given a hidden witness `__own_<name>` naming the store it minted
                 for as long as it still holds it, and the sentinel otherwise.  The witness
-                is maintained in the IR at every assignment — a mint points it; a view
-                releases it by STORE IDENTITY (`OpDistinctStore`) after the value is
-                computed, per O-Detach.  Two views answer that test statically: a rebind
-                to null names no store and releases it plainly, and a projection of the
-                local itself stays in the store the witness holds unless it answers null,
-                so a null test decides it; a projection of a declared parameter names a
-                store the caller made before the frame, never the witness's, and releases
-                it plainly, as does a projection of a local no value of the witnessed one
-                flows into; a mint that reads the local releases the same way
-                — and released at scope exit.  The local itself is never-free
+                is maintained in the IR at every assignment — a mint releases what it
+                held and points it, after the value is computed, per O-Detach.  A view
+                releases it only where the view's store is known apart from the
+                witness's: a rebind to null names no store; a projection of the local
+                itself stays in the witness's store unless it answers null, so a null test
+                decides it; a projection of a declared parameter names a store the caller
+                made before the frame, as does a projection of a local no value of the
+                witnessed one flows into.  Every other view LEAVES the witness holding its
+                store, which goes at the next mint, null rebind or such release, or at
+                scope exit — never earlier than the store is free of the local.  Three
+                sites release by STORE IDENTITY (`OpDistinctStore`) instead, because they
+                see a later release: a type with a drop hook (its hook runs at the
+                displacement, H-Drop), a captured local, and the hand-over below.  The local itself is never-free
                 (O-Override), and both backends translate the one fact (O-NoDiverge).  A
                 projection bound into such a local is always a VIEW: binding.md's
                 materialise clause does not apply to it, and a binding that clause names
@@ -486,7 +489,12 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 place — the slot may hold a view.  A store a COMPILER TEMP holds — an
                 element of a call's result held by the call's work-ref, a `??` result held
                 by its subject or its default's work-ref — is such a view too: the temp
-                releases it.  Its release must not precede a read of the view: a `??` subject
+                releases it.  So is a CHOICE whose other arms name whole local records
+                (`x = alt(n) ?? d`): each such arm is copied into a compiler temp of its
+                own (O-Complete, B-Copy), and a witnessed local takes that copy on every
+                assignment, since nothing else copies into it — unless the copy carries a
+                drop hook, where it is a MOVE (H-Move) and the local takes the record
+                itself.  Its release must not precede a read of the view: a `??` subject
                 temp a LOOP re-enters releases at the head of the next pass, before that
                 pass's value reads a local that outlives the pass, so such a local is
                 witnessed and the temp hands the witness the store on the run the local took
@@ -926,7 +934,10 @@ analysis directly (the certifier sidesteps it).
   so a local that outlives the pass and views it (`for … { x = alt(x) ?? x }`) would read it
   released.  Such a local is witnessed, and on the run that takes the temp's store the temp hands
   it to the witness and is reset; the witness releases it after the value displacing it is
-  computed.  Guard `loft-suite/rules/ownership/O-Witness/2699-…`.
+  computed.  A local outlives the pass where a bind of it before the rebind sits at a shallower
+  loop depth (the shallowest such bind, not the first: a first bind in an earlier sibling loop
+  is at the rebind's own depth).  Guards `loft-suite/rules/ownership/O-Witness/2699-…` and
+  `…/a-coalesce-rebind-in-a-loop-after-a-sibling-loops-bind-is-witnessed.loft`.
 
 - **A witnessed local's view through a value block keeps its holder alive (`O-Witness`,
   `O-Borrow`)** — a `match` that hands out a capture of a call's answer

@@ -3818,6 +3818,34 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// `Parser::default_is_owned`: is a `??` default a store this frame mints — a record or enum
+// literal (its own buffer), a call default given its owner (`join-arm-owner`), an owned call, a
+// nested `??` whose join has no borrowed arm, or `null`?  A local, a parameter or a projection is
+// borrowed: anything else answers no, which keeps the join a view.
+fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdEnum { ord: _, tp: _ } => true,
+    NdBlock { block } => {
+      bn = block[0].name;
+      if bn == "Object" || bn == "EnumUnitLit" || bn == "join-arm-owner" {
+        return true;
+      }
+      if bn == "ncc" {
+        ds = el_types::deps(block[0].result[0] ?? ir::TyVoid);
+        for dd in ds {
+          if !el_vars::is_owned_join(vars, dd) {
+            return false;
+          }
+        }
+        return len(ds) > 0;
+      }
+      every_tail_is_an_owned_call(e, n)
+    },
+    _ => every_tail_is_an_owned_call(e, n)
+  }
+}
+
 // `build_null_coalesce_default_inner`'s holder of a record or a struct-enum subject: never freed
 // unless it owns the record (`owned_record_subject`), then freed — the mark cleared, as the flags
 // are cumulative across passes.
@@ -3924,6 +3952,11 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   arm_tp = if owned { el_types::without_deps(res_base) } else { res_base };
   dflt = if dbuf >= 0 { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
   test = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [subject]), subject, dflt);
+  // `@FR-H-Move` (loft#2737): an owned subject with an owned default is a join that borrows
+  // nothing (`set_owned_join`).
+  if owned {
+    el_vars::set_owned_join(vars, held, default_is_owned(e, vars, dflt));
+  }
   rt = if owned { el_types::with_deps(el_types::without_deps(res_base), [held]) } else { res_base };
   ex(el_ir::v_block([el_ir::v_set(held, x.code), test], rt, "ncc"), if dtp is TyOptional { ir::TyOptional { inner: rt } } else { rt })
 }
@@ -4041,6 +4074,9 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   if t == null {
     el::refuse(e, "a `??` on a struct enum this port has no null test for");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if every_tail_is_an_owned_call(e, x.code) {
+    el_vars::set_owned_join(vars, held, default_is_owned(e, vars, d.code));
   }
   ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(el::cl(e, "OpNot", [t!]), h, d.code)], rt, "ncc"), rt)
 }

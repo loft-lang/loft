@@ -1742,6 +1742,12 @@ pub fn ls_views_local(e: el::El, vars: el_vars::Vars, ls: vector<integer>) -> bo
       if d < 0 || d >= len(vars.vars) || work.contains(d) {
         continue;
       }
+      // `@FR-H-Move` (loft#2737) — a `??` temp whose join borrows nothing holds the store its
+      // local owns on that path, and every other arm's store is a mint of this frame: the local
+      // is no view, so its return moves.  `LOFT_NO_OWNED_JOIN_RETURN=1` copies again.
+      if el_vars::is_owned_join(vars, d) && env_variable("LOFT_NO_OWNED_JOIN_RETURN") == null {
+        continue;
+      }
       if attr_nr(el::def(e, e.context), el_vars::name_of(vars, d)) < 0 {
         return true;
       }

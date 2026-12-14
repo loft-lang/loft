@@ -770,6 +770,10 @@ pub struct Function {
     /// (a literal's buffer, a call default's owner, a nested such join, `null`).  A local bound
     /// to such a join owns what it holds on every path, so returning it MOVES (loft#2737).
     owned_joins: std::collections::HashSet<u16>,
+    /// `@FR-H-Move` — the owned-join `??` temps whose store a BIND took: the bound local owns
+    /// it, so the temp is reset behind that bind and releases nothing of its own there
+    /// (`scopes::scan_set`).  Set by the parser where it binds a local to such a join.
+    moved_joins: std::collections::HashSet<u16>,
     /// `@FR-H-RefHome` — the stored references to copy out before a local's store is freed:
     /// `[holder, field offset, owner, record type]`, the holder a parameter whose field may
     /// name a record of the store `owner` owns.  Set by `Parser::check_reshape_under_reference`
@@ -1210,6 +1214,7 @@ impl Function {
             capture_placeholders: std::collections::HashSet::new(),
             join_owners: HashMap::new(),
             owned_joins: std::collections::HashSet::new(),
+            moved_joins: std::collections::HashSet::new(),
             ref_evacuations: Vec::new(),
             ref_named: Vec::new(),
             name: name.to_string(),
@@ -1542,6 +1547,7 @@ impl Function {
         self.join_owners.clear();
         self.join_owners.clone_from(&other.join_owners);
         self.owned_joins.clone_from(&other.owned_joins);
+        self.moved_joins.clone_from(&other.moved_joins);
         self.ref_evacuations.clone_from(&other.ref_evacuations);
         self.ref_named.clone_from(&other.ref_named);
         // CARRIED: pass 1 promotes a `text?` local to a hidden work buffer and pass 2 reads
@@ -1642,6 +1648,7 @@ impl Function {
             capture_placeholders: other.capture_placeholders.clone(),
             join_owners: other.join_owners.clone(),
             owned_joins: other.owned_joins.clone(),
+            moved_joins: other.moved_joins.clone(),
             ref_evacuations: other.ref_evacuations.clone(),
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
@@ -4221,6 +4228,17 @@ impl Function {
     #[must_use]
     pub fn is_owned_join(&self, var_nr: u16) -> bool {
         self.owned_joins.contains(&var_nr)
+    }
+
+    /// Record that a bind took the owned-join `??` temp `tmp`'s store (see `moved_joins`).
+    pub fn set_join_moved(&mut self, tmp: u16) {
+        self.moved_joins.insert(tmp);
+    }
+
+    /// Did a bind take the store of the owned-join `??` temp `var_nr`?
+    #[must_use]
+    pub fn is_join_moved(&self, var_nr: u16) -> bool {
+        self.moved_joins.contains(&var_nr)
     }
 
     /// The other stores `var_nr` — a `??` temp — may deliver; empty for every other local.

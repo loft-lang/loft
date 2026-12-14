@@ -6768,7 +6768,7 @@ impl FnWriter<'_> {
         let d = self.vars.tp(var).base().heap_def_nr()?;
         (x.reads_var(var)
             && self.vars.owns_displaced_store(var, x, self.cx.data)
-            && crate::bind_lowering::answers_a_view_to_copy(self.cx.data, self.d, x))
+            && crate::bind_lowering::answers_a_view_to_copy(self.cx.data, self.d, self.vars, x))
         .then(|| self.cx.data.def(d).known_type())
     }
 

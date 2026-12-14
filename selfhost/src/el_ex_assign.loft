@@ -1017,6 +1017,10 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
       }
       vars.cap_guard_done = false;
+      // (`first_bind_at`: whether this statement makes its local's first binding, asked before
+      // the bind defines it.)
+      fbt = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
+      first = fbt == -1 || (fbt >= 0 && !el_vars::was_defined(vars, fbt) && !vars.vars[fbt].argument);
       ab = assignment(e, vars, at, fixed, op, target, rhs);
       // `@FR-L-CapRebind` with `@FR-O-Detach`: a whole rebind of a keyed local a live closure
       // captured — whatever its value's spelling — is preceded by the detach guard.
@@ -1027,7 +1031,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           ab = ex(ir::NdInsert { items: [cg!, ab.code] }, ab.tp);
         }
       }
-      el_ex_bind::noted_bind(e, vars, ab)
+      el_ex_bind::noted_bind(e, vars, ab, first: first)
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
     SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else { el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed || amp, name, tp, rhs, value_const: tfixed && !amp)) },

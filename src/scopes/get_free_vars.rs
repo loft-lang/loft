@@ -332,7 +332,10 @@ impl Scopes<'_> {
             let gated_record = crate::keys::plain_rebind_keep()
                 && self.closure_keep.plain_rebound
                 && self.closure_keep.records.contains(&v);
-            if v == ret_var || (suppress_source(function, v) && !gated_record) {
+            if v == ret_var
+                || (suppress_source(function, v) && !gated_record)
+                || self.moved_join_vars.contains(&v)
+            {
                 continue;
             }
             // `@FR-L-CapKeep` — a closure record another live fn-ref still names is that
