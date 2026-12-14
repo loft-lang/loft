@@ -475,8 +475,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 
 // `coroutine_layout::next_operands` for an element this port carries: the packed size — the
 // element's argument-slot size (`variables::size`), its channel tag above it (a tuple 1, float
-// 3, single 4, the rest 0) — then a tuple's member kinds (`YieldSlot::code`).  Empty for any
-// other element.
+// 3, single 4, the rest 0) — then a tuple's member kinds (`YieldSlot::code`).  The one home every
+// consumer of a generator asks, so they never diverge (loft#401).  Empty for any other element —
+// a tuple member no slot classifies among them — so the caller refuses it (loft#1132).
 pub fn next_operands(step: ir::TypeT) -> vector<ir::Node> {
   if !el_types::carried_step(step) {
     return [];
@@ -497,7 +498,7 @@ pub fn next_operands(step: ir::TypeT) -> vector<ir::Node> {
 // `retarget_parametric_coroutine_next`: re-derive `OpCoroutineNext`'s packed `(tag << 8) |
 // width` and tuple slot kinds once the generator variable's `iterator<T>` becomes concrete —
 // constants derived from the yielded type, which the instance takes at the bound type
-// (`@FR-G-Mono`).
+// (`@FR-G-Mono`): a template's are baked against the type variable (loft#1032).
 pub fn retarget_coroutine_next(e: el::El, f: ir::Function, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_coroutine_next(e, f, inner) },

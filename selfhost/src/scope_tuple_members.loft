@@ -216,7 +216,8 @@ fn holds_dbref(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: coroutine_layout.rs fn yield_handed_over
+// Is a yield of `t` handed to the consumer (`@FR-G-Own`): a record, a struct enum or a vector, or a
+// tuple whose store-backed members are all such values.  The consumer that binds it owns it.
 fn yield_handed_over(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyTuple { elems } => {
