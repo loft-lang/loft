@@ -1,4 +1,4 @@
-uncarried	7
+uncarried	5
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
@@ -37,7 +37,6 @@ registered	@PLN86	The sandbox policy and its admission walk are ported in the po
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals module.	selfhost/src/el_length.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	loft#2188	A plain local's right-hand side bound as an owned copy on the first pass is the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
-registered	@C168	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Order/items-used-above-their-declaration-functions-below.loft shows it
 registered	@FR-M-Fixed	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/M-Fixed/a-guard-that-can-change-the-subject-is-refused.loft shows it
 registered	@PLN115	The port keeps no resolution index: a parameter's declaration an editor looks up is recorded by the Rust host.
 registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
@@ -136,3 +135,5 @@ registered	loft#1286	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it
 registered	loft#2832	the port owes it: the skip of the variant place reset on an enum field the literal just primed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2117	the port declines the in-place road for a field value that reads the primed place in `primed_place_check`, which keeps it	selfhost/src/el_ex_into.loft
+registered	LOFT_LITERALS.md	The port refuses a closure's write to a value-const capture in its syntax-diagnostics walk, which reads a closure's body with its function's const bindings.	selfhost/src/el_diag.loft
+registered	loft#2630	the port answers as Rust on a `for` whose variable's spelling names an ended binding of an earlier block (measured); no single function carries the rule

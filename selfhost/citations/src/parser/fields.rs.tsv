@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_for.loft
@@ -46,3 +46,4 @@ registered	loft#1733	the port owes it: a missing error cure (`Sh.Dot { r: 1 }` n
 registered	loft#689	the port owes it: a missing error wording (a scalar range over a hash or a spatial: a range needs an ordered collection); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#749	the port owes it: a missing warning (the text-slice `..len(s)` and char-versus-byte units lint); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-Col-Order-Sign	the port writes a keyed range's reverse bit in `key_range`, which keeps it	selfhost/src/el_ex_loop.loft
+registered	loft#2369	the port owes it: the pointer marker filtered out of a temporary receiver's deps (`receiver_frame_deps`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

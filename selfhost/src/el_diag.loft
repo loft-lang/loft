@@ -211,7 +211,9 @@ fn find_const_bind(consts: vector<ConstBind>, nm: text) -> integer {
 
 // The refusal of a write to a const binding names it by its declaration — a parameter, a local,
 // or a view of a const parameter — so a local promoted into a hidden return slot is still called
-// a variable, never a parameter of a function that has none (loft#1252).
+// a variable, never a parameter of a function that has none (loft#1252).  A closure's body is
+// walked with its function's const bindings, so a capture is written no more than the binding
+// it shares may be (LOFT_LITERALS.md § Closures).
 fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'");
@@ -754,6 +756,8 @@ fn walk_fn_syn_diags(
       } else if !st.amp_vars.contains(lname) && !st.plain_vars.contains(lname) {
         st.plain_vars += [lname];
       }
+      // (A typed `const` local refuses every write, which for a scalar is both axes at once,
+      // `@FR-Const-ScalarCollapse`.)
       if fixed && existing_ci < 0 {
         st.consts += [ConstBind { name: lname, kind: "var", view_of: "", scalar: is_scalar_syn_type(cx.p, tp) }];
       }

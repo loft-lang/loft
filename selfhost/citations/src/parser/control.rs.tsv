@@ -1,4 +1,4 @@
-uncarried	6
+uncarried	4
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
@@ -58,3 +58,5 @@ registered	loft#1919	the port owes it: a missing warning (`constant-condition`, 
 registered	loft#1922	the port owes it: a missing warning (`constant-condition`, with its untyped-`[]` exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#757	the port owes it: a missing advice (`persist-through-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#989	the port owes it: a missing error recovery (a capture list that took the body cascades into `Expect token` errors); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule
+registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

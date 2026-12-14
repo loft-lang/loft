@@ -2096,7 +2096,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   // (`const x = …` binds as any local does: what `const` fixes is the binding, which the
-  // contents' writes do not touch — `x.n = 2` and `x.v += [3]` are allowed.)
+  // contents' writes do not touch — `x.n = 2` and `x.v += [3]` are allowed, `@FR-Const-Bind`.)
   if rhs == null {
     el::refuse(e, "a const binding");
     return ex(ir::NdNull, ir::TyVoid);

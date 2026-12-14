@@ -259,7 +259,8 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
 }
 
 // The copy refusal `@FR-H-Copy-Refuse` states: a copy of a droppable takes its own lease or is
-// refused (@C121), worded by what was copied.
+// refused (@C121), worded by what was copied.  A tuple member copied out of a live container
+// is refused here too, so no copy of it is ever built (`tests/ownership_drop_gate.baseline`).
 fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };

@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	2
 port	selfhost/src/scope_phase.loft
 port	selfhost/src/scope_view_walk.loft
 registered	@C191	The re-aim mode of the walk serves `src/scopes/link_reaim.rs`, which the port does not have yet (NONE.tsv: not ported).

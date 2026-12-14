@@ -3235,7 +3235,9 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
 }
 
 // `gen_fn_ref_value_node`: a function value written whole — its definition and its closure
-// slot — through an `if` arm by arm.
+// slot — through an `if` arm by arm.  A library's text function takes the ordinary call path
+// (only a standard-library `_dest` native is a destination call), so its `fn(…)` argument is
+// topped up to the whole pair here (loft#2842).
 fn fn_ref_value(g: Gen, n: ir::Node) {
   match unspan(n) {
     NdIf { cond, t, f } => {

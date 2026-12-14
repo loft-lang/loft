@@ -1,4 +1,4 @@
-uncarried	3
+uncarried	2
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -65,3 +65,4 @@ registered	loft#1837	the port owes it: a missing warning (`lost-write`, whose wr
 registered	loft#661	the port owes it: a missing warning (`never-read`, with its pass-1 leftover peel); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#921	the port owes it: a missing advice (`upper-case-local`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
+registered	loft#663	the port owes it: it refuses the shape first ("a `return` with a value of this type: TyVector"; from a borrowing tail, "a function returning a vector from this tail: a borrowing local")

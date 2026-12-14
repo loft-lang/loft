@@ -2430,6 +2430,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       _ => {}
     }
   }
+  // The variables are made anew on each pass, so the type pass 1 gave a local it could not type
+  // yet (an append's destination bound to a call declared below) never reaches pass 2, where
+  // the bind says what kind of collection it is (`@C168`).
   vars = el_vars::new_vars(name, e.file);
   arguments: vector<Argument> = pre_args;
   // A short lambda's parameters: each typed as the hint's argument at its place, `const` where
