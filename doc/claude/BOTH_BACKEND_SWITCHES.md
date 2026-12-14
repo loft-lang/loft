@@ -437,6 +437,12 @@ the next pass reads the local.  Guards `loft-suite/rules/ownership/O-Witness/269
 first bound in an earlier sibling loop and bound again before this one is witnessed too;
 **`LOFT_NO_COALESCE_SHALLOW_BIND=1`** reads the first bind's depth, and that local reads a
 released store.  Guards `loft-suite/rules/ownership/O-Witness/a-coalesce-rebind-in-a-loop-after-a-sibling-loops-bind-is-witnessed.loft`.
+A vector local first bound inside an `if` is pre-inited at the `if` whatever its deps: its
+null-init reads none (`@FR-B-Scope`, `scopes::branches::find_first_ref_vars`), where a later
+`x = alt(x) ?? x` gives it a dep on a temp declared after the `if`;
+**`LOFT_NO_VECTOR_PREINIT_ANY_DEP=1`** refuses it until its deps are in scope, so the local is
+homed in the first arm and the binds after the `if` name a fresh variable no path bound.  Guards
+`loft-suite/rules/binding/B-Scope/a-vector-first-bound-in-a-join-and-rebound-from-itself-is-one-local.loft`.
 A witnessed local bound from a value block that hands out a view (`x = match f(…) { V { c } =>
 c, … }`, `x = if k { b.f } else { … }`) joins what each tail views into its deps, so the `match`
 subject temp holding the call's answer lives as long as the local (`@FR-O-Witness`,

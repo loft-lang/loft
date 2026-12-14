@@ -882,6 +882,27 @@ carries every clause, loft#2698's temp-held view and loft#2737's owned-join chai
 `??`, the rebind clearing, the return leg), which it had lacked, with it.  Guard:
 `H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
 
+### Found by the sequence gate's baseline (2026-12-14) — three chokepoints
+
+- **A loop's `??` rebind after a sibling loop's bind** (903dfe939e): `loop_coalesce_locals`
+  read "bound before the loop" from the FIRST bind's depth; it keeps the shallowest
+  (`LOFT_NO_COALESCE_SHALLOW_BIND`).  Guard `O-Witness/a-coalesce-rebind-in-a-loop-after-a-
+  sibling-loops-bind-is-witnessed`.
+- **A site inside a release guard** (fb38f2f51b): `lease::Pass::before` returned at a scaffold
+  without visiting it, so a site inside read as unreached (= read) and the C writer took a
+  deferred copy after the witness's exit release (`LOFT_NO_SCAFFOLD_SITE`).  The records cannot
+  see the C writer's copy points: owed in STORE_RECORDS.md.  Guard `R-DeferredCopy/no-deferred-
+  copy-is-taken-in-an-exit-release-after-the-local-is-dead`.
+- **A vector first bound in a join and rebound from itself** (502b27398e): its pre-init at the
+  `if` waited for a dep a later `??` gave it; a vector's null-init reads none
+  (`LOFT_NO_VECTOR_PREINIT_ANY_DEP`).  Guard `B-Scope/a-vector-first-bound-in-a-join-and-
+  rebound-from-itself-is-one-local`.  The port carries it, and with it two delivery legs it
+  lacked for a parameter tail with early literal returns (`param_tail`, and the literal copied
+  at its `return` when the first pass's result names a store).
+- Port gaps left, older than these: a vector `x = alt(x) ?? x` keeps `x` on null in the port
+  (Rust binds the `??` value), and a tail `alt(x) ?? x` record return is not materialised.
+  Both run alike; the final IR differs.
+
 ## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
 
 P4 has its own doc: [p4-design.md](p4-design.md).
