@@ -1,4 +1,4 @@
-uncarried	67
+uncarried	61
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -26,3 +26,7 @@ registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port d
 registered	tests/testing.rs	Accessors kept for the Rust integration tests; the port's tests read its own tables.
 registered	tests/frontend_counts.rs	The guard counts the Rust front end's allocations; the port's front end has no such census.
 registered	loft#664	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
+registered	@PLN104	The port promotes a text return and swaps the variables it moves in its own module, over the stored table.	selfhost/src/el_tret.loft
+registered	loft#568	The port promotes a text return and swaps the variables it moves in its own module, over the stored table.	selfhost/src/el_tret.loft
+registered	@PLN114	The port lays out frame slots in its scope pass, which keeps the stack alignment.	selfhost/src/scope.loft
+registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/scope.loft

@@ -3091,7 +3091,7 @@ impl Function {
         self.variables[var_nr as usize].uses
     }
 
-    /// Number of variables in this function's table (@PLN107 — for the dead-store walk).
+    /// Number of variables in this function's table (for the dead-store walk).
     #[must_use]
     pub fn var_count(&self) -> usize {
         self.variables.len()
@@ -3108,9 +3108,9 @@ impl Function {
     /// Return the lowest byte offset at which a new variable slot can safely be placed —
     /// i.e. the maximum end-byte of all variables that already have an assigned slot.
     ///
-    /// Currently unused in production code.  Retained for Step 3 of the stack-slot
-    /// assignment plan (`assign_slots` in ASSIGNMENT.md): the linear-scan pass will use
-    /// this to find the next free position when no expired slot is available for reuse.
+    /// Currently unused in production code.  The linear-scan slot assignment
+    /// (`assign_slots`) could use it to find the next free position when no expired slot
+    /// is available for reuse.
     ///
     /// Note: a naive guard that advances `stack.position` to this value inside
     /// `generate_set` was attempted and reverted — it broke the bridging invariant
