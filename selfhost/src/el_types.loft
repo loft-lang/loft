@@ -1036,7 +1036,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // (loft#2190, `@FR-L-FnRef`: a function declared `-> (integer, text)` returns the BOXED
       // `__tuple<…>` record, so the TYPE `fn(…) -> (integer, text)` names the same result — a
       // function of exactly that type converts to it.  A result a type variable shapes is the
-      // template's to box at instantiation.)
+      // template's to box at instantiation, `@FR-G-Mono` — asked of the type, never of the
+      // context, which in a generic's own parameter list is not that generic yet.)
       rt = boxed_fn_result(e, rt);
       ir::TyFunction { args: ts, result: rt, dep: [], consts: bits }
     },
