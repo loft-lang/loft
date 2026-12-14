@@ -785,6 +785,8 @@ fn dump_child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
   !nm.starts_with("__closure_")
 }
 
+// The value of type `tp` at `(store_nr, rec, pos)` in the dump's compact form, appended to `o`.
+// A boolean's byte 255 is its null, the three-state boolean of `@PLN17` (`@C73`).
 #long "inherited"
 fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, tp: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
   if rec == 0 {

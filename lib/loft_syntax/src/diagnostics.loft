@@ -163,6 +163,9 @@ pub fn strip_compact_code(s: text) -> text {
   s
 }
 
+// A diagnostic at a place with its stable kebab-case `code`: the code is its frozen identity,
+// and the prose beside it may change (`@PLN102` E1).  A warning or an advice that does not
+// reach the author is dropped, and `last_dropped` says so.
 pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
   drop_it = (lvl == DG_ADVICE || lvl == DG_WARNING) && !reaches_author(d, target_file);
   d.last_dropped = drop_it;

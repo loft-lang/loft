@@ -6,6 +6,8 @@
 // `crt::lex`), and this reads its records (the format: `selfhost/crt/shim/crt.c`, `loft_crt_lex`)
 // into `Toks`: one `Tok` per token with its line and column, `End` last.  `oracle_line` writes a
 // token as `LOFT_TRACE_TOKENS` writes Rust's, so the two streams diff (`front/tokens_gate.py`).
+// @I57 — the lexer.  @F36 — a string's holes: the segments before them, and the spaces and
+// line ends a hole's text mode reads.
 use crt;
 
 // Every enum variant name is a GLOBAL type name in loft, hence the `Kw` prefix on the keywords.
