@@ -1036,7 +1036,8 @@ pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::
 }
 
 // port: handoff.rs fn drop_bearing_source — the variable whose release a copy of `src` hands
-// over, -1 for none.
+// over, -1 for none.  A tuple member names the work-ref its tuple's type gives it, as a tuple
+// is a synthetic struct (`@FR-L-Tuple`).
 pub fn drop_bearing_source(s: Scopes, src: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(src) {
     NdVar { n: v } => v,
