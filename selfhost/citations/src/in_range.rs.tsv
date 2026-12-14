@@ -1,2 +1,3 @@
-uncarried	1
+uncarried	0
 port	selfhost/src/ir_in_range.loft
+registered	loft#2620	the port owes it: the program-wide parameter-write summary made once as the pass starts (the port asks each callee per call, with a fresh cache); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

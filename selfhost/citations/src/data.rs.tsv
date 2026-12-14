@@ -1,4 +1,4 @@
-uncarried	9
+uncarried	6
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_cgen/src/cgen_bind.loft
 port	lib/loft_ir/src/binds.loft
@@ -94,3 +94,6 @@ registered	loft#956	Cited by a Rust unit test of a keyed collection's diagnostic
 registered	loft#1411	the port sizes an element through a `&` in the closure file's `type_elm`, which peels the `&`	selfhost/src/el_ex_closure.loft
 registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
 registered	loft#826	the port owes it: a missing note (the importer's boundary on an unknown function: el_diag::unknown_function keeps the plain refusal); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null lints — `redundant-coalesce`, `redundant-null-negation`, `constant-condition` and the two beside them — that ask whether a non-null slot can read null); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#940	the port owes it: a missing warning (`shadowed-by-method`: a library free function whose bare name a standard-library method takes); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1786	the port owes it: a missing error wording (a keyed collection named with its keys, `hash<Elm[name]>`, in the refusal of a local that changes type); the program's answer is the same — loft-in-loft parity, @PLN91
