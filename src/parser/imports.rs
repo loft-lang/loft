@@ -918,9 +918,11 @@ impl Parser {
     }
 
     #[cfg(not(feature = "mmap"))]
+    #[allow(clippy::unused_self)] // a header is an image: without `mmap` nothing is placed
     pub(super) fn place_from_header(&mut self, _id: &str) {}
 
     #[cfg(not(feature = "mmap"))]
+    #[allow(clippy::unused_self)] // a header is an image: without `mmap` nothing is placed
     pub(super) fn place_at(&mut self, _id: &str, _f: &str) {}
 
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {

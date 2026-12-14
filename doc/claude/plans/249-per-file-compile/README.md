@@ -27,7 +27,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` and `Q12` are open, `Q11` is answered)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10`, `Q12` and `Q13` are open, `Q11` is answered)
 
 ## The design in one rule
 
@@ -274,6 +274,15 @@ bodies are 95 % of a used file — so the plan does not count on it.
     file that uses it — so this is the whole-program build's loss, not the header's.  Open: whether
     pass 1 should see every callee's return buffer, so that the whole-program build promotes
     as the per-file one does.
+13. **`Q13` — an interpreted run builds every library's unit before it starts.**  A plain
+    `loft --interpret prog.loft` compiles each library it loads from the package's own tree
+    into a C unit and links it (`native_artifact::adopt_for_session`,
+    `c::hosted::build_artifact`); on an empty cache that is the whole cost of the run
+    (`hex_ground`'s guide: 40 s cold, 1.65 s without the units, about four minutes on CI),
+    while the test runner's `--interpret --tests` on the same libraries takes 9–10 s.  B12
+    makes a rebuild after an edit cheap; it does not remove the first build.  Open: why the
+    test runner does not pay it, and whether an interpreted run should build units lazily, in
+    the background, or not at all.
 
 ## Cross-arc dependencies
 

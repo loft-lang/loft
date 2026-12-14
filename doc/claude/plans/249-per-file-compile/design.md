@@ -292,11 +292,42 @@ alone.
 ### B10 — the driver (M) — README `P6`
 
 A program build walks its files: stale headers first (all at once, `Q9`'s declaration scan),
-then each file whose source or whose used headers' stamps moved, then the link.  The object
-cache stays `split_build`'s.
+then each file whose source moved, and each file that uses a header whose API stamp moved,
+then the link.  The object cache stays `split_build`'s.
 
+- **What a user recompiles for:** each header carries `@api`, a stamp of what the file shows
+  other files (`headers::api_stamp`): the declarations another file can reach (`pub`, a
+  name-only type a `pub` signature names, what those hold; all of a `#package` file's), with
+  their hidden parameters and a constant's value, and the names its `pub use` passes on.
+  Numbers are mapped to the sorted keys they name, and positions and file paths are left
+  out.  Measured over nine edits of one library: a body, a private function added above,
+  a comment, a private signature leave it; a `pub` parameter's type, a constant's value, a
+  `pub` function added, a `pub` field renamed, and a private change in a `#package` file move
+  it.  The users of a file come from the headers' `@use` lines.
 - **Guard:** a compiler wrapper counts — one body edited: one front end and one C compile; a
   field added: the file and its readers; nothing edited: none.
+
+### B12 — a library rebuilt per file (M)
+
+A library a program loads is compiled into one C unit per library today
+(`c::hosted::build_artifact`, kept in `<pkg>/native-auto/`): one `cc` over the whole
+library, so an edit to one file rebuilds all of it, and a run with an empty cache builds every
+library before it starts (`loft-libs-world`'s `hex_ground` guide: seven units, `hex_draw`'s
+125k lines of C; 40 s on a Mac, about four minutes on CI).
+
+- **The step:** in development a library's unit is cut per file as B8 cuts a program's, each
+  file's object kept under the key of its C and compiled several at a time (`split_build`'s
+  jobs); an edit compiles that file again, and a file that uses it only when the used
+  header's `@api` moved (B10).
+- **What ships stays whole:** the published package and the PR's package build keep the
+  full optimised build, one unit per library at `-O3` (NATIVE.md § Optimisation tiers): the
+  per-file objects are the development tier and never ship.
+- **Guard:** one body edited in a library: one file compiled; the program's output with the
+  per-file objects equals the one-unit build's over the library's own tests; a cold build's
+  wall time measured against the one-unit build's.
+- **What it does not cure:** a run with an empty cache still compiles every file once; the
+  gain there is the parallel compile.  An interpreted run that builds no unit before it
+  starts is its own question (README `Q13`).
 
 ### B11 — loft in loft, and the crossing pass (M) — README `P7`
 
@@ -305,7 +336,7 @@ Every step above has its self-hosted twin (the plans' stage 2: the loft front en
 today; its unit cut is a step of its own before B8's twin.  The twins owed so far: the header
 writer and reader (`src/headers.rs`), the file keys (`FileKeys`), `runs_again`'s per-file
 seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `use`
-(`headers::place`, the tuples it makes).  Then the crossing pass: packages,
+(`headers::place`, the tuples it makes), and the API stamp (`headers::api_stamp`).  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be

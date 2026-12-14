@@ -489,6 +489,9 @@ pub struct Header {
     pub package: bool,
     /// The file says `#width 32` (@PLN204).
     pub width32: bool,
+    /// What the file shows other files ([`api_stamp`]): a file that uses it is compiled
+    /// again only when this moves.
+    pub api: u64,
 }
 
 /// The header of file `source` of a compiled program.
@@ -567,35 +570,166 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         own: own.len() as u32,
         type_keys,
         source_len: file_of(data, source)
-            .and_then(|f| std::fs::metadata(f).ok())
+            .and_then(|f| crate::file_access::metadata(f).ok())
             .map_or(0, |m| m.len()),
         build: crate::cache::build_signature(),
-        uses: data
-            .uses_of(source)
-            .into_iter()
-            .filter_map(|lib| {
-                let file = file_of(data, lib)?;
-                Some((
-                    data.source_label(lib),
-                    crate::file_access::plain_canonical_str(file),
-                ))
-            })
-            .collect(),
+        uses: uses_of(data, source),
         imports: data
             .applied_imports()
             .iter()
             .filter(|a| a.into_source == source)
             .map(|a| (data.source_label(a.lib_source), a.name.clone(), a.public))
             .collect(),
-        aliases: data
-            .bare_uses_of(source)
-            .into_iter()
-            .map(|(q, lib)| (q, data.source_label(lib)))
-            .filter(|(q, label)| q != label)
-            .collect(),
+        aliases: aliases_of(data, source),
         package: file_of(data, source).is_some_and(|f| data.file_shares_package(f)),
         width32: data.width32_source(source),
+        api: api_stamp(data, &keys, source),
     }
+}
+
+/// The libraries file `source` uses, each by its label and the file it was read from.
+fn uses_of(data: &Data, source: u16) -> Vec<(String, String)> {
+    data.uses_of(source)
+        .into_iter()
+        .filter_map(|lib| {
+            let file = file_of(data, lib)?;
+            Some((
+                data.source_label(lib),
+                crate::file_access::plain_canonical_str(file),
+            ))
+        })
+        .collect()
+}
+
+/// The qualifiers the bare uses of file `source` bind, where one is not its library's label.
+fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
+    data.bare_uses_of(source)
+        .into_iter()
+        .map(|(q, lib)| (q, data.source_label(lib)))
+        .filter(|(q, label)| q != label)
+        .collect()
+}
+
+/// @PLN249 B10 — a stamp of what file `source` shows other files: the declarations another
+/// file can reach (`pub`, a name-only type a `pub` signature names, what such a definition
+/// holds; every declaration of a `#package` file), each with what a caller reads of it (its
+/// hidden parameters, a constant's value), and the names its `pub use` passes on.  A body,
+/// a private declaration, a line number and the file's own numbering are not in it, so an
+/// edit to any of them leaves the files that use this one as they were: only an edit that
+/// moves this stamp compiles them again.
+#[must_use]
+pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
+    use std::collections::BTreeSet;
+    use std::hash::{Hash, Hasher};
+    let package = file_of(data, source).is_some_and(|f| data.file_shares_package(f));
+    let shown = |d: u32| {
+        let def = data.def(d);
+        data.passes_on(d)
+            || (def.parent < data.definitions() && def.parent != d && data.passes_on(def.parent))
+    };
+    let decls: Vec<(String, Definition)> = own_of(data, source)
+        .into_iter()
+        .filter(|&d| package || shown(d))
+        .map(|d| (keys.def(d), declaration(data.def(d))))
+        .collect();
+    // Numbers become places in the sorted keys they name: the file's own numbering moves
+    // with every declaration added before them.
+    let mut defs: BTreeSet<String> = BTreeSet::new();
+    let mut tys: BTreeSet<String> = BTreeSet::new();
+    for (_, d) in &decls {
+        map_definition(
+            &mut d.clone(),
+            &mut Numbers {
+                def: &mut |n| {
+                    if n < data.definitions() {
+                        defs.insert(keys.def(n));
+                    }
+                    n
+                },
+                db_type: &mut |t| {
+                    if t != u16::MAX {
+                        tys.insert(keys.ty(t));
+                    }
+                    t
+                },
+            },
+        );
+    }
+    let defs: Vec<String> = defs.into_iter().collect();
+    let tys: Vec<String> = tys.into_iter().collect();
+    let mut stamped: Vec<(String, String)> = decls
+        .into_iter()
+        .map(|(key, mut d)| {
+            map_definition(
+                &mut d,
+                &mut Numbers {
+                    def: &mut |n| {
+                        if n < data.definitions() {
+                            defs.binary_search(&keys.def(n))
+                                .map_or(u32::MAX, |i| i as u32)
+                        } else {
+                            n
+                        }
+                    },
+                    db_type: &mut |t| {
+                        if t == u16::MAX {
+                            t
+                        } else {
+                            tys.binary_search(&keys.ty(t))
+                                .map_or(u16::MAX, |i| i as u16)
+                        }
+                    },
+                },
+            );
+            let json = crate::ir_schema::definition_to_json(&comparable(d));
+            (key, without_lines(&json))
+        })
+        .collect();
+    stamped.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    stamped.hash(&mut h);
+    defs.hash(&mut h);
+    tys.hash(&mut h);
+    package.hash(&mut h);
+    for a in data.applied_imports() {
+        if a.into_source == source && a.public {
+            (keys.files.of(data, a.lib_source), &a.name).hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// `json` with every file a position names left out and every line and column a position or
+/// a line marker holds set to zero: where a declaration stands is no part of what it declares.
+fn without_lines(json: &str) -> String {
+    let mut no_files = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(i) = rest.find("\"file\":\"") {
+        no_files.push_str(&rest[..i + 8]);
+        rest = &rest[i + 8..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        rest = &rest[end..];
+    }
+    no_files.push_str(rest);
+    let json = no_files.as_str();
+    let mut out = String::with_capacity(json.len());
+    let mut rest = json;
+    while let Some(at) = ["\"line\":", "\"pos\":", "{\"k\":\"Line\",\"n\":"]
+        .iter()
+        .filter_map(|m| rest.find(m).map(|i| (i, m.len())))
+        .min()
+    {
+        let (i, len) = at;
+        out.push_str(&rest[..i + len]);
+        rest = &rest[i + len..];
+        let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        if digits > 0 {
+            out.push('0');
+            rest = &rest[digits..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// An outside definition as a header names it: its key as its name, nothing else.
@@ -740,20 +874,21 @@ fn read_marked(
 /// The file system's.
 #[cfg(feature = "mmap")]
 pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
+    use std::fmt::Write as _;
     crate::ir_store::save_bundle(&header.data, &Stores::new(), path)?;
     let mut keys = format!(
         "{}\n@source {}\n@build {}\n",
         header.own, header.source_len, header.build
     );
     for (label, file) in &header.uses {
-        keys.push_str(&format!("@use {label}\t{file}\n"));
+        let _ = writeln!(keys, "@use {label}\t{file}");
     }
     for (label, name, public) in &header.imports {
         let (name, bind) = name.clone().unwrap_or_else(|| ("*".into(), "*".into()));
-        keys.push_str(&format!("@import {label}\t{name}\t{bind}\t{public}\n"));
+        let _ = writeln!(keys, "@import {label}\t{name}\t{bind}\t{public}");
     }
     for (q, label) in &header.aliases {
-        keys.push_str(&format!("@alias {q}\t{label}\n"));
+        let _ = writeln!(keys, "@alias {q}\t{label}");
     }
     if header.package {
         keys.push_str("@package\n");
@@ -761,6 +896,7 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     if header.width32 {
         keys.push_str("@width32\n");
     }
+    let _ = writeln!(keys, "@api {:016x}", header.api);
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -792,6 +928,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         aliases: Vec::new(),
         package: false,
         width32: false,
+        api: 0,
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -816,6 +953,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.package = true;
         } else if line == "@width32" {
             header.width32 = true;
+        } else if let Some(api) = line.strip_prefix("@api ") {
+            header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else {
             header.type_keys.push(line.to_string());
         }
@@ -830,12 +969,12 @@ pub fn load(path: &str) -> std::io::Result<Header> {
 /// another length, or one written by another build.
 #[cfg(feature = "mmap")]
 pub fn fresh(path: &str, file: &str) -> Result<Header, String> {
-    let modified = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let modified = |p: &str| crate::file_access::modified(p).ok();
     if !crate::file_access::exists(path) {
         return Err(format!("no header {path}"));
     }
     let header = load(path).map_err(|e| e.to_string())?;
-    let source_len = std::fs::metadata(file).map_or(0, |m| m.len());
+    let source_len = crate::file_access::metadata(file).map_or(0, |m| m.len());
     if header.build != crate::cache::build_signature() {
         return Err(format!("{path}: written by another build"));
     }
@@ -868,7 +1007,7 @@ pub fn place(
 ) -> Result<u16, String> {
     let first = data.definitions();
     let placed: Vec<u32> = (first..first + header.own).collect();
-    let decls = read_marked(&header, data, stores, u16::MAX, &placed, true, true)?;
+    let decls = read_marked(header, data, stores, u16::MAX, &placed, true, true)?;
     let parsing = data.source;
     data.use_add(id);
     let source = data.source;

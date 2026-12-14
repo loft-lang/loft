@@ -468,7 +468,7 @@ fn every_number_a_header_holds_says_what_it_numbers() {
         "LinkedFieldGroup",
         "Definition",
     ];
-    let schema = std::fs::read_to_string("lib/loft_ir/src/ir.loft").expect("the image schema");
+    let schema = fa::read_to_string("lib/loft_ir/src/ir.loft").expect("the image schema");
     let integer = |tp: &str| {
         tp.split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|w| w == "integer")
@@ -538,6 +538,8 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// through the program's numbers, and the program's own, whose signatures name the placed
 /// declarations.  Both programs of `probes/ids`: `y`'s tuples are made by the reader, and
 /// `x` names types `y` names too.
+/// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
+/// → `p2.loft` fails (`y`'s tuple types name no definition).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {

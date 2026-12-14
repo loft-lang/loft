@@ -15431,7 +15431,7 @@ impl Data {
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
     /// `pub` decided the trip before, so a private function naming the importer's type
     /// above its declaration was refused where a `pub` one compiled (loft#1856).
-    fn passes_on(&self, d_nr: u32) -> bool {
+    pub(crate) fn passes_on(&self, d_nr: u32) -> bool {
         let d = &self.definitions[d_nr as usize];
         d.pub_visible || matches!(d.def_type, DefType::Unknown) || self.is_name_only(d_nr)
     }
