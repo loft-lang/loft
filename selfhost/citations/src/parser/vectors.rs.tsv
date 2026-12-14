@@ -9,3 +9,4 @@ port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_free_vars.loft
+registered	loft#666	the port types every capture without deps (first_pass_record), the class this issue names	selfhost/src/el_ex_closure.loft

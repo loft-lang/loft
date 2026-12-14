@@ -443,6 +443,11 @@ null-init reads none (`@FR-B-Scope`, `scopes::branches::find_first_ref_vars`), w
 **`LOFT_NO_VECTOR_PREINIT_ANY_DEP=1`** refuses it until its deps are in scope, so the local is
 homed in the first arm and the binds after the `if` name a fresh variable no path bound.  Guards
 `loft-suite/rules/binding/B-Scope/a-vector-first-bound-in-a-join-and-rebound-from-itself-is-one-local.loft`.
+A capture's type inside a lambda keeps its shape and no deps: the enclosing function's dep
+numbers name unrelated locals of the lambda (`@FR-L-CapScalar`, `@FR-L-CapHeap`;
+`Parser::enter_capture_scope`).  **`LOFT_NO_CAPTURE_DEP_STRIP=1`** keeps them; no emitted
+code reads them, so the switch shows only in `LOFT_STATE_TRACE`.  Guards
+`tests/state_trace.rs::a_capture_borrows_no_local_of_the_lambda`.
 A witnessed local bound from a value block that hands out a view (`x = match f(…) { V { c } =>
 c, … }`, `x = if k { b.f } else { … }`) joins what each tail views into its deps, so the `match`
 subject temp holding the call's answer lives as long as the local (`@FR-O-Witness`,
