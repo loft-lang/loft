@@ -1155,6 +1155,11 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   if fn_value && el_types::base(ft) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(ft)) {
     return x.code;
   }
+  // A literal text into a text field is the store as it is (`validate_convert`'s `is_equal`):
+  // `convert` answers for plain scalars only.
+  if el_types::base(x.tp) is TyText && el_types::base(ft) is TyText {
+    return x.code;
+  }
   // A default is a store into the field, so it meets the field's conversion (`@FR-C-Num`); one
   // it does not take is the program's error (`validate_convert`, "on default value").
   cv = el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false);
