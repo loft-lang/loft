@@ -9,7 +9,7 @@
 // naming a record of the store, the parser's `stored_reference_homes` fact) is not in the image:
 // where the program declares a `reference<T>` field (`Stores::has_reference_fields`, which that
 // analysis asks first) an admitted literal is refused by name.  Run by `check` on the settled
-// body, after `forward_result`, as Rust's is.
+// body, after `forward_result`, as Rust's is.  Part of the scope and lifetime tracker (@I60).
 
 use ir;
 use scope_fn;
@@ -184,7 +184,8 @@ fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops, named: vecto
   plans
 }
 
-// port: literal_host.rs fn candidate
+// port: literal_host.rs fn candidate — a nullable local is not a literal's plain record
+// (@FR-N-Shape), so it is no candidate.
 fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Plan? {
   cur = -1;
   match scope_fn::unspan(list[at]!) {
@@ -256,6 +257,8 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
 }
 
 // port: literal_host.rs fn store_owner — the local whose free releases `src`'s store, -1 for none.
+// It answers which store the literal is claimed in (@FR-O-Proxy); whether that store is released
+// is read off the frees the scope pass already wrote (`pairing`).
 fn store_owner(f: ir::Function, src: integer) -> integer {
   if !local(f, src) {
     return -1;
@@ -315,6 +318,9 @@ fn count_frees(n: ir::Node, w: integer, o: Ops) -> integer {
 
 // "" when the literal is admitted, else why not.  A store a stored reference names a record of
 // keeps its records: building the literal in it would move them into another value (loft#2118).
+// A view of the vector named after the move would read the literal's element where @FR-B-Copy
+// owes the vector's own; a view made through the literal names the literal's elements, which the
+// copy and the move answer alike, so it is no hazard (loft#2135).
 fn check(b: ir::Bundle, f: ir::Function, code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops, ref_named: vector<integer>) -> text {
   if scope_fn::has(ref_named, p.cur) || scope_fn::has(ref_named, p.src) || scope_fn::has(ref_named, p.owner) {
     return "a stored reference is homed in the literal's or the vector's store";
