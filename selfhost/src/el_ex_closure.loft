@@ -662,7 +662,8 @@ fn walk_mutations(e: el::El, n: ir::Node, cand: vector<text>, cp: integer, f: ir
 // `synthesize_closure_record` (pass 1): the record `__closure_<fn>_<N>` made where the lambda's
 // body ends — the cells of the written captures first (`synthesize_cell_structs`), then one field
 // per capture (a cell's shared pointer, else the capture's own type; a text keeps its local's
-// borrows) and, for a captured function value, its closure record's hidden pointer.  Its number.
+// borrows) and, for a captured function value — an outer variable like any other
+// (`@FR-L-Fn`) — its closure record's hidden pointer.  Its number.
 fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vector<el::Capture>, body: integer, written: vector<text>, d: integer = -1) -> integer {
   end = match e.p.nodes[body] { SBlock { end: be } => be, _ => 0 };
   // The cells of the written captures, made before the record (`synthesize_cell_structs`);
@@ -1142,7 +1143,8 @@ pub fn add_field_exit_slots(e: el::El) {
 }
 
 // port: closures.rs fn capture_attr — the attribute name of closure record `rd` that holds
-// lambda `lambda`'s capture `name` (`<name>__<lambda>` when aliased in a union closure record).
+// lambda `lambda`'s capture `name` (`<name>__<lambda>` when aliased in the union closure record
+// every lambda written into one fn field shares, loft#1874).
 pub fn capture_slot(e: el::El, lambda: integer, rd: integer, name: text) -> text {
   if lambda >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{lambda}") >= 0 {
     return "{name}__{lambda}";
@@ -1317,7 +1319,8 @@ fn walk_handoffs(e: el::El, n: ir::Node, cand: vector<text>, cp: integer, f: ir:
 }
 
 // `@FR-L-CapScalar` — is capture slot `cslot` of record `rd` held INLINE (`capture_storage`): a
-// dep-less value struct, or the tagged slot of a `V?`?
+// dep-less value struct, or the tagged slot of a `V?` (a `τ?` is τ's own layout, `@FR-N-Shape`,
+// so the wrapper answers for its payload)?
 pub fn inline_capture(e: el::El, rd: integer, cslot: text) -> boolean {
   ca = attr_nr(el::def(e, rd), cslot);
   if ca < 0 {
@@ -2020,10 +2023,11 @@ fn answers_field_of(e: el::El, n: integer, c: text) -> boolean {
 
 // `Parser::share_unchanged_value_captures` (`@FR-L-CapScalar`, @C198): a closure that reads a
 // value struct answers the value the variable had at the build.  Where nothing can change the
-// variable from the build on, the record shares the variable's store instead of a copy.  The
-// copy stays where a write can run after a build that captures it (`collect_after`), a closure
-// writes it, it is a parameter, it is a view of another place (its type has deps), or a written
-// view depends on it.  At `parent`'s pass-1 body end, before the layout.
+// variable from the build on, the record shares the variable's store instead of a copy (GOALS.md
+// § No gun to shoot yourself in the foot with).  The copy stays where a write can run after a
+// build that captures it (`collect_after`), a closure writes it, it is a parameter, it is a view
+// of another place (its type has deps, which `@FR-O-Proxy` reads as a copy), or a written view
+// depends on it.  At `parent`'s pass-1 body end, before the layout.
 pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: integer) {
   if !e.first_pass || parent < 0 || (env_variable("LOFT_NO_VALUE_CAPTURE_SHARE") ?? "") != "" {
     return;

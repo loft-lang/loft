@@ -2270,6 +2270,8 @@ pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector
 
 // `derive_monomorph_return_deps` for a record answer: the one heap parameter every return leaf
 // views (`Own::Borrowed { base }`), else the set of them (`monomorph_views_of_params`), else none.
+// A self call is read by induction (`selfs`): a recursion that only hands its argument's view
+// along, or swaps its arguments, still answers a view of them (loft#1880).
 pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<integer>, whole: boolean) -> vector<integer> {
   params: vector<integer> = [];
   for v in f.variables {

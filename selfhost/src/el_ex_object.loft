@@ -1078,8 +1078,10 @@ pub fn closure_field_write(e: el::El, vars: el_vars::Vars, hd: integer, fname: t
   // (`old`): every step ahead of the build names it in place of the local.
   old = el::cl(e, "OpRefFromChildRec", [field]);
   // `@FR-L-CapOwn` (loft#2884): replacing the record releases it — the record the field held is
-  // bound as `___oldrec`, a view of the host, and the scope pass runs its cascade right after
-  // the bind, once adoption has decided which slots it owns and unless this frame built it.
+  // bound as `___oldrec`, a view of the host (a child read is a projection of its host,
+  // `@FR-L-OutOfLine`, and `@FR-B-View` keeps the alias until the cascade), and the scope pass
+  // runs its cascade right after the bind, once adoption has decided which slots it owns and
+  // unless this frame built it, whose captures the frame releases at its end (loft#2284).
   // A struct literal's initialising write displaces nothing: the bind is an assignment's alone.
   displaces = replaces && env_variable("LOFT_NO_FIELD_WRITE_RELEASE") == null;
   releases: vector<ir::Node> = [];
