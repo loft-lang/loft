@@ -5,7 +5,8 @@
 // @PLN91 — `src/scopes/construct_elide.rs` transcribed: the construction move elisions
 // `move_elide` runs — B1.3b `construct_move_rewrite` (`x.field += src`, the container already
 // built), B1.3c `construct_fresh_rewrite` (`a = Bag { items: base }`, `a`'s build hoisted) and
-// B1.3d `construct_replace_rewrite` (`a.field = base`, the clear moved ahead of the build).
+// B1.3d `construct_replace_rewrite` (`a.field = base`, the clear moved ahead of the build) —
+// @PLN90 phase B's construct copy shapes.  Part of the scope and lifetime tracker (@I60).
 //
 // `Function::store_viewers` reads every earlier bind's deps (`Variable::viewed`) off the image
 // (`scope_fn::viewers_of`).
@@ -15,6 +16,9 @@ use scope_fn;
 use ir_pass_tree;
 use scope_move_elide;
 
+// The op numbers the elisions match.  `op_push` holds the fused scalar appends (@PLN157 § V-m,
+// `OpPush<Kind>(container, val)`): a source's element build in one op, retargeted as
+// `OpNewRecord`/`OpFinishRecord` are.
 pub struct ConstructOps {
   op_database: integer,
   op_free: integer,
@@ -213,7 +217,12 @@ fn get_field_base(e: ir::Node, co: ConstructOps) -> integer {
 }
 
 // port: construct_elide.rs fn construct_move_rewrite — `skip` takes the moved backings,
-// `moved_src` / `moved_into` the (source, container) pairs.
+// `moved_src` / `moved_into` the (source, container) pairs: where each source's records now live,
+// so its borrowers are re-pointed there (loft#1241).  Fires only where the source's backing and
+// the append sit on the same control-flow path, or the build would run a different number of
+// times than the append it replaces (`@FR-O-NoDiverge`; a binding's ownership lives at the loop
+// depth its assignment was taken at, `@FR-O-Latest`), and never into a container bound after
+// the backing exists (`@FR-R-MoveLast`).
 pub fn construct_move_rewrite(code: ir::Node, con: vector<integer>, co: ConstructOps, mo: scope_move_elide::MoveOps, bad: vector<integer>, escaping: vector<integer>, skip: vector<integer>, moved_src: vector<integer>, moved_into: vector<integer>) -> ir::Node {
   sc = Scan { db_v: [], db_order: [], db_path: [], src: [], dest: [], dest_path: [], container: [], ambiguous: [], vdb_s: [], vdb_v: [], bind_v: [], bind_at: [], idx: 0, next_region: 0, path: [] };
   prescan(code, co, con, sc);
