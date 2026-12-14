@@ -930,6 +930,9 @@ pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a c
 // whose closure half is a record read rather than the null sentinel (a field that can hold a
 // capture), and a fn local that ever held a closure (`fn_local_captures`).
 pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  if capturing_fn_ref(e, code) {
+    return true;
+  }
   match el_ir::unspan(code) {
     NdVar { n: v } => fn_local_captures(vars, v, 0),
     NdFnRef { def_nr: _, var, t: _ } => var >= 0 && var != el::NO_TYPE,
@@ -939,6 +942,31 @@ pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) ->
     },
     // (A fn read out of a struct field that can hold a closure is refused where it is read
     // unless it is called there, `@FR-L-FieldCall`; a plain one brings no record.)
+    _ => false
+  }
+}
+
+fn has_closure_record(e: el::El, d: integer) -> boolean {
+  r = el::def(e, d).closure_record;
+  r >= 0 && r != el::NONE
+}
+
+// `find_capturing_fn_ref`: a capturing lambda's value — a fn-ref naming its closure record, or
+// (the first pass builds none yet) a lambda whose definition has one, bare or as its number — at
+// the value's tail, in a block's operators or an assignment's value.
+fn capturing_fn_ref(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdFnRef { def_nr: d, var: w } => (w >= 0 && w != el::NO_TYPE) || (d >= 0 && d < len(e.b.data.definitions) && has_closure_record(e, d)),
+    NdInt { n: d } => d >= 0 && d < len(e.b.data.definitions) && has_closure_record(e, d),
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        if capturing_fn_ref(e, op) {
+          return true;
+        }
+      }
+      false
+    },
+    NdSet { var: _, inner } => capturing_fn_ref(e, inner),
     _ => false
   }
 }

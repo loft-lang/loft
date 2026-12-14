@@ -21,6 +21,7 @@ use el_store_text;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_drop;
 use el_upgrade;
 
@@ -81,6 +82,7 @@ fn settle(e: el::El) {
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);

@@ -265,6 +265,12 @@ pub struct El {
   // to the number of definitions then.  A definition below it answers for what its fn fields'
   // closure records hold (`owns_droppable`'s `fn_field_record` arm); 0 before.
   pub fn_fields_settled: integer,
+  // `Parser::closure_arguments` (`@FR-L-Escape`): each call argument that may carry a closure
+  // record, recorded on pass 2 — the callee, the argument's number and where it was written —
+  // for `el_closure_flow::check_closure_keeps`.
+  pub ca_callee: vector<integer>,
+  pub ca_arg: vector<integer>,
+  pub ca_at: vector<ir::Position>,
   // `Parser::declared_fn_names` for the file being read (`fn_words_file`): every word that
   // follows the word `fn` in its text, as often as it does (`file_has_pending_fn`).
   pub fn_words_file: text,

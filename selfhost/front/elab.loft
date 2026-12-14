@@ -25,6 +25,7 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_contract;
 
 fn main() {
@@ -144,6 +145,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   el_walk_position::register_moved_vector_walks(e);
   // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   // `synth_drop_cascades` makes the copy cascades first (`synth_copy_cascades`).
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
