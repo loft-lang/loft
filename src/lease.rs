@@ -18,7 +18,7 @@
 //! the variable are moves; any other existing value placed is a copy the rule refuses.
 //!
 //! **The liveness answer** (@FR-H-Move) — is the copied value used after the copy? — feeds
-//! `(H-Elide)` rather than deciding validity, and the census prints it beside the verdict so it
+//! `@FR-H-Elide` rather than deciding validity, and the census prints it beside the verdict so it
 //! stays tested.  The
 //! pass is per path: both arms of every `if`, a `loop` to its fixed point, `break` and `continue` to
 //! their targets, and a `return` that ends the path.  A use is a read of a variable that holds the
@@ -753,7 +753,7 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
 /// (`OpGetField({#Object … w }, …)`, `O { h: H { … } }.h`): the literal's block delivers its
 /// record into `w`, which owns it and releases it — cascade included — so the member is a member
 /// of that container, and a copy of it a second structure the cascade still releases
-/// (`(H-Copy-Refuse)`, loft#2751).  `None` for anything else: `projection_root` answers every
+/// (`@FR-H-Copy-Refuse`, loft#2751).  `None` for anything else: `projection_root` answers every
 /// projection whose base is a place, and a block that is not a literal names no container.
 fn literal_member_root(leaf: &Value, data: &Data) -> Option<u16> {
     let Value::Call(d, args) = leaf.unspan() else {

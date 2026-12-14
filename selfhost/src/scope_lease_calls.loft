@@ -122,7 +122,8 @@ fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   opt_lease::copy_hook_nr(b, type_def)
 }
 
-// port: lease.rs fn copy_tail_nr + data.rs fn collection_def_nr
+// port: lease.rs fn copy_tail_nr + data.rs fn collection_def_nr — the tail walk is looked up
+// in the vector type's own source, where the cascade is declared (loft#2436).
 fn collection_copy_tail_nr(b: ir::Bundle, elem: ir::TypeT) -> integer {
   want = scope_fn::without_deps(elem);
   for d in b.data.definitions {
