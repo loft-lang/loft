@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent): a used file placed from its header
 //! @PLN249 B2 — a used file's header: its declarations as an image `Data`, every number in
 //! it local to the header, and the one mapping that takes it back into a program.
 //!

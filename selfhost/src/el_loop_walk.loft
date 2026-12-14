@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F28 — `for`-in loops: whether a walk ends of its own or grows what it walks
 //
 // `@FR-F-Ends` (@C199) — a `for` that ends of its own, and a `for` whose end depends on what its
 // body adds: `Parser::classify_ending_for`, `check_collection_walk`, `grown_walk` and
