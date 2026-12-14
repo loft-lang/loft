@@ -274,6 +274,53 @@ left, never prefixed.  `@FR-R-char_walk::CharWalk` is corrected here.
   bare `#<n>` and a bare `P<n>` that has a PROBLEMS.md row, and `selftest` plants a `(B-Copy)`.  A
   bare decision number is left to `decisions.py`'s bare-mention check.
 
+## What P3 built
+
+- **Every register judged.**  `python3 scripts/port_citations.py table` lists the citations each
+  register still has to judge; a citation is carried at the port function that does what it
+  says, registered with its reason (kept in another port file, run on the C runtime, refused
+  first, or owed), or deleted from the Rust as a stamp.
+- **A gap is measured before it is registered.**  Each citation the port answers differently
+  was turned into a probe, run on Rust and on both self-hosted halves; the answers are the
+  evidence.  A gap small enough was fixed in the port, with a cell in
+  [`probes/w/`](probes/w/) that fails before the fix and passes both halves after it.  A larger
+  one is registered `the port owes it: …`, naming what the port does instead.
+- **The owed lines only fall.**  `selfhost/citations/owed.pin` pins how many register lines say
+  `the port owes it:`; `check` fails on a rise, and `selftest` plants one.  A new Rust check the
+  port cannot carry yet raises it only with `--raise` and a commit that says why.
+- **Rust defects the probes found are fixed, not filed for later:** loft#2905 (a test run by its
+  name was handed its name as an argument), loft#2906 (a comprehension over a `&vector`
+  parameter stopped at a null element), loft#2907 (a copy of a holder lost its stored
+  references), loft#2908 (a yielded lambda's capture read as never read), loft#2909 (a yielded
+  fn value freed its capture twice), loft#2910 (a join bind of a parameter's fields was a
+  view), loft#2911 (`loft --tests` compiled a `#c` binding past the arity ceiling).  Each has
+  its suite cell.
+
+## What P4 built
+
+- **The count of port comment lines naming a `.rs` file**, pinned in
+  `selfhost/citations/rs_names.pin` and only falling, to zero (`port_citations.py rsnames`
+  lists them).  A path under `tests/` names the guard a comment cites and is not counted.
+- **`check --against REF`** refuses a `.rs` name removed from a port file whose register still
+  has citations to judge: the marker goes only after its register is caught up.
+- **A port function says what it does.**  A marker's description became the function's own
+  comment, a marker with none went, and a file's header says what the file does for a caller,
+  keeping its tags and its home-doc link.  Every pass is comment-only: each file's code, its
+  comments stripped, is byte-identical.
+
+## What P5 built
+
+- **The census** — [`p5-census.tsv`](p5-census.tsv): 313 paragraphs of Rust comment prose
+  sampled per subsystem, classed *stated by a rule or doc* (R, 104), *restates the code* (C,
+  78), *the port states it* (P, 66) and *said only here* (O, 65).
+- **The second reader** — [`p5-second-reader.tsv`](p5-second-reader.tsv): 32 rows re-classed
+  blind; 24 agree on the class, 29 on whether a row is said only here.
+- **The routing.**  64 of the 65 said-only-here rows are written into their home — mostly
+  RUNTIME_LIFETIME.md, REPL.md, formal/rewrites.md, LIFETIME.md, INTERMEDIATE.md, DEBUG_FRAME.md
+  (new), DATABASE.md and DATABASE_INDEXES.md; the census's routing column names each.  The
+  65th (`type_layout`) has no home and goes with the Rust.  One row found
+  `formal/ownership.md` stale against `ownership_cfg::meet`; the rule was corrected.
+
 ## Phase ordering
 
 1. **P0, P1, P2 before any catch-up.**  Nothing is judged before a count can go red, before
