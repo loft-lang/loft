@@ -15,6 +15,7 @@ use el_ex_assign;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_object;
+use el_ex_generic;
 use el_ex_call;
 use own;
 
@@ -943,14 +944,14 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
 fn predict_worker_ret(e: el::El, d: integer, arg_tps: vector<ir::TypeT>) -> ir::TypeT {
   ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
   vis = visible_params(e, d);
-  b = el_ex_object::Binding { vars: [], types: [], ok: true };
+  b = el_ex_generic::Binding { vars: [], types: [], ok: true };
   for k in 0..len(vis) {
     if k < len(arg_tps) {
-      el_ex_object::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
+      el_ex_generic::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
     }
   }
   for h in b.vars {
-    ret = el_ex_object::substitute_var(ret, h, el_types::without_deps(b.types[h#index] ?? ir::TyVoid));
+    ret = el_ex_generic::substitute_var(ret, h, el_types::without_deps(b.types[h#index] ?? ir::TyVoid));
   }
   ret
 }
@@ -1041,8 +1042,8 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::Type
       return;
     }
     plan = e.par_deferred[s.id]!;
-    elem_tp = el_ex_object::substitute_var(plan.elem_tp, h, bound);
-    extra_tps = [for et in plan.extra_tps { el_ex_object::substitute_var(et, h, bound) }];
+    elem_tp = el_ex_generic::substitute_var(plan.elem_tp, h, bound);
+    extra_tps = [for et in plan.extra_tps { el_ex_generic::substitute_var(et, h, bound) }];
     if el_types::any_names_type_var(e, [elem_tp] + extra_tps) {
       return;
     }

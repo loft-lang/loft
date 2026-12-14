@@ -27,6 +27,8 @@ use own;
 use binds;
 use el_ex_place;
 use el_ex_object;
+use el_ex_member;
+use el_ex_store;
 use el_ex_builtin;
 use el_ex_call;
 use el_ex_format;
@@ -460,7 +462,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         tail_mark = e.unsettled_calls;
         outer_walk_mark = vars.walk_write_mark;
         vars.walk_write_mark = false;
-        x = el_ex_object::statement(e, vars, se ?? 0, orelse);
+        x = el_ex_store::statement(e, vars, se ?? 0, orelse);
         walk_marked = vars.walk_write_mark;
         vars.walk_write_mark = outer_walk_mark;
         // The `if` after an armed step has been read: where its condition took the fit temp,
@@ -469,8 +471,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         // nested block keeps its own `fit_at`.  Values are unchanged by construction.
         if fit_at >= 0 && s#index == fit_next {
           if vars.fit_var >= 0 && fit_at < len(l) {
-            fb = el_ex_object::range_default_bounds(l[fit_at]!);
-            tk = el_ex_object::take_range_operand(l[fit_at]!, ir::NdVar { n: vars.fit_var });
+            fb = el_ex_store::range_default_bounds(l[fit_at]!);
+            tk = el_ex_store::take_range_operand(l[fit_at]!, ir::NdVar { n: vars.fit_var });
             if tk.taken != null && fb != null {
               to = ir::TyInteger { spec: ir::IntegerSpec { min: fb!.lo, max: fb!.hi, not_null: false, forced_size: 0 } };
               cast = el_convert::dn4_cast(e, vars, tk.taken!, ir::TyInteger { spec: wide_spec() }, to);
@@ -1084,7 +1086,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
     SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else { el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed || amp, name, tp, rhs, value_const: tfixed && !amp)) },
-    SCall { at, f, args } => el_ex_object::call_expression(e, vars, at, f, args),
+    SCall { at, f, args } => el_ex_member::call_expression(e, vars, at, f, args),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
       // that value, `interpolation_target` — @PLN124.  The expected type is the one set at THIS
@@ -1093,7 +1095,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if tg >= 0 && len(parts) >= 1 { el_ex_format::template_object(e, vars, parts, tg) } else { el_ex_format::string_expression(e, vars, parts) }
     },
     SIntrinsic { at, kind, args } => el_ex_builtin::intrinsic(e, vars, at, kind, args),
-    SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_object::member(e, vars, at, re, name, args, call)),
+    SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_member::member(e, vars, at, re, name, args, call)),
     SBin { at, op, l, r } => el_ex_call::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),

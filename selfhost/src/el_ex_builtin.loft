@@ -16,6 +16,8 @@ use el_dispatch;
 use el_trace;
 use el_ex_assign;
 use el_ex_object;
+use el_ex_member;
+use el_ex_generic;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
@@ -40,7 +42,7 @@ pub fn sorts_itself(types: vector<ir::TypeT>) -> boolean {
 pub fn rust_builds_in_place(e: el::El, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>) -> boolean {
   // (Inside a template the types are open: there the body keeps the call of the generic, as
   // Rust's does — try ddbe54a9e lost `keep<T>(v, f) { filter(v, f) }` refused this way.)
-  if len(types) == 0 || el_ex_object::open_types(e, types) {
+  if len(types) == 0 || el_ex_generic::open_types(e, types) {
     return false;
   }
   recv = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0]! };
@@ -178,7 +180,7 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
     el::refuse(e, "the intrinsic `{kind}`");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  call_pos = el::pos_at(e, el_ex_object::after_paren(e, at));
+  call_pos = el::pos_at(e, el_ex_member::after_paren(e, at));
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   for a in args {

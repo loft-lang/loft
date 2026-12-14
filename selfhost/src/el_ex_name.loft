@@ -28,6 +28,7 @@ use binds;
 use el_ex_place;
 use scope_pure;
 use el_ex_object;
+use el_ex_member;
 use el_ex_call;
 use el_ex_null;
 use el_ex_return;
@@ -708,7 +709,7 @@ pub fn reads_only_value(e: el::El, n: ir::Node) -> boolean {
 #long "inherited"
 pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) -> Ex {
   // A plain enum's value: its ordinal under the enum's store type (the attribute's value).
-  d = el_ex_object::look(e, source, name);
+  d = el_ex_member::look(e, source, name);
   // (An expected enum declaring the name takes it first: `enum_hint` — also where the reading
   // source declares no such name, a used library's enum's variant, `level == Fatal`.  Variants
   // are scoped to their enum, @PLN22 Phase 1.)
@@ -921,7 +922,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   v = el_vars::var(vars, name, el_vars::node_kind(made));
   // (The first pass's variable for a name it could not resolve — a function or a constant
   // declared further down — never bound and never typed: the second pass resolves the name.)
-  if v >= 0 && !e.first_pass && el_types::is_unknown(el_vars::tp(vars, v)) && !el_vars::was_defined(vars, v) && !vars.vars[v].argument && (el_ex_object::look(e, -1, name) >= 0 || el_ex_object::look(e, -1, "n_{name}") >= 0) {
+  if v >= 0 && !e.first_pass && el_types::is_unknown(el_vars::tp(vars, v)) && !el_vars::was_defined(vars, v) && !vars.vars[v].argument && (el_ex_member::look(e, -1, name) >= 0 || el_ex_member::look(e, -1, "n_{name}") >= 0) {
     v = -1;
   }
   // A user's mention names the variable (loft#1834) — only where it IS the name written: a
