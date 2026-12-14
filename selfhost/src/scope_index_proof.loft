@@ -149,6 +149,8 @@ struct Seen {
   copies: vector<LoopView>
 }
 
+// The walks of the body: a plain walk that follows its moves without the table steps its index in
+// its `iter next` header and reads the element at it there (@PLN241 P1b step b).
 fn collect(b: ir::Bundle, n: ir::Node, s: Seen) {
   u = scope_fn::unspan(n);
   if is_named_block(u, "iter next") {
@@ -201,7 +203,8 @@ fn set_var(n: ir::Node) -> integer {
   match scope_fn::unspan(n) { NdSet { var } => var, _ => -1 }
 }
 
-// `followed_moves`: key each followed removal and insert to its walk index.
+// `followed_moves`: key each followed removal and insert to its walk index, whose loop variables
+// the builder re-aimed beside the move (`@FR-I-Index`).
 fn followed(b: ir::Bundle, n: ir::Node, p: Proven) {
   u = scope_fn::unspan(n);
   if is_named_block(u, "walk follow remove") {
