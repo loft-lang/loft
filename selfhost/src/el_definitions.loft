@@ -982,10 +982,11 @@ fn sibling_file(parent: text, id: text) -> text {
   if exists("{parent}/{id}.loft") { "{parent}/{id}.loft" } else { "" }
 }
 
-// The run's `lib_dirs` (main.rs / test_runner.rs): `e.lib_dirs`, `LOFT_ELAB_LIB`, then, from the
-// program's own manifest (`add_package_paths`), its source directory — the `[library] entry`'s
-// directory, else `src` (`Manifest::source_dir`) — and the package's parent where it declares
-// dependencies.
+// The run's `lib_dirs`, one answer however the run was spelled — a single file, a test file, a
+// test directory — so each finds the package's own modules the same way (loft#2010):
+// `e.lib_dirs`, `LOFT_ELAB_LIB`, then, from the program's own manifest, its source directory —
+// the `[library] entry`'s directory, else `src` (`Manifest::source_dir`) — and the package's
+// parent where it declares dependencies.
 fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
   out: vector<text> = [];
   for d in e.lib_dirs {
