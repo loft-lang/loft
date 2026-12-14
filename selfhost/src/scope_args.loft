@@ -7,7 +7,8 @@
 // collection a call answers (`scope_inline_returns`), the hoisted preambles, `@FR-E-Left`'s
 // operand order, the text copy of a by-value operand a later operand writes, the borrow sources
 // the bracket cannot name.  Refused by name: a `&` write-back's owned copy, a tuple literal's
-// member lifts, the vector copy beside a writing operand.
+// member lifts, the vector copy beside a writing operand.  Part of the scope and
+// dependency/lifetime tracker (@I60).
 
 use ir;
 use scope_fn;
@@ -805,7 +806,8 @@ fn is_vector_mutator(nm: text) -> boolean {
     || nm == "OpReplaceVector" || nm == "OpMoveVector" || nm == "OpPreAllocVector" || nm == "OpReserveVector"
 }
 
-// port: args.rs fn place_operand — is argument `arg_idx` of `outer_call` the PLACE of a write?
+// port: args.rs fn place_operand — is argument `arg_idx` of `outer_call` the PLACE of a write
+// (`@FR-E-Asgn`)?  The place is a location in the live store, never an operand's copy.
 fn place_operand(b: ir::Bundle, outer_call: integer, arg_idx: integer, outer_is_place: boolean, a: ir::Node) -> boolean {
   if outer_call < 0 || outer_call >= len(b.data.definitions) {
     return false;
@@ -827,7 +829,8 @@ fn place_operand(b: ir::Bundle, outer_call: integer, arg_idx: integer, outer_is_
 }
 
 // port: args.rs fn moved_source_arg — the argument whose store `outer_call` frees for itself
-// (`OpSets::freed_source_arg`), -1 for none.
+// (`OpSets::freed_source_arg`), -1 for none: a lift of it would release that store a second
+// time (`@FR-H-FreeAll`).
 fn moved_source_arg(b: ir::Bundle, outer_call: integer, args: vector<ir::Node>) -> integer {
   if outer_call < 0 {
     return -1;
@@ -865,7 +868,8 @@ fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Functi
 }
 
 // port: args.rs fn mark_lift_handoff — record the drop and free transfers on lift temp `tmp`
-// when the call takes over argument `arg_idx`.
+// when the call takes over argument `arg_idx`: the drop where a copy hands its source to a
+// container (@PLN139 stage C), the store where the op frees it itself (`@FR-H-FreeAll`).
 fn mark_lift_handoff(s: scope_scan::Scopes, tmp: integer, arg_idx: integer, transfer_copy: boolean, moved_arg: integer) {
   if (transfer_copy && arg_idx == 0) || moved_arg == arg_idx {
     scope_scan::set_add(s.drop_transferred, tmp);
@@ -895,7 +899,7 @@ struct BuiltSource {
 
 // port: args.rs fn inline_built_borrow_source — loft#1029, the work-ref an argument BUILT INLINE
 // yields, at a call whose return may borrow it (`borrows`: a loft-defined callee answering a
-// borrowed view, not a closure).  Read on the argument as given: a spanned block is not one.
+// borrowed view, not a closure): the @P290 bracket names only a bare `Var` slot.  Read on the argument as given: a spanned block is not one.
 fn inline_built_borrow_source(s: scope_scan::Scopes, arg: ir::Node, borrows: boolean) -> BuiltSource? {
   if !borrows {
     return null;
@@ -917,6 +921,8 @@ fn inline_built_borrow_source(s: scope_scan::Scopes, arg: ir::Node, borrows: boo
   if len(owners) != 1 || !scope_encloses(s, owners[0]!) {
     return null;
   }
+  // The block disappears whatever its tail, so its scope is absorbed into the one it is hoisted
+  // into: no emitted code opens it (`@FR-B-Scope`).
   if scope_encloses(s, w) {
     absorb = if (scope_fn::base(res) is TyVector) || env_variable("LOFT_NO_STRUCT_LITERAL_ABSORB") == null { bl.scope } else { -1 };
     return BuiltSource { w: w, absorb: absorb };
@@ -945,7 +951,8 @@ fn hoist_built_block(s: scope_scan::Scopes, block: ir::Node, absorb: integer, pr
 }
 
 // port: args.rs fn unnameable_borrow_source — loft#1105, the type to bind an argument the
-// store-lock bracket cannot NAME to: the callee's parameter shape carrying the deps borrowed.
+// store-lock bracket (@P290) cannot NAME to (a construction is hoisted instead: a work-ref still
+// null at bracket-emit time would read as covered while protecting nothing, loft#981): the callee's parameter shape carrying the deps borrowed.
 fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition?, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
   if !borrows {
     return null;
@@ -1078,7 +1085,7 @@ fn scope_encloses(s: scope_scan::Scopes, v: integer) -> boolean {
 }
 
 // port: args.rs fn home_lasts_as_its_holder — a call result lifted as the value of a stored
-// reference lasts as long as the holder's root.
+// reference is the record's home, so it lasts as long as the holder's root (`@FR-H-RefHome`).
 fn home_lasts_as_its_holder(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, outer_call: integer, args: vector<ir::Node>, arg_idx: integer) {
   if outer_call < 0 || arg_idx != 2 || def_name(b, outer_call) != "OpSetDbRef" || env_variable("LOFT_NO_REF_HOME_LIFT") != null || len(args) == 0 {
     return;
@@ -1115,7 +1122,8 @@ fn heap_call_return(b: ir::Bundle, val: ir::Node) -> ir::TypeT? {
   }
 }
 
-// port: args.rs fn is_ref_materialisation
+// port: args.rs fn is_ref_materialisation — the `Set(__ref_N, …)` a `&` argument's work-ref takes,
+// bare or wrapped with the overwrite-`OpFreeRef` a re-assigned work-ref carries (loft#745).
 fn writes_work_ref(op: ir::Node, f: ir::Function) -> boolean {
   match op { NdSet { var } => scope_fn::fn_label(f, var).starts_with("__ref_"), _ => false }
 }
@@ -1155,7 +1163,7 @@ fn sets_var(n: ir::Node, v: integer) -> boolean {
 }
 
 // port: args.rs fn amp_writeback_owned_copy — a computed-lvalue `&` argument whose callee
-// whole-reassigns the parameter takes an owned copy and a copy-back.
+// whole-reassigns the parameter takes an owned copy and a copy-back (loft#506).
 fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, arg_idx: integer, outer_call: integer, f: ir::Function, preamble: vector<ir::Node>, ls: vector<ir::Node>, postamble: vector<ir::Node>) -> boolean {
   if outer_call < 0 || len(items) != 2 {
     return false;
@@ -1195,6 +1203,8 @@ fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<
   if len(callee.code) == 0 || !sets_var(callee.code[0]!, pv) {
     return false;
   }
+  // A struct-ENUM place is a record in the holder's bytes as a struct field is, read through
+  // `base()` so a nullable one takes the copy too (loft#2149).
   shape = match scope_fn::tp(f, wv) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(scope_fn::tp(f, wv)) };
   struct_d = -1;
   is_enum = false;
@@ -1215,6 +1225,8 @@ fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<
   ];
   ls += [ir::NdCall { def_nr: s.ops.create_stack, args: [ir::NdVar { n: tmp }] }];
   copy_back = ir::NdCall { def_nr: s.ops.copy_record, args: [ir::NdVar { n: tmp }, orig, type_val] };
+  // A struct-enum the callee set to null comes back as the sentinel: the place takes its null as
+  // an assignment of `null` writes it, discriminant word 0 (`@FR-L-Null`).
   if is_enum {
     postamble += [ir::NdIf {
       cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: tmp }] },
@@ -1264,7 +1276,8 @@ fn lift_owned_coalesce_arm(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, 
 }
 
 // port: args.rs fn lift_tuple_call_members — lift inline struct/collection returns and inline-built
-// borrow sources inside a tuple literal argument; null when no member changed.
+// borrow sources inside a tuple literal argument; null when no member changed.  A tuple-literal
+// argument binds no variable, so a member a call minted has no other owner (loft#1512).
 fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector<ir::Node>, arg_idx: integer, transfer_copy: boolean, moved_arg: integer, preamble: vector<ir::Node>, f: ir::Function, outer_call: integer, borrows: boolean) -> vector<ir::Node>? {
   lifted = false;
   out: vector<ir::Node> = [];
@@ -1532,8 +1545,9 @@ fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, pre
   ir::NdCall { def_nr: d, args: out }
 }
 
-// port: args.rs fn keep_operand_order — `@FR-E-Left`: an earlier argument a hoisted operation
-// could change is evaluated into a temp before it.
+// port: args.rs fn keep_operand_order — `@FR-E-Left`, `@FR-F-Args`: an earlier argument a
+// hoisted operation could change is evaluated into a temp before it, ONCE, and the call reads
+// the temp (`@FR-E-Once`).
 fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir::Node>, hoisted_from: vector<integer>, ls: vector<ir::Node>, f: ir::Function) {
   if !evaluates(preamble) || len(ls) < 2 {
     return;
@@ -1562,6 +1576,8 @@ fn keep_operand_order(s: scope_scan::Scopes, b: ir::Bundle, preamble: vector<ir:
         tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp!);
         scope_scan::set_scope_of(s, tmp, s.scope);
         s.var_order += [tmp];
+        // Released at its scope's end on every path, so its slot is initialised in the prologue
+        // as the other lifts' are (loft#2600).
         if scope_fn::base(tp!) is TyText {
           s.lift_texts += [tmp];
         } else if scope_fn::is_record(tp!) || scope_fn::base(tp!) is TyVector {
@@ -1609,6 +1625,8 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   for op in items[0..k - 1] {
     preamble += [op];
   }
+  // Hoisting the null-init moves the temp's owner to the enclosing scope, where an argument is
+  // only read: it is re-registered here and takes a lifted call result's hand-off (loft#899).
   if is_a56 {
     for op in items[0..k - 1] {
       match op {
@@ -1674,7 +1692,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     scanned = scope_scan::scan(s, b, av, f);
     s.place_operand = false;
     // loft#248 — a trailing inline heap-returning call beside a borrowed receiver is lifted as an
-    // ORDERING device: its temp frees nothing.
+    // ORDERING device, never an ownership transfer: its temp frees nothing (loft#735).
     if has_create_stack_receiver && arg_idx > 0 && scope_inline_returns::inline_struct_return(s, b, scanned, outer_call, f) == null {
       htp = heap_call_return(b, scanned);
       if htp != null {
@@ -1703,7 +1721,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         tp = if k > 0 { scope_inline_returns::inline_struct_return(s, b, tail, outer_call, f) } else { null };
         if tp != null {
           // loft#1029 — an `Insert` whose tail is a heap-returning call: its ops hoist, the call
-          // lifts.
+          // lifts: @P297's pitfall one wrapper later, so read through to the value.
           for op in items[0..k - 1] {
             preamble += [op];
           }
@@ -1819,7 +1837,9 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   }
 }
 
-// port: args.rs fn inline_generator_return
+// port: args.rs fn inline_generator_return — an inline generator handle is held by nothing but
+// the argument, so a lift temp holds it and the sweep releases its hold (`@FR-G-Hold`); it answers
+// the whole `Type::Iterator` shape (`@FR-N-Shape`).
 fn is_fresh_gen(b: ir::Bundle, v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => {

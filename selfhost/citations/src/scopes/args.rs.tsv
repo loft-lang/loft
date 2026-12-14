@@ -1,4 +1,5 @@
-uncarried	34
+uncarried	3
 port	selfhost/src/scope.loft
 port	selfhost/src/scope_args.loft
 port	selfhost/src/scope_scan.loft
+registered	BOTH_BACKEND_SWITCHES.md	names the home doc of the `LOFT_NO_CHILD_REC_TAKES` switch, which is never carried
