@@ -491,11 +491,11 @@ impl Cx<'_> {
 
 /// Hidden buffers `code` hands to a function answering a record of `groups`: such a call
 /// goes to its producer twin, so the buffer is never minted or read.
-fn dead_buffers(cx: &Cx, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
+fn dead_buffers(cx: &Cx, caller: u32, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
     let mut dead = HashSet::new();
     code.walk(&mut |n| {
         if let Value::Call(f, args) = n
-            && let Some(b) = producer_buffer(cx, *f, args)
+            && let Some(b) = producer_buffer(cx, caller, *f, args)
             && cx
                 .tr_var(cx.data.def(*f).returned())
                 .is_some_and(|v| matches!(v, TrVar::Rec(g) if groups.contains(&g)))
@@ -571,9 +571,10 @@ fn only_witnesses(data: &Data, n: &Value, w: u16, dead: &HashSet<u16>) -> bool {
     }
 }
 
-/// The buffer variable a call to a loft function returning a record hands it.
-fn producer_buffer(cx: &Cx, f: u32, args: &[Value]) -> Option<u16> {
-    if (f as usize) >= cx.data.definitions.len() {
+/// The buffer variable a call from `caller` to a loft function returning a record hands it.
+/// A callee whose body the caller's unit does not see is no producer (`Cx::body_seen`).
+fn producer_buffer(cx: &Cx, caller: u32, f: u32, args: &[Value]) -> Option<u16> {
+    if (f as usize) >= cx.data.definitions.len() || !cx.body_seen(caller, f) {
         return None;
     }
     let def = cx.data.def(f);
@@ -666,7 +667,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
             tf.vars.insert(a, tv);
         }
     }
-    tf.dead = dead_buffers(cx, def.code(), &groups);
+    tf.dead = dead_buffers(cx, key.d, def.code(), &groups);
     let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
     tf.dead.extend(witnesses);
     let mut bindings: Vec<(u16, &Value)> = Vec::new();
@@ -802,7 +803,7 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
     code.walk(&mut |n| {
         if let Value::Set(v, x) = n
             && let Value::Call(f, args) = x.unspan()
-            && let Some(b) = producer_buffer(cx, *f, args)
+            && let Some(b) = producer_buffer(cx, d, *f, args)
             && match cx.tr_var(cx.data.def(*f).returned()) {
                 Some(TrVar::Rec(_)) => true,
                 Some(TrVar::Vec(Elem::Rec(g))) => cx.tr_flat(g),

@@ -262,6 +262,9 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
     m.def_nr(&mut def.parent);
     m.def_nr(&mut def.closure_record);
     m.def_nr(&mut def.instance_of);
+    // A function's constant twin (`__const_<name>`), one of the file's own declarations: the
+    // store reads it back by place among them (`ir_read`).
+    m.def_nr(&mut def.literal_const);
     m.type_nr(&mut def.known_type);
     m.type_nr(&mut def.native_answer_tp);
     map_type(&mut def.returned, m);
@@ -568,6 +571,10 @@ pub struct Header {
     /// (`Data::closure_shared_vectors`): the record's drop walks the vector, and only the
     /// body that made the record knows it is one.
     pub shared: Vec<(u32, String, Type)>,
+    /// The file's own loft functions (by place) from which nothing that registers a function
+    /// value's buffer is reachable (`@FR-R-GuardFree`): a caller's frame keeps no guard for a
+    /// call of one, and a declaration has no body to ask.
+    pub guard_free: Vec<u32>,
 }
 
 /// The header of file `source` of a compiled program.
@@ -671,6 +678,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         writes: written_params(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
+        guard_free: guard_free_of(data, &own),
     }
 }
 
@@ -727,6 +735,19 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         data.written_elsewhere
             .insert(placed[*i as usize], w.iter().copied().collect());
     }
+    data.guard_free_elsewhere
+        .extend(header.guard_free.iter().map(|&i| placed[i as usize]));
+}
+
+/// [`Header::guard_free`]: by place among the file's declarations, each loft function from
+/// which no registration of a function value's buffer is reachable.
+fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
+    let mut verdicts = crate::opt::frame_calls::GuardFree::default();
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.has_loft_body(d) && verdicts.is_guard_free(data, d))
+        .map(|(i, _)| i as u32)
+        .collect()
 }
 
 /// [`Header::writes`]: by place among the file's declarations, each loft function's written
@@ -1117,6 +1138,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
+    if !header.guard_free.is_empty() {
+        let list: Vec<String> = header.guard_free.iter().map(u32::to_string).collect();
+        let _ = writeln!(keys, "@guard_free {}", list.join(" "));
+    }
     for (i, attr, tp) in &header.shared {
         let _ = writeln!(
             keys,
@@ -1160,6 +1185,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         writes: Vec::new(),
         loads: false,
         shared: Vec::new(),
+        guard_free: Vec::new(),
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -1190,6 +1216,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else if let Some(list) = line.strip_prefix("@bodied ") {
             header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(list) = line.strip_prefix("@guard_free ") {
+            header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if let Some(list) = line.strip_prefix("@writes ") {
             let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());
             if let Some(i) = n.next() {

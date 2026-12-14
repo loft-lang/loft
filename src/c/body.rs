@@ -8800,7 +8800,11 @@ impl FnWriter<'_> {
                     Ok(E::new(f, K::Fn))
                 } else {
                     Ok(E::new(
-                        format!("loft_fn_make(cx, INT64_C({d}), {})", self.var(*clos)),
+                        format!(
+                            "loft_fn_make(cx, {}, {})",
+                            self.cx.fn_number(d.unsigned_abs()),
+                            self.var(*clos)
+                        ),
                         K::Fn,
                     ))
                 }
@@ -9438,8 +9442,11 @@ impl FnWriter<'_> {
         use crate::twins::{Assumption, TwinKey};
         let mut twin = TwinKey::from_places(d, places);
         let mut version: Option<String> = None;
-        // A transient twin takes no other twin's arguments.
-        if tr_name.is_none() {
+        // A transient twin takes no other twin's arguments.  In a split build a callee of
+        // another file takes none either: what a twin assumes is read off the callee's body,
+        // which a unit compiled apart from that file does not see (@PLN249 B8).
+        let foreign = !cx.body_seen(self.d, d);
+        if tr_name.is_none() && !foreign {
             if places == 0
                 && super::native_c(route).is_none()
                 && args.len() < 64
@@ -9562,7 +9569,10 @@ impl FnWriter<'_> {
             }
         }
         // `@FR-R-Transient`'s work clause: the result is read from the caller's buffer.
-        let wr = self.wr_call == Some(args.as_ptr() as usize) && twin.is_plain() && !tr_named;
+        let wr = self.wr_call == Some(args.as_ptr() as usize)
+            && twin.is_plain()
+            && !tr_named
+            && !foreign;
         let name = if wr {
             self.wr_call = None;
             cx.work_twin(d).ok_or("no work twin")?
@@ -9967,9 +9977,9 @@ impl FnWriter<'_> {
         let call = if let Some(b) = buf {
             cx.fn_sigs_buf.borrow_mut().insert(sig);
             list.push(b);
-            format!("loft_call{sig}b(cx, {})", list.join(", "))
+            format!("loft_call_{}b(cx, {})", cx.sig_code(sig), list.join(", "))
         } else {
-            format!("loft_call{sig}(cx, {})", list.join(", "))
+            format!("loft_call_{}(cx, {})", cx.sig_code(sig), list.join(", "))
         };
         Ok(match ret {
             CType::Text => {

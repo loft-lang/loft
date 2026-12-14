@@ -298,14 +298,17 @@ pub(crate) struct Cx<'a> {
     deliver_flats: std::cell::RefCell<std::collections::BTreeMap<u16, String>>,
     /// Every compile-time constant the unit reads (`loft_const_<ident>`, [`Cx::const_ident`]), by definition number.
     consts: std::cell::RefCell<std::collections::BTreeSet<u32>>,
-    /// The signatures the unit calls function values through: `loft_call{n}`.
+    /// The signatures the unit calls function values through: `loft_call_<code>`.
     /// The dispatcher signatures: each parameter's shape and whether it is a `&` link.
     fn_sigs: std::cell::RefCell<Vec<(Vec<(CType, u8)>, CType)>>,
     /// `@FR-R-FnRefBuffer`: the signatures a call asked for with the caller's record buffer —
-    /// each gets a `loft_call{n}b` dispatcher beside `loft_call{n}`.
+    /// each gets a `loft_call_<code>b` dispatcher beside `loft_call_<code>`.
     pub(crate) fn_sigs_buf: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// Every function the unit uses as a value, by definition number.
     fn_values: std::cell::RefCell<std::collections::BTreeSet<u32>>,
+    /// @PLN249 B8: the functions a split build's units name as values by a constant the shared
+    /// unit defines (`loft_fnid_<name>`, [`Cx::fn_number`]), by definition number.
+    pub(crate) fn_ids: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// Every type the unit compares by content (`loft_eq{tp}`), by type number.
     eq_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// Every keyed collection type whose key parts the unit names (`loft_keys_<ident>`).
@@ -554,6 +557,7 @@ impl<'a> Cx<'a> {
             fn_sigs: std::cell::RefCell::new(Vec::new()),
             fn_sigs_buf: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_values: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            fn_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             eq_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             key_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             sidecars: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -1173,30 +1177,36 @@ impl<'a> Cx<'a> {
     fn tuple_code(&self, id: u32) -> String {
         self.tuple_shapes(id)
             .iter()
-            .map(|c| match c {
-                CType::Int => "l".to_string(),
-                CType::Int32 => "i".to_string(),
-                CType::Bool => "b".to_string(),
-                CType::Text => "t".to_string(),
-                CType::Ref => "r".to_string(),
-                CType::Enum => "e".to_string(),
-                CType::Float => "d".to_string(),
-                CType::Single => "f".to_string(),
-                CType::Char => "c".to_string(),
-                CType::Fn => "n".to_string(),
-                CType::Ptr(_) => "p".to_string(),
-                CType::TrVec => "v".to_string(),
-                CType::Void => "z".to_string(),
-                CType::Tuple(t) => {
-                    let inner = self.tuple_code(*t);
-                    format!("T{}{inner}", inner.len())
-                }
-                CType::Tr(g) => {
-                    let ident = self.type_ident(*g);
-                    format!("R{}{ident}", ident.len())
-                }
-            })
+            .map(|c| self.shape_code(c))
             .collect()
+    }
+
+    /// One shape as a name spells it: a letter, or a tuple or record with its members' code
+    /// behind its length, so a run of shapes reads back one way.
+    pub(crate) fn shape_code(&self, c: &CType) -> String {
+        match c {
+            CType::Int => "l".to_string(),
+            CType::Int32 => "i".to_string(),
+            CType::Bool => "b".to_string(),
+            CType::Text => "t".to_string(),
+            CType::Ref => "r".to_string(),
+            CType::Enum => "e".to_string(),
+            CType::Float => "d".to_string(),
+            CType::Single => "f".to_string(),
+            CType::Char => "c".to_string(),
+            CType::Fn => "n".to_string(),
+            CType::Ptr(_) => "p".to_string(),
+            CType::TrVec => "v".to_string(),
+            CType::Void => "z".to_string(),
+            CType::Tuple(t) => {
+                let inner = self.tuple_code(*t);
+                format!("T{}{inner}", inner.len())
+            }
+            CType::Tr(g) => {
+                let ident = self.type_ident(*g);
+                format!("R{}{ident}", ident.len())
+            }
+        }
     }
 
     /// @PLN229 B0 — `text` with every tuple struct named from its members' shapes
@@ -2040,6 +2050,15 @@ impl Cx<'_> {
         hot
     }
 
+    /// Does the unit that writes `caller` see `callee`'s body?  Always, but in a split build,
+    /// whose units are compiled apart: there only a callee of the caller's own file.  A twin or
+    /// a rewrite that reads what the callee's body does is taken only where this holds, so a
+    /// unit's text never depends on another file's bodies (@PLN249 B8).
+    pub(crate) fn body_seen(&self, caller: u32, callee: u32) -> bool {
+        !self.split_units.get()
+            || self.data.def(caller).position.file == self.data.def(callee).position.file
+    }
+
     /// `@FR-Fact-Twin` — register writer twin `key` for emission with this unit.
     pub(crate) fn request_twin(&self, key: crate::twins::TwinKey) {
         self.twins.borrow_mut().request_writer(key);
@@ -2385,7 +2404,7 @@ fn write_twins(
             function: cx.data.def(d).original_name().clone(),
             why,
         })?;
-        let _ = writeln!(protos, "{sig};");
+        let _ = writeln!(protos, "{};", proto_of(&sig));
         let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
     }
     Ok(())
@@ -2595,12 +2614,13 @@ fn emit_unit_with(
                 function: data.def(d).original_name().clone(),
                 why,
             })?;
-            let _ = writeln!(protos, "{sig};");
+            let _ = writeln!(protos, "{};", proto_of(&sig));
             if split {
                 let _ = write!(
                     bodies,
-                    "\n{SPLIT_FN}{}*/\n{SPLIT_PLACED}{sig};\n{SPLIT_FN_END}\n",
-                    data.def(d).position.file.as_str()
+                    "\n{SPLIT_FN}{}*/\n{SPLIT_PLACED}{};\n{SPLIT_FN_END}\n",
+                    data.def(d).position.file.as_str(),
+                    proto_of(&sig)
                 );
             }
             continue;
@@ -2610,7 +2630,7 @@ fn emit_unit_with(
                 function: data.def(d).original_name().clone(),
                 why,
             })?;
-        let _ = writeln!(protos, "{sig};");
+        let _ = writeln!(protos, "{};", proto_of(&sig));
         if split {
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
             let _ = write!(
@@ -2682,7 +2702,18 @@ fn emit_unit_with(
     out.push_str(&cx.gen_decls.borrow());
     out.push_str(&protos);
     if split {
+        let ids = cx.fn_ids.borrow();
+        for &d in ids.iter() {
+            let _ = writeln!(out, "extern const int64_t loft_fnid_{};", c_name(data, d));
+        }
         out.push_str(SPLIT_SHARED);
+        for &d in ids.iter() {
+            let _ = writeln!(
+                out,
+                "const int64_t loft_fnid_{} = INT64_C({d});",
+                c_name(data, d)
+            );
+        }
     }
     out.push_str(&dispatch);
     // The closure release only where something calls it: a unit with no function value
@@ -4154,6 +4185,31 @@ fn hot_twin(key: &crate::twins::TwinKey, statements: usize) -> bool {
         && statements <= 64
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_TWIN").is_ok_and(|v| v != "0"))
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_HINT").is_ok_and(|v| v != "0"))
+}
+
+/// The prototype a unit declares for a function whose head is `sig`: its parameters named by
+/// their place (`a<i>`), the context `cx` as it is.  A body names its parameters after its own
+/// variables, whose numbers depend on the body; a prototype names nothing of the body, so a
+/// unit that calls a function of another file declares it the same way whatever that file's
+/// bodies hold, as a function placed from its header is declared (@PLN249 B8).
+fn proto_of(sig: &str) -> String {
+    let (Some(open), Some(close)) = (sig.find('('), sig.rfind(')')) else {
+        return sig.to_string();
+    };
+    let params: Vec<String> = sig[open + 1..close]
+        .split(", ")
+        .enumerate()
+        .map(|(i, p)| {
+            if p == "loft_cx *cx" || p == "void" || p.is_empty() {
+                return p.to_string();
+            }
+            match p.rfind([' ', '*']) {
+                Some(at) => format!("{}a{i}", &p[..=at]),
+                None => p.to_string(),
+            }
+        })
+        .collect();
+    format!("{}{}{}", &sig[..=open], params.join(", "), &sig[close..])
 }
 
 /// The prototype of `d`, a function placed from its file's header (@PLN249): what [`function`]

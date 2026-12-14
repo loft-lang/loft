@@ -73,8 +73,10 @@ impl GuardFree {
                 let callee = data.def(*d);
                 let name = callee.name();
                 let user_fn = name.starts_with("n_") || name.starts_with("t_");
+                // A function placed from its header answers from it (`Header::guard_free`).
                 let opaque = user_fn
                     && !matches!(callee.code(), Value::Block(_))
+                    && !data.guard_free_elsewhere.contains(d)
                     && (!crate::file_access::is_stdlib_source(callee.position.file.as_str())
                         || callee
                             .attributes()

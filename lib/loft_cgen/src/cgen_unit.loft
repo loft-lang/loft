@@ -359,6 +359,24 @@ struct Pieces {
   bodies: text,
 }
 
+// `proto_of`: a prototype's parameter list, each parameter named by its place (`a<i>`) and the
+// context `cx` as it is — a prototype names nothing of the body (@PLN249 B8).
+fn proto_list(list: text) -> text {
+  out: vector<text> = [];
+  for p in list.split(", ") {
+    i = p#index;
+    if p == "loft_cx *cx" || p == "void" || p == "" {
+      out += [p];
+      continue;
+    }
+    sp = p.rfind(" ") ?? -1;
+    st = p.rfind("*") ?? -1;
+    at = if sp > st { sp } else { st };
+    out += [if at < 0 { p } else { "{p[0..at + 1]}a{i}" }];
+  }
+  out.join(", ")
+}
+
 // One function or twin written into `p`, or why not.
 fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>) -> text {
   // A `#c` binding (@PLN24): the C function itself, called through its declared signature —
@@ -369,7 +387,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
     if cb.refused != "" {
       return "{x.b.data.definitions[t.d]!.name}: {cb.refused}";
     }
-    p.protos += "{cb.storage} {cb.ret} {cb.name}({cb.list});\n";
+    p.protos += "{cb.storage} {cb.ret} {cb.name}({proto_list(cb.list)});\n";
     p.bodies += "\n{cb.storage} {cb.ret} {cb.name}({cb.list}) {{\n{cb.text}}}\n";
     return "";
   }
@@ -382,7 +400,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   if wr.generator {
     x.gen_decls += wr.gen_decls;
     x.gen_bodies += wr.gen_bodies;
-    p.protos += "static loft_ref {wr.name}({wr.list});\n";
+    p.protos += "static loft_ref {wr.name}({proto_list(wr.list)});\n";
     p.bodies += "\nstatic loft_ref {wr.name}({wr.list}) {{\n{wr.text}}}\n";
     return "";
   }
@@ -392,7 +410,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
   x.gen_decls += "{if wr.split || cgen::on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) }} {wr.ret} {wr.name}__fr({wr.list});\n";
-  p.protos += "{wr.storage} {wr.ret} {wr.name}({wr.list});\n";
+  p.protos += "{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n";
   x.gen_bodies += "\n{wr.text}";
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
   dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.definitions[t.d]!.variables.variables[dv_root]!.name, dv_root) };

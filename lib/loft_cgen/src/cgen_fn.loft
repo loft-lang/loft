@@ -63,6 +63,7 @@ use opt_range;
 use cgen_value;
 use narrow;
 use cgen_fnref;
+use cgen_fnval;
 use cgen_append;
 use cgen_dest;
 use cgen_lazy;
@@ -2186,13 +2187,14 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
   // `@FR-R-FnRefBuffer`: a kept binding hands its own store to the target.
   buf = if ret == "ref" { w.callref_buf } else { "" };
   w.callref_buf = "";
-  code = if buf == "" { "loft_call{sig}(cx, {list.join(", ")})" } else { "" };
+  named = cgen_fnval::sig_code(x, x.sigs[sig] ?? "");
+  code = if buf == "" { "loft_call_{named}(cx, {list.join(", ")})" } else { "" };
   if buf != "" {
     if !x.sigs_buf.contains(sig) {
       x.sigs_buf += [sig];
     }
     list += [buf];
-    code = "loft_call{sig}b(cx, {list.join(", ")})";
+    code = "loft_call_{named}b(cx, {list.join(", ")})";
   }
   if ret == "text" {
     held_t = temp(w, "text");

@@ -360,6 +360,25 @@ only thing written.
   `Data::open_world`); `emit_program` writes the file's unit.
 - **Guard, per file of the toy program and of the three stages:** the unit equals the one cut
   from the whole build (`probes/splitdiff.py`: 0 lines).
+- **A placed function is declared, never written.**  `--native-emit` reads `LOFT_HEADERS`: a
+  function placed from its header has no body here, so the C writer declares it from the
+  declaration alone (`c::placed_prototype`: the return and parameter shapes, each parameter
+  named by its place as the header names it) and writes the prototype into its file's section
+  behind `SPLIT_PLACED`.  The unit cut reads that mark as the definition of the file's unit,
+  so a unit that calls the function gets the prototype with the linkage the whole build gives
+  it.  Only an open program places a file: a closed one rewrites signatures from the bodies.
+- **What a file's unit may name.**  A unit is compiled when its file changes and linked with
+  units compiled at other times, so it names nothing the whole program numbers.  Measured on
+  `probes/ids/p6.loft` with `g` placed, the program's unit differs from the cut in what the
+  link owns: a lambda that only a dispatcher names, and the numbers below.  Each gets one name
+  the link resolves, written by one site of the C writer, in a split build only:
+  - the type table: the owning unit's alone, another unit reads the runtime's pair
+    (`units::unit_head`, A6);
+  - a type's number (A7);
+  - a function value's number, `loft_fn_make(cx, <d>, …)` and the dispatcher's `case <d>`
+    (`Cx::fn_value`);
+  - a dispatcher's number, `loft_call<n>`, given by first use over the whole program
+    (`Cx::fn_sig`): named by the shapes it dispatches instead.
 
 ### B9 — the link unit from headers (M) — README `P5`
 

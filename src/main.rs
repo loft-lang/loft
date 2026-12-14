@@ -11735,7 +11735,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                if native_requested || native_required || ship_build {
+                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
+                // its placed files: there is nothing to interpret.
+                if native_requested || native_required || ship_build || p.headers_dir.is_some() {
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }

@@ -395,12 +395,21 @@ fn head_items(text: &str) -> Vec<Item> {
 /// order.  `names` are the identifiers of the unit's own text; `own` marks the unit that defines
 /// the program's state, which carries every `LOFT_STATE` item whatever it names.  An item missed
 /// here is a compile error in the unit, never a different program: C declares nothing implicitly.
+///
+/// The program's type table is the owning unit's alone: another unit that names it reads the
+/// runtime's copy of the same pair (`loft_T`, `loft_T_n`, which the owning unit binds before the
+/// program starts), so a type added or changed reaches the units that use that type, not every
+/// unit that makes a record.
 fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
+    const TABLE: [&str; 2] = ["loft_types", "loft_ntypes"];
     let mut want: HashSet<String> = names.iter().map(|n| (*n).to_string()).collect();
     let mut take = vec![false; items.len()];
     loop {
         let mut grew = false;
         for (k, item) in items.iter().enumerate() {
+            if !own && item.defines.iter().any(|d| TABLE.contains(&d.as_str())) {
+                continue;
+            }
             let state = own && item.text.lines().any(|l| l.starts_with("LOFT_STATE "));
             if !take[k] && (item.always || state || item.defines.iter().any(|d| want.contains(d))) {
                 take[k] = true;
@@ -412,12 +421,19 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
             break;
         }
     }
-    items
+    let mut head: String = items
         .iter()
         .zip(&take)
         .filter(|(_, t)| **t)
         .map(|(i, _)| i.text.as_str())
-        .collect()
+        .collect();
+    if !own && TABLE.iter().any(|t| want.contains(*t)) {
+        head.insert_str(
+            0,
+            "#define loft_types loft_T\n#define loft_ntypes loft_T_n\n",
+        );
+    }
+    head
 }
 
 /// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns and each file's
@@ -667,8 +683,10 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
         out.push_str(&body);
     };
     put("shared", &format!("{called_back}{shared}"), true);
-    for (i, body) in files.values().enumerate() {
-        put(&format!("file{i}"), body, false);
+    // A file's unit is named by its file, so a build that reaches fewer files (one placed from
+    // headers, @PLN249 B8) names the units it shares with a whole build alike.
+    for (file, body) in &files {
+        put(&format!("file {file}"), body, false);
     }
     // The cold runtime, alone: it names nothing the program wrote.
     out.push_str(SPLIT_UNIT);

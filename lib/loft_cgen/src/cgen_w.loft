@@ -899,19 +899,26 @@ pub fn resolve_tuples(x: Cx, code: text) -> text {
 fn tuple_code(x: Cx, shape: text) -> text {
   out = "";
   for m in tuple_members(shape) {
-    if is_tuple(m) {
-      inner = tuple_code(x, m);
-      out += "T{inner.size()}{inner}";
-    } else if m.starts_with("tr") && m != "trvec" {
-      ident = type_ident(x, m[2..m.size()] as integer ?? -1);
-      out += "R{ident.size()}{ident}";
-    } else if is_ptr(m) {
-      out += "p";
-    } else {
-      out += if m == "int" { "l" } else if m == "int32" { "i" } else if m == "bool" { "b" } else if m == "text" { "t" } else if m == "ref" { "r" } else if m == "enum" { "e" } else if m == "float" { "d" } else if m == "single" { "f" } else if m == "char" { "c" } else if m == "fn" { "n" } else if m == "trvec" { "v" } else { "z" };
-    }
+    out += shape_code(x, m);
   }
   out
+}
+
+// `Cx::shape_code`: one shape as a name spells it — a letter, or a tuple or a transient record
+// with its part's length before the part, so a run of shapes reads back one way.
+pub fn shape_code(x: Cx, m: text) -> text {
+  if is_tuple(m) {
+    inner = tuple_code(x, m);
+    return "T{inner.size()}{inner}";
+  }
+  if m.starts_with("tr") && m != "trvec" {
+    ident = type_ident(x, m[2..m.size()] as integer ?? -1);
+    return "R{ident.size()}{ident}";
+  }
+  if is_ptr(m) {
+    return "p";
+  }
+  if m == "int" { "l" } else if m == "int32" { "i" } else if m == "bool" { "b" } else if m == "text" { "t" } else if m == "ref" { "r" } else if m == "enum" { "e" } else if m == "float" { "d" } else if m == "single" { "f" } else if m == "char" { "c" } else if m == "fn" { "n" } else if m == "trvec" { "v" } else { "z" }
 }
 
 // `Cx::name_tuples` (@PLN229 B0): `code` with every tuple struct named from its members' shapes
