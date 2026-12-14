@@ -5,7 +5,8 @@
 // @PLN91 — `src/scopes/buffer_detach.rs` transcribed (scope-pass-port.md step 4): `@FR-O-Owner`,
 // a literal buffer (`__vdb_N`) whose store a local OWNER takes over is set to the null sentinel
 // after its last use in that block, so its next mint is a fresh store.  Run by `check` after the
-// per-function loop on the bodies it laid out, as Rust's does.
+// per-function loop on the bodies it laid out, as Rust's does.  Part of the scope and lifetime
+// tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -92,6 +93,8 @@ fn owned_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<integer
 }
 
 // `code.map_nodes`: each block's statements first, then the children of the rewritten node.
+// Per block, the sentinel written into each buffer an owner took after the buffer's last use
+// there, never before it (`@FR-O-Detach`: after the reads).
 fn detach_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, freed: vector<integer>, owned: vector<integer>, sentinel: integer) -> ir::Node {
   node = n;
   match n {
