@@ -1,4 +1,4 @@
-uncarried	34
+uncarried	15
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
@@ -118,3 +118,19 @@ registered	@FR-G-Lex-Coal	The port lexes through the shared C runtime's lexer (`
 registered	@FR-P-Alt	A pattern's bound is read above the `|` level in the port's syntax parser (`bound_pat`).	lib/loft_syntax/src/syntax.loft
 registered	@FR-F-Spec	A spec's radix and width are read in the port's format module.	selfhost/src/el_ex_format.loft
 registered	@C167	The advisory feed a registry parse is held against is host tooling the port does not replace.
+registered	@PLN229	A call site's file named from the program's root is the port's `site_file`, which cites the plan; the parameter-write facts kept final across a pass (A3) are a memo the port does not keep.	selfhost/src/el.loft
+registered	loft#1538	The port has no refused templates: a template refused at its declaration refuses the program.	selfhost/src/el_dispatch.loft
+registered	@FR-Col-Len	An index's `len` is the B+tree's own count in the port's `index_len`.	selfhost/src/el_ex_object.loft
+registered	loft#1028	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
+registered	loft#1537	An `insert` over a type variable's element is stamped (`tvinsert`) and lowered by each instance in the port's `insert_call`.	selfhost/src/el_ex_object.loft
+registered	@C185	The port refuses a template body holding a `tvparamset` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvparamset` block").
+registered	@FR-F-Render	A bound `to_text` with no one-argument operator renders through the port's format module.	selfhost/src/el_ex_format.loft
+registered	@FR-F-Package	A `#package` file's internals shown to its directory are the port's `note_package_file` and `shares_internals`.	selfhost/src/el.loft
+registered	@FR-R-ByteCopy	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`).	selfhost/src/el_ex_closure.loft
+registered	@PLN157	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`), the fused appends among them.	selfhost/src/el_ex_closure.loft
+registered	@P320	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`), the keyed remove among them.	selfhost/src/el_ex_closure.loft
+registered	loft#1827	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`), `OpFormat*` among them.	selfhost/src/el_ex_closure.loft
+registered	loft#1276	A captured collection written through a closure is found by the port's `accessor_root` and `writes_first_arg`, beside the issue.	selfhost/src/el_ex_closure.loft
+registered	loft#949	The port refuses `use self::` (`use_decl`: "a `use self::` of a package's own module").
+registered	loft#1849	The port refuses a library found only by a manifest or the registry (`use_decl`), so no package is bound by a declared range.
+registered	loft#665	An internal panic reported at the user's line is the Rust host's crash report; the port, a loft program, has none.

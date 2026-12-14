@@ -161,6 +161,8 @@ fn top_item(e: el::El, it: integer) {
     // `#width 32` narrows every integer operation of the file (`OpNarrow32`) and its integer
     // fields — not carried; the other directives leave the code as it is.
     SDirective { at, name, arg } => {
+      // `#cwd` in the program's own file opts it out of the program-relative default: a relative
+      // file path resolves against the process cwd (@PLN9).
       if name == "cwd" && e.source == el::MAIN_SOURCE {
         e.b.cwd = true;
       }

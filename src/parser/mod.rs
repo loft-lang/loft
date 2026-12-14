@@ -3093,7 +3093,7 @@ impl Parser {
     /// it (`append_data`, `@FR-G-Mono`).
     pub(crate) const FORMAT_PENDING: i32 = i32::MIN + 1;
     /// The marker a bound `.to_text()` / `as text` call carries when its concrete type has no
-    /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `(F-Render)`.
+    /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `@FR-F-Render`.
     pub(crate) const TO_TEXT_PENDING: i32 = i32::MIN + 2;
     /// Pending `type_of(e)` inside a generic body (`@FR-G-Mono`).
     pub(crate) const REFLECT_TYPE_PENDING: i32 = i32::MIN + 3;
@@ -3816,8 +3816,8 @@ impl Parser {
                         .map(str::to_string)
                         .collect();
                     // A method the file DECLARES is in reach (`@FR-Disp-Trigger`): a program's
-                    // own `fn put(self: Cv, …)` must not load a library that exports a `put`
-                    // (loft#2393).  The scan sees names, not receivers, so a same-named method
+                    // own `fn put(self: Cv, …)` must not load a library that exports a `put`.
+                    // The scan sees names, not receivers, so a same-named method
                     // of another type needs its `use` — which the library's types usually
                     // supply through the type half.
                     let calls: Vec<String> = crate::libscan::scan_method_calls(&src)
@@ -4052,7 +4052,7 @@ impl Parser {
             // inside the declaration that NAMED it, so the range below holds stubs this
             // declaration only USED (still `Unknown`, not its to publish) and misses the one
             // it ADOPTED (created earlier, by a user; `note_stub_adopted` records each).  The
-            // adopting declaration decides, either way (loft#1856).
+            // adopting declaration decides, either way.
             if is_pub {
                 for d_nr in before..self.data.definitions() {
                     if self.data.def_type(d_nr) != DefType::Unknown {

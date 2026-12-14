@@ -582,7 +582,10 @@ fn mark_mutated(name: text, cand: vector<text>, out: vector<text>) {
   }
 }
 
-// `op_writes_first_arg`: the operators that write into their first argument.
+// `op_writes_first_arg`: the operators that write into their first argument — the fused scalar
+// appends `OpPush<Kind>` (@PLN157 § V-m), a span appended or kept by `OpSliceVector`
+// (`@FR-R-ByteCopy`), every `OpFormat*` rendering into its text (loft#1827) and a keyed remove
+// `OpHashRemove` (@P320) among them.
 fn writes_first_arg(nm: text) -> boolean {
   starts_with(nm, "OpSet") || starts_with(nm, "OpPush") || starts_with(nm, "OpAppendStack") || starts_with(nm, "OpClearStack") || starts_with(nm, "OpFormat")
     || nm == "OpNewRecord" || nm == "OpAppendCopy" || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpAppendTextBytes" || nm == "OpKeepRange"
