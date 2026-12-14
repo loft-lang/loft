@@ -251,7 +251,7 @@ pub struct CompleteWrites {
     /// address, with the type it writes.  The destination was just created, so a null source
     /// leaves it what the prefill writes — the emitter writes `Sub`'s default in the copy's
     /// null arm, which a prefilled element already holds and an element minted without the
-    /// prefill does not (loft#2044).  Computed whatever the switches say: it is not an
+    /// prefill does not (`@FR-R-CompleteWrite`).  Computed whatever the switches say: it is not an
     /// optimisation.
     pub fresh_fields: HashMap<usize, u16>,
 }
@@ -474,7 +474,7 @@ pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWri
     let mut out = CompleteWrites::default();
     let mut db_declined: HashSet<u16> = HashSet::new();
     let mut mint_declined: HashSet<u16> = HashSet::new();
-    // loft#2193 — complete only when EVERY site heads a covering group: a site the scan below
+    // `@FR-R-CompleteWrite` — complete only when EVERY site heads a covering group: a site the scan below
     // never reaches is neither covered nor declined, so all sites are counted against it.
     let (db_sites, mint_sites) = mint_site_counts(body, data);
     let mut db_covered: HashMap<u16, u32> = HashMap::new();
@@ -618,7 +618,7 @@ pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWri
     out
 }
 
-/// loft#2193 — every `OpDatabase(v, …)` site per local and every `OpNewRecord(…, tp, …)` site
+/// Every `OpDatabase(v, …)` site per local and every `OpNewRecord(…, tp, …)` site
 /// per type in `body`, wherever it stands: what [`complete_writes`] compares its covered
 /// sites against.
 fn mint_site_counts(body: &Value, data: &Data) -> (HashMap<u16, u32>, HashMap<u16, u32>) {

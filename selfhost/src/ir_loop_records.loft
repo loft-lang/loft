@@ -362,7 +362,8 @@ pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targ
 // ---- `complete_writes` ---------------------------------------------------------------------
 
 // What `complete_writes` admitted: the locals whose every mint heads a covering group, the
-// element types whose every `OpNewRecord` does, and the fresh-field copies.
+// element types whose every `OpNewRecord` does, and the fresh-field copies — `@C137`'s
+// just-created destination, whose null arm writes what the prefill would.
 pub struct CompleteWrites {
   pub db_vars: vector<integer>,
   pub mint_tps: vector<integer>,
