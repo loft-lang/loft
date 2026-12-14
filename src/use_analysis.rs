@@ -6904,7 +6904,7 @@ pub fn post_scope_lints(
 
 /// `@FR-G-Hold` — a program with no hook gives the copy census nothing to judge, but a
 /// generator moved into a field, an element or a tuple member is still spent (`@FR-H-Spent`),
-/// and the walk recorded its reads (`spent::record_all`, loft#2043).
+/// and the walk recorded its reads (`spent::record_all`).
 fn raise_generator_spent_reads(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -7074,7 +7074,7 @@ fn raise_copy_refusals(
     fallback_file: &str,
 ) {
     // The file comes from the DEFINITION, never the entry file: pairing a dependency's line
-    // number with the consumer's path is a real line in the wrong file (loft#781).
+    // number with the consumer's path is a real line in the wrong file.
     let def_file = if def.position.file.is_empty() {
         fallback_file
     } else {
@@ -7911,7 +7911,7 @@ fn copied_record_name(data: &Data, tp: &Value) -> String {
 /// Both backends agree, and the VALUE is what the rules give.  Nothing here is a lifetime
 /// defect, and the rules do not change to match the code.
 ///
-/// What is missing is the DIAGNOSTIC.  loft#980's `variant-field-unchecked` exists for exactly
+/// What is missing is the DIAGNOSTIC.  `variant-field-unchecked` exists for exactly
 /// this hazard — a field only some variants declare, read at a tag the program did not check —
 /// and it is deliberately quiet for `match` / `is` bindings, because those are per-arm and are
 /// the cure it names.  That exemption assumes the variant cannot change under the binding.  It
@@ -7929,7 +7929,7 @@ fn copied_record_name(data: &Data, tp: &Value) -> String {
 /// covers gets here, which is exactly the case that is correct-but-unwarned.
 ///
 /// `warning`, not advice, by the tier rule: the value read is another variant's, typed as this
-/// one's, which is the same wrong result loft#980 reports.
+/// one's, which is the same wrong result `variant-field-unchecked` reports.
 pub fn warn_variant_overwritten(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8174,8 +8174,8 @@ fn bound_only_to_null(body: &Value, v: u16, data: &Data) -> bool {
 /// the SAME advice for the same modelling mistake reached by a different spelling, so it reuses
 /// that diagnostic code — one mistake, two spellings, and a code is a frozen public surface.
 ///
-/// Two collections over one element type are two routes to a SINGLE record set. Before
-/// loft#1221 the bare-variable form at a keyed field was silently DROPPED, so the most natural
+/// Two collections over one element type are two routes to a SINGLE record set. The
+/// bare-variable form at a keyed field once was silently DROPPED, so the most natural
 /// spelling was inert; now it appends, and the idiom went from a silent no-op to a silent
 /// doubling.
 ///
@@ -8515,7 +8515,7 @@ pub fn warn_dead_stores(
         crate::data::checkpoint_def("lints/dead-stores", data, d_nr);
         // `var_source` gives a line in the file THIS definition was parsed from, so the
         // file must come from the definition too — the same pairing that put the copy
-        // notice on the consumer's entry file (loft#781). It bites harder here: this is a
+        // notice on the consumer's entry file. It bites harder here: this is a
         // `warning`, and a warning gates a library's CI, so a dependency's dead store
         // would fail a consumer that cannot see the line it names.
         let def_file = if def.position.file.is_empty() {
@@ -9759,7 +9759,7 @@ impl DoubleMove<'_> {
         } else if let Value::Line(n) = node {
             // A bare line marker is the coarse fallback, exactly as the copy notice uses it:
             // an empty `file` means "borrow the definition's own file" (filled in by the
-            // caller, which is the pairing loft#781 got wrong the other way round).
+            // caller: the pairing, the other way round, put a line in the wrong file).
             self.cur = Some(Position {
                 file: crate::lexer::no_file(),
                 line: *n,
@@ -9826,7 +9826,7 @@ impl DoubleMove<'_> {
             Value::Set(v, rhs) => {
                 // A pending projection's root REBOUND: decided before the value is scanned, so
                 // nothing inside it can retire the copy first.  A rebind of a root that owns its
-                // record releases the record it displaces, member and all (loft#1362) — the double
+                // record releases the record it displaces, member and all (`@FR-B-Disturb`) — the double
                 // is certain, so report.  A self-assignment is a no-op and leaves the copy pending.
                 // A view root releases nothing, and a value that reads the root has its displaced
                 // release decided by identity at run time, so both retire: silent is sound here.
@@ -10215,7 +10215,7 @@ fn kill_assigned(node: &Value, st: &mut Handoffs) {
 /// @PLN139 stage G — the DOUBLE-MOVE lint (`LOFT_NO_DOUBLE_MOVE` opts out).
 ///
 /// @PLN139 made a copy into a container a MOVE: the container owns the value now and its
-/// death releases it. That closed loft#849 — and made a shape that used to LEAK into a
+/// death releases it. That made a shape that used to LEAK into a
 /// double close. `c = mk(); s1 = S { h: c }; s2 = S { h: c }` hands one resource to two
 /// owners, and both release it. Rust prevents this with move checking, which loft does not
 /// have, so the hazard is caught by a diagnostic instead of by the type system.
@@ -10255,7 +10255,7 @@ pub fn warn_double_move(
         crate::data::checkpoint_def("lints/double-move", data, d_nr);
         // The file must come from the DEFINITION, not the entry file: this is a warning, and
         // a warning gates a library's CI, so a dependency's line number paired with the
-        // consumer's path would fail a consumer on a line it cannot see (loft#781).
+        // consumer's path would fail a consumer on a line it cannot see.
         let def_file = if def.position.file.is_empty() {
             fallback_file
         } else {
@@ -11350,7 +11350,7 @@ pub fn warn_lost_temp_writes(
         crate::data::checkpoint_def("lints/lost-temp-writes", data, d_nr);
         // The file comes from the DEFINITION, not the entry file: this is a warning, and a
         // warning gates a library's CI, so a dependency's line paired with the consumer's
-        // path would fail a consumer on a line it cannot see (loft#781).
+        // path would fail a consumer on a line it cannot see.
         let def_file = if def.position.file.is_empty() {
             fallback_file
         } else {
@@ -11909,7 +11909,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
             // belongs to is the one THIS DEFINITION was parsed from — not the entry file.
             // Pairing a dependency's line number with the consumer's path is a real line in
             // the wrong file, so it lands on whatever happens to sit there: a comment or a
-            // `const` in 29 of 67 notices from one consumer (loft#781). `fallback_file` is
+            // `const`. `fallback_file` is
             // the last resort, for a definition carrying no position either.
             let def_file = if def.position.file.is_empty() {
                 fallback_file
