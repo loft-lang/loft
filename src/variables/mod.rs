@@ -4506,7 +4506,7 @@ impl Function {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);
         }
-        // @PLN25 (N-Decl): `Optional(τ)` and `τ` share sentinel storage, so storing a
+        // @PLN25 `@FR-N-Decl`: `Optional(τ)` and `τ` share sentinel storage, so storing a
         // non-null `τ` into a nullable `τ?` slot is NOT a type change — accept and KEEP the
         // nullable slot type (do not narrow it to non-null). This is what makes nullable
         // LOCALS usable (`x: integer? = 5`); without it `change_var` rejected the assignment
@@ -4514,7 +4514,7 @@ impl Function {
         // target ← `τ?`) is the `(N-Store)` violation, caught at the store site before here.
         // Gate-OFF inert: the postfix `?` is a no-op so `var_tp` is never `Optional`.
         if let Type::Optional(inner) = var_tp
-            // @PLN25 (N-Idem): peel the SOURCE too — `Optional(τ) ← Optional(τ)` (e.g. a
+            // @PLN25 `@FR-N-Idem`: peel the SOURCE too — `Optional(τ) ← Optional(τ)` (e.g. a
             // `text?` local reassigned from a `text?`-typed if-join whose frame-deps differ)
             // is not a type change. Without `.base()` the source's `Optional` wrapper made
             // `inner.is_equal` fail and change_var wrongly rejected `text? ← text?`.
@@ -4523,7 +4523,7 @@ impl Function {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);
         }
-        // @PLN25 (N-Decl) composed with a TUPLE — element-wise (loft#1034).
+        // @PLN25 `@FR-N-Decl` composed with a TUPLE — element-wise (loft#1034).
         //
         // The rule above says storing a non-null `τ` into a `τ?` slot is not a type change.
         // It peels ONE `Optional`, at the top, so it never saw `(text?, integer) ← (text,
@@ -4637,7 +4637,7 @@ impl Function {
         // `@FR-N-Store`'s question and the assignment seam asks it through the store face
         // BEFORE the retype ever reaches here (`parse_assign_op_inner`).
         //
-        // Sound for the same reason `(N-Decl)`'s arm above is: `Optional(τ)` shares `τ`'s
+        // Sound for the same reason `@FR-N-Decl`'s arm above is: `Optional(τ)` shares `τ`'s
         // slot, so the binding's frame layout is unchanged and only the type record moves.
         // The join of two integer widths is the WIDER one, so `a = 2 as u8; a = v[i]` widens
         // to `integer?`, not `u8?` — a narrower slot would spend a value on the null.  A
@@ -4719,7 +4719,7 @@ impl Function {
             // work-buffer local (control.rs return-deps hoist) re-assigned from a
             // nullable call result; `Optional(τ)` shares `τ`'s sentinel storage, so the
             // buffer carries the null text without a type change.
-            // loft#1372 — and the other direction, `&τ? ← τ`: the link's SLOT is what a write
+            // And the other direction, `&τ? ← τ`: the link's SLOT is what a write
             // through it has to fit, and whether that slot may be absent is `@FR-N-Store`'s
             // question, asked where the value lands, not a RETYPE of the link.  Both sides
             // peel, so `&integer? = 7` and `&integer? = null` are admitted exactly as

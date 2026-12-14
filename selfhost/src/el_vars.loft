@@ -1265,7 +1265,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       return true;
     }
   }
-  // A declared `τ?` takes a `τ` or a null, borrowing what the value borrows.
+  // `@FR-N-Decl`: a declared `τ?` takes a `τ` or a null — the two share one slot, so neither is a
+  // type change — borrowing what the value borrows; the value's own `?` is peeled (`@FR-N-Idem`).
   match cur {
     TyOptional { inner } => {
       if t is TyNull || el_types::is_equal(e, inner, el_types::base(t)) {
@@ -1318,7 +1319,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
   if cur is TyVector && t is TyIterator {
     return true;
   }
-  // A link given a value of what it links to (or a nullable link a `null`).
+  // A link given a value of what it links to, or a nullable link a `null`: the link's slot is what
+  // the write must fit, as `@FR-B-Ref-Intro` makes `&τ` for every τ.
   shape = el_types::base(cur);
   match cur {
     TyRefVar { inner } => {
@@ -1329,7 +1331,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     },
     _ => {}
   }
-  // A struct-enum local given one of its variants.
+  // A struct-enum local given one of its variants, through its `?` (loft#1065) and through a link
+  // (loft#1292): neither says which variants the slot can hold.
   match shape {
     TyEnum { n: pd, is_ref } => {
       match bt {
