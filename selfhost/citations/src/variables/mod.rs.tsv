@@ -1,4 +1,4 @@
-uncarried	40
+uncarried	35
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/frame.loft
 port	lib/loft_ir/src/ir.loft
@@ -49,3 +49,4 @@ registered	@FR-N-Opt	The port refuses a local that changes type ("a local that c
 registered	loft#859	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
 registered	loft#934	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
 registered	loft#1146	The port refuses a local that changes type ("a local that changes type: …") instead of diagnosing it, so it gives none of the advice this cites.
+registered	loft#1717	The port binds a `#fields` walk's variable as a loop's where it lowers the walk.	selfhost/src/el_ex_for.loft

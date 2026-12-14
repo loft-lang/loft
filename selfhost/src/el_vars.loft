@@ -1184,7 +1184,8 @@ pub fn note_nullable_line(v: Vars, nr: integer, line: integer) {
   }
 }
 
-// `Function::nullable_line`: 0 when no bind gave the local a nullable value.
+// `Function::nullable_line`: 0 when no bind gave the local a nullable value — the line a warning
+// about the local being `τ?` names as the place to change (WARNING_FIXES.md).
 pub fn nullable_line(v: Vars, nr: integer) -> integer {
   for x in v.null_line_vars {
     if x == nr {
@@ -1598,7 +1599,8 @@ pub fn loop_value_of_index(v: Vars, nr: integer) -> ir::Node {
   ir::NdNull
 }
 
-// `Function::was_loop_var`: has `nr` served as a loop's variable in this function?
+// `Function::was_loop_var`: has `nr` served as a loop's variable in this function?  Its own header
+// assigns it, inside its own loop, so the scope pass reserves no slot for it elsewhere (loft#1135).
 pub fn was_loop_var(v: Vars, nr: integer) -> boolean {
   v.loop_vars.contains(nr)
 }

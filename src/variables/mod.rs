@@ -134,7 +134,7 @@ struct Iterator {
     /// (parser/fields.rs::parse_key). `#remove` used to rebuild the first spelling by hand
     /// and fall back to `{loop}#index` when it missed — and for a range that fallback names
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
-    /// exist and the compile ended in an arithmetic overflow (loft#1272).
+    /// exist and the compile ended in an arithmetic overflow.
     state_var: u16,
     /// `@FR-I-LoopNoAssign`, `@FR-B-Ref-Source` — the element this loop's variable stands
     /// for, spelled as a place of the program's (`units[u#index]`, or by its key
@@ -3932,7 +3932,7 @@ impl Function {
             // pass 2), so the same NAME can denote a DIFFERENT site per pass. Keeping
             // pass 1's type then hands pass-2 code a contradicting temp — the routing
             // `add_tile` corruption: `txs as integer ?? -1`'s temp kept a pass-1
-            // `ref(Img)` type, mis-emitting native (`E0605 as DbRef`) AND mis-reading
+            // `ref(Img)` type, mis-emitting native AND mis-reading
             // interp (a silent wrong value). A user variable keeps the old behaviour
             // (its name IS its cross-pass identity; type evolution has its own checks).
             // A discharge hoist is a generated temp under either spelling
