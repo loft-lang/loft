@@ -1,3 +1,4 @@
-uncarried	26
+uncarried	1
 port	selfhost/src/el_cell.loft
 port	selfhost/src/el_convert.loft
+registered	loft#1252	The port names a const binding by its declaration in its syntax diagnostics walk (`emit_const_modify_err`), so a promoted return local is never called a parameter.	selfhost/src/el_diag.loft

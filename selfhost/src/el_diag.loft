@@ -207,6 +207,9 @@ fn find_const_bind(consts: vector<ConstBind>, nm: text) -> integer {
   -1
 }
 
+// The refusal of a write to a const binding names it by its declaration — a parameter, a local,
+// or a view of a const parameter — so a local promoted into a hidden return slot is still called
+// a variable, never a parameter of a function that has none (loft#1252).
 fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'");
