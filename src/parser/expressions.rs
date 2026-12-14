@@ -4761,7 +4761,7 @@ use a separate collection or add after the loop"
     }
 
     /// Pass 1 — what each `&` link is bound to and whether it is written whole
-    /// ([`Parser::slot_links`], loft#2433).
+    /// ([`Parser::slot_links`]).
     fn note_slot_link(&mut self, op: &str, to: &Value, rhs: &Value) {
         if !self.first_pass || op != "=" {
             return;
@@ -4846,7 +4846,7 @@ use a separate collection or add after the loop"
             && self.data.on_size_cycle(d)
     }
 
-    /// `@FR-B-Ref-Write` (loft#2433) — a `&` bind of `var` to an out-of-line field: the link
+    /// `@FR-B-Ref-Write` — a `&` bind of `var` to an out-of-line field: the link
     /// keeps the FIELD in a slot local, set before the bind's statement, and views the record
     /// the field holds through it.  Only for a link bound to such fields alone and written
     /// whole somewhere, or handed to a `&` parameter of a type held out of line: a whole write
@@ -5123,7 +5123,7 @@ use a separate collection or add after the loop"
         *code = self.cl("OpCreateStack", &[Value::Var(cell)]);
     }
 
-    /// `@FR-B-Ref-Write` (loft#2433) — a WHOLE write through a link to an out-of-line field
+    /// `@FR-B-Ref-Write` — a WHOLE write through a link to an out-of-line field
     /// (`cur = cur.right`, `cur = null`) writes the field the link names, then views what the
     /// field holds now.  Without the slot the write rebound the local and the field kept its
     /// record.  A link also bound to a whole variable has no one place for the write, and is
@@ -5336,7 +5336,7 @@ use a separate collection or add after the loop"
         matches!(self.vars.declared_type(v).base(), Type::RefVar(_))
             || self.vars.is_store_text_link(v)
             || self.vars.is_amp_container_link(v)
-            // A link to an out-of-line field writes the field (loft#2433).
+            // A link to an out-of-line field writes the field (`@FR-B-Ref-Write`).
             || self.slot_vars.contains_key(&(self.context, v))
             || (matches!(tp, Type::Vector(..)) && {
                 // A scan rather than a keyed lookup: the key is an owned `String`, and building
@@ -5348,7 +5348,7 @@ use a separate collection or add after the loop"
             })
     }
 
-    /// `@FR-B-Ref-StoredRef` / `@FR-B-Ref-Reshape` (loft#2166) — a `&` reached a record place
+    /// `@FR-B-Ref-StoredRef` / `@FR-B-Ref-Reshape` — a `&` reached a record place
     /// that is not a stored reference: a plain record field, an element, a tuple member.  Such
     /// a place holds the record itself, so a link has nothing to bind there, and loft refuses
     /// it rather than copying in its place.  The struct literal and the assignment both ask
@@ -6290,7 +6290,7 @@ use a separate collection or add after the loop"
         // where a leading `&` binds a reference, so open the head there.  A COMPOUND
         // assignment (`b += &a`) is excluded on purpose: it mutates `b`, it does not
         // give `b` a reference type, so it is not a bind site.
-        // `@FR-B-Ref-StoredRef` (loft#2166) — a FIELD or ELEMENT place of a record type is
+        // `@FR-B-Ref-StoredRef` — a FIELD or ELEMENT place of a record type is
         // the struct literal's third `&` position, met on an assignment: `d.r = &p`.  Open the
         // field head, so the `&` is read as the literal reads it; whether the place honours
         // the link (a `reference<τ>` field) or refuses it (a place holding the record itself)
@@ -6518,7 +6518,7 @@ use a separate collection or add after the loop"
             );
             s_type = Type::Never;
         }
-        // `@FR-B-Ref-StoredRef` (loft#2166) — the `&` a record place was handed, resolved as
+        // `@FR-B-Ref-StoredRef` — the `&` a record place was handed, resolved as
         // the struct literal resolves it: a `reference<τ>` field (the pointer marker) holds
         // the link, so the write below stores the source's DbRef exactly as `d.r = p` does
         // and the `&` is consumed here; any other record place holds the record itself, so
