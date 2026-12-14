@@ -940,10 +940,6 @@ only where the outer record is fresh (an appended element, a construction tempor
 nothing can read the place while it is written (parse row −6–7 %).
 **`LOFT_NO_NESTED_IN_PLACE=1`** builds and copies again, and is the first bisect step for a
 wrong field, a leak or a double free in a record built from a nested literal.
-**`LOFT_NO_REBOUND_PLACE_LIFT=1`** (`@FR-E-Asgn`, scope pass, BOTH backends) leaves a write's
-place where it stands when its right side rebinds the place's root (`v[0] = { v = [9, 9]; 5 }`):
-the element reference is taken first and the write lands in the store `v` named before the
-right side ran.
 **`LOFT_NO_APPEND_STAGING=1`** (loft#1548, `(E-Asgn-Compound)`) lets an appended literal's
 field expressions run between the element's mint and its finish again — with it off, a field
 that reads or grows its own container (`s.qs += [Q { b: g(s) }]`) is evaluated first; it is
@@ -977,7 +973,8 @@ built in a loop, a record's owner slots and their release, a parameter handed to
 ## Lowering: a write through a shared name
 
 The switches of a write to a name that stands for a place — a concatenation into a `&vector`,
-a compound write, `=` on a parameter: [BOTH_BACKEND_PLACE_SWITCHES.md](BOTH_BACKEND_PLACE_SWITCHES.md).
+a compound write, `=` on a parameter — and of the order a write reduces its place against its
+right side: [BOTH_BACKEND_PLACE_SWITCHES.md](BOTH_BACKEND_PLACE_SWITCHES.md).
 
 ## Walks
 
