@@ -60,8 +60,6 @@ pub fn elab_file(e: el::El, file: integer) {
   // (`Parser::lambda_counters` is cleared as each pass parses the file.)
   e.lambda_roots = [];
   e.lambda_next = [];
-  // (Each pass reads a file's field defaults into a struct context table of its own, from 0.)
-  e.dflt_vars = 0;
   if !e.default && e.file != "" {
     el::note_source_file(e, e.source, e.file);
   }
@@ -1667,17 +1665,19 @@ fn field_init_expr(e: el::El, mods: vector<integer>) -> integer? {
   null
 }
 
+// `Parser::parse_field`'s table: a field's default is read in a table of its own, `Var(0)` the
+// record `$` reads, so a default's work ref is numbered by the field alone.
+fn field_table(e: el::El) -> el_vars::Vars {
+  vars = el_vars::new_vars("__default", e.file);
+  _ = el_vars::add_variable(vars, "$", ir::TyReference { n: e.context, dep: [] });
+  vars
+}
+
 // `parse_field_default`'s computed value: the expression read with `$` the record being declared
 // (`Var(0)`, `parse_var`), converted to the field's type; stored as the field's value, which a
 // read replays with the receiver in `$`'s place (`replace_record_ref`).
 fn computed_value(e: el::El, cx: integer, ft: ir::TypeT) -> ir::Node? {
-  vars = el_vars::new_vars("__default", e.file);
-  for pad in 0..e.dflt_vars {
-    _ = el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
-  }
-  if len(vars.vars) == 0 {
-    _ = el_vars::add_variable(vars, "$", ir::TyReference { n: e.context, dep: [] });
-  }
+  vars = field_table(e);
   x = el_ex_assign::expression(e, vars, cx);
   if el_types::is_unknown(x.tp) {
     return null;
@@ -1852,11 +1852,6 @@ fn reads_dollar(e: el::El, n: integer) -> boolean {
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
 // delivered through its hidden buffer).  Answers the call that stands for the default.
 fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
-  // (Rust reads a record literal default in place before it hoists it: its build takes the
-  // next slot of the file's default table.)
-  if e.p.nodes[init] is SStructLit {
-    e.dflt_vars += 1;
-  }
   // (An `if` or a `match` default stands at its keyword.)
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
@@ -1973,13 +1968,8 @@ fn null_literal(e: el::El, n: ir::Node) -> boolean {
 }
 
 fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
-  vars = el_vars::new_vars("__default", e.file);
-  // (The file's one default table: this default's variables follow the earlier defaults'.)
-  for pad in 0..e.dflt_vars {
-    _ = el_vars::add_variable(vars, "__dflt_slot_{pad}", ir::TyVoid, el_vars::Made);
-  }
+  vars = field_table(e);
   x = el_ex_assign::expression(e, vars, init);
-  e.dflt_vars = len(vars.vars);
   if x.tp is TyNull {
     return ir::NdNull;
   }

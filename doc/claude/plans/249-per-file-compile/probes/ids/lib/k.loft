@@ -1,11 +1,21 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN249 B6 — a struct-enum another file's field default names.
+// A field of a vector type: a parse registers `vector<Mark>` beside `Mark`, a header after every
+// type it declares, so the program numbers `Shape` differently in the two runs.
+pub struct Mark { pub at: integer }
+pub struct Marks { pub all: vector<Mark> }
+
 pub enum Shape {
   Dot,
   Box { pub w: integer, pub h: integer }
 }
 
+struct Side { len: integer }
+
+// The body alone registers `vector<Side>`: parsed, it takes a type number before every type
+// a later file declares; placed, it does not exist.
 pub fn area(s: Shape) -> integer {
-  match s { Box { w, h } => w * h, _ => 0 }
+  sides = match s { Box { w, h } => [Side { len: w }, Side { len: h }], _ => [] };
+  if len(sides) == 2 { sides[0].len * sides[1].len } else { 0 }
 }

@@ -15458,7 +15458,6 @@ impl Data {
     /// from.  `OpCopyRecord`'s also carries flag bits beside the row
     /// ([`crate::keys::COPY_TP_MASK`]).  A row in the IR is a plain `Int`, so a pass that
     /// renumbers types (a monomorph, a header) finds the rows here.
-    #[must_use]
     pub fn type_row_args(&self) -> std::collections::HashMap<u32, Vec<usize>> {
         let mut rows = std::collections::HashMap::new();
         for (i, def) in self.definitions.iter().enumerate() {

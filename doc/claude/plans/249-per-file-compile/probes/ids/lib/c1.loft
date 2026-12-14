@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B6 — half of a cycle that declares types: parsed, so its types are numbered as
+// the parse meets them.
+use c2;
+
+pub struct C1 { pub a: integer, pub b: c2::C2? }
+
+pub fn c1_sum(c: C1) -> integer { c.a + c2::c2_v(c.b) }

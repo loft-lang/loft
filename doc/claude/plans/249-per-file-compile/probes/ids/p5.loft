@@ -1,18 +1,22 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN249 B6 — a field default from a placed file builds its enum under the program's type
-// number.  `main` declares its own types first, so the program numbers types apart from the
-// header.  Prints `12 a 0`.
+// number.  The `c1`/`c2` cycle is parsed, and its types are numbered where the parse meets
+// them, so the program numbers `k`'s apart from the header.  Prints `12 a 0 3 7 5 true`.
+use c1;
 use f;
 use k;
 
 struct Local { a: integer, b: text }
+struct Holder { l: Local = Local { a: 5, b: "q" }, m: Mode = One }
 enum Mode { One, Two { n: integer } }
 
 fn main() {
   l = Local { a: 1, b: "x" };
+  h = Holder {};
   m = Two { n: 2 };
   p = f::Part { name: "a" };
-  println("{k::area(p.shape)} {p.name} {len(p.tags)}");
+  c = c1::C1 { a: 1, b: c2::C2 { v: 2, w: "w" } };
+  println("{k::area(p.shape)} {p.name} {len(p.tags)} {c1::c1_sum(c)} {p.inner.v} {h.l.a} {h.m == One}");
   if l.a == 1 && m is Two { }
 }

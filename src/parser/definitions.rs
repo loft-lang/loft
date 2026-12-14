@@ -8810,7 +8810,24 @@ impl Parser {
 
     // <field> ::= { <field_limit> | 'not' 'null' | <field_default> | 'check' '(' <expr> ')' | <type-id> [ '[' ['-'] <field> { ',' ['-'] <field> } ']' ] } }
     #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// Parse one field of struct or variant `d_nr`.  Its default's own variables (the
+    /// work-ref a variant default builds in) are numbered in a table of the field's own,
+    /// where `Var(0)` stays the record `$` reads: a construction site re-homes them
+    /// ([`Self::rehome_variant_default`]), so the number is the field's alone and reads the
+    /// same whichever functions were parsed before it, or were placed from a header instead.
     pub(crate) fn parse_field(&mut self, d_nr: u32, a_name: &String) {
+        let mut table = Function::new(a_name, self.lexer.pos().file.as_str());
+        table.add_unique(
+            "record",
+            &Type::Reference(d_nr, crate::data::Deps::none()),
+            0,
+        );
+        let outer = std::mem::replace(&mut self.vars, table);
+        self.parse_field_in(d_nr, a_name);
+        self.vars = outer;
+    }
+
+    fn parse_field_in(&mut self, d_nr: u32, a_name: &String) {
         let mut a_type: Type = Type::Unknown(0);
         let mut defined = false;
         let mut value = Value::Null;
