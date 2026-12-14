@@ -357,7 +357,7 @@ fn yield_is_call(n: ir::Node) -> boolean {
   }
 }
 
-// `(G-Own)` — what a yielded CALL of fn type hands the consumer (`Run::fn_yield_stores`): the
+// `@FR-G-Own` — what a yielded CALL of fn type hands the consumer (`Run::fn_yield_stores`): the
 // closure record it answers, never a store only another local holds (`mk(v, i)` names `v`'s
 // store, but the lambda captured a copy).
 fn fn_yield_stores(r: Run, st: State, value: Val, handed: vector<integer>) -> Val {

@@ -1262,7 +1262,7 @@ pub fn shapes_scope_ends(r: Run, st: State, scope: integer) {
   shapes_finish(r, st, out);
 }
 
-// `(G-Own)` — a yield handed the temps `handed` to the consumer (`Run::shapes_forget`): the
+// `@FR-G-Own` — a yield handed the temps `handed` to the consumer (`Run::shapes_forget`): the
 // graphs forget them as the records do.
 pub fn shapes_forget(r: Run, st: State, handed: vector<integer>) {
   if st.shapes.mode != SHAPES_SET || len(handed) == 0 {

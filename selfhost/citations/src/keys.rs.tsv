@@ -180,3 +180,4 @@ registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port d
 registered	tests/scripts/06-function.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/scripts/06-structs.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/use_analysis.rs	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	loft#2909	the port owes it: it refuses a generator of fn values first (refused: an iterator of an element other than a plain scalar, a text, a record or a tuple of those); so it has no LOFT_NO_YIELD_FN_REFUSE to switch
