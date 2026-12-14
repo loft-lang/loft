@@ -3722,7 +3722,9 @@ fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
 // src/op_sets.rs fn is_release_statement — does `n` release something: a free, a drop cascade,
 // the guarded release `if <holds> <release> else null`, or a release with its reset
 // (`{ OpFreeRef(w); w = OpNullRefSentinel() }`, an owner witness's)?  The one reading the C and
-// rustc writers and the store records share of which statement of a block is no value.
+// rustc writers and the store records share of which statement of a block is no value.  Every
+// spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
+// contract is stated over this notion.
 pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
   // The guarded release's arm, followed as a loop: a tail call on a part of `unspan(n)` stays a
