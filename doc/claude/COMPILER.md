@@ -77,27 +77,6 @@ and bake the wrong shape into its IR, so the answer would depend on the order bo
 parsed in.  In the first pass the layout does not exist yet and the flag is read; that IR is
 discarded, and only the flag's end state reaches `typedef::fill_database`.
 
-### What a function's tables carry from pass 1 to pass 2
-
-`Function::append` hands a function's tables from one pass to the next.  The per-pass
-counters — the work-variable counters, `loop_ord`, the use counts — restart.  A table is
-CARRIED when something reads it after parsing, or when pass 2 reads what pass 1 decided:
-
-| carried table | who reads it, and when |
-|---|---|
-| `tuphold_origin`, `tuple_backings` | `scopes::tuple_member_backing`, after parsing |
-| `join_owners` | `scopes::capture_join_candidates`, after parsing |
-| `nullable_text_buffers` | pass 2, at a `text?` local's declaration: pass 1 promoted it to a hidden work buffer |
-| `capture_placeholders` | the lambda's pass 2, which retires the placeholders pass 1 made |
-| `body_binds` (with `loop_ord_of`) | pass 2, handing each loop the binding pass 1 gave it; keyed by a per-pass loop ordinal that restarts each pass, so the entries line up |
-| `subject_sites` | pass 2, handing each match site the subject name pass 1 gave it |
-| `rebind_orig`, `owner_witness` | `scopes::check`, which emits the function-exit `OpFreeRefIfDistinct` from the rebind witnesses |
-
-Carrying is idempotent: a hold gets the same variable number on both passes, so pass 2
-re-inserts what pass 1 put there.  Each carried table is cleared before it is copied, so a
-re-parse cannot leave a stale entry behind.  A table read only after parsing that is NOT
-carried reads empty: the entries did not survive the hand-back to the definition.
-
 ---
 
 ## Lexer (`src/lexer.rs`)
