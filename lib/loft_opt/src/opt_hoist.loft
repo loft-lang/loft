@@ -190,7 +190,8 @@ pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
   true
 }
 
-// `work_buffer_arg`: is `r` a parameter that is a hidden work buffer?
+// `work_buffer_arg`: is `r` a parameter `@FR-R-WorkBuffer` promoted from a local — a scratch
+// buffer the caller hands to this call alone, so exclusive as the owned local it was?
 pub fn work_buffer_arg(d: ir::Definition, r: integer) -> boolean {
   pos = 0;
   for v in d.variables.variables {
