@@ -139,9 +139,19 @@ fn an_accessors_returned_view_names_its_parameter() {
         .next()
         .unwrap_or_default()
         .to_string();
+    // `it = y974_get(b, "one")?` binds a `??` join whose subject is the call: the borrowed
+    // return is deep-copied into the join's temp at the call (`CopyRefOrNull`), and the bind
+    // moves that owned store into `it` (`@FR-H-Move`), which then frees it.  Freeing `it` is
+    // right only with that copy; without it, `it` would free `b`'s record.
+    let copied = text
+        .lines()
+        .skip_while(|l| !l.contains("fn=n_y974_get"))
+        .nth(1)
+        .is_some_and(|l| l.contains("CopyRefOrNull") || l.contains("CopyRecord"));
     assert!(
-        !read.contains("OpFreeRef(it("),
-        "the caller must not free a borrowed record at scope exit (loft#974)\n{read}"
+        !read.contains("OpFreeRef(it(") || copied,
+        "the caller must not free a borrowed record at scope exit (loft#974): `it` is freed, \
+         and the call's borrowed return is not copied first\n{read}"
     );
 }
 
