@@ -948,7 +948,9 @@ fn align(t: ir::TypeT) -> integer {
   }
 }
 
-// `slots_v2::slot_kind`: a slot a free releases, or one held in place.
+// `slots_v2::slot_kind`: a slot a free releases, or one held in place.  A `τ?` shares `τ`'s
+// storage, so it carries `τ`'s kind (@PLN25): a nullable heap local classed as held in place
+// would lose its free and the interval it extends.
 fn ref_slot(t: ir::TypeT) -> boolean {
   match t {
     TyOptional { inner } => ref_slot(inner),
@@ -971,7 +973,9 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 
 // `slots_v2::assign_slots_v2`: each local, in order of its first definition, at the lowest
 // aligned offset no live local of another kind or size overlaps, and that does not straddle a
-// loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot.
+// loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot
+// and gets no interval of its own (@FR-R-LoopSlot).  The algorithm is SPEC.md § 2
+// (doc/claude/plans/finished/04-slot-assignment-redesign/).
 #long "inherited"
 pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer) {
   kept: vector<Alias> = [];
