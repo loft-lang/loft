@@ -522,6 +522,8 @@ pub fn compile_bundle_with_diags(
     finish_elab_passes(e, tree ?? 0, upto);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
     el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
+    post_scope_lints::c_binding_call_unsupported(e, e.b);
 
     if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
       rep.stop_code = 4;
