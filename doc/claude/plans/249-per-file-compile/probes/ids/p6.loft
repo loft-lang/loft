@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a closure captures `defs`, a part of a parameter whose type `g` declares: the
+// closure's record reads the same whether `g` was parsed or placed.  Prints `7 2 33`.
+use g;
+
+fn total(b: g::Bundle, at: integer) -> integer {
+  defs = b.data.defs;
+  state = [0, 0];
+  g::walk(defs[at]?.code, fn(n: integer) {
+    state[0] = state[0]! + n;
+    state[1] = len(defs);
+  });
+  state[0]! * 0 + state[0]! + state[1]! * 0
+}
+
+// `kept` is a copy (`@FR-B-Copy`): `g::mark` writes through what it is handed, so the view
+// is materialised whether `g` was parsed or placed (its header's `@writes`).
+fn marked(b: g::Bundle) -> integer {
+  kept = b.data.defs;
+  g::mark(kept[0]!);
+  len(kept[0]!.code) * 10 + len(b.data.defs[0]!.code)
+}
+
+fn main() {
+  b = g::Bundle { data: g::Data { defs: [g::Def { name: "a", code: [3, 4] }, g::Def { name: "b", code: [] }] }, tag: 1 };
+  println("{total(b, 0)} {len(b.data.defs)} {marked(b)}");
+}

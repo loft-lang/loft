@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — records a closure of another file captures a part of.
+pub struct Def { pub name: text, pub code: vector<integer> }
+pub struct Data { pub defs: vector<Def> }
+pub struct Bundle { pub data: Data, pub tag: integer }
+
+pub fn walk(xs: vector<integer>, f: fn(integer)) {
+  for x in xs { f(x); }
+}
+
+// Writes through its parameter: a caller's view of what it hands over must be a copy.
+pub fn mark(d: Def) {
+  d.code += [9];
+}

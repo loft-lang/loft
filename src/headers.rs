@@ -555,6 +555,10 @@ pub struct Header {
     /// The file's own functions (by their place among its declarations) whose body is loft
     /// code: a declaration carries no code, and a caller asks (`Data::has_loft_body`).
     pub bodied: Vec<u32>,
+    /// The parameters each of those functions writes through, where it writes any
+    /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
+    /// copied when the callee may write it, and a declaration has no body to ask.
+    pub writes: Vec<(u32, Vec<u16>)>,
 }
 
 /// The header of file `source` of a compiled program.
@@ -655,7 +659,29 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
             .filter(|&(_, &d)| data.has_loft_body(d))
             .map(|(i, _)| i as u32)
             .collect(),
+        writes: written_params(data, &own),
     }
+}
+
+/// [`Header::writes`]: by place among the file's declarations, each loft function's written
+/// parameters, in order.
+fn written_params(data: &Data, own: &[u32]) -> Vec<(u32, Vec<u16>)> {
+    let mut memo = crate::fxhash::FxHashMap::default();
+    let mut out = Vec::new();
+    for (i, &d) in own.iter().enumerate() {
+        if !data.has_loft_body(d) {
+            continue;
+        }
+        let mut w: Vec<u16> =
+            crate::use_analysis::callee_written_params(data, d, &mut memo, &mut Vec::new())
+                .into_iter()
+                .collect();
+        if !w.is_empty() {
+            w.sort_unstable();
+            out.push((i as u32, w));
+        }
+    }
+    out
 }
 
 /// The libraries file `source` uses, each by its label and the file it was read from.
@@ -703,8 +729,22 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
         .into_iter()
         .filter(|&d| package || shown(d))
         .map(|d| {
-            // Whether the body is loft code is read by a caller (`Data::has_loft_body`).
-            let body = if data.has_loft_body(d) { " bodied" } else { "" };
+            // Whether the body is loft code, and which parameters it writes through, are
+            // read by a caller (`Data::has_loft_body`, `Header::writes`).
+            let body = if data.has_loft_body(d) {
+                let mut w: Vec<u16> = crate::use_analysis::callee_written_params(
+                    data,
+                    d,
+                    &mut crate::fxhash::FxHashMap::default(),
+                    &mut Vec::new(),
+                )
+                .into_iter()
+                .collect();
+                w.sort_unstable();
+                format!(" bodied {w:?}")
+            } else {
+                String::new()
+            };
             (format!("{}{body}", keys.def(d)), declaration(data.def(d)))
         })
         .collect();
@@ -982,6 +1022,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = header.bodied.iter().map(u32::to_string).collect();
         let _ = writeln!(keys, "@bodied {}", list.join(" "));
     }
+    for (i, w) in &header.writes {
+        let list: Vec<String> = w.iter().map(u16::to_string).collect();
+        let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
+    }
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -1015,6 +1059,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         width32: false,
         api: 0,
         bodied: Vec::new(),
+        writes: Vec::new(),
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -1043,6 +1088,13 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else if let Some(list) = line.strip_prefix("@bodied ") {
             header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(list) = line.strip_prefix("@writes ") {
+            let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());
+            if let Some(i) = n.next() {
+                header
+                    .writes
+                    .push((i, n.filter_map(|p| u16::try_from(p).ok()).collect()));
+            }
         } else {
             header.type_keys.push(line.to_string());
         }
@@ -1107,6 +1159,10 @@ pub fn place(
     }
     data.bodied_elsewhere
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
+    for (i, w) in &header.writes {
+        data.written_elsewhere
+            .insert(placed[*i as usize], w.iter().copied().collect());
+    }
     data.rebuild_indices();
     // The tuples the declarations name, made as the parser makes them: innermost first,
     // which is last in the header (a tuple's fields name the tuples inside it after it).

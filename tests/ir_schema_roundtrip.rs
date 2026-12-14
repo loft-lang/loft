@@ -544,7 +544,10 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// passes.  In `p5` a field default of `main` builds a value of its own type: placing `k`
 /// numbers the types after it differently from the parse, so the default's type row (a plain
 /// `Int`) is mapped through its key (`@PLN249 B6`), and the default's own work-ref is numbered
-/// in a table of the field's own, whatever was parsed or placed before it.
+/// in a table of the field's own, whatever was parsed or placed before it.  In `p6` a caller
+/// hands a view to a placed function: it stays a view when the function writes nothing
+/// through that parameter and is copied when it does, as with the function parsed (the
+/// header's `@writes`, `use_analysis::callee_written_params`).
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 /// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
@@ -567,6 +570,7 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
         ("p3.loft", &["w"][..], &[][..]),
         ("p4.loft", &[][..], &["n", "p", "m"][..]),
         ("p5.loft", &["k", "f"][..], &["c1", "c2"][..]),
+        ("p6.loft", &["g"][..], &[][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));

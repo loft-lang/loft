@@ -6434,6 +6434,9 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: HashSet<u32>,
+    /// @PLN249 — the parameters each of [`Self::bodied_elsewhere`]'s functions writes through,
+    /// from its header (`headers::Header::writes`); absent is none.
+    pub written_elsewhere: HashMap<u32, HashSet<u16>>,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
     /// read facts the scope pass leaves on each function that the program cache's image does
     /// not carry (scopes, loops, intervals), so a program is closed BEFORE its image is taken
@@ -7535,6 +7538,7 @@ impl Data {
             open_world: false,
             per_file: false,
             bodied_elsewhere: HashSet::new(),
+            written_elsewhere: HashMap::new(),
             inline_open_lambdas: false,
             program_closed: false,
             ledger_sites: Vec::new(),

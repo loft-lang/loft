@@ -10696,7 +10696,9 @@ pub(crate) fn call_written_roots(
             let params = callee_written_params(data, *callee, memo, &mut Vec::new());
             for (i, arg) in args.iter().enumerate() {
                 if params.contains(&(i as u16))
-                    || (*def.code() == Value::Null && !native_reads_its_arguments(def.name()))
+                    || (*def.code() == Value::Null
+                        && !data.bodied_elsewhere.contains(callee)
+                        && !native_reads_its_arguments(def.name()))
                     || matches!(
                         def.attributes.get(i).map(|a| a.typedef.base()),
                         Some(Type::RefVar(_))
@@ -11020,6 +11022,14 @@ pub(crate) fn callee_written_params(
 ) -> HashSet<u16> {
     if let Some(w) = memo.get(&callee) {
         return w.clone();
+    }
+    // A function placed from its header has no body here: the header says what it writes.
+    if data.bodied_elsewhere.contains(&callee) {
+        return data
+            .written_elsewhere
+            .get(&callee)
+            .map(|w| w.iter().copied().collect())
+            .unwrap_or_default();
     }
     if let Some(w) = summarised_written_params(data, callee) {
         return w;
