@@ -9,6 +9,17 @@ use super::{
 use crate::data::AliasFact;
 use crate::variables::VarName;
 
+/// @PLN196 — the functions that load a store image, by key: a call of one is wrapped in the
+/// upgrade drain (`Parser::synth_upgrade_drain`).  By name in every source: `swap_world` is
+/// declared by the `engine_host` library, which `def_nr` (this source and the stdlib) does not
+/// search.
+pub(crate) const STORE_LOADS: [&str; 4] = [
+    "n_store_load",
+    "n_store_load_url",
+    "n_store_load_url_trusted",
+    "n_swap_world",
+];
+
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
 ///
 /// Two halves, because they reach different arms.  A VISIBLE parameter is one the author wrote
@@ -10475,18 +10486,10 @@ impl Parser {
     /// ([`Self::synth_upgrade_fills`]) and then finishes the call (`Stores::owed_finish`).
     /// A program that calls none of them gets no drain.
     fn synth_upgrade_drain(&mut self) {
-        // By name in every source: `swap_world` is declared by the `engine_host` library, which
-        // `def_nr` (this source and the stdlib) does not search.
-        const LOADS: [&str; 4] = [
-            "n_store_load",
-            "n_store_load_url",
-            "n_store_load_url_trusted",
-            "n_swap_world",
-        ];
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
-                    && LOADS.contains(&self.data.def(d).name())
+                    && STORE_LOADS.contains(&self.data.def(d).name())
             })
             .collect();
         if loads.is_empty() {
@@ -10496,7 +10499,9 @@ impl Parser {
         let callers: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| d != drain && Self::calls_unwrapped(&self.data.def(d).code, &loads, drain))
             .collect();
-        if callers.is_empty() {
+        // A function placed from a header has no code here: its file says whether it calls a
+        // loader (`headers::Header::loads`), and its own build wraps the call.
+        if callers.is_empty() && !self.data.loads_elsewhere {
             return;
         }
         if drain == u32::MAX {

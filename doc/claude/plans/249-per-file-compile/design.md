@@ -279,9 +279,16 @@ fixpoint), the class of the result's ownership (`use_analysis.rs`).
   argument" verdicts fell on different refs (lil_elab's `n_member_inner`, `n_scan_block`,
   `n_eval_remove`, `n_use_decl`).  `LOFT_TRACE_WORK_BUFFER=1` names the call path behind
   each "on a cycle" verdict.
+- **A placed file that loads a store says so** (`@loads`): the program makes the upgrade
+  drain and the fill functions of every computed field default only when some body calls a
+  store loader (`Parser::synth_upgrade_drain`), and a placed body is not here to be read.
+  lil loads its images only in `loft_ir::load`, which is placed, so the program made no fill
+  function at all.  Guard: `probes/ids/p12.loft`.
 - **Measured on lil_elab** (`--check`, 39 libraries placed, the rest parsed for cycles or
-  for using a parsed file): 162 of 163 files declare what the whole parse declares.  The
-  one left is `main`'s fill hook `n___fill_El__loop_walks`, made only in the whole parse.
+  for using a parsed file): 163 of 163 files declare what the whole parse declares.  A
+  measurement counts the files placed (`LOFT_TRACE_HEADERS=1`, `placed from`): a header
+  written by another build is not placed (`written by another build`), and every file then
+  agrees because every file was parsed.
 - **What a callee writes through** travels in the header too (`@writes`, from
   `use_analysis::callee_written_params`): a caller copies a view it hands to a callee that
   may write it.  A placed function has no code here, and `call_written_roots` read a
@@ -313,6 +320,12 @@ in the header.  One cell each.
 
 First count the cycles in loft's own tree and the libraries (a script over `use` lines); the
 count decides between "a cycle compiles as one file with one header" and a refusal.
+
+- **Counted in lil** (`selfhost/src`, 190 files): 76 files sit in 4 cycles — the
+  elaborator's 48 (`el_*`), the scope pass's 24 (`scope_*`), and two pairs.  An elaborator
+  recurses through expressions by nature, so a refusal would keep lil from ever building per
+  file: **a cycle compiles as one unit with one header.**  Today a file in a cycle, and every
+  file that uses one, is parsed (`place_file`); that is why lil_elab places 39 of 163.
 
 ### B8 — one file's front end and C (L) — README `P4`
 
@@ -385,7 +398,8 @@ seed (`selfhost/src/el_buffers.loft`, README `Q11`), and placing a header at a `
 (`headers::place`, the tuples it makes), the API stamp (`headers::api_stamp`), and the
 work buffers a placed callee declares (`seed_placed_work_buffers`, `add_defaults` leaving
 them to Phase B, `Data::has_loft_body`), and a placed function's written parameters
-(`@writes`, `Data::written_elsewhere`).  A field default's table has its twin
+(`@writes`, `Data::written_elsewhere`), and a placed file's store loads (`@loads`,
+`Data::loads_elsewhere`, read by `el_upgrade::synth_upgrade_drain`).  A field default's table has its twin
 (`el_definitions::field_table`), but a default lowered into a function of its own
 (`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.

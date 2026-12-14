@@ -550,7 +550,9 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// header's `@writes`, `use_analysis::callee_written_params`).  In `p7` an element of a placed
 /// accessor's answer is read through a container the caller names (`Data::loft_defined`), and
 /// in `p9` a closure hands a captured record to a placed function that only reads it
-/// (`Data::is_native_callee`): each as with the function parsed.
+/// (`Data::is_native_callee`): each as with the function parsed.  In `p12` the program loads a
+/// store image only through placed `ld`, and still makes the upgrade drain and the fill
+/// functions of `ld::Box`'s computed defaults (the header's `@loads`).
 /// @falsified-at: e55a6255e2 — by hand: `headers::place` leaving a tuple stub's mark unpatched
 /// → `p2.loft` fails (`y`'s tuple types name no definition).
 /// @falsified-at: e09a894172 — by hand: `seed_placed_work_buffers` not seeding → `p3.loft`
@@ -567,6 +569,8 @@ fn every_number_a_header_holds_says_what_it_numbers() {
 /// @falsified-at: ff8150928f — `p7.loft` fails (`main::n_value_of` returns a view of `st`
 /// where the parse returns into `__retbuf`), and `p9.loft` fails (`__closure_count_0` adopts
 /// `d`, which the parse borrows).
+/// @falsified-at: da7d4fdbda — `p12.loft` fails (`main::n___fill_Box__ks` only in the header:
+/// with `ld` placed the program saw no caller of `store_load` and made no fill function).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_program_checked_against_placed_headers_declares_what_it_parses() {
@@ -581,6 +585,7 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
         ("p6.loft", &["g"][..], &[][..]),
         ("p7.loft", &["h"][..], &[][..]),
         ("p9.loft", &["g"][..], &[][..]),
+        ("p12.loft", &["ld"][..], &[][..]),
     ] {
         let headers =
             std::env::temp_dir().join(format!("loft-place-{}-{program}", std::process::id()));

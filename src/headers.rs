@@ -559,6 +559,10 @@ pub struct Header {
     /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
     /// copied when the callee may write it, and a declaration has no body to ask.
     pub writes: Vec<(u32, Vec<u16>)>,
+    /// One of the file's own bodies calls a store loader (`parser::STORE_LOADS`): a program
+    /// that places the file makes the upgrade drain that call is wrapped in, and the fill
+    /// functions the drain calls (`Parser::synth_upgrade_drain`).
+    pub loads: bool,
 }
 
 /// The header of file `source` of a compiled program.
@@ -660,7 +664,15 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
             .map(|(i, _)| i as u32)
             .collect(),
         writes: written_params(data, &own),
+        loads: own.iter().any(|&d| calls_a_store_load(data, d)),
     }
+}
+
+/// Does `d`'s body call a store loader?  A placed function answers from its header.
+fn calls_a_store_load(data: &Data, d: u32) -> bool {
+    data.def(d).code.any_node(&mut |v| {
+        matches!(v, Value::Call(c, _) if crate::parser::STORE_LOADS.contains(&data.def(*c).name()))
+    })
 }
 
 /// What a placed file's bodies do, which a caller asks and a declaration cannot answer: which
@@ -1029,6 +1041,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     if header.width32 {
         keys.push_str("@width32\n");
     }
+    if header.loads {
+        keys.push_str("@loads\n");
+    }
     let _ = writeln!(keys, "@api {:016x}", header.api);
     if !header.bodied.is_empty() {
         let list: Vec<String> = header.bodied.iter().map(u32::to_string).collect();
@@ -1072,6 +1087,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         api: 0,
         bodied: Vec::new(),
         writes: Vec::new(),
+        loads: false,
     };
     for line in lines {
         if let Some(len) = line.strip_prefix("@source ") {
@@ -1096,6 +1112,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.package = true;
         } else if line == "@width32" {
             header.width32 = true;
+        } else if line == "@loads" {
+            header.loads = true;
         } else if let Some(api) = line.strip_prefix("@api ") {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else if let Some(list) = line.strip_prefix("@bodied ") {
@@ -1236,6 +1254,7 @@ pub fn place(
         data.note_package_file(file);
     }
     data.set_width32(source, header.width32);
+    data.loads_elsewhere |= header.loads;
     data.rebuild_indices();
     for (q, label) in &header.aliases {
         if let Some(&lib) = used.get(label)
