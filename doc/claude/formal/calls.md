@@ -449,10 +449,12 @@ DESIGN_DECISIONS.md @C123.
   (F-Test)    a TEST is a zero-parameter function written `#test` on the line before its
               definition (C23-R10).  `loft --tests` runs a file's tests, and a program
               without `main` is run as its tests — the same functions on every backend
-              (C23-D1).  A name means nothing: a helper named `test_data` is a helper, and a
-              file that marks no test runs every zero-parameter function, a `test_*` among
-              them.  `#test` before anything else, or before a function with parameters, is
-              refused.
+              (C23-D1).  A test's name selecting it to run is not one of its arguments:
+              `arguments()` inside a test lists only what follows the selector, `[]` under
+              `loft --tests`.  A name means nothing: a helper named `test_data` is a helper,
+              and a file that marks no test runs every zero-parameter function, a `test_*`
+              among them.  `#test` before anything else, or before a function with
+              parameters, is refused.
 
   (F-Mark)    a DEVIATION MARKER says, with its reason, that a routine or a loop departs
               from the coding standard on purpose (@C199).  On the lines before a

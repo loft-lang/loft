@@ -566,7 +566,9 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
   anchor = if load::program_relative(b) { 1 } else { 0 };
   dups = cgen_names::duplicate_fn_names(b);
   wrappers = "";
-  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
+  // The selector in `argv[1]` stands where a program's path stands: taken out before
+  // `loft_start`, so `arguments()` lists only what follows it (loft#2905).
+  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    if (argc > 1) {{ argv[1] = argv[0]; argv++; argc--; }}\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
   for d in tests {
     i = d#index;
     def = b.data.definitions[d]!;
