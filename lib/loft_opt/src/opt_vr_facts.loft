@@ -134,7 +134,9 @@ fn fw_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: v
   }
 }
 
-// `dead_buffers`: the buffers of `d` whose every mention the value form drops.
+// `dead_buffers`: the buffers of `d` whose every mention the value form drops (@PLN157 § V-ah):
+// among them the pool's release of a reused buffer never minted (loft#1549), and the null test
+// in front of a lazy buffer's mint, which goes with the mint (`@FR-O-LazyBuffer`).
 pub fn dead_buffers(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: vector<integer>) -> vector<boolean> {
   def = b.data.definitions[d]!;
   nv = len(def.variables.variables);
