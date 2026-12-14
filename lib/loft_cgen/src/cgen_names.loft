@@ -119,15 +119,17 @@ pub fn rust_fn_ident(name: text) -> text {
 
 // The C name of function `d` (`c_name`, `disambiguated_fn_ident`): its own, or with a hash of
 // its defining file where two functions share the name.  A standard-library definition without
-// a body is the runtime's and keeps its bare name.
+// a body is the runtime's and keeps its bare name: a library may define a free function of the
+// same name (@C97), and only the functions a unit writes share its one namespace.  The pair
+// (name, defining file) is unique only while one file is read into one source (loft#1080).
 pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   def = b.data.definitions[d]!;
   runtime_provided = !binds::has_code(def) && opt_names::is_stdlib(def);
   if !(dups[d] ?? false) || runtime_provided {
     return rust_fn_ident(def.name);
   }
-  // FNV-1a over the defining file's NAME (`source_name::name`): the same in every checkout
-  // and run.
+  // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
+  // same in every checkout and run.
   h = 2166136261;
   file = name_from(def.position.file, program_dir(main_file(b)), std_dir(b));
   for i in 0..file.size() {
