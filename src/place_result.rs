@@ -1712,12 +1712,12 @@ impl LoopCx<'_> {
             || self.views.keys().any(|w| mentions(node, *w))
     }
 
-    /// A statement of the turn after the bind.  `last` marks the turn's final statement,
-    /// where the local's per-turn free stands.
+    /// A statement of the turn after the bind.  `last` (the turn's final statement) is not
+    /// read: the local's own free against the buffer is admitted wherever it stands.
     fn stmt(&mut self, node: &Value, last: bool) -> Result<(), &'static str> {
         let n = node.unspan();
-        // The turn's own free of the local against the buffer: a no-op once placed (the
-        // local IS the buffer), kept as it is.
+        // The turn's own free of the local against the buffer (`OpFreeRefIfDistinct(v, buf)`):
+        // a no-op once placed (the local IS the buffer), kept as it is, at any position.
         let _ = last;
         if is_pair_free(n, self.v, self.buf, self.ops) {
             return Ok(());

@@ -185,6 +185,16 @@ Plan-15 phase 06 will trim the legacy "Implementation path" section once
 the matrix is complete; the C2 cells in `tests/closure_matrix.rs` plus the
 leak guards above are the canonical regression record for this surface.
 
+#### A variable that handed its value off drops nothing, and still frees
+
+A variable whose value an `OpCopyRecord` handed off — with the source-free bit (`0x8000`,
+the move an element append makes of a value dead after the copy), or into a FIELD
+destination (a droppable moved into a container, `(H-Move)`) — gets no scope-exit DROP
+(`collect_drop_transferred`).  Only the drop is suppressed: in the first case the store is
+already freed, in the second the variable keeps its own copy, and the ordinary sweep's free
+is null-tolerant either way.  Only a plain `Var` source is marked; any other expression
+names no slot that could carry a drop.
+
 ---
 
 ## Summary: Text vs Reference vs Function freeing
