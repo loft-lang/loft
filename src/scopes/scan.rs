@@ -611,7 +611,7 @@ impl Scopes<'_> {
                     // or (under `LOFT_NO_ADOPT_FIRST_BIND`) copies; the parser's dep on the
                     // call's buffer is not a borrow (loft's inline container `f().pts[i]` over
                     // such a callee leaked one record per call — and again with the switch
-                    // off while this asked the switched predicate, loft#1704).
+                    // off while this asked the switched predicate).
                     let adopts = bl.operators.iter().any(|op| {
                         matches!(op.unspan(), Value::Set(w, value)
                         if w == orig_ret
@@ -651,8 +651,8 @@ impl Scopes<'_> {
                 // bytes, nothing adopts the `String`.  Registered in the block, the local was
                 // the block's `ret_var` — excluded from its exit frees — and no outer scope
                 // knew it, so the interpreter never released it: one buffer per evaluation,
-                // unbounded in a loop (loft#1907).  `--native` could not name it inside a
-                // generator either, whose locals are state fields (loft#1937).
+                // unbounded in a loop.  `--native` could not name it inside a
+                // generator either, whose locals are state fields.
                 //
                 // Home it at the function body scope BEFORE the block is scanned, with its
                 // init lifted to the root (the `__blk_N` hoist's home): every pass reuses the
@@ -663,12 +663,12 @@ impl Scopes<'_> {
                 // field capture is bound in the match block and handed out by the arm's
                 // `struct_match` block inside it, so the match block's last operator is that
                 // block, not the capture — `x = match n { N { nm } => nm }; x` leaked `nm`
-                // once per call (the loft#2353 cell under valgrind).
+                // once per call.
                 // …and through the arms of an `if`: a value `match` whose arm leaves by `return`
                 // keeps its value form, an `if` chain whose leaves are the `_ncr_N` an element
                 // read binds, a literal and the leaving arm.  Read through only the last
                 // operator, that temp stayed the match block's, and its exit free ran after the
-                // block's value — the interpreter read a released text (loft#2526).
+                // block's value — the interpreter read a released text.
                 if hoisted_ref.is_none()
                     && self.scope >= 1
                     && matches!(bl.result.base(), Type::Text(_))
@@ -977,7 +977,7 @@ impl Scopes<'_> {
                     ops.push(call);
                     Value::Insert(ops)
                 } else {
-                    // @PLN90 / loft#506 — run the store-back postamble AFTER the call.  For a
+                    // loft#506 — run the store-back postamble AFTER the call.  For a
                     // non-void call, capture the result into a temp so the Insert still yields
                     // the CALL's value; a scalar must NOT be inline-ref (freeing a scalar-as-ref
                     // corrupts the store), so use a plain slotted temp.
@@ -1017,7 +1017,7 @@ impl Scopes<'_> {
                 // other var-carrying node (`Var`, `TupleGet`, `FnRefDnr`, … below).  A `Set`
                 // to a name whose block has ended starts a NEW binding (`@FR-B-Scope`) with a
                 // slot of its own (`scan_set` → `copy_variable`), and a call through the name
-                // must reach that binding, never the ended one (loft#1679).  `--native` names
+                // must reach that binding, never the ended one.  `--native` names
                 // its locals `var_<name>`, so both bindings share one Rust local there and a
                 // missing remap is invisible: the interpreter is where it shows.
                 let call = Value::CallRef(*self.var_mapping.get(v_nr).unwrap_or(v_nr), ls);
@@ -1038,7 +1038,7 @@ impl Scopes<'_> {
                 // the `Insert` a lifted argument made (`visit(t, []);`, the vector literal hoisted)
                 // hid the shape below, so the discarded call's owned result was never lifted
                 // and nothing freed it, one record per evaluation.  The position stays on the
-                // final value, as `scan_set`'s flatten keeps it (loft#1884).
+                // final value, as `scan_set`'s flatten keeps it.
                 // `LOFT_NO_DROP_SPAN_PEEL=1` leaves the span in place.
                 let scanned = match scanned {
                     Value::Span(b)
@@ -1171,7 +1171,7 @@ impl Scopes<'_> {
                 // split binding (`scan_set`'s `copy_variable`) gives the second binding its
                 // own slot and the index this walk copies through is the FIRST one's.  The
                 // enumeration is what keeps failing — `FnRefDnr`/`FnRef` were added one
-                // release after `Var`/`TupleGet`, `CallRef` one after those (loft#1679) —
+                // release after `Var`/`TupleGet`, `CallRef` one after those —
                 // so name the set here: dropping an arm is then a failed assertion rather
                 // than a wrong slot read on one backend.
                 debug_assert!(
@@ -1255,7 +1255,7 @@ impl Scopes<'_> {
     /// read inline: formatted, passed, a field read off it) is the STATEMENT's, as an inline
     /// call's lift is: its record dies with the statement that read it.  Registered at the
     /// function's head, the temp held it to the frame's end, after the hooks of every local
-    /// declared before it (loft#2741).  So the head registration is forgotten and the block's
+    /// declared before it.  So the head registration is forgotten and the block's
     /// own bind is the temp's first, in the `??` block's scope; the block's result borrows it,
     /// so the value-block hoist hands it to the enclosing scope, exactly as it does a lift.
     /// Each default's holder (`?? mk(5)`'s buffer) goes with it, so its first bind in the arm
@@ -1592,7 +1592,7 @@ impl Scopes<'_> {
                         // on the slot is the opposite trade and is wrong for it: the
                         // slot may have no free of its own, and then neither store is
                         // released.  Measured — widening both branches leaked across
-                        // sixteen suites (loft#1201).
+                        // sixteen suites.
                         let vector_alias_only =
                             vector_shaped && !adopts_fresh_store && !publishes_through_ref;
                         if !vector_alias_only
@@ -1736,8 +1736,8 @@ impl Scopes<'_> {
     ///
     /// `OpGetField` / `OpGetVector` / `OpGetEnum` read into their first argument's
     /// record, so a chain of them still points at the variable the chain starts
-    /// from — the same "walk the getters to the root" fact loft#666 needed for a
-    /// `match` subject. A chain rooted in a CALL produces a value of its own and
+    /// from — the same "walk the getters to the root" fact a `match` subject
+    /// needs. A chain rooted in a CALL produces a value of its own and
     /// roots nothing.
     ///
     /// The result of a `??` block is a variable assigned EARLIER in the block
@@ -1755,7 +1755,7 @@ impl Scopes<'_> {
         }
         // The result is the last op that is not a scope-exit release — a free, or the guarded
         // drop hook before it (`@FR-H-Drop`; read as the result, one hoisted temp's hook hid the
-        // result and the temps it borrows stayed behind, loft#2741); take every var it could
+        // result and the temps it borrows stayed behind); take every var it could
         // evaluate to (both arms of an `if`, etc.).
         let Some(result) = ops.iter().rev().find(|o| {
             scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
@@ -1836,13 +1836,12 @@ impl Scopes<'_> {
 /// down the chain of TAIL blocks: `insert_free` places an enclosing scope's frees into the
 /// block that is that scope's value, so a lift hoisted twice (out of a block, then out of the
 /// block whose value it is) had its first free planted inside the inner block ahead of the read
-/// that still needed it, beside the one the outer scope then emitted (loft#2327,
-/// `@FR-O-Detach`).  Only the tail chain: a block elsewhere in the list is a statement whose
+/// that still needed it, beside the one the outer scope then emitted (`@FR-O-Detach`).  Only the tail chain: a block elsewhere in the list is a statement whose
 /// frees belong to its own scope.
 fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
     // The hoist hands the whole release to the outer scope: the free, and the drop hook's
     // guarded call before it (`@FR-H-Drop`: once, at the structure's death).  Left behind, the
-    // hook ran at the block's exit and again at the outer scope's (loft#2741).
+    // hook ran at the block's exit and again at the outer scope's.
     // `LOFT_NO_HOIST_DROP_HOOK=1` leaves the hook in the block.
     let hooks = !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_DROP_HOOK").is_some());
     ops.retain(|op| {

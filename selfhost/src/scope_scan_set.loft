@@ -1916,6 +1916,8 @@ fn pair_call_buffers(s: scope_scan::Scopes, f: ir::Function, v: integer, value: 
         av_scope = scope_of(s, av);
         nh = scope_scan::get(s.ncc_home, v);
         v_scope = if nh >= 0 { nh } else { scope_of(s, v) };
+        // A buffer is never its own witness: `__ref_N = f(__ref_N)` captures the answer into the
+        // buffer it was handed, which gives the value its owner (loft#1013).
         if av == v {
           continue;
         }
