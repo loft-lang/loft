@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @I64 — the analyses every backend asks.
 // @PLN91 — `src/opt/keyed_entry.rs` transcribed (`@FR-R-KeyedEntry`): `h += [T{k: key, …}]`
 // written into the entry the key names.  The literal's values are evaluated first (STAGED, in
 // program order), then `keyed_entry_ints` / `keyed_entry_text` answers the entry under the key —
@@ -107,7 +108,8 @@ fn field_is_group_member(b: ir::Bundle, struct_tp: integer, byte_off: integer) -
   false
 }
 
-// `subscript_keys`: the offsets of the hash's key parts when the entry under the key may be
+// `subscript_keys`, the SUBSCRIPT clause at the `@FR-R-InPlaceLiteral` keyed site
+// `coll[k₁, …] = T{…}`: the offsets of the hash's key parts when the entry under the key may be
 // OVERWRITTEN in place of removed and claimed again; empty for none.
 fn subscript_keys(b: ir::Bundle, tp: integer, writes: vector<ir_keyed_place::Setter>) -> vector<integer> {
   if !enabled() {
