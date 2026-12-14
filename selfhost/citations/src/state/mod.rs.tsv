@@ -1,2 +1,101 @@
-uncarried	142
+uncarried	1
 port	lib/loft_vm/src/state.loft
+registered	@C170	The `D!:` control channel links a run to the Rust host's debugger; the port runner has none.
+registered	@C171	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	@C177	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@C182	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@C71	The port runs a library from its loft source in its own runner and loads no compiled library.
+registered	@C80	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
+registered	@FR-C-Boundary	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
+registered	@FR-C-Det	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	@FR-C-Shared	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	@FR-Col-Lookup	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@FR-G-Key	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@FR-H-Claim	The port writes stack bytes through the C runtime's typed stores, which drop nothing the bytes held.
+registered	@FR-H-FreeAll	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@FR-H-FreeTwice	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@FR-L-FnRef	The port refuses a call through a reference to a native: "not carried: a call through a reference to a native" (`fn_call_ref_to`).
+registered	@FR-L-Null-Text	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@FR-L-OutOfLine	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@FR-N-Shape	Cited by the debugger's frame edits and the release of a halted run's texts; the port has no debugger and releases its stack store whole when it stops.
+registered	@FR-R-CallLine	The port's fault names no call stack, so no call's line or frame variables are looked up.
+registered	@FR-R-CodeBase	A Rust raw-pointer or inlining shape of the interpreter loop; the port reads its code and stack through `crt`'s typed reads, with nothing cached to keep.
+registered	@FR-R-Cold	A Rust raw-pointer or inlining shape of the interpreter loop; the port reads its code and stack through `crt`'s typed reads, with nothing cached to keep.
+registered	@FR-R-DispatchPublish	The crash context published for the Rust host's signal handler; the port runner stops through `stop` with its reason.
+registered	@FR-R-ElementPath	The port reads a vector element through the C runtime's `vec_get`.
+registered	@FR-R-FastTable	A Rust raw-pointer or inlining shape of the interpreter loop; the port reads its code and stack through `crt`'s typed reads, with nothing cached to keep.
+registered	@FR-R-HotInline	A Rust raw-pointer or inlining shape of the interpreter loop; the port reads its code and stack through `crt`'s typed reads, with nothing cached to keep.
+registered	@FR-R-OperandSpan	A Rust raw-pointer or inlining shape of the interpreter loop; the port reads its code and stack through `crt`'s typed reads, with nothing cached to keep.
+registered	@FR-R-StackBase	A Rust raw-pointer or inlining shape of the interpreter loop; the port reads its code and stack through `crt`'s typed reads, with nothing cached to keep.
+registered	@FR-R-WorkerLean	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	@FR-R-LoopSlot	The port lowers loop variables that share their range index's slot.	lib/loft_ir/src/lower.loft
+registered	@FR-R-TailSelf	The port lowers a self tail call to the top of its loop.	lib/loft_ir/src/lower.loft
+registered	@FR-R-RetAdopt	The port's bytecode writer applies the adopted result local.	lib/loft_bgen/src/bgen.loft
+registered	@FR-R-TextBorrow	The port's bytecode writer lays a text view out as an argument's `Str`.	lib/loft_bgen/src/bgen.loft
+registered	@P293	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@P317	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@P324	A debug-build store check of the Rust host's generator frames; the port has none.
+registered	@PLAN49	The runtime phase breadcrumb of the Rust host's timeout report; the port runner has none.
+registered	@PLAN59	The port's runner hands the entry its hidden return buffers in `run_on`.	lib/loft_vm/src/run.loft
+registered	@PLN101	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@PLN103	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@PLN104	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@PLN105	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@PLN130	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	loft#568	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	@PLN11	The port runs a library from its loft source in its own runner and loads no compiled library.
+registered	@PLN119	The port runs a library from its loft source in its own runner and loads no compiled library.
+registered	@PLN199	The port runs a library from its loft source in its own runner and loads no compiled library.
+registered	tests/n2_cdylib.rs	The port runs a library from its loft source in its own runner and loads no compiled library.
+registered	@PLN114	A flag of the Rust bytecode writer, which shares `State`; the port's writer keeps no such state on its runner.
+registered	@PLN118	The Rust host's stale-read detector; the port runner has none.
+registered	@PLN120	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@PLN14	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@PLN16	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@PLN165	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@PLN25	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@PLN98	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	loft#1187	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	loft#1434	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	loft#1449	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	loft#1459	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	loft#1629	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
+registered	@PLN206	The hand-over between a compiled routine and its bytecode under the debugger, and the store diff, are the Rust host's; the port has neither.
+registered	@PLN129	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
+registered	@PLN133	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
+registered	@PLN18	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
+registered	tests/dispatch_reentry.rs	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
+registered	loft#1865	A fresh runtime for a compiled program is the Rust host's; the port builds its state once per run (`new_state`).
+registered	@PLN140	The port runner has no profiler or op census; profiling a run is the Rust host's.
+registered	@PLN179	The port runner has no profiler or op census; profiling a run is the Rust host's.
+registered	loft#1088	The port runner has no profiler or op census; profiling a run is the Rust host's.
+registered	loft#1089	The port runner has no profiler or op census; profiling a run is the Rust host's.
+registered	@PLN226	The twin verification, the censuses and live reload are the Rust host's; the port runner has none.
+registered	@PLN154	The stack shadow is a Rust host checking mode; the port runner has none.
+registered	@PLN54	The stack poisoning of a fresh frame is a Rust host checking mode; the port runner has none.
+registered	STACK_POISON_DESIGN.md	The stack poisoning of a fresh frame is a Rust host checking mode; the port runner has none.
+registered	COROUTINE.md	A debug-build scan of the Rust host for a yielded text into a live store; the port has none.
+registered	SAFE.md	A debug-build scan of the Rust host for a yielded text into a live store; the port has none.
+registered	STACKTRACE.md	The port's fault names no call stack, so no call's line or frame variables are looked up.
+registered	loft#1753	The port's fault names no call stack, so no call's line or frame variables are looked up.
+registered	loft#1834	The port's fault names no call stack, so no call's line or frame variables are looked up.
+registered	loft#2072	The port's fault names no call stack, so no call's line or frame variables are looked up.
+registered	loft#2087	The port's fault names no call stack, so no call's line or frame variables are looked up.
+registered	loft#1262	The source position of a fault and of a paused line is the Rust host's; the port's fault names no line.
+registered	loft#2121	The port's runner ends the whole run on a fault and releases its stack store; it abandons no part of the call stack.
+registered	loft#1053	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	loft#1056	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	loft#1055	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	loft#2112	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
+registered	loft#919	The hang guard is the Rust host's; the port runner has none.
+registered	loft#952	The runtime phase breadcrumb of the Rust host's timeout report; the port runner has none.
+registered	loft#806	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	loft#820	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	loft#860	The end-of-run store audits and leak reports are the Rust host's; the port's runner stops on a fault and names it.
+registered	loft#1172	The command line's store is the C runtime's `arguments()`, which the port's runner hands on.
+registered	loft#1116	Says why the C backend threads no text buffers; the port's `fn_call_ref_to` threads them as the interpreter does (@P387).
+registered	loft#1481	A Rust reference into a frame slot must be aligned; the port reads slots through `crt` and holds no reference.
+registered	loft#935	The port's stack store is grown by the C runtime (`stack_new`), whose stack record spans the whole store.
+registered	loft#2271	The port mints an entry's work buffers as stores of their own, never beside the frames in the stack store.
+registered	tests/frame_headroom.rs	A source check of the Rust host's frame entry; the port keeps the rule in `fn_call`, and the guard reads only the Rust.
+registered	loft#1656	The port's call through a reference with stored texts is `fn_call_ref_store`.	lib/loft_vm/src/state_ops.loft

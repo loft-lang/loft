@@ -55,7 +55,8 @@ fn placed(f: ir::DbField) -> boolean {
   f.name != "enum" && f.position != 65535
 }
 
-// The width of a narrow integer kind, or 0 for any other type.
+// The width a narrow integer kind is stored in (`@FR-L-Narrow`), or 0 for any other type.  A
+// narrow LOCAL is written at this width from its raw slot, not in a field's encoding.
 fn narrow_width(ts: vector<ir::DbType>, tp: integer) -> integer {
   if tp <= 6 {
     return 0;
@@ -71,7 +72,7 @@ fn narrow_width(ts: vector<ir::DbType>, tp: integer) -> integer {
 }
 
 // Is a narrow integer read back sign-extended?  A byte or short whose range starts below zero,
-// and the signed four-byte width; the unsigned one zero-extends.
+// and the signed four-byte width; the unsigned one zero-extends (@PLN47 W2/W3).
 fn narrow_signed(ts: vector<ir::DbType>, tp: integer) -> boolean {
   match ts[tp]!.parts[0]! {
     PtByte { start, nullable: _ } => start < 0,
@@ -181,9 +182,9 @@ fn ser_fields(ts: vector<ir::DbType>, at: crt::Pos, fields: vector<ir::DbField>,
 }
 
 // `OpReadFile` into a value that is not a text: `n` bytes from the File's next position, decoded
-// only when all `n` came and no fewer than the type's width (`dispatch_read_data`) — a narrow
-// integer local as its raw slot, sign-extended by its range; a vector or a record local into the
-// value its slot names.
+// only when all `n` came and no fewer than the type's width, so a short read leaves the value
+// null (STDLIB_FILES.md § `f#read(n) as T`) — a narrow integer local as its raw slot,
+// sign-extended by its range; a vector or a record local into the value its slot names.
 pub fn read(ts: vector<ir::DbType>, file: crt::Pos, val: crt::Pos, n: integer, tp: integer) {
   width = binary_size(ts, tp);
   got = crt::read_file(file.s, file.r, file.p, n, false, width);

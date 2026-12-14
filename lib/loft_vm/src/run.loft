@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The run loop (@PLN91 S1.2, S2.2): the ops `lower.loft` makes, executed by one loop over
-// explicit stacks — one per kind of value, as `lower.loft` sorts them — so a deep recursion in
-// the program is never a deep recursion here.  An operator is loft's own operator, so its
+// The run loop (@PLN91 S1.2, S2.2) of the bytecode executor (@I66): the ops `lower.loft` makes,
+// executed by one loop over explicit stacks — one per kind of value, as `lower.loft` sorts them —
+// so a deep recursion in the program is never a deep recursion here.  An operator is loft's own operator, so its
 // overflow and null are the language's.  What the interpreter does not carry is answered as
 // `refused`, by name, never as a guessed value.
 use ir;
@@ -308,9 +308,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
   sp_text = 0;
   // The entry's frame at the foot of the stack store: its visible arguments the given integers,
   // a hidden vector buffer handed in as a caller hands it — minted before the call
-  // (`owned_vector_null`) and released after it.  A frame's locals are not started: each
-  // first assignment's positional init writes its slot, as the Rust interpreter's do
-  // (`OpReserveFrame` moves the top only).
+  // (`owned_vector_null`, the entry's hidden return buffer of @PLAN59) and released after it.
+  // A frame's locals are not started: each first assignment's positional init writes its
+  // slot, as the Rust interpreter's do (`OpReserveFrame` moves the top only).
   if first.frame_bytes > stk_cap {
     stk_cap = first.frame_bytes * 2;
     crt::stack_grow(stk, stk_cap);
@@ -1420,8 +1420,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         }
       }
       // `OpBindOrCopy(v, tp)` (`state/io.rs:2018`): the call's result and the witness it may
-      // borrow from.  In the witness's store: `OpDatabase` on `v`, then the copy (the flags
-      // carry its source free); otherwise adopted — `v` takes it, nothing freed.  `b` is the
+      // borrow from — the `??` join's witness, which no static fact can settle (@PLN85).  In the
+      // witness's store: `OpDatabase` on `v`, then the copy (the flags carry its source free);
+      // otherwise adopted — `v` takes it, nothing freed.  `b` is the
       // type plus 65536 times the copy's flags.
       BindOrCopy => {
         sp_int -= 6;
@@ -1442,7 +1443,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         }
       }
       // `OpCopyRefOrNull(v, tp)` (`state/io.rs:1961`): an absent result (`rec == 0`) releases
-      // the record `v` was given and binds the sentinel; any other is copied into it.
+      // the record `v` was given and binds the sentinel, so `v == null` holds and no store is
+      // left behind (`@FR-L-Null`: absence is the record part, whatever the store part says);
+      // any other is copied into it.
       CopyRefOrNull => {
         sp_int -= 3;
         at = base + op.a;

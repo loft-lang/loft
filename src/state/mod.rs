@@ -360,7 +360,7 @@ pub(crate) struct CursorPosSlot {
     pub holders: u32,
 }
 
-/// @PLN63 RX1 — a checkpoint of the execution-mutable [`State`] for the reverse-step ring: the
+/// A checkpoint of the execution-mutable [`State`] for the reverse-step ring: the
 /// heap ([`HeapSnapshot`](crate::database::HeapSnapshot)) plus every register a step moves.  The
 /// compile-time maps (`bytecode`, `vars`, `calls`, `line_numbers`, `const_refs`, …) are
 /// execution-invariant, so they are NOT captured.  Restoring one (`State::restore_checkpoint`)
@@ -389,7 +389,7 @@ impl std::fmt::Debug for StepCheckpoint {
     }
 }
 
-/// @PLN63 RX3 — the reverse-step ring depth (how many steps back are retained), from
+/// The reverse-step ring depth (how many steps back are retained), from
 /// `LOFT_REVERSE_DEPTH`, defaulting to 200.  A non-positive / unparseable value → the default.
 fn reverse_depth_from_env() -> usize {
     const DEFAULT_REVERSE_DEPTH: usize = 200;
@@ -502,7 +502,7 @@ pub struct CoroutineFrame {
     /// compares it before touching the slot — otherwise the scope-exit free of an exhausted
     /// handle would release whichever generator inherited its index (loft#835).
     pub generation: u32,
-    /// `(G-Hold)` — how many holders the frame has (loft#1708).  One at creation; a handle
+    /// `@FR-G-Hold` — how many holders the frame has.  One at creation; a handle
     /// that lands in a second holder while its source keeps its own takes another
     /// (`OpCoroutineRetain`), and each release gives one back.  The frame is freed with the
     /// last.
@@ -784,7 +784,7 @@ pub struct State {
     /// `@FR-I-Keep` — the generators made to keep their count (`iterator<T[#count]>`), by
     /// handle: the items taken from each, and its holders.  Kept apart from the frame,
     /// which is freed when the generator runs dry while its count is still read; the entry
-    /// goes with the last holder's release (`(G-Hold)`).
+    /// goes with the last holder's release (`@FR-G-Hold`).
     pub(crate) cursor_counts: std::collections::HashMap<(u16, u32, u32), (i64, u32)>,
     /// `@C177` — the types with their own `operator to_text` (`Data::render_overrides`),
     /// read once from the program's definitions on the first DISPLAY render of a record.
@@ -1475,7 +1475,7 @@ impl State {
                 // misread, and with no hidden buffer the shift is zero.  It takes a
                 // capturing closure that ALSO returns a struct, and then the callee
                 // receives a garbage closure `DbRef` and faults.
-                // loft#1179 / `formal/closures.md` D-clo-7 — remember the store, because
+                // `formal/closures.md` D-clo-7 — remember the store, because
                 // this call site is the only owner it will ever have.  A DIRECT call mints
                 // its return buffer as a caller local that scope exit frees; here the
                 // buffer is minted per call and handed to a callee that may deliver its
@@ -1652,7 +1652,7 @@ impl State {
 
     /// `OpFnRefClosure(f)` — push the closure half of the fn-ref at `f`, a slot distance from
     /// the top of the stack: the record the store-identity tests of a frame's closure holders
-    /// compare (`@FR-L-CapKeep`, loft#1636).
+    /// compare (`@FR-L-CapKeep`).
     pub fn fn_ref_closure(&mut self) {
         let f = self.code::<u16>();
         let closure = self.get_var::<DbRef>(f - 8);
@@ -1897,7 +1897,7 @@ impl State {
         }
     }
 
-    /// loft#1658 (@FR-L-FnRef) — a call through a function value whose function has NO loft body (a native
+    /// `@FR-L-FnRef` — a call through a function value whose function has NO loft body (a native
     /// declared `pub fn name(…) -> T;`).  Its definition's code is a bare return, which a direct
     /// call never enters (`generate_call` emits `OpStaticCall` itself), so jumping there ran
     /// nothing and returned whatever the frame held.  The arguments already sit on the stack as
@@ -1984,7 +1984,7 @@ impl State {
     ///
     /// `OpFreeRefOrHandUp`'s adoption leg: the callee is returning a store it minted itself,
     /// and its caller reads the result as a borrow — so neither of them frees it, and without
-    /// an owner it leaks one store per call (`formal/closures.md` D-clo-13, loft#1186).
+    /// an owner it leaks one store per call (`formal/closures.md` D-clo-13).
     ///
     /// It joins the SAME list a delivered return buffer uses, at this frame's depth, so
     /// [`Self::release_fnref_bufs`] carries it up on the way out by the rule it already
@@ -2137,7 +2137,7 @@ impl State {
         // The buffer the callee HANDED BACK moves up one frame rather than being forgotten.
         // The call site is the only owner it will ever have, and the caller's static type may
         // say it owns nothing — a local that borrows on one assignment and receives this store
-        // on another (loft#1183), a `??` whose other arm hands back the capture (loft#1186), a
+        // on another, a `??` whose other arm hands back the capture, a
         // forwarding frame in the way (loft#1185).  None of those can be answered statically,
         // and none has to be: the store is owned by the frame that currently HOLDS it, and
         // ownership travels with the return value.  A caller that goes on to free it itself
@@ -2200,7 +2200,7 @@ impl State {
     /// this, an early `break` from a generator loop leaks every text local that was
     /// live at the last yield point.
     pub fn free_coroutine(&mut self, gen_ref: &DbRef) {
-        // `(G-Hold)`: a release by one of several holders gives its hold back and nothing more.
+        // `@FR-G-Hold`: a release by one of several holders gives its hold back and nothing more.
         if self.coroutine_slot_matches(gen_ref)
             && let Some(frame) = self.coroutines[gen_ref.rec as usize].as_mut()
             && frame.holds > 1
@@ -2218,7 +2218,7 @@ impl State {
             }
             let mut owned_stores: Vec<DbRef> = Vec::new();
             // A CREATED frame (never advanced) holds its arguments too: a generator handed a
-            // handle took a hold on it at the call (`(G-Hold)`, loft#1708).  Its locals were
+            // handle took a hold on it at the call (`@FR-G-Hold`).  Its locals were
             // never assigned — its bytes end at the arguments — so only those are read.
             if let Some(frame) = self.coroutines[idx].as_mut()
                 && matches!(
@@ -2292,7 +2292,7 @@ impl State {
         };
         // Which locals: `crate::gen_facts::owned_store_local_slots` — a heap local or an iterator
         // that owns its store, not the caller's arguments (a generator handle excepted,
-        // `(G-Hold)`, loft#1708) nor a local a closure record adopted (`@FR-L-CapOwn`).
+        // `@FR-G-Hold`) nor a local a closure record adopted (`@FR-L-CapOwn`).
         for slot in crate::gen_facts::owned_store_local_slots(def) {
             let off = slot as usize;
             if off + std::mem::size_of::<DbRef>() > bytes.len() {
@@ -2893,8 +2893,8 @@ impl State {
     /// while the variable holding the handle lives to the end of its scope, where its
     /// `OpFreeRef` fires.  Comparing the generation stamp in `pos` is what stops that free
     /// — and any late advance — from reaching the generator that inherited the slot.
-    /// `OpCoroutineRetain` — one more holder for the frame `gen_ref` names (`(G-Hold)`,
-    /// loft#1708).  A handle naming no live frame — null, or exhausted and its slot freed —
+    /// `OpCoroutineRetain` — one more holder for the frame `gen_ref` names (`@FR-G-Hold`).
+    /// A handle naming no live frame — null, or exhausted and its slot freed —
     /// takes nothing, and its holders' releases are no-ops for the same reason.
     pub fn coroutine_retain(&mut self, gen_ref: DbRef) -> DbRef {
         let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
@@ -3033,7 +3033,7 @@ impl State {
 
     /// `@FR-I-Peek` — a stash goes with the generator: its last holder, or any holder of one
     /// already run dry.  What a step would have handed over is the stash's until taken
-    /// (`(G-Own)`), so an untaken record, vector or struct-enum — a 12-byte `DbRef` — is
+    /// (`@FR-G-Own`), so an untaken record, vector or struct-enum — a 12-byte `DbRef` — is
     /// released with it; a text views the frame and owns nothing of its own.
     pub(crate) fn release_cursor_stash(&mut self, gen_ref: &DbRef) {
         let key = (gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
@@ -3562,7 +3562,7 @@ impl State {
         self.push_null_value(packed_size);
         // A tuple's reference members answer the reference null too — the frame still names
         // the generator here, so its yield type gives the members' places.  A consumer that
-        // owns what it is handed (`(G-Own)`) releases each member, and a zeroed member names
+        // owns what it is handed (`@FR-G-Own`) releases each member, and a zeroed member names
         // the stack store.
         if let Some(elems) = self.yield_tuple_of(d_nr) {
             self.null_tuple_refs(stack_base, &elems);
@@ -5015,7 +5015,7 @@ impl State {
     /// fixed slot (`stack_cur.pos + args_base + vars.stack(i)`), the same one
     /// [`render_frame_local`](Self::render_frame_local) reads.  The flag
     /// distinguishes a slot holding a 16-byte `Str` borrow — a text **arg**, or a text view
-    /// (@PLN198, `Function::holds_str`) — from a text **local** (a 24-byte owned `String`),
+    /// (`@FR-R-TextBorrow`, `Function::holds_str`) — from a text **local** (a 24-byte owned `String`),
     /// which the edit path writes differently.  `None`
     /// if there is no current frame or no local of that name.
     fn frame_slot(
@@ -6315,7 +6315,7 @@ impl State {
             let path: Vec<&str> = segs.collect();
             self.path_region(base, &path, data)?
         } else {
-            // @PLN63 DB0 — a bare scalar local: watch its **stack** slot, bound to the
+            // A bare scalar local: watch its **stack** slot, bound to the
             // current frame (dropped when that frame returns).  Unlike a heap region this
             // isn't a stable target across frame exit, so it carries a `StackWatchFrame`.
             let (rec, at, tp, _is_arg) = self.frame_slot(expr.trim(), data)?;
@@ -6396,7 +6396,7 @@ impl State {
     /// of a resumed run ([`debug_step`](Self::debug_step)).  Skips a watch whose store
     /// was freed (the value was deallocated) rather than reading stale memory.
     fn poll_watchpoints(&mut self) -> Option<crate::debugger::WatchHit> {
-        // @PLN63 DB1 — drop stack-local watches whose frame has returned (the slot is now
+        // Drop stack-local watches whose frame has returned (the slot is now
         // dead / reused), BEFORE reading — so a popped local never fires a spurious hit.  A
         // heap watch (`frame: None`) survives frame exit and is kept.
         {
@@ -6473,7 +6473,7 @@ impl State {
         }
     }
 
-    /// @PLN63 RX1 — capture the execution-mutable state (heap + registers) for the reverse-step
+    /// Capture the execution-mutable state (heap + registers) for the reverse-step
     /// ring.  `None` when a durable (file-backed) store is live — its file cannot be reversed,
     /// so reverse-stepping is refused for that session (a normal debug session is all
     /// in-memory).  Read-only; take it at a step boundary.
@@ -6493,7 +6493,7 @@ impl State {
         })
     }
 
-    /// @PLN63 RX1 — restore a [`StepCheckpoint`]: the heap bytes + every execution register, so
+    /// Restore a [`StepCheckpoint`]: the heap bytes + every execution register, so
     /// the state is byte-identical to when the checkpoint was taken.  The checkpoint is left
     /// intact (copied, not consumed).  Refresh the paused frame after, so the drill-down
     /// reflects the restored values.
@@ -6511,7 +6511,7 @@ impl State {
         self.active_coroutines.clone_from(&cp.active_coroutines);
     }
 
-    /// @PLN63 RX2 — arm (or disarm) reverse stepping: while on, each `debug_step` checkpoints
+    /// Arm (or disarm) reverse stepping: while on, each `debug_step` checkpoints
     /// the pre-step state so `step_back` can return to it.  Off costs nothing.
     pub fn set_reverse(&mut self, on: bool) {
         self.enable_debug();
@@ -6527,7 +6527,7 @@ impl State {
         }
     }
 
-    /// @PLN63 RX3 — set the reverse ring's capacity (the reversible depth, ≥ 1), trimming the
+    /// Set the reverse ring's capacity (the reversible depth, ≥ 1), trimming the
     /// oldest steps if it shrinks below the current length.  The DAP layer / tests use this to
     /// override `LOFT_REVERSE_DEPTH`.
     pub fn set_reverse_depth(&mut self, depth: usize) {
@@ -6540,7 +6540,7 @@ impl State {
         }
     }
 
-    /// @PLN63 RX2 — step **backward**: pop the most recent checkpoint and restore it (heap +
+    /// Step **backward**: pop the most recent checkpoint and restore it (heap +
     /// registers), landing on exactly the state before the last forward step; refresh the
     /// paused frame so the drill-down reflects it.  Returns `false` when the ring is empty
     /// (no earlier state retained) — a clean floor, never a wrong state.
@@ -7058,7 +7058,7 @@ impl State {
                 // `FrameEntry` carries the variable number precisely so a reader can ask
                 // this; nothing else in the frame view can.
                 let narrow = data.def(d_nr).variables.linked_narrow_slot(e.var_nr);
-                // The slot's LAYOUT: a text view (@PLN198) holds a `Str` as an argument does.
+                // The slot's LAYOUT: a text view (`@FR-R-TextBorrow`) holds a `Str` as an argument does.
                 let str_slot = data.def(d_nr).variables.holds_str(e.var_nr);
                 self.render_frame_local(frame_base, e.slot, &e.tp, str_slot, data, narrow)
             };
@@ -9791,7 +9791,7 @@ impl State {
         data: &crate::data::Data,
     ) -> bool {
         use crate::debugger::StepMode;
-        // @PLN63 RX2 — when reverse-stepping is armed, checkpoint the pre-step state before
+        // When reverse-stepping is armed, checkpoint the pre-step state before
         // executing anything, so `step_back` can restore it.  Skipped (nothing to reverse to)
         // when a durable store makes the heap non-snapshotable.
         if self.debug.as_ref().is_some_and(|d| d.reverse)
