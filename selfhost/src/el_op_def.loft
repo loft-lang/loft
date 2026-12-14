@@ -135,6 +135,14 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     el::diag_error(e, at, "`operator {name}` on `{tn}` can only be defined where `{tn}` is declared; call an ordinary method by name instead");
     return;
   }
+  // `@FR-Op-EnumNum`, `@C202` — a plain enum is ordered by its declaration, so a `compare` of
+  // its own would give it a second order: refused where it is written.
+  plain_enum = match el_types::base(first) { TyEnum { is_ref } => !is_ref, _ => false };
+  if name == "compare" && plain_enum && env_variable("LOFT_NO_ENUM_DECLARED_ORDER") == null {
+    t = el::def(e, own).name;
+    el::diag_error(e, at, "`{t}` is ordered by its declaration, so it takes no `operator compare`: sort by another order with `sort_by` and a key, or give that order to a struct that holds a `{t}`");
+    return;
+  }
   if name == "next" || name == "to_text" {
     return;  // shape checked above
   }

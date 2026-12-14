@@ -129,7 +129,14 @@ refused saying so; a function NAMED for an operator (`fn OpLt`, `fn OpAdd`) is o
 An `operator` definition is reached only through its form: `a.plus(b)` is refused saying `a +
 b`, so the name stays free for a program's own `fn plus`.  `a <=> b` is the comparison itself,
 the `Ordering` of the left operand's `operator compare` — the stdlib's on every built-in ordered
-type — so a field-by-field order is `(self.a <=> o.a).then(self.b <=> o.b)`.  The rules:
+type — so a field-by-field order is `(self.a <=> o.a).then(self.b <=> o.b)`.
+
+A plain enum (no variant carries fields) is the one type of yours that takes no `operator
+compare`: its order is its declaration, which `<`, `<=>`, `sort`, `min_of`, `max_of`, a sorted
+key and a walk all use, with nothing to define (@C202).  An `operator compare` on one is refused;
+sort by another order with `sort_by` and a key (`v.sort_by(fn(r: Rank) -> integer { 0 - (r as
+integer) })`), or give that order to a struct that holds the enum.  An enum whose variants carry
+fields takes `operator compare` as a struct does.  The rules:
 [formal/operators.md](formal/operators.md).
 
 ## The `??` operator (null-coalescing)

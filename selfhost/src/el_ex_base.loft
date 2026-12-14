@@ -2044,6 +2044,19 @@ pub fn substitute(t: ir::TypeT, h: integer, bound: ir::TypeT) -> ir::TypeT {
 // `substitute_type_in_value` over a template body this port instantiates: every block's and
 // loop's result type substituted; a call is left as it is (`instance_carried` refuses one whose
 // target a substitution would re-resolve).
+// `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C202` — at a plain enum, `Ordered`'s `<` and `compare`
+// are its declaration's order: the integer form the variant numbers are compared by, or -1 when
+// `d` is no such stub or `bound` no plain enum.  `substitute_code` calls it over the numbers and
+// `stubs_resolve` asks it, so the two agree on which stubs resolve.
+pub fn enum_order_stub(e: el::El, d: integer, bound: ir::TypeT) -> integer {
+  plain_enum = match el_types::base(bound) { TyEnum { is_ref } => !is_ref, _ => false };
+  if !plain_enum || env_variable("LOFT_NO_ENUM_DECLARED_ORDER") != null {
+    return -1;
+  }
+  kr = key_rest(el::def(e, d).name);
+  if kr == "OpLt" { el::def_nr(e, "OpLtInt") } else if kr == "#compare" { el::def_nr(e, "t_7integer_#compare") } else { -1 }
+}
+
 pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: substitute_code(e, inner, h, bound) },
@@ -2087,6 +2100,10 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
             return el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [ir::NdCall { def_nr: om, args: oma }]), ir::NdInt { n: 1 }]);
           }
           return ir::NdCall { def_nr: om, args: oma };
+        }
+        enum_order = enum_order_stub(e, def_nr, bound);
+        if enum_order >= 0 && len(sa) == 2 {
+          return ir::NdCall { def_nr: enum_order, args: [for a in sa { el::cl(e, "OpConvIntFromEnum", [a]) }] };
         }
         r0 = re_resolve_stub(e, def_nr, h, bound);
         if r0 >= 0 {

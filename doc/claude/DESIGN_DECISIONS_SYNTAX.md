@@ -579,3 +579,24 @@ Decided 2026-12-11 (owner, @PLN244 `coding-standard.md` rule 7).
 **Guard:** `loft-suite/rules/calls/F-Unread/a-dropped-result-is-warned.loft`,
 `…/a-result-dropped-on-purpose-is-quiet.loft`.
 **Catalogue:** `formal/calls.md` (F-Unread) · @PLN244.
+
+## C202 — A plain enum is ordered by its declaration, and by nothing else
+
+**Decision.** A plain enum (no variant carries fields) meets `Ordered` by the order of its
+declaration: `a <=> b` compares the variant numbers, and `sort`, `min_of`, `max_of` and every
+generic bounded by `Ordered` take it with no definition.  An `operator compare` on a plain enum
+is refused where it is written, naming the two ways to sort by another order: `sort_by` with a
+key, or a struct that holds the enum.  An enum whose variants carry fields keeps `operator
+compare`, and a plain enum keeps every other operator.  **Why.** `<`, a `sorted` or `index`
+keyed by the enum and a walk over it already use the declaration; an `operator compare` that
+won only in `sort` would give one enum two orders, one in a vector and another in a keyed
+collection.  The declaration as the only order costs no run-time step, and a program that
+needs another writes it once, as a key or a type.
+
+**Revisit when.** A program needs an enum whose numbers are fixed by a file format and whose
+order differs, at enough sites that `sort_by` reads as noise.
+Decided 2026-12-07 (owner, @PLN236 P5-R2) — [record](plans/236-feature-crossings/p5-user-operators.md#a-plain-enums-order--ruled-p5-r2).
+**Catalogue:** @F124 (operators) · `formal/operators.md` `(Op-EnumNum)`, `(Op-Bound)`.
+**Guard:** `loft-suite/rules/operators/Op-EnumNum/a-plain-enum-is-ordered-by-its-declaration.loft`,
+`…/a-plain-enums-own-compare-is-refused.loft`,
+`…/a-plain-enum-compared-with-another-type-is-refused.loft`.

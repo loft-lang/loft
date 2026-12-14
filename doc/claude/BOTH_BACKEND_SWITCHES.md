@@ -976,6 +976,11 @@ The switches of a write to a name that stands for a place — a concatenation in
 a compound write, `=` on a parameter — and of the order a write reduces its place against its
 right side: [BOTH_BACKEND_PLACE_SWITCHES.md](BOTH_BACKEND_PLACE_SWITCHES.md).
 
+## Operators
+
+The switches of what an operator form reaches on a type, and which types meet an operator bound:
+[BOTH_BACKEND_OPERATOR_SWITCHES.md](BOTH_BACKEND_OPERATOR_SWITCHES.md).
+
 ## Walks
 
 Which walks the walk table registers, and how each walk it leaves out follows the moves that

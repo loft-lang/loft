@@ -4458,7 +4458,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
       kr_stub = key_rest(el::def(e, def_nr).name);
       is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
       is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
-      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::enum_order_stub(e, def_nr, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },

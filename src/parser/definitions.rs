@@ -2588,6 +2588,23 @@ impl Parser {
             );
             return;
         }
+        // `@FR-Op-EnumNum`, `@C202` — a plain enum is ordered by its declaration, the order its
+        // `<`, a keyed collection and a walk already use, so a `compare` of its own would give it
+        // a second order: refused where it is written, naming the two ways to sort otherwise.
+        if fn_name == "compare"
+            && matches!(first.typedef.base(), Type::Enum(_, false, _))
+            && crate::keys::enum_declared_order_enabled()
+        {
+            let t = self.data.def(own).name().to_string();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{t}` is ordered by its declaration, so it takes no `operator compare`: sort by \
+                 another order with `sort_by` and a key, or give that order to a struct that \
+                 holds a `{t}`"
+            );
+            return;
+        }
         if matches!(fn_name, "next" | "to_text") {
             return; // shape checked above
         }

@@ -2258,6 +2258,13 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_ENUM_DECLARED_ORDER=1` — `@FR-Op-EnumNum` (P5-R2): a plain enum is not `Ordered`,
+/// has no `<=>`, and admits an `operator compare` of its own beside the order of its declaration.
+pub fn enum_declared_order_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ENUM_DECLARED_ORDER"))
+}
+
 /// `LOFT_NO_OPERAND_HEAP_COPY=1` — `@FR-E-Left`, C24-R1: a struct or vector operand of an
 /// operator is read where it stands even when a later operand writes it (`v == step(v)`
 /// compares the vector as `step` left it), and a struct argument a later argument rebinds is

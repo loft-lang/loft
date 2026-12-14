@@ -88,6 +88,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C176](DESIGN_DECISIONS_SYNTAX.md#c176--an-operator-definition-is-reached-only-through-its-form) — an `operator` definition is reached only through its form; `a <=> b` is `compare`'s
 - [C199](DESIGN_DECISIONS_SYNTAX.md#c199--a-deviation-from-the-coding-standard-is-a--marker-with-its-reason-read-by-the-compiler) — A deviation from the coding standard is a `#` marker with its reason, read by the compiler
 - [C201](DESIGN_DECISIONS_SYNTAX.md#c201--a-calls-result-nobody-reads-is-a-warning-_--f-drops-it-on-purpose) — A call's result nobody reads is a warning; `_ = f()` drops it on purpose
+- [C202](DESIGN_DECISIONS_SYNTAX.md#c202--a-plain-enum-is-ordered-by-its-declaration-and-by-nothing-else) — A plain enum is ordered by its declaration, and by nothing else
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies

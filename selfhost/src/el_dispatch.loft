@@ -1333,6 +1333,12 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
           continue;
         }
       }
+      // `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C202` — a plain enum meets `Ordered` by its
+      // declaration.
+      plain_enum = match el_types::base(concrete_type) { TyEnum { is_ref } => !is_ref, _ => false };
+      if c.operator_form && (method == "#compare" || method == "compare") && want_arity == 2 && plain_enum && env_variable("LOFT_NO_ENUM_DECLARED_ORDER") == null {
+        continue;
+      }
       if c.operator_form && method == "#to_text" && want_arity == 1 {
         tt_op = el_ex_object::find_fn(e, "#to_text", concrete_type);
         if tt_op >= 0 && el::def(e, tt_op).operator_form {
