@@ -85,7 +85,9 @@ pub fn named_join_base(o: Own) -> integer? {
   }
 }
 
-// src/use_analysis.rs:1943 fn join — the lattice join of two arms.
+// src/use_analysis.rs:1943 fn join — the lattice join of two arms.  Two borrows of DIFFERENT
+// bases join to the base-less `Borrowed { base: MAX }`, formal/ownership.md § (3)'s
+// `Borrowed(∅)`: no arm owns, and no single witness names the base, so every reader copies it.
 fn join(a: Own, c: Own) -> Own {
   if a == not_yet() {
     return c;

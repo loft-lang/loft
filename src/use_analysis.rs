@@ -2023,8 +2023,10 @@ impl Own {
     }
 
     /// The lattice join of two `??`/`if` arms. Two equal borrows of the SAME base
-    /// stay `Borrowed`; any owned-vs-borrowed split (or differing bases) becomes a
-    /// `Join` witnessed by whichever arm carries a base.
+    /// stay `Borrowed`; two borrows of DIFFERENT bases become the base-less
+    /// `Borrowed { base: u16::MAX }` (formal/ownership.md § (3), `Borrowed(∅)`), which every
+    /// reader copies; any other owned-vs-borrowed split becomes a `Join` witnessed by
+    /// whichever arm carries a base.
     #[must_use]
     fn join(self, other: Own) -> Own {
         match (self, other) {

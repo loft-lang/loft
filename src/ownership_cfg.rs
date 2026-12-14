@@ -476,8 +476,13 @@ impl OFact {
         }
     }
 
-    /// Lattice meet (⊔) at a control-flow merge: `Bottom` is the identity; `Owned` merged with a
-    /// `Borrowed`/different-base becomes runtime-dependent `Join`; `Join` dominates.
+    /// Lattice meet (⊔) at a control-flow merge: `Bottom` is the identity; two borrows of
+    /// different bases become the base-less `Borrowed(u16::MAX)` (formal/ownership.md § (3),
+    /// `Borrowed(∅)`: no path owns, so no free is licensed); `Owned` merged with a `Borrowed`
+    /// becomes the runtime-dependent `Join`; `Join` dominates, keeping its base only where the
+    /// other side borrows nothing else (`Join(b)` covers `Owned` and `Borrowed(b)`, no other
+    /// borrow), else the base-less `Join(u16::MAX)` — § (3)'s `Join(∅)`.  The answer is an upper
+    /// bound of both operands under [`OFact::refines`].
     fn meet(a: OFact, b: OFact) -> OFact {
         use OFact::{Borrowed, Bottom, Join, Owned};
         match (a, b) {
@@ -485,9 +490,15 @@ impl OFact {
             (Owned, Owned) => Owned,
             (Borrowed(b1), Borrowed(b2)) if b1 == b2 => Borrowed(b1),
             // Borrowed on every path, of different stores: no path owns, so no free is ever
-            // licensed — still `Borrowed`, with no one base to name (`ownership_of`'s answer).
+            // licensed — still `Borrowed`, with no one base to name (`ownership_of`'s answer,
+            // § (3)'s `Borrowed(∅)`).  `Join(u16::MAX)` would also cover `Owned`, coarser than the
+            // shipped fact, and the shadow-diff would report it as a disagreement.
             (Borrowed(_), Borrowed(_)) => Borrowed(u16::MAX),
-            (Join(bb), _) | (_, Join(bb)) => Join(bb),
+            (Join(j), other) | (other, Join(j)) => match other {
+                Owned => Join(j),
+                Borrowed(x) | Join(x) if x == j => Join(j),
+                _ => Join(u16::MAX),
+            },
             // remaining: Owned×Borrowed — runtime-dependent.
             (Borrowed(bb), _) | (_, Borrowed(bb)) => Join(bb),
         }
@@ -503,14 +514,20 @@ impl OFact {
     }
 
     /// Does `self` REFINE `other` (`self ⊑ other`, i.e. `self` is at least as precise)? A definite
-    /// `Owned`/`Borrowed` refines the runtime-dependent `Join`; `Bottom` refines everything. Used
-    /// to split a shadow-diff into a PRECISION win (this fact ⊏ the shipped `Join`) vs an unsound
-    /// or coarser DISAGREE-ment (which must be zero — the soundness direction, tightened in 3.5).
+    /// `Owned`/`Borrowed` refines the runtime-dependent `Join`; a borrow or join of one base
+    /// refines its base-less twin, `Borrowed(u16::MAX)` or `Join(u16::MAX)` (formal/ownership.md
+    /// § (1), (3)), so `meet`'s answer is an upper bound of both its operands; `Bottom` refines
+    /// everything. Used to split a shadow-diff
+    /// into a PRECISION win (this fact ⊏ the shipped `Join`) vs an unsound or coarser
+    /// DISAGREE-ment (which must be zero — the soundness direction, tightened in 3.5).
     fn refines(self, other: OFact) -> bool {
         self == other
             || matches!(
                 (self, other),
-                (OFact::Bottom, _) | (OFact::Owned | OFact::Borrowed(_), OFact::Join(_))
+                (OFact::Bottom, _)
+                    | (OFact::Owned | OFact::Borrowed(_), OFact::Join(_))
+                    | (OFact::Borrowed(_), OFact::Borrowed(u16::MAX))
+                    | (OFact::Join(_), OFact::Join(u16::MAX))
             )
     }
 }
@@ -1135,9 +1152,43 @@ mod tests {
             OFact::meet(Borrowed(u16::MAX), Borrowed(3)),
             Borrowed(u16::MAX)
         );
-        // Join dominates.
+        // Join dominates, keeping its base where the other side borrows nothing else.
         assert_eq!(OFact::meet(Join(7), Owned), Join(7));
         assert_eq!(OFact::meet(Owned, Join(7)), Join(7));
+        assert_eq!(OFact::meet(Join(7), Borrowed(7)), Join(7));
+        // A Join met with a borrow or join of ANOTHER base is covered by no `Join(b)`: § (3)'s
+        // base-less `Join(∅)`.
+        assert_eq!(OFact::meet(Join(7), Borrowed(3)), Join(u16::MAX));
+        assert_eq!(OFact::meet(Join(7), Join(3)), Join(u16::MAX));
+        assert_eq!(OFact::meet(Borrowed(u16::MAX), Owned), Join(u16::MAX));
+        // formal/ownership.md § (1): over every pair, `⊔` is commutative, idempotent, associative
+        // and an UPPER BOUND of both operands under `refines`.
+        let all = [
+            Bottom,
+            Owned,
+            Borrowed(1),
+            Borrowed(2),
+            Borrowed(u16::MAX),
+            Join(1),
+            Join(2),
+            Join(u16::MAX),
+        ];
+        for a in all {
+            assert_eq!(OFact::meet(a, a), a, "idempotent {a:?}");
+            for b in all {
+                let m = OFact::meet(a, b);
+                assert_eq!(m, OFact::meet(b, a), "commutative {a:?} {b:?}");
+                assert!(a.refines(m), "{a:?} does not refine {a:?} ⊔ {b:?} = {m:?}");
+                assert!(b.refines(m), "{b:?} does not refine {a:?} ⊔ {b:?} = {m:?}");
+                for c in all {
+                    assert_eq!(
+                        OFact::meet(OFact::meet(a, b), c),
+                        OFact::meet(a, OFact::meet(b, c)),
+                        "associative {a:?} {b:?} {c:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1149,6 +1200,13 @@ mod tests {
         assert!(Borrowed(1).refines(Join(2)));
         assert!(Bottom.refines(Owned));
         assert!(Owned.refines(Owned)); // identity
+        // A fact of one base refines its base-less twin (§ (3)'s `Borrowed(∅)`, `Join(∅)`), and
+        // not the other way round.
+        assert!(Borrowed(1).refines(Borrowed(u16::MAX)));
+        assert!(Join(1).refines(Join(u16::MAX)));
+        assert!(!Borrowed(u16::MAX).refines(Borrowed(1)));
+        assert!(!Join(u16::MAX).refines(Join(1)));
+        assert!(!Borrowed(1).refines(Borrowed(2)));
         // The DANGEROUS direction must NOT refine (→ flagged DISAGREE): claiming `Owned` where B
         // says `Borrowed` would free a borrowed store (UAF/double-free). This is the soundness gate.
         assert!(!Owned.refines(Borrowed(1)));
