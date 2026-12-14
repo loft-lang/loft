@@ -654,7 +654,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b);
-        // `merge_dependencies` (`joined_deps`): a text result borrows what any arm's text does.
+        // `merge_dependencies` (`joined_deps`): a text result borrows what any arm's text does,
+        // since every arm can deliver the match's value (loft#978).
         if el_types::base(result) is TyText && el_types::base(b.tp) is TyText {
           tj = el_types::deps(result);
           for x2 in el_types::deps(b.tp) {
@@ -2490,7 +2491,8 @@ fn both(c: ir::Node?, x: ir::Node) -> ir::Node {
   if c == null { x } else { el_ir::v_if(c!, x, ir::NdBoolean { b: false }) }
 }
 
-// `parse_slice_pattern` in a cursor match (`@FR-P-Rule`): the pattern is read in SEGMENTS — the
+// `parse_slice_pattern` in a cursor match (`@FR-P-Rule`, the PEG matching of @PLN35): the
+// pattern is read in SEGMENTS — the
 // fixed elements up to a sub-rule are tested from the segment's base (the entry position, then
 // each sub-rule's `_cursor_seg_N`); a sub-rule `name: rule` is called with the cursor placed
 // past the segment, its answer bound to `name`, and matches when the answer is present; an arm
@@ -2594,7 +2596,8 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, el::cl(e, "OpAddInt", [ir::NdVar { n: base }, ir::NdInt { n: k }]))];
       break;
     }
-    // `parse_subrule_slice_element`.
+    // `parse_subrule_slice_element`.  A rule answering `S?` stores its record as `S` does, so
+    // the answer's type is read through the `?` (`@FR-N-Shape`).
     rt = el_types::without_deps(el_types::base(el::def(e, rule).returned[0] ?? ir::TyVoid));
     // (A record is absent as the null sentinel, a plain integer as its own null.)
     int_rule = match rt { TyInteger { spec } => el_types::narrow_width(spec) == 0 && spec.forced_size == 0, _ => false };
@@ -2613,7 +2616,8 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       rsd = match rt { TyReference { n: rsn } => if el::def(e, rsn).def_type == el::DT_STRUCT { rsn } else { -1 }, _ => -1 };
       // (A rule answering a VIEW — its result borrowing an argument — is carried below: the
       // answer copied into the run's element without freeing its source, and released by
-      // witnesses where it is no store of the subject's or of the rule's buffer.)
+      // witnesses where it is no store of the subject's or of the rule's buffer: the copy frees
+      // only an answer that is the rule's own, `@FR-O-Move`.)
       view_rule = !int_rule && rsd >= 0 && len(el_types::deps(el::def(e, rule).returned[0] ?? ir::TyVoid)) > 0;
       if quant != "?" && !int_rule && (rsd < 0 || len(el_types::deps(el::def(e, rule).returned[0] ?? ir::TyVoid)) > 0) && !view_rule {
         el::refuse(e, "a cursor pattern element that is a rest, a group or a rule: a repeated sub-rule answering a view or a value that is no plain record");
@@ -2638,7 +2642,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       ocall = el_ex_call::call_args(e, vars, rule, [ir::NdVar { n: cur[0]! }], [cur_arg_tp]);
       // `subrule_run` for `( xs: rule )*` / `+` over an integer rule: the answers gathered in
       // a vector of their own (`xs`), the rule called from where the last answer left the
-      // cursor until it answers nothing or does not move.
+      // cursor until it answers nothing or does not move (`@FR-P-Rep`).
       if quant != "?" {
         xs = pattern_bind(vars, rn, ir::TyVector { inner: rt, dep: [] }, names);
         el_vars::set_defined(vars, xs);

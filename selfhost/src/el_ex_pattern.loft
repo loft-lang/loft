@@ -360,6 +360,8 @@ pub fn single_alt(e: el::El, vars: el_vars::Vars, g: integer, sed: integer, elm:
 
 // `parse_slice_alternation_element` over any struct-enum value `at` (slice element, tuple element,
 // or field read — `@FR-P-Alt`): returns its tag-or condition, conditional field binds, and aliases.
+// The alternation commits to its first match: one condition, so a guard that rejects it rejects
+// the arm, with no retry of the next alternative (@C162).
 #long "inherited"
 pub fn value_alt(e: el::El, vars: el_vars::Vars, items: vector<integer>, sed: integer, elm: ir::TypeT, at: ir::Node, src: integer) -> VArm? {
   if sed < 0 || len(items) == 0 {
@@ -1919,7 +1921,8 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
   }
 }
 
-// `parse_match_pattern`'s literal: a negated number folded into the literal.
+// `parse_match_pattern`'s literal: a negated number folded into the literal; any other operand,
+// a constant with a `-` before it included, is read as the expression it is (loft#2323).
 pub fn pattern_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   match e.p.nodes[n] {
     SUnary { op, e: inner } => {
