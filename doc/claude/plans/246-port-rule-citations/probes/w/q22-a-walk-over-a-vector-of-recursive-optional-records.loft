@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @C182, `@FR-L-OutOfLine` — a struct whose `τ?` is a link word (a recursive `Tree` with `Tree?`
+// children) is laid out by reference in every collection: a `vector<Tree?>` holds four-byte link
+// words, `0` when absent, and a `vector<Tree>` field of the same holder is linked too.  Both are
+// filled, appended across, written through and walked by a `for`.  Hand-computed:
+// a = [leaf 10 (key 12 after the write), null, Tree 1 (left leaf 2)], b = [Tree 1, leaf 10];
+// s = (1 + 2) + 11 = 14, q = 12 + 0 + 3 = 15.
+
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct H { a: vector<Tree?>, b: vector<Tree> }
+
+fn leaf(k: integer) -> Tree { Tree { key: k, left: null, right: null } }
+
+fn tsum(t: Tree?) -> integer {
+  if t == null { return 0; }
+  t.key + tsum(t.left) + tsum(t.right)
+}
+
+fn main() {
+  h = H { a: [], b: [] };
+  h.b += [Tree { key: 1, left: leaf(2), right: null }];
+  h.a += [leaf(10), null];
+  h.b += [h.a[0]!];
+  h.a += [h.b[0]];
+  h.b[1].key = 11;
+  h.a[0]!.key = 12;
+  s = 0;
+  for t in h.b { s += tsum(t); }
+  q = 0;
+  for t in h.a { q += tsum(t); }
+  r = "{len(h.a)} {len(h.b)} {s} {q} {h.b[1].key} {h.a[0]!.key} {h.a[2]!.left!.key}";
+  println(r);
+  assert(r == "3 2 14 15 11 12 2", r);
+}

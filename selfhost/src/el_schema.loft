@@ -191,6 +191,14 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     }
   }
   record_reference_targets(e);
+  // `@C182` (`Parser::lay_out_types`, `Stores::link_record`): a struct whose `τ?` is a link word
+  // is marked linked before the layout, so `finish` lays every collection of it out by reference.
+  #ends "the walk stops at the end of the definitions"
+  for ld in e.b.data.definitions {
+    if ld#index >= start_def && ld.known_type != NO_TYPE && ld.known_type < len(e.b.types) && element_is_link_word(e, ld#index) {
+      e.b.types[ld.known_type].linked = true;
+    }
+  }
   finish(e);
 }
 

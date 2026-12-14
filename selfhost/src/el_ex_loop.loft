@@ -766,6 +766,14 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     size = 4;
     record = true;
   }
+  // `@C182`, `@FR-L-OutOfLine` — a `τ?` element of a struct on a size cycle is its four-byte
+  // link word, `0` when absent: a record read through its id (`OpVectorRefNullable`), as the
+  // Rust walk of a `vector<Tree?>` reads it (`Data::element_is_link_word`).
+  link_word = elem is TyOptional && match el_types::base(elem) { TyReference { n: lwd, dep: lwdep } => !lwdep.contains(el_types::MARKER) && el_schema::element_is_link_word(e, lwd), _ => false };
+  if link_word {
+    size = 4;
+    record = true;
+  }
   if size == -2 {
     size = if e.first_pass { 0 } else { record_size(e, elem) };
     record = size >= 0;
@@ -782,7 +790,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     return null;
   }
   i = ir::NdVar { n: idx };
-  get = if record && !e.first_pass && linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
+  get = if record && !e.first_pass && (link_word || linked_record(e, elem)) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
   if !record {
     get = elem_read(e, elem, get);
   }
@@ -792,7 +800,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
   // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself — a
   // struct-enum element a `reference<E>` field links among them, `@FR-H-LongRef`.)
-  if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
+  if record && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !link_word && !linked_record(e, elem) {
     get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
