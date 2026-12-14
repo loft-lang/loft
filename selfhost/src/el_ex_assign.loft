@@ -672,6 +672,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if context == "return from block" {
     e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:tail:{n}", tail_mark);
   }
+  // `@FR-G-Return`, tail spelling (`Parser::block_result`): a generator's body hands values out
+  // only through `yield`, so a tail that IS a value — another generator's call included — is
+  // refused, never dropped into an empty walk.  Only the body is that: an `if`/`match` arm whose
+  // tail is a handle (`h = if c { steps(1) } else { steps(2) }`) delivers it as any value.
+  delivers_handle = context != "return from block" && el_types::base(t) is TyIterator;
+  if result is TyIterator && !delivers_handle && !e.first_pass && !(t is TyVoid) && !(t is TyNever) {
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "a generator's body produces values only through `yield`, so this tail value is discarded — `for v in <generator>() {{ yield v; }}` forwards another generator's values, and a bare statement ends the body");
+  }
   // A function body that ends in a jump is typed as its declared result, and so is a
   // generator's: what it answers is the iterator its `yield`s feed, not its last statement.
   if context == "return from block" && t is TyNever && !(result is TyVoid) && !el_types::is_unknown(result) {

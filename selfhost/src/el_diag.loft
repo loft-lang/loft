@@ -643,8 +643,11 @@ fn walk_fn_syn_diags(
     SJump { at, kind, e: je } => {
       // `@FR-G-Return`, valued spelling: a generator (`@FR-G-Call`) hands values out only
       // through `yield`, and its end leaves the iterator done (`@FR-G-Done`).
+      // The bare spelling is the same act (`Parser::parse_return`): ending early is `break`.
       if kind == "return" && is_gen && je != null {
-        el::diag_error(cx, at, "a generator's body produces values only through `yield`");
+        el::diag_error(cx, at, "a generator has no `return` — it produces values only through `yield`, so this value would be discarded. Use `break` to end it early, or forward another generator's values with `for v in <generator>() {{ yield v; }}`");
+      } else if kind == "return" && is_gen {
+        el::diag_error(cx, at, "a generator has no `return` — use `break` to end it early, or forward another generator's values with `for v in <generator>() {{ yield v; }}`");
       }
       if je != null {
         walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);

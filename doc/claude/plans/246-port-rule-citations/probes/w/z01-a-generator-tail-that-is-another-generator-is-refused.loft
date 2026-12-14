@@ -1,0 +1,28 @@
+// @FR-G-Return — a generator has no `return`, asked at both spellings: the `return` keyword and a
+// body whose TAIL is a value.  A tail that is itself an iterator (another generator's call) is
+// still a value the body would discard, so it is refused like a literal tail — never compiled
+// into a walk that yields nothing.
+// @falsified-at: none — plan 246 P3 settle (gen-tail): the port compiled it and answered gen=0.
+// @EXPECT_ERROR: a generator's body produces values only through `yield`
+fn walk(v: vector<integer>) -> iterator<integer> {
+  for t in v {
+    yield t;
+  }
+}
+
+fn mk(n: integer) -> iterator<integer> {
+  v: vector<integer> = [];
+  for i in 1..n + 1 {
+    v += [i * 3];
+  }
+  walk(v)
+}
+
+fn main() {
+  s = 0;
+  #ends "the generator ends with the vector"
+  for k in mk(4) {
+    s += k;
+  }
+  println("gen={s}");
+}
