@@ -2258,6 +2258,14 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_AMP_BLOCK_VALUE=1` — `@FR-B-Ref-Write`: a `&vector` written from a block that writes
+/// it in a statement and answers a vector of its own is taken as built into it, and becomes a
+/// plain `Set` that points the link into the block's store (`v = { v = [9]; [4] }`).
+pub fn amp_block_value_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_AMP_BLOCK_VALUE"))
+}
+
 /// `LOFT_NO_REBOUND_PLACE_LIFT=1` — `@FR-E-Asgn`: a write whose right side binds its place's
 /// root variable keeps the place where it stands, so the write lands in the store the root
 /// held before and is lost (`v[0] = { v = [9, 9]; 5 }` answers `[9,9]`).

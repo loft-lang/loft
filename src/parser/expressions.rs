@@ -14944,9 +14944,19 @@ use a separate collection or add after the loop"
         // `var_nr` stay on the `create_vector` / `OpFinishRecord` path; a value-producing
         // `Value::Block` (an own-buffer comprehension, a staged literal, a `match`, a `??`, or a
         // slice) has not touched `var_nr` yet and must clear + refill the shared store instead of
-        // re-pointing `var_nr` (`@FR-B-Ref-Write`).
+        // re-pointing `var_nr` (`@FR-B-Ref-Write`).  A block that writes `var_nr` in a statement
+        // and then answers a vector of its own (`v = { v = [9]; [4] }`, `v += { v.clear(); [4] }`)
+        // is value-producing too: only a block whose value IS `var_nr` (its result borrows it, or
+        // it answers none) was built into it.  Left as a plain `Set`, `v` pointed into the
+        // block's store, freed at the function's end (@PLN236 P15-D3).
+        // `LOFT_NO_AMP_BLOCK_VALUE=1` takes every block that writes `var_nr` as built into it.
+        let built_into = |b: &crate::data::Block| {
+            !crate::keys::amp_block_value_enabled()
+                || !matches!(b.result.base(), Type::Vector(..) | Type::RefVar(_))
+                || b.result.depend().contains(&var_nr)
+        };
         if matches!(code, Value::Insert(_))
-            || (matches!(code, Value::Block(_))
+            || (matches!(code, Value::Block(b) if self.first_pass || built_into(b))
                 && (self.first_pass || self.value_writes_into(code, &Value::Var(var_nr))))
         {
             return false;
