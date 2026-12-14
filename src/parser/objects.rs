@@ -4998,7 +4998,7 @@ impl Parser {
     }
 
     /// The set a format loop runs before its walk: a keyed source's snapshot (`keyed_snapshot`, as a
-    /// `for` statement and a comprehension take it), or — loft#2579, `@FR-I-For` — the hold of a
+    /// `for` statement and a comprehension take it), or — `@FR-I-For` — the hold of a
     /// vector or ordered keyed source that runs a call (`hold_loop_source`), which was handed to
     /// every step, so `"{for p in mk(c) { … }}"` called `mk` per element.  `None` for every other
     /// source, which reads the same place each step.
@@ -5024,7 +5024,7 @@ impl Parser {
     )]
     pub(crate) fn iter_for(&mut self, val: &mut Value, append_value: &mut u16) -> Type {
         if let Some(src_id) = self.lexer.has_identifier() {
-            // loft#915 — the name this loop BINDS; its companions hang off it too.
+            // `@FR-B-Scope` — the name this loop BINDS; its companions hang off it too.
             let id = self.vars.loop_binding(&src_id);
             // Create {id}#index first (always needed, regardless of type).
             let index_var = self.create_var(
@@ -5058,7 +5058,7 @@ impl Parser {
             let var_tp = self.for_type(&in_type);
             *append_value = self.create_unique("val", &Type::Unknown(0));
             let for_var = self.create_loop_var(&id, &var_tp);
-            // The body reads the name the program wrote (loft#915).
+            // The body reads the name the program wrote.
             if id != src_id {
                 self.vars
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
@@ -5073,7 +5073,7 @@ impl Parser {
                 Value::Null
             };
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
-            // length (loft#1000), as the statement `for` and the comprehension end.
+            // length (`@FR-I-For`), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
             super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
@@ -5208,10 +5208,10 @@ impl Parser {
     }
 
     /// Where a format string's `for` ends — where a comprehension's does (`vectors.rs`): a text
-    /// on its position (loft#755), a vector on its length (loft#1000), anything else on its
+    /// on its position (`@FR-I-Text`), a vector on its length, anything else on its
     /// item's null test (`item_absent`, `@FR-I-For`) — never on the item's truthiness, which
-    /// stopped a `boolean` walk at its first `false` and refused a vector or struct-enum item
-    /// (loft#2415).  `source` is the text the walk reads, or the vector as written before
+    /// stopped a `boolean` walk at its first `false` and refused a vector or struct-enum item.
+    /// `source` is the text the walk reads, or the vector as written before
     /// `iterator` rewrote it; `cursor` is the walk's counter and a text walk's index.
     fn iter_for_end(
         &mut self,
@@ -5249,7 +5249,7 @@ impl Parser {
     /// counts from the end (`b + len`), an inclusive end is shifted to its
     /// exclusive form (`b + 1`) so a single clamp path serves both, and the
     /// result is clamped into range.  This keeps a vector slice's iteration
-    /// endpoints in bounds so it never runs off either side — see loft#384.
+    /// endpoints in bounds so it never runs off either side (`@FR-Slice-Value`).
     /// `len_var` must already hold `OpLengthVector(base)`; `bound` should be a
     /// `Var` so the duplicated reads below cost nothing and re-run no effects.
     fn slice_clamp_bound(&mut self, bound: Value, len_var: u16, inclusive_end: bool) -> Value {
@@ -5374,12 +5374,12 @@ impl Parser {
         // O8.5 (`@FR-I-Comp`): capture range bounds for const-unroll detection — of a RANGE
         // only.  A slice's bounds (`data` set) are positions in a vector, an end below zero
         // counting from its end; read as the integers `0..-1` they made
-        // `[for x in v[..-1] { x }]` an empty range, folded to `[]` (loft#2344).
+        // `[for x in v[..-1] { x }]` an empty range, folded to `[]` (`@FR-Slice-Value`).
         let pure_range = *data == Value::Null;
         self.last_range_from = pure_range.then(|| expr.clone());
         let mut till = Value::Null;
         // `@FR-I-RangeFrom` — `for i in a.. { … }` has no end: it counts up until the body
-        // leaves (`break`, `return`), as a Rust `RangeFrom` does (loft#1813).  With nothing
+        // leaves (`break`, `return`), as a Rust `RangeFrom` does.  With nothing
         // sliced, a `{` right after the `..` is the loop's body, never a bound — read as
         // the bound, it made the body an expression (`break` "outside a loop") and compared
         // the counter with its value.  Lowered as `a..=MAX`: `(I-RangeIncl)` already stops
@@ -5679,7 +5679,7 @@ impl Parser {
                 iter_prelude.push(v_block(guard, Type::Void, crate::data::RANGE_NULL_GUARD));
             }
         }
-        // loft#384: a vector slice (`data` present, not a pure `0..n` range) must
+        // `@FR-Slice-Value`: a vector slice (`data` present, not a pure `0..n` range) must
         // resolve negative bounds from the end and clamp into `[0, len]`, else the
         // iteration endpoints run off an edge: a negative end breaks immediately
         // (silent empty), a negative start wraps past the end, and an over-range
@@ -5914,7 +5914,7 @@ impl Parser {
                 in_type.clone(),
                 self.count_type(),
             );
-            // `@FR-I-RangeIncl` (loft#1525) — an INCLUSIVE range stops on the value it just
+            // `@FR-I-RangeIncl` — an INCLUSIVE range stops on the value it just
             // yielded, BEFORE the step, so it never has to represent `till + 1`.  The overshoot
             // test below cannot do that job when `till` is the type's maximum: the step
             // overflows to the null sentinel (`i64::MIN` for `integer`), and `till < null` is
@@ -6005,7 +6005,7 @@ impl Parser {
         };
         // @FR-I-RangeNull — a null bound empties the range before the first round, so the value
         // a round yields is never null: the loop variable takes the bound's type without its
-        // `?` (loft#2036).  The counter above keeps `in_type`, whose null is its not-started
+        // `?`.  The counter above keeps `in_type`, whose null is its not-started
         // state.
         // `@FR-I-Range` — the values run from the start to the end, so the loop variable's type
         // holds both bounds: an integer range's type is the UNION of its bounds' types
@@ -6319,8 +6319,8 @@ impl Parser {
                     // and is REFUSED"*.  So the refusal is right and only its WORDING was
                     // wrong: `rev()` on a `sorted<…>?` reported *"must wrap a sorted, index, or
                     // vector collection"* about a receiver that IS one, and said nothing about
-                    // the `?` that is the actual problem.  Same shape as loft#1453 for `for` /
-                    // `map` / `filter`, and the same one home answers it.
+                    // the `?` that is the actual problem.  `for`, `map` and `filter` are
+                    // answered by the same one home.
                     if !self.nullable_collection_refusal(
                         &in_type,
                         "reverse",
