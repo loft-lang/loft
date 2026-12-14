@@ -1705,7 +1705,8 @@ pub fn type_owns_hook(e: el::El, t: ir::TypeT, h: text, path: vector<integer>) -
   }
 }
 
-// Is the body being read in a file under the 32-bit regime (`Data::width32`)?
+// Is the body being read in a file under the 32-bit regime (`Data::width32`)?  A file is under it
+// when its header says `#width 32` (@FR-W-Regime); the standard library never is here.
 pub fn regime32(e: el::El) -> boolean {
   len(e.width32_files) > 0 && e.width32_files.contains(e.file)
 }
