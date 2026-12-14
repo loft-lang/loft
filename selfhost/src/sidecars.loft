@@ -5,6 +5,8 @@
 // `run_image_sidecars` + `bundle_facts`, `src/schema_sidecar.rs`, `src/database/descriptor.rs`,
 // `src/database/allocation.rs`).  Populates layout identities, FNV-1a hashes, paged-load plans
 // and converter descriptions when the bundle was elaborated by the loft front end.
+//
+// @I70 — the database subsystem's layout identity of a store, written beside it.
 
 use ir;
 use scope_fn;
@@ -607,6 +609,10 @@ fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector
   }
 }
 
+// The `.dschema` sidecar of a store of type `tp` (`@PLN97`), in `@FR-S-Sidecar`'s grammar: the
+// layout hash, the root, the release and the facts an upgrade reads (`@PLN196`).  The text is
+// split where the slot line goes, which the runtime writes with the slot the store has, so a
+// loader can re-point references naming it (loft#2099).
 fn build_sidecar(b: ir::Bundle, tp: integer) -> ir::RunSidecar {
   ts = b.types;
   nodes = layout_closure(ts, [tp]);
