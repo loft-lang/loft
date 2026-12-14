@@ -1,8 +1,8 @@
 # P15 — expressions and evaluation order
 
 **Status: analysis finished 2026-12-09 on `main` at `3a1ff6f65`; its question ruled (C24-R1:
-an operator's operand is a value); six defects and three gaps for the builder stream.  Nothing
-here is built.**  The pass is
+an operator's operand is a value); six defects and three gaps for the builder stream.  Built on
+`tuxedo-loft2` (2026-12-14): D1, and D7 found beside it; the rest is open.**  The pass is
 defined in [p14-older-families.md](p14-older-families.md#p15--expressions-and-evaluation-order);
 the cells and both generators are in
 [probes/p15-evaluation-order/](probes/p15-evaluation-order/).
@@ -124,12 +124,13 @@ the test placed in the compiler).
 
 | # | what | rule | where | cells |
 |---|---|---|---|---|
-| P15-D1 | **A store is freed twice.**  A record literal whose earlier field assigns a vector variable in a block, and whose later field reads that variable, when the variable is not read again after the literal: `h = HV { w: { v = [9, 9]; 1 }, r: v }`.  In `main` and in any function | heap.md `(H-DropOnce)` | all four | `alias/b01`, `b02`; control `b09` |
+| P15-D1 | **A store is freed twice.**  A record literal whose earlier field assigns a vector variable in a block, and whose later field reads that variable, when the variable is not read again after the literal: `h = HV { w: { v = [9, 9]; 1 }, r: v }`.  In `main` and in any function.  ✅ **Fixed (2026-12-14):** `(R-MoveLast)`'s host clause claimed the literal in the store `v` held at the mint while the frame freed the store of `v`'s last bind; it now admits a vector local only when every bind of it stands in the function's own list before the mint (`literal_host::check`, `LOFT_NO_LITERAL_HOST_BINDS`; lil's `scope_literal_host` the same).  Suite `H-DropOnce/a-literal-whose-field-rebinds-the-vector-it-takes-frees-it-once` | heap.md `(H-DropOnce)` | all four | `alias/b01`, `b02`; control `b09` |
 | P15-D2 | **An element write is lost, and nothing is said**, when the right side assigns the vector variable: `v[0] = { v = [9, 9]; 5 }` leaves `[9,9]`.  The same for a field of an element, a text element and `+=`.  The same replacement through a `&` parameter, or of a vector that is a field, keeps the write | `(E-Asgn)` | all four | `place/a07`–`a09`; control `a10` |
 | P15-D3 | **A text or vector `+=` reads its place after the right side.**  `s += { s = "X"; "y" }` and `s = s + { … }` answer `Xy` for `oldy`; `v += { v = [9]; [4] }` answers `[9]`, the append lost.  An integer place is read first, as the rule says | `(E-Asgn-Compound)` | all four | `place/a11`, `a12`; control `a03` |
 | P15-D4 | **A text read through a link is read late.**  `r = &s`; `see(r, wt(s))`, the same with a block, a method's receiver, `r == w(s)`: the earlier operand answers the NEW text.  By its own name `s` it answers the old one | `(E-Left)`, `(F-Args)`, `(F-ParamText)` | **interpreter and `#width 32`; the compiled builds are right** | `alias/b03`; control `b04`; 5 matrix cells |
 | P15-D5 | **A scalar read through a link is read late.**  `r = &x; q = r + wi(x)` answers `108` for `8`; the same for a float, a link to a field and to an element, and `==`.  Right when the link is read inside a larger operand or the writer goes through the link | `(E-Left)` | **`--native` and `--ship`; the interpreter is right** | `alias/b10`; control `b11`; 2 matrix cells |
 | P15-D6 | **An assignment in a later argument is seen for a struct and not for a vector.**  `see(v, { v = [9, 9]; 1 })` hands `see` the old vector; `seep(p, { p = P { … }; 1 })` the new struct; a vector replaced through `&` the new one.  Held against P4-R1 (*a plain name rebinds, only `&` writes its place*) the vector's answer is the ruled one | P4-R1, `(F-ParamHeap)` | all four | `alias/b08`; 2 matrix cells |
+| P15-D7 | **A vector bound twice is moved into a field as both builds, silently** (found beside D1, on `main` too).  `v = [1, 2, 3]; if c { v = [9, 9]; } h = HV { w: 1, r: v }` gives `h.r == [1,2,3,9,9]`; one bind per loop pass appends every pass; `v = mk()` in the branch leaves `[1,2,3]`; the same for `h.r = v`.  `(R-MoveLast)`'s build-into clauses found the buffer by one bind and retargeted every build onto the field.  ✅ **Fixed (2026-12-14):** a vector source is moved only when bound once (`use_analysis::move_elidable_source`, `construct_elide::try_replace_one`, `LOFT_NO_MOVE_ONE_BUILD`; lil the same).  Suite `R-MoveLast/a-vector-bound-twice-moves-into-a-field-as-it-stands` | `(R-MoveLast)`, `(B-Copy)` | all four | the suite cell |
 
 D4 and D5 are one fault seen from each side: each backend takes an operand's value early
 by a rule of its own, and a read through a link is outside both.  They are the pass's only

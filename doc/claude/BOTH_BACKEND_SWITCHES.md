@@ -143,6 +143,14 @@ vector by a handle move (`OpMoveVector`) and the literal's exit free becomes
 `OpFreeRefIfDistinct(cur, owner)` before the owner's own.  It is the first bisect step for an
 EMPTY vector field of a local literal, or a vector local that reads empty after one;
 `LOFT_TRACE_PLACE=1` names each admission and decline (`[literal-host]`).
+**`LOFT_NO_LITERAL_HOST_BINDS=1`** (`@FR-H-DropOnce`, the same clause) admits a vector local
+bound after the literal's mint or off the function's own list (`HV { w: { v = [9, 9]; 1 }, r: v }`,
+a bind in a branch or a loop): the record is claimed in a store the owner's free does not
+release, and the run ends "a store was freed twice".  **`LOFT_NO_MOVE_ONE_BUILD=1`**
+(`@FR-H-DropOnce`, `(R-MoveLast)`'s build-into clauses, scope pass, BOTH backends) moves a
+vector local bound more than once into a literal's field or a field written whole as if its
+last buffer were its only build: a second bind appends to the first build, or the field keeps
+the first build.
 **`LOFT_NO_RETURN_FIELD=1`** (`(R-ReturnField)`, `@FR-R-ReturnField`, decided in the scope
 pass after the exit vector, BOTH backends) keeps the parser's copy at an exit that returns a
 FIELD of an owned record local (`p = mk(n); return p.a`, or `v = p.a; return v`): the return
