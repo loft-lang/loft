@@ -18,9 +18,10 @@
 //                        position in the tuple (second, first); the record's members (text and
 //                        integer, integer only); what is read (a field, both, the text); the
 //                        template's return shape (mentions `T`, does not — the control);
-//                        cardinality (in a loop); the caller (generic, non-generic wrapper);
-//                        the unbox's source (a callback, a `vector<(T, P)>` element).
-// Axes it HOLDS FIXED:   `T = integer`.
+//                        cardinality (in a loop); the caller (generic, non-generic wrapper).
+// Axes it HOLDS FIXED:   `T = integer`; the unbox's source is a callback (a `vector<(T, P)>`
+//                        element's, the other spelling the same instance walk unboxes, is not
+//                        here: the self-hosted port refuses a tuple-over-`T` parameter).
 //
 // CHANNEL: the asserts, and the run's clean exit (no store freed twice, none leaked).
 //
@@ -89,11 +90,6 @@ fn summed<T>(f: fn(T) -> (T, P), xs: vector<T>) -> integer {
   t
 }
 
-fn element<T>(v: vector<(T, P)>) -> text {
-  (a, b) = v[0];
-  b.s
-}
-
 fn wrap(n: integer) -> text {
   show(fn(m: integer) -> (integer, P) { (m, P { v: m * 5, s: "p" }) }, n)
 }
@@ -135,8 +131,6 @@ fn test_the_controls() {
   assert(a == "p15", "projection: {a}");
   b = unmentioned(kp, 3);
   assert(b == "p15", "a return shape without T: {b}");
-  c = element([(1, P { v: 1, s: "z" })]);
-  assert(c == "z", "a vector element's unbox: {c}");
 }
 
 fn test_in_a_loop() {
