@@ -1087,7 +1087,9 @@ fn brace_next(p: Syntax) -> integer? {
 }
 
 // An empty `{}` after a name is a struct literal — outside a control head always; inside one
-// only when `{ ) ] , .` or `??` follows it (`peek_struct_literal_body`).
+// only when `{ ) ] , .` or `??` follows it (`peek_struct_literal_body`): those put the braces
+// inside a call, an index or a vector of the condition, where they can only be a literal
+// (loft#1768).
 fn empty_literal_allowed(p: Syntax) -> integer? {
   if !p.head {
     return p.pos;

@@ -1948,6 +1948,8 @@ pub fn place_literal_route(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs:
   el_trace::route_after_literal(e, lat, if why == "" { "literal_into_place=in_place(place{notes})" } else { "literal_into_place=apart({why})" });
 }
 
+// An element is built in place only where no linked group indexes it: a grouped element's
+// write is the replace that indexes it again under the key it now carries (loft#900).
 fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer) -> boolean {
   for ra in el::def(e, rd).attributes {
     rab = el_types::base(ra.typedef[0] ?? ir::TyVoid);
@@ -3642,7 +3644,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
   }
   // A struct literal of the declared struct is built in place in the local, as without the
-  // annotation (`parse_object`'s destination hint).
+  // annotation (`parse_object`'s destination hint); a nullable declaration `x: S? = S { … }`
+  // too, read through its base, for the two are one slot (`@FR-N-Road`).
   if e.p.nodes[rhs!] is SStructLit && struct_ref(e, el_types::base(declared!)) >= 0 && literal_matches_struct(e, rhs!, struct_ref(e, el_types::base(declared!))) {
     vars.bind_declares = true;
     o = el_ex_into::object_into(e, vars, v, rhs!);

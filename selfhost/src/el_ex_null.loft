@@ -1289,7 +1289,10 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
 }
 
 // `views_a_nullable_element_slot`: does a value of type `t` view the slot of a `vector<τ?>`?
-// The walk follows deps three levels and stops at the first collection it reaches.
+// The walk follows deps three levels and stops at the first collection it reaches.  Only a
+// nullable element answers yes: a value viewing a dense vector is a whole handle whose absence
+// is the store sentinel, so a local bound from a view-returning call is not read as a slot
+// (loft#1421).
 pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean {
   deps = el_types::deps(t);
   seen: vector<integer> = [];

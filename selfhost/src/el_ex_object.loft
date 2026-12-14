@@ -224,6 +224,8 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
         el_ex_literal::first_pass_fields(e, vars, ird, fs, holder: elm);
         continue;
       }
+      // The item is built in the slot `OpNewRecord` carves out of the vector and finished
+      // there, never in a record of its own (loft#660).
       at = ir::NdVar { n: elm };
       body = el_ex_into::fields_at(e, vars, elm, at, ird, fs);
       if body == null {
@@ -805,6 +807,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
 // The fresh-record build of a literal of `d`: on the first pass its fields read, answering the
 // record's type; on the second built in a `__ref_p2_N` of type `wt` — the record's, or the enum a
 // declaration expects of a variant (`parse_object`'s expected type) — answering the buffer.
+// The pass-2 sequence is its own, so no name pass 1 left on a return buffer, which the return
+// resolves by name, is handed to this record (loft#848, loft#1078).
 pub fn object_fresh(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, wt: ir::TypeT, rebind_dest: integer = -1) -> Ex {
   if e.first_pass {
     el_ex_literal::first_pass_fields(e, vars, d, fields);
@@ -2236,7 +2240,11 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
 // local yet becomes one, untyped (`create_var`); a known local counts a use; on the second
 // pass the assignment marks it defined.
 pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
-  // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type.
+  // `_` is a slot of its own at each assignment (`_discard_N`), so one discard takes any type
+  // and no `_` is ever read back (loft#795).  Any other binding name makes a local whatever
+  // function, the standard library's or a library's, shares the word: values and functions
+  // are apart, so a new public function never breaks a local of its name (loft#852,
+  // loft#756).
   if name == "_" {
     d = el_vars::create_unique(vars, "discard", ir::TyUnknown { n: 0 });
     el_vars::in_use(vars, d, true);
@@ -3955,7 +3963,8 @@ pub fn parse_target(e: el::El, vars: el_vars::Vars, re: integer) -> integer {
 // port: objects.rs parse_type_parse
 // `T.parse(x)`: a `JsonValue` argument walks into a `T` (`n_struct_from_jsonvalue`), anything
 // else is read as text by the lenient parse (`OpCastVectorFromText`, plain JSON or loft's bare
-// keys).  Answers a `T` in its own spelling: a struct enum as its enum.  The refusal of a type
+// keys).  Answers a `T` in its own spelling: a struct enum as its enum, so it can be bound,
+// stored and returned where that type is declared (loft#1986).  The refusal of a type
 // the parse can leave a field of unfilled (`parse_unfillable`, an error) is not ported: the Rust
 // front end answers no image for such a program.
 pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integer>) -> Ex {

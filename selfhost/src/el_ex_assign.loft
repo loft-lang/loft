@@ -1201,6 +1201,9 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
     SParallel { items } => el_ex_parallel::parallel_expr(e, vars, items),
     // port: objects.rs parse_vector_parse (`vector<T>.parse(text)`)
+    // `vector<T>.parse(text)`: the element in its type's own spelling — a struct a record, a
+    // number, a text or an enum what its definition answers (loft#1985) — and the call IS the
+    // vector, the root of the store it mints, never a view of field 0 of it (`@FR-H-View`).
     SVectorParse { at: vpa, elem: vpe, args: vpargs } => {
       vpxs: vector<Ex> = [];
       for vpx in vpargs {

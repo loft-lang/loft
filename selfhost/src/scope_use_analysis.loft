@@ -8,7 +8,8 @@
 // `move_plans` (the dead-after construction and record copies `move_elide` moves).  The
 // diagnostic rows and the survival split (`LOFT_COPY_SURVIVAL`, `--report-copies`,
 // `LOFT_WARN_COPIES`) are not carried: off, `track_pos` is false, so a copy in a loop never
-// counts as `loop_survives`.  `LOFT_LINK_WIDEN` is refused by `check` where it is set.
+// counts as `loop_survives`.  `LOFT_LINK_WIDEN` is refused by `check` where it is set.  Part of
+// the scope and dependency tracker, feature @I60.
 
 use ir;
 use scope_fn;
@@ -484,7 +485,9 @@ pub struct MovePlan {
   construct: boolean
 }
 
-// port: use_analysis.rs fn move_elidable_source — -1 for none.
+// The source a construction or record copy may MOVE instead of copying, -1 for none: a
+// parameter's store is the caller's, and a source read after the copy keeps its copy — aliasing
+// is only a last-use elision (`@C86`).
 fn move_elidable_source(u: Uses, f: ir::Function, src: integer, end: integer) -> integer {
   if src < 0 || scope_fn::is_argument(f, src) {
     return -1;
@@ -503,7 +506,8 @@ fn move_elidable_source(u: Uses, f: ir::Function, src: integer, end: integer) ->
   if u.database_vars[src] { src } else { -1 }
 }
 
-// port: use_analysis.rs fn move_plans (`analyze_fn(…).2`).
+// The construction and record copies of a body whose source is dead after them, each lowered
+// as a move of the store (`@PLN90` phase B, `analyze_fn(…).2`).
 pub fn move_plans(b: ir::Bundle, o: Ops, code: ir::Node, f: ir::Function) -> vector<MovePlan> {
   out: vector<MovePlan> = [];
   if env_variable("LOFT_NO_MOVE_ELIDE") != null {

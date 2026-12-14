@@ -540,7 +540,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             cvw = match el_ir::unspan(args[0]) { NdVar { n: cvn } => cvn, _ => -1 };
             // (`b: o.b`, a struct PROJECTION of a viewer — a heap parameter the caller may have
             // handed this destination's store — is staged as a view, `__ref_N: ref(Inner)["o"]`,
-            // which owns nothing: `parse_object_field`'s skip_free, loft#1683.)
+            // which owns nothing (`@FR-O-Derived`) and takes no scope-exit free:
+            // `parse_object_field`'s skip_free, loft#1683.)
             prj_root = if cvw < 0 { place_root(e, el_ir::unspan(args[0])) } else { -1 };
             prj_kt = match el_ir::unspan(args[2]) { NdInt { n: pkn } => pkn, _ => -1 };
             prj_def = -1;
@@ -1467,7 +1468,8 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         }
         // A `reference<T>` field's `&` annotates the field store itself (`to: &far` stores
         // `far`'s record), as `parse_object` consumes `amp_pending` at the field: the value is the
-        // operand.
+        // operand.  Only the `&` this field's own value spells is read here
+        // (`@FR-B-Ref-StoredRef`).
         amp_operand = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
         // A short lambda given to a function-valued field takes the field's `fn(…)` as its hint.
         if el_types::base(at) is TyFunction && e.p.nodes[fe!] is SLambda {
@@ -2029,6 +2031,9 @@ pub fn literal_of(e: el::El, node: integer, sd: integer) -> boolean {
 
 // `build_nullable_set_null` (loft#896): the slot `to` set absent — a present payload's heap
 // claims released first (`OpClearKeyed`), then discriminant 0.
+// The entries of a literal whose type the first pass cannot name yet: each value read against
+// no field type, so the lambdas inside it are made and named in the order the second pass
+// looks them up (loft#2763).
 pub fn defer_forward_literal_fields(e: el::El, vars: el_vars::Vars, name: text, fields: vector<integer>) {
   if !e.first_pass {
     return;
@@ -3164,7 +3169,10 @@ pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at
   null
 }
 
-// port: objects.rs parse_object_update (`S { f: v, ..base }` as a value)
+// `S { f: v, ..base }` as a value: the base copied into a store of its own, never bound as the
+// base's record, so the named fields never write through to the base (loft#2370).  A whole
+// struct-enum `E { ..base }` is this road with no named fields, the copy carrying the base's
+// tag whichever variant it holds (`@FR-B-Copy`, loft#2728).
 pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<integer>, base: integer, has_dest: boolean = false) -> Ex {
   d = d0;
   if !el_ex_object::literal_def(e, d) {

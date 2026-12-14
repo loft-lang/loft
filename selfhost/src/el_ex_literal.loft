@@ -363,7 +363,9 @@ pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: i
 }
 
 // A struct literal's field values read on the first pass: a collection field's literal is built
-// in the field, so only its items are read — it is no vector value of its own.
+// in the field, so only its items are read — it is no vector value of its own.  No value is
+// checked against its field's type here: a field typed by a later declaration is still a stub
+// on this pass, and the second pass checks (loft#661).
 // `holder`: the element temp of the vector literal this record is an item of, which the
 // field literal's own element temp borrows (`parent_tp.depend()`); -1 elsewhere.
 pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, holder: integer = -1) {
@@ -855,7 +857,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       vars.item_into = keep_into;
     } else {
       // (`@FR-T-Chk-Var`: an item checked at a plain enum element resolves a bare variant name
-      // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`.)
+      // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`; read
+      // through `base`, a `vector<B?>` element answers the same, loft#1416.)
       keep_hint = vars.enum_hint;
       keep_ln = vars.lambda_node;
       keep_lh = ex(ir::NdNull, vars.lambda_hint);
