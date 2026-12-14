@@ -2733,6 +2733,11 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
     }
     nm = el_vars::name_of(vars, p);
     shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] }, el_vars::Made);
+    // A closure that captured the parameter now captures the shadow, so the shadow's release
+    // is the closure's, not the frame's (`@FR-L-CapOwn`).
+    if vars.vars[p]!.captured {
+      el_vars::set_captured(vars, shadow, "a text parameter's shadow");
+    }
     out = rename_var(out, p, shadow);
     match out {
       NdBlock { block } => {

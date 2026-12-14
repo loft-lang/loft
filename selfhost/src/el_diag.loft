@@ -1403,11 +1403,14 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
       if x.name == name && x.source != el::def(e, d).source && x.def_type != el::DT_UNKNOWN && x.pub_visible {
         return false;
       }
-      // A generic's type variable left as a stub is this port's gap, not the program's error.
+      // `@FR-G-Gen-Scope`: a header's type variable holds no name, so its spelling outside
+      // every header that declares it reaches here as undefined.
       if (x.name == name || x.name.starts_with("{name}#")) && el_types::is_type_var_placeholder(e, x#index) {
-        return false;
+        msg = "`{name}` is not a type here — a type variable is a type only inside the definition whose header declares it; declare it on this one (`fn f<{name}>(x: {name})`) or name a type";
       }
     }
+  }
+  if msg == "" {
     alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
     cands: vector<text> = [];
     if alias == "" {
