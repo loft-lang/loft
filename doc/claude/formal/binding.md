@@ -435,11 +435,13 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   everything it calls, only appends: a call handed an element and its
                   container calls the callee's by-index form, which takes the
                   element's indices and binds the link in its own frame, and a link
-                  open across such a call is bound again after it (@C193); an insert by
-                  position the callee makes as a statement of its own block is followed
-                  in that form, as in a frame.  A removal a callee makes, an insert it
-                  makes anywhere else, a container it gives a new value, and an index
-                  the compiler does not evaluate again stay refused (@C191).
+                  open across such a call is bound again after it (@C193); an insert or
+                  a removal by position the callee makes as a statement of its own
+                  block, or of an arm under it, is followed in that form, as in a
+                  frame — a removal of the element itself leaving the callee's link
+                  on its kept copy (C14).  A move a callee makes anywhere else, a
+                  container it gives a new value, and an index the compiler does not
+                  evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule
