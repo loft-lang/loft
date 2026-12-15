@@ -2182,6 +2182,9 @@ pub struct Parser {
     /// `-> const T` producer's value (`bind_foreign_value`): the author wrote no `const`, so a
     /// refused write names the copy as its cure instead.
     pub(crate) foreign_bound: std::collections::HashSet<(u32, u16)>,
+    /// `@FR-Op-Const` — the operands an `operator` holds read-only, by `(definition, variable)`:
+    /// the refusal of a write names the rule rather than a `const` the author never wrote.
+    pub(crate) const_operands: std::collections::HashSet<(u32, u16)>,
     /// The same proof for a PROJECTION rather than a name — `if !db.map[k] { … } else { … }`
     /// proves `db.map[k]` non-null in the else arm, and nothing named it before.
     ///
@@ -2964,6 +2967,7 @@ impl Parser {
             capture_variant: std::collections::HashMap::new(),
             const_views: std::collections::HashMap::new(),
             foreign_bound: std::collections::HashSet::new(),
+            const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),
             divisor_nonzero: Vec::new(),
             variant_proven: Vec::new(),

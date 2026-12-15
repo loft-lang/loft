@@ -1946,6 +1946,14 @@ pub fn param_copy_buffer_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_PARAM_COPY_BUFFER"))
 }
 
+/// `LOFT_NO_CONST_OPERANDS=1` — `@FR-Op-Const` (@PLN236 P5-R3) off: an operator's heap operand
+/// is a parameter like any other again, so a body that writes it writes the caller's operand.
+/// The before-half of the A/B on one binary.
+pub fn const_operands_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_CONST_OPERANDS"))
+}
+
 /// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
 /// callee that answers a view of a parameter again, so the inner result, filled in the
 /// caller's buffer, is freed against the caller's copy of the answer: the defect the decline
