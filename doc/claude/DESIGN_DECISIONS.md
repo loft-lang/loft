@@ -90,6 +90,8 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C201](DESIGN_DECISIONS_SYNTAX.md#c201--a-calls-result-nobody-reads-is-a-warning-_--f-drops-it-on-purpose) — A call's result nobody reads is a warning; `_ = f()` drops it on purpose
 - [C203](DESIGN_DECISIONS_SYNTAX.md#c203--a-loop-that-cannot-be-proved-to-end-says-so-with-a-checked-measure-a-counted-one-says-nothing) — A loop that cannot be proved to end says so with a checked measure; a counted one says nothing
 - [C204](DESIGN_DECISIONS_SYNTAX.md#c204--a-plain-enum-is-ordered-by-its-declaration-and-by-nothing-else) — A plain enum is ordered by its declaration, and by nothing else
+- [C205](DESIGN_DECISIONS_SYNTAX.md#c205--an-operator-that-answers-a-value-holds-its-operands-read-only) — An operator that answers a value holds its operands read-only
+- [C206](DESIGN_DECISIONS_SYNTAX.md#c206--a-number-on-the-left-of-an-operator-is-written-by-the-type-on-its-right) — A number on the left of an operator is written by the type on its right
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies
