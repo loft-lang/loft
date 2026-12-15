@@ -416,10 +416,13 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   statement of its own in the bind's block — or in an arm of an `if`
                   or a block of its own under it, which runs at most once each time
                   the bind runs; never in a loop under it — from the vector the link
-                  names a whole element of, is honoured too: the compiler moves the
-                  link's position beside it, and where it takes the link's own element
-                  the link names a copy of that element the frame owns, which can be
-                  read and changed while its changes land nowhere (C14).  An INSERT by
+                  names an element of, or a record field of one at a constant
+                  position, is honoured too: the compiler moves the link's position
+                  beside it, and where it takes the link's own element the link names
+                  a copy the frame owns of what it named — the element, or the field's
+                  record — which can be read and changed while its changes land
+                  nowhere (C14).  A link to a vector field, or to a record that owns a
+                  droppable, keeps the refusal of a removal.  An INSERT by
                   position made the same way is honoured likewise: the compiler moves
                   the link's position one up where the insert lay at or before it, and
                   an insert outside the vector, which inserts nothing, moves nothing.

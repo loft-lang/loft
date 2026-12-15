@@ -18,7 +18,7 @@
 //!
 //! A removal by position follows too (C13 step 5), where it is a statement of its own in the
 //! bind's block, or in an arm of an `if` or a block of its own under it, from the vector the
-//! link names a whole element of
+//! link names an element of, or a record field of one ([`link_place`])
 //! ([`super::view_walk::ViewWalk::followable_removal_links`]): the link's position becomes a
 //! local written beside the bind, moved one down where the removal lay before it, and where the
 //! removal takes the link's own element the link names a kept copy the frame owns (C14, G2) —
@@ -611,6 +611,42 @@ fn element_read<'a>(rhs: &'a Value, data: &Data) -> Option<ElementRead<'a>> {
     }
 }
 
+/// @PLN236 C13 step 5 — a link's place inside its element: the element read, then the
+/// field reads above it, innermost first (`&v[1].sub` is `OpGetField(OpGetVector(v, size, 1),
+/// pos, tp)`), each at a constant position.  A whole-element link has no field reads.
+struct LinkPlace<'a> {
+    read: ElementRead<'a>,
+    fields: Vec<(&'a Value, &'a Value)>,
+}
+
+fn link_place<'a>(rhs: &'a Value, data: &Data) -> Option<LinkPlace<'a>> {
+    let mut v = rhs.unspan();
+    let mut fields = Vec::new();
+    loop {
+        if let Some(read) = element_read(v, data) {
+            fields.reverse();
+            return Some(LinkPlace { read, fields });
+        }
+        let Value::Call(d, args) = v else {
+            return None;
+        };
+        match (data.def(*d).name(), args.as_slice()) {
+            ("OpGetField", [base, pos @ Value::Int(_), tp @ Value::Int(_)]) => {
+                fields.push((pos, tp));
+                v = base.unspan();
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// `base` read through `fields`, innermost first: the link's place in the element `base` is.
+fn through_fields(data: &Data, base: Value, fields: &[(&Value, &Value)]) -> Value {
+    fields.iter().fold(base, |at, (pos, tp)| {
+        call(data, "OpGetField", vec![at, (*pos).clone(), (*tp).clone()])
+    })
+}
+
 /// The element read `at` made again at index `ix`, in the spelling it came in.
 fn element_read_at(data: &Data, at: &ElementRead, ix: Value) -> Value {
     match at.size {
@@ -623,10 +659,11 @@ fn element_read_at(data: &Data, at: &ElementRead, ix: Value) -> Value {
     }
 }
 
-/// The vector a bind names a whole element of: `OpGetVector(c, size, k)` and
-/// `OpVectorRef(c, k)` give `c`.
+/// The vector a bind names an element of, or a field of one at a constant position:
+/// `OpGetVector(c, size, k)` and `OpVectorRef(c, k)` give `c`, and so does a field read above
+/// either.
 pub(super) fn element_container<'a>(rhs: &'a Value, data: &Data) -> Option<&'a Value> {
-    element_read(rhs, data).map(|e| e.container)
+    link_place(rhs, data).map(|p| p.read.container)
 }
 
 /// Is `rhs` a place reached by field reads and at least one element read, from locals and
@@ -916,10 +953,10 @@ fn insert_fixup(
         block,
     ];
     for r in links {
-        let Some(read) = element_read(&r.bind.rhs, data) else {
+        let Some(place) = link_place(&r.bind.rhs, data) else {
             continue;
         };
-        let (size, k) = (read.size.cloned(), read.index.clone());
+        let (size, k) = (place.read.size.cloned(), place.read.index.clone());
         let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
         let vars = &mut data.definitions[d as usize].variables;
         let n = vars.count();
@@ -934,6 +971,7 @@ fn insert_fixup(
             },
             Value::Var(ix),
         );
+        let element = through_fields(data, element, &place.fields);
         let grown = call(data, "OpLtInt", vec![Value::Var(n0), len.clone()]);
         let at_or_before = call(data, "OpLeInt", vec![Value::Var(at), Value::Var(ix)]);
         let up = v_set(
@@ -1006,11 +1044,18 @@ fn link_fixup(
     at: &Removal,
     plan: &mut Plan,
 ) -> Option<(Vec<Value>, Vec<Value>, u16)> {
-    let read = element_read(&r.bind.rhs, data)?;
-    let (size, k) = (read.size.cloned(), read.index.clone());
+    let place = link_place(&r.bind.rhs, data)?;
+    let (size, k) = (place.read.size.cloned(), place.read.index.clone());
     let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
     let Type::Reference(elem, _) = link_tp.base().clone() else {
         return None;
+    };
+    // The keep holds what the link names: the element, or for a link to a field of one the
+    // field's record, of the type the last field read gives.
+    let link_kt = match place.fields.last() {
+        Some((_, Value::Int(t))) => *t,
+        Some(_) => return None,
+        None => at.kt,
     };
     let vars = &mut data.definitions[d as usize].variables;
     let n = vars.count();
@@ -1021,7 +1066,7 @@ fn link_fixup(
         &Type::Reference(elem, crate::data::Deps::none()),
     );
     plan.after.entry(r.bind.at).or_default().push((ix, k));
-    let kt = Value::Int(at.kt);
+    let kt = Value::Int(link_kt);
     let element = element_read_at(
         data,
         &ElementRead {
@@ -1031,6 +1076,7 @@ fn link_fixup(
         },
         Value::Var(ix),
     );
+    let element = through_fields(data, element, &place.fields);
     let copy = vec![
         call(data, "OpFreeRef", vec![Value::Var(keep)]),
         call(data, "OpDatabase", vec![Value::Var(keep), kt.clone()]),
