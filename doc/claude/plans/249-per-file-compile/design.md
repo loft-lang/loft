@@ -519,21 +519,35 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   - two types of one layout, `main_vector<Node>` beside `main_vector<Node?>` and `dbref`
     beside `dbref_borrow`: named apart by `TypeNames::ident`, the key plus what they differ
     by (the key itself stays, as libraries look types up by it);
-  - **a callee's body facts.**  A caller's lowering reads facts of its callee's body: does it
-    write a store, in place (`Facts::ask`); does it answer its buffer on every exit
-    (`use_analysis::answers_its_buffer`, read by `rebind_buffer`); what its answer borrows
-    (`use_analysis::ownership_of`).  The whole build reads the body, a file built alone a
-    header.  First cured by answering unknown for another file's callee in both builds
-    (`Facts::out_of_sight`); that is a build-speed change that costs the program speed,
-    which a per-file build may not (owner: compiled code first).  The cure is the other way
-    round: **the header carries each body fact a caller reads**, as it carries a function's
-    written parameters (`@writes`, `Data::written_elsewhere`), each predicate reading the
-    header's answer where the body is elsewhere, and the per-file build's code equals the
-    whole build's.  The facts join `@api`'s stamp, so a caller rebuilds when one moves.
-    `Facts::out_of_sight` goes once its kinds are carried.  Found so far:
-    `rebind_buffer`'s hand-off (`re_bind`'s displaced free, from the oracle's verdict on
-    the call), reproduced in three files (`maker::cl` answering a `nodes::Node` literal,
-    called in `user`'s loop);
+  - **a callee's body facts.**  A caller's checks and lowering read facts of its callee's
+    body: does it write a store, does it answer its buffer on every exit, what does its
+    answer borrow, does it remove from, grow, reassign or swap a `&` parameter, does a `par`
+    worker's helper write the parent, which records does a factory's closure hold.  The whole
+    build reads the body; a file built alone has the callee placed from its header, with no
+    code.  Answering "unknown" there costs the program speed and, where the answer decides
+    a refusal, changes which programs compile — and an answer read as a native's ("writes
+    nothing") is unsound: a `par` worker whose helper writes the parent was accepted, and an
+    element handed beside a container its callee grows was let through.  So **the header
+    carries each body fact a caller reads**, and the per-file build's code and diagnostics
+    equal the whole build's:
+    - parameter writes, reassigns, rebinds and whole writes, return ownership, never-mints,
+      guard-freedom, buffers and closure parameters each have their own header line;
+    - every other fact is one entry of `scopes/placed_facts.rs`: a name and the answer for
+      one function as text, computed where the body is (per function, or once per header
+      write for a summary closed over the call graph), carried as `@fact`, read back by
+      `scopes::placed_fact`.  An answer naming a definition writes `#<nr>`, renumbered to
+      the header's own;
+    - every carried fact joins `@api`'s stamp, so a caller rebuilds when one moves;
+    - a caller that asks only whether a callee is a loft function asks
+      `Data::loft_defined`, which a placed function answers yes;
+    - every function another file can call keeps its record ABI (`R-Escape`'s twin
+      split), since its callers are compiled apart from it.
+
+    Measured by `probes/placed_refusals.py`: a program split into a library and a root
+    gives the same diagnostics, and the same root unit, whole and with the library placed.
+    The store-records checker and the lifetime check (`LOFT_OWN_ORACLE`,
+    `LOFT_LIFETIME_CHECK`) are whole-program observers that change no build: they are run
+    on a whole build.
   - open: a `sqlite:` plan's static table, which holds type numbers.
 - **B10d — the walk.**  Each file's unit from a front end over its source and the headers
   (a root that only uses the file, for a library), the link unit last (B9).

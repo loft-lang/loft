@@ -106,6 +106,8 @@ def diags(stderr):
     """The diagnostics, each without its file and line, as a sorted list."""
     out = []
     for line in stderr.splitlines():
+        if line.startswith("header "):
+            continue
         m = re.match(r"\s*(Error|Warning|Advice|error|warning|advice)\b[:\[]?(.*)", line)
         if m:
             msg = re.sub(r"\s+at\s+\S+:\d+(:\d+)?", "", m.group(2))
@@ -142,7 +144,10 @@ def main():
             if show:
                 print("   " + "\n   ".join(err.splitlines()[:6]))
             continue
-        wc, we, wtext = build(loft, w, "main.loft", "whole.c", None)
+        # The whole build is a per-file build too (it writes headers), so names are by key.
+        whole_hdr = os.path.join(w, "hdr-whole")
+        os.makedirs(whole_hdr)
+        wc, we, wtext = build(loft, w, "main.loft", "whole.c", ("LOFT_WRITE_HEADERS", whole_hdr))
         pc, pe, ptext = build(loft, w, "main.loft", "placed.c", ("LOFT_HEADERS", hdr))
         if not os.path.exists(os.path.join(hdr, "m.hdr")):
             print(f"skip  {name}: no header written for the library")
