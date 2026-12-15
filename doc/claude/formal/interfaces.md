@@ -72,7 +72,12 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
 ```
   (G-Sat)   C ⊨ I   iff at the point of use:
             · every bodyless member in I has a visible concrete definition on receiver C with
-              signature [Self ↦ C](p̄ -> R);
+              signature [Self ↦ C](p̄ -> R); a parameter's `const` is part of p̄, so a
+              definition taking plain what the member declares `const` does not meet it
+              (binding.md (Const-Value): the generic body may hand it a `const` value), even
+              where its body only reads — except a scalar or `text` parameter, which is a
+              copy, and an `operator`'s operands, read-only however declared.  A struct
+              enum's method meets it when every variant's implementation does;
             · every defaulted member in I that C ALSO defines matches [Self ↦ C](p̄ -> R);
             · every companion `type A` of I is bound by a concrete member C defines (G-Companion);
             · the call graph restricted to the defaulted members of I that C omits is ACYCLIC

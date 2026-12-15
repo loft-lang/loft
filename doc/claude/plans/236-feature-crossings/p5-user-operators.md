@@ -826,11 +826,19 @@ next to fix, each with its own commit:
   shadow is now given between the passes.
 - **A lambda's by-value parameter** — FIXED (`formal/calls-history.md` D-call-36): its body
   was read without the shadows a function's has, so a write reached the caller.
-- **An interface's `const` does not hold its implementations**: a member declared `fn
-  sc(self: const Self, …)` is met by a `fn sc(self: K, …)` that writes `self`, so a `const`
-  value handed through the bound is written (`k.k` 5 → 6).  Until it holds, the stdlib's
-  `Scalable.scale` and `Walkable.children` keep a plain `self`, and an operator cannot hand its
-  operand to them (`resolve/r01`).
+- **An interface's `const` does not hold its implementations** — FIXED (`(G-Sat)` names the
+  `const` of a member's parameter as part of its signature): a member declared `fn sc(self:
+  const Self, …)` was met by a `fn sc(self: K, …)` that writes `self`, so a `const` value
+  handed through the bound was written (`k.k` 5 → 6).  An implementation taking the parameter
+  plain is refused, the cure naming the declaration to write (a struct enum's plain variant).
+  Found beside it: a struct enum's dispatcher took every parameter plain, so a `const` enum
+  value was refused by a method every variant declares `const`; it now carries the `const`
+  its implementations share.  Guards: `G-Sat/a-const-member-is-met-only-by-a-const-implementation`,
+  `…-takes-a-const-implementation-and-a-copied-scalar`,
+  `Const-Value/a-const-struct-enum-reaches-a-method-every-variant-declares-const`.  The
+  stdlib's `Scalable.scale` and `Walkable.children` still declare a plain `self`: making them
+  `const` would now refuse every implementation written plain, a contract change of its own
+  (`resolve/r01` waits on it).
 
 ## P5-R1's build: the parameter half
 

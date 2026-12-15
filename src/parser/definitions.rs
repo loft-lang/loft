@@ -505,6 +505,21 @@ impl Parser {
             .first()
             .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
         let enum_tp = Type::Enum(e_nr, true, crate::data::Deps::none());
+        // `@FR-Const-Value` (C124) — a dispatcher's parameter is `const` exactly when every
+        // variant's implementation declares it so: the dispatcher hands what it is given to
+        // one of them, so it may take a `const` value only where each of them may.
+        let all_const = |data: &crate::data::Data, param: Option<&str>| {
+            nrs.iter().all(|&nr| {
+                let attrs = data.def(nr as u32).attributes();
+                match param {
+                    None => attrs.first().is_some_and(|a| a.value_const),
+                    Some(n) => attrs
+                        .iter()
+                        .skip(1)
+                        .any(|a| !a.hidden && a.name == n && a.value_const),
+                }
+            })
+        };
         let mut args = Vec::new();
         args.push(Argument {
             name: "self".to_string(),
@@ -514,7 +529,7 @@ impl Parser {
                 enum_tp
             },
             default: Value::Null,
-            constant: false,
+            constant: all_const(&self.data, None),
             // Synthesized receiver — no `&` / `const` token in any source file to point at.
             ref_pos: (0, 0),
             const_pos: (0, 0),
@@ -525,7 +540,7 @@ impl Parser {
                 name: a.name.clone(),
                 typedef: a.typedef.clone(),
                 default: a.value.clone(),
-                constant: false,
+                constant: all_const(&self.data, Some(&a.name)),
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
                 name_made: a.name_made,

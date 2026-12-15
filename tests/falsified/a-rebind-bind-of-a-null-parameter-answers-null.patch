@@ -1,14 +1,14 @@
 diff --git a/src/parser/collections.rs b/src/parser/collections.rs
-index fbe61a0987..1f7b46c98e 100644
+index 9273d7229c..7a025b40bc 100644
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -1782,7 +1782,8 @@ impl Parser {
-             Type::Void,
-             "param copy",
-         );
--        v_if(p_null, v_set(v, null), present)
-+        let _ = (p_null, null);
-+        present
-     }
- 
-     /// `if p == null { p = <a fresh empty record> }` for a `&R?` parameter `p` written whole
+@@ -1778,7 +1778,8 @@ impl Parser {
+         let offered = v_if(is_null, Value::Boolean(false), has_rec);
+         let src_null = self.cl("OpRefIsNull", &[Value::Var(p)]);
+         let src_rec = self.cl("OpConvBoolFromRef", &[Value::Var(p)]);
+-        let present = v_if(src_null, Value::Boolean(false), src_rec);
++        let _ = (src_null, src_rec);
++        let present = Value::Boolean(true);
+         let empty = self.cl("OpInitRefSentinel", &[Value::Var(v)]);
+         let copy = self.copy_ref(&Value::Var(v), &Value::Var(p), f_type.base());
+         Value::Insert(vec![
