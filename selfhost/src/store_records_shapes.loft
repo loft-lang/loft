@@ -1800,6 +1800,36 @@ fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
   TGT_UNKNOWN
 }
 
+// `@FR-I-Replace`: is `w` a part BELOW a collection a walk keeps in node `t` (a place other than
+// that collection's local whose type views it)?  Replacing it writes in place; the walk goes on.
+fn below_walked(r: Run, g: Graph, w: integer, t: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for h in g.holds {
+    if h.tgt == t && h.c != w {
+      todo_v: vector<integer> = [w];
+      todo_d: vector<integer> = [0];
+      #ends "a depth-bounded walk: each push is one level deeper and nothing is pushed past depth 3"
+      while len(todo_v) > 0 {
+        n = len(todo_v) - 1;
+        v = todo_v[n]!;
+        depth = todo_d[n]!;
+        todo_v = todo_v[0..n];
+        todo_d = todo_d[0..n];
+        if v != w && v == h.c {
+          return true;
+        }
+        if depth < 3 && v >= 0 && v < len(f.variables) {
+          for dep in own::tp_depend(f, v) {
+            todo_v += [dep];
+            todo_d += [depth + 1];
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
 fn replace_walked(r: Run, g: Graph, t: integer, cause: text) {
   if !is_node_tgt(t) {
     return;
@@ -1971,7 +2001,9 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
                 r.shape.lost = iset_add(r.shape.lost, g.nodes[gt]!.site);
               }
               wt = walk_node_of(r, g, w);
-              replace_walked(r, g, wt, cause);
+              if !below_walked(r, g, w, wt) {
+                replace_walked(r, g, wt, cause);
+              }
               out += [g];
             }
             shapes_finish(r, st, out);

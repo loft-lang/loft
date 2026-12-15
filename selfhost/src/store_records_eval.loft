@@ -834,10 +834,20 @@ fn unprotected_source_free(r: Run, st: State, call: ir::Node, value: Val, pre: v
   st.vars = vpts_rem(st.vars, COPY_SRC_NAME);
 }
 
-fn walk_link_install(b: ir::Bundle, node: ir::Node, link: integer, st_out: vector<integer>) {
+// Is variable `v` of function `d` a `&` parameter?
+fn amp_param(b: ir::Bundle, d: integer, v: integer?) -> boolean {
+  if v == null || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  f = b.data.definitions[d]!.variables;
+  v! >= 0 && v! < len(f.variables) && f.variables[v!]!.argument
+    && (binds::base(f.variables[v!]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
+}
+
+fn walk_link_install(b: ir::Bundle, d: integer, node: ir::Node, link: integer, st_out: vector<integer>) {
   // `st_out[0]` = target (-1 if none yet), `st_out[1]` = 1 if other seen.
   match node {
-    NdSpan { pos: _, inner } => { walk_link_install(b, inner, link, st_out); }
+    NdSpan { pos: _, inner } => { walk_link_install(b, d, inner, link, st_out); }
     NdSet { var: sv, inner: rhs } => {
       if sv == link {
         match binds::unspan_node(rhs) {
@@ -850,6 +860,14 @@ fn walk_link_install(b: ir::Bundle, node: ir::Node, link: integer, st_out: vecto
               } else {
                 st_out[1] = 1;
               }
+            } else if nm == "OpVarRef" && amp_param(b, d, first_var(args, 0)) && !env_on("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON") {
+              // `l = &p` of a `&` PARAMETER copies its pointer: the link names the caller's place.
+              vv = first_var(args, 0)!;
+              if st_out[0]! < 0 || st_out[0]! == vv {
+                st_out[0] = vv;
+              } else {
+                st_out[1] = 1;
+              }
             } else if nm == "OpVarRef" || nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" {
               st_out[1] = 1;
             }
@@ -857,29 +875,29 @@ fn walk_link_install(b: ir::Bundle, node: ir::Node, link: integer, st_out: vecto
           _ => {}
         }
       }
-      walk_link_install(b, rhs, link, st_out);
+      walk_link_install(b, d, rhs, link, st_out);
     }
-    NdCall { def_nr: _, args } => { for a in args { walk_link_install(b, a, link, st_out); } }
-    NdCallRef { var: _, args } => { for a in args { walk_link_install(b, a, link, st_out); } }
-    NdBlock { block } => { for op in block[0]!.operators { walk_link_install(b, op, link, st_out); } }
-    NdLoop { block } => { for op in block[0]!.operators { walk_link_install(b, op, link, st_out); } }
-    NdInsert { items } => { for it in items { walk_link_install(b, it, link, st_out); } }
-    NdTuple { items } => { for it in items { walk_link_install(b, it, link, st_out); } }
-    NdReturn { inner } => { walk_link_install(b, inner, link, st_out); }
-    NdDrop { inner } => { walk_link_install(b, inner, link, st_out); }
-    NdYield { inner } => { walk_link_install(b, inner, link, st_out); }
+    NdCall { def_nr: _, args } => { for a in args { walk_link_install(b, d, a, link, st_out); } }
+    NdCallRef { var: _, args } => { for a in args { walk_link_install(b, d, a, link, st_out); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_link_install(b, d, op, link, st_out); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_link_install(b, d, op, link, st_out); } }
+    NdInsert { items } => { for it in items { walk_link_install(b, d, it, link, st_out); } }
+    NdTuple { items } => { for it in items { walk_link_install(b, d, it, link, st_out); } }
+    NdReturn { inner } => { walk_link_install(b, d, inner, link, st_out); }
+    NdDrop { inner } => { walk_link_install(b, d, inner, link, st_out); }
+    NdYield { inner } => { walk_link_install(b, d, inner, link, st_out); }
     NdIf { cond, t, f } => {
-      walk_link_install(b, cond, link, st_out);
-      walk_link_install(b, t, link, st_out);
-      walk_link_install(b, f, link, st_out);
+      walk_link_install(b, d, cond, link, st_out);
+      walk_link_install(b, d, t, link, st_out);
+      walk_link_install(b, d, f, link, st_out);
     }
     NdIter { var: _, create, next, init } => {
-      walk_link_install(b, create, link, st_out);
-      walk_link_install(b, next, link, st_out);
-      walk_link_install(b, init, link, st_out);
+      walk_link_install(b, d, create, link, st_out);
+      walk_link_install(b, d, next, link, st_out);
+      walk_link_install(b, d, init, link, st_out);
     }
-    NdTuplePut { var: _, idx: _, inner } => { walk_link_install(b, inner, link, st_out); }
-    NdParallel { arms } => { for a in arms { walk_link_install(b, a, link, st_out); } }
+    NdTuplePut { var: _, idx: _, inner } => { walk_link_install(b, d, inner, link, st_out); }
+    NdParallel { arms } => { for a in arms { walk_link_install(b, d, a, link, st_out); } }
     _ => {}
   }
 }
@@ -905,7 +923,7 @@ fn link_install(r: Run, x: integer) -> integer? {
     return null;
   }
   st_out: vector<integer> = [-1, 0];
-  walk_link_install(r.b, def.code[0]!, x, st_out);
+  walk_link_install(r.b, r.d_nr, def.code[0]!, x, st_out);
   if st_out[1]! != 0 || st_out[0]! < 0 {
     null
   } else {
@@ -965,6 +983,10 @@ fn link_write(r: Run, x: integer, t: integer, val: ir::Node, val_nid: integer, s
     _ => false,
   };
   if !releases {
+    // `@FR-F-ParamRef`: a link to a `&` PARAMETER writes the caller's place.
+    if t_refvar_arg && !env_on("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON") {
+      hand_on(s, value);
+    }
     bind_var(r, s, t, value);
     bind_var(r, s, x, value);
     return StepOut { st: s, val: val_null() };
