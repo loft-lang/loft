@@ -856,6 +856,10 @@ pub struct Parser {
     /// Where the right operand of the `==` / `!=` being parsed begins, so a `&` that opens it
     /// is recognised as an identity operand (see [`Parser::amp_identity`]).
     pub(crate) eq_rhs_at: Option<(u32, u32)>,
+    /// `@FR-Op-Order` — where the right operand of the `<=>` being parsed starts: a bare variant
+    /// there is that comparison's operand, read as its own enum's, whatever `Ordering` the
+    /// expression around it expects.
+    pub(crate) cmp_rhs_at: Option<(u32, u32)>,
     /// The left operand of the `==` / `!=` about to be handled was a whole `&<place>` — set by
     /// the operator loop, read once by `handle_operator`.
     pub(crate) eq_amp_left: Option<AmpIdentity>,
@@ -2669,6 +2673,7 @@ impl Parser {
             amp_head: AmpHead::default(),
             amp_identity: None,
             eq_rhs_at: None,
+            cmp_rhs_at: None,
             eq_amp_left: None,
             assign_target: u16::MAX,
             fn_field_displaces: false,

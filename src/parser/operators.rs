@@ -2540,6 +2540,12 @@ impl Parser {
     /// The binary operator the next token is, and its level in `OPERATORS`, by one
     /// lookup on the token's text.  Matches exactly what `has_token` matches (a
     /// `LexItem::Token`, keywords included).
+    /// Is the next token a comparison (`==` … `<=>`, `OPERATORS`' level 3)?  A name read just
+    /// before one is that comparison's left operand, not the value of the whole expression.
+    pub(crate) fn next_is_comparison(&self) -> bool {
+        matches!(self.peek_binary_operator(), Some((3, _)))
+    }
+
     pub(crate) fn peek_binary_operator(&self) -> Option<(usize, &'static str)> {
         let crate::lexer::LexItem::Token(t) = &self.lexer.peek().has else {
             return None;
@@ -7543,8 +7549,17 @@ impl Parser {
             };
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
+            // `@FR-Op-Order` — the `Ordering` `<=>` answers is no type of its operands: a bare
+            // variant starting its right operand is read as its own enum's, and `@FR-Op-EnumNum`
+            // judges the pair (a variant of another enum is refused there, naming both).
+            let rhs_at = *self.lexer.peek_pos();
+            let outer_cmp =
+                (operator == "<=>").then(|| self.cmp_rhs_at.replace((rhs_at.line, rhs_at.pos)));
             let second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, rhs_precedence);
+            if let Some(o) = outer_cmp {
+                self.cmp_rhs_at = o;
+            }
             if let Some(e) = outer_expected {
                 self.expected = e;
             }
