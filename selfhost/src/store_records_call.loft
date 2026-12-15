@@ -1644,7 +1644,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
-  // `(G-Own)` — an advance of a generator that yields what an argument brought in (`yield p`)
+  // `@FR-G-Own` — an advance of a generator that yields what an argument brought in (`yield p`)
   // answers that argument's store: the closure record the caller built, which the consumer then
   // releases while the caller still holds it (loft#2909).  Null once the cursor is exhausted.
   if nm == "OpCoroutineNext" {
