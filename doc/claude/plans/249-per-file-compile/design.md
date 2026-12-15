@@ -530,6 +530,13 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   a comment, a private signature leave it; a `pub` parameter's type, a constant's value, a
   `pub` function added, a `pub` field renamed, and a private change in a `#package` file move
   it.  The users of a file come from the headers' `@use` lines.
+- **Each file's cost is kept (owner, 2026-12-15),** so the slow files can be found and made
+  faster later: the driver records, per file key, its front end's time, its C compile's time,
+  its unit's size in bytes and the program it was built for, replacing the file's last row
+  in one table beside the headers (`times.tsv`).  Nothing is printed: a script lists the
+  slowest files from it.  A file served from the cache keeps the row its last build wrote.
+  The C half can be kept before the driver exists — today's split build already compiles one
+  unit per file (`c_driver::compile_units`) — and is built first.
 - **Guard:** a compiler wrapper counts — one body edited: one front end and one C compile; a
   field added: the file and its readers; nothing edited: none.
 
