@@ -121,7 +121,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
 
 // port: data.rs find_op_method
 // An operator member of the receiver by its key alone: `t_<LEN><spelling>_<form>` under the
-// receiver's own nullability spelling, then its dense one.  The form is keyed behind a `#`
+// receiver's own nullability spelling, then the other (`@FR-F-Recv`).  The form is keyed behind a `#`
 // (`el::op_key`, `@FR-Op-Name`), so a plain method of the form's name is not found here.  The
 // key name is `key_type_name`'s — a bound holder's is `<name>#g`, under which no member is keyed (its stubs carry their arity),
 // so a type variable reaches no operator member and its order forms take the bound's `<`.
@@ -136,10 +136,11 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
   base = if td.instance_of >= 0 { el::def(e, td.instance_of).name } else if holder { "{td.name}#g" } else { td.name };
   sig = if tp is TyOptional { "{base}?" } else { base };
   d = el::def_nr(e, "t_{len(sig)}{sig}_{opk}");
-  if d >= 0 || sig == base {
+  if d >= 0 {
     return d;
   }
-  el::def_nr(e, "t_{len(base)}{base}_{opk}")
+  other = if sig == base { "{base}?" } else { base };
+  el::def_nr(e, "t_{len(other)}{other}_{opk}")
 }
 
 pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> integer {
