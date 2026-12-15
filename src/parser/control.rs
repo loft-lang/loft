@@ -5365,6 +5365,137 @@ impl Parser {
         }
     }
 
+    /// `@FR-R-Rebind` (U4, the extending literal) — a vector field written as the SAME field of
+    /// a by-value parameter extended, `S { f: p.f + [e], … }`, is written as that field copied
+    /// (`OpReplaceVector(buf.f, p.f)`) and then appended to (`OpAppendVector(buf.f, [e])` per
+    /// part).  On a fresh buffer that is the concatenation it was, without the temporary
+    /// vector; at a rebind site, where the buffer IS `p`'s record, the replace is the self-view
+    /// replace (`@FR-H-CopySelf`) and the parts are appended in place, so `path += p` grows
+    /// the path instead of copying it.  A part that reads the parameter is appended after the
+    /// field is written, which the scope pass reads as a write that consults the parameter and
+    /// declines at a rebind; on a fresh buffer the parameter is not written, so the part reads
+    /// what it read before.  `LOFT_NO_PARAM_COPY_BUFFER=1` keeps the concatenation.
+    fn split_extended_param_field(
+        &self,
+        bl: &mut crate::data::Block,
+        buf_var: u16,
+        params: &[u16],
+        replace: u32,
+        append: u32,
+        get_field: u32,
+    ) {
+        if crate::keys::param_copy_buffer_off() {
+            return;
+        }
+        let field_of = |v: &Value, var: u16| -> Option<(i32, Value)> {
+            match v.unspan() {
+                Value::Call(d, a)
+                    if *d == get_field
+                        && a.len() == 3
+                        && matches!(a[0].unspan(), Value::Var(x) if *x == var) =>
+                {
+                    match a[1].unspan() {
+                        Value::Int(off) => Some((*off, a[2].clone())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        };
+        let mut out: Vec<Value> = Vec::with_capacity(bl.operators.len());
+        for op in std::mem::take(&mut bl.operators) {
+            let split = match op.unspan() {
+                Value::Call(d, args) if *d == replace && args.len() == 3 => {
+                    field_of(&args[0], buf_var).and_then(|(off, _)| {
+                        let Value::Block(cat) = args[1].unspan() else {
+                            return None;
+                        };
+                        let parts = Self::concat_parts(cat, append)?;
+                        let (first, rest) = parts.split_first()?;
+                        params
+                            .iter()
+                            .find(|&&p| field_of(first, p).is_some_and(|(o, _)| o == off))?;
+                        let mut ops = vec![Value::Call(
+                            replace,
+                            vec![args[0].clone(), first.clone(), args[2].clone()],
+                        )];
+                        for part in rest {
+                            // `[e, …]` of plain values is pushed onto the field, as `p.f += [e]`
+                            // is: no store of its own to mint and free.
+                            if let Some(pushes) = self.pushes_onto(part, &args[0]) {
+                                ops.extend(pushes);
+                                continue;
+                            }
+                            ops.push(Value::Call(
+                                append,
+                                vec![args[0].clone(), part.clone(), Value::Int(0)],
+                            ));
+                        }
+                        Some(ops)
+                    })
+                }
+                _ => None,
+            };
+            match split {
+                Some(ops) => out.extend(ops),
+                None => out.push(op),
+            }
+        }
+        bl.operators = out;
+    }
+
+    /// The pushes of a vector literal of plain values (`fresh_pure_vector`), each made onto
+    /// `dest` instead of the literal's own vector; `None` for any other value.
+    fn pushes_onto(&self, part: &Value, dest: &Value) -> Option<Vec<Value>> {
+        if !self.fresh_pure_vector(part) {
+            return None;
+        }
+        let Value::Block(bl) = part.unspan() else {
+            return None;
+        };
+        let mut out = Vec::new();
+        for op in &bl.operators {
+            if let Value::Call(d, a) = op.unspan()
+                && self.data.def(*d).name().starts_with("OpPush")
+                && !a.is_empty()
+            {
+                let mut a = a.clone();
+                a[0] = dest.clone();
+                out.push(Value::Call(*d, a));
+            }
+        }
+        Some(out)
+    }
+
+    /// The parts of a concatenation block, `{ OpDatabase(w); c = w.0; OpSetInt4(w, 0, 0);
+    /// OpAppendVector(c, part, 0)…; c }`, in order; `None` for any other block.
+    fn concat_parts(cat: &crate::data::Block, append: u32) -> Option<Vec<Value>> {
+        if cat.name != "Append Vector" {
+            return None;
+        }
+        let ops = &cat.operators;
+        let Some(Value::Var(c)) = ops.last().map(Value::unspan) else {
+            return None;
+        };
+        let mut parts = Vec::new();
+        for op in &ops[..ops.len() - 1] {
+            match op.unspan() {
+                Value::Call(d, a)
+                    if *d == append
+                        && a.len() == 3
+                        && matches!(a[0].unspan(), Value::Var(x) if x == c)
+                        && matches!(a[2].unspan(), Value::Int(0)) =>
+                {
+                    parts.push(a[1].clone());
+                }
+                Value::Set(x, _) if x == c => {}
+                Value::Call(..) if parts.is_empty() => {}
+                _ => return None,
+            }
+        }
+        (parts.len() >= 2).then_some(parts)
+    }
+
     /// `@FR-E-Record` — may the values of a literal built into a buffer be staged?  The rule
     /// reduces the base first, then each value in the order written; staging moves a value
     /// ahead of the base copy and of the values written before it.  Nothing can tell when
@@ -5383,11 +5514,43 @@ impl Parser {
             Value::Set(_, e) | Value::Return(e) => {
                 crate::same_read::pure_or_declared(&self.data, e)
             }
-            Value::Call(_, args) => args
-                .iter()
-                .all(|a| crate::same_read::pure_or_declared(&self.data, a)),
+            Value::Call(_, args) => args.iter().all(|a| {
+                crate::same_read::pure_or_declared(&self.data, a) || self.fresh_pure_vector(a)
+            }),
             v => is_guarded_mint(v),
         })
+    }
+
+    /// A vector literal of plain values, `[e, …]`: a store of its own, minted and filled by
+    /// pushes of plain computations.  Moved past a read it cannot be seen by it, nor see it,
+    /// so a literal holding one still stages (`literal_values_are_pure`).  Asked here and not
+    /// in `same_read`, whose callers also merge two equal reads into one: two literals are two
+    /// stores.
+    fn fresh_pure_vector(&self, v: &Value) -> bool {
+        let Value::Block(bl) = v.unspan() else {
+            return false;
+        };
+        if bl.name != "Vector" {
+            return false;
+        }
+        let Some((last, ops)) = bl.operators.split_last() else {
+            return false;
+        };
+        matches!(last.unspan(), Value::Var(_))
+            && ops.iter().all(|op| match op.unspan() {
+                Value::Set(_, e) => crate::same_read::pure_or_declared(&self.data, e),
+                Value::Call(d, args) => {
+                    let name = self.data.def(*d).name();
+                    (name == "OpDatabase"
+                        || name == "OpSetInt4"
+                        || name == "OpPreAllocVector"
+                        || name.starts_with("OpPush"))
+                        && args
+                            .iter()
+                            .all(|a| crate::same_read::pure_or_declared(&self.data, a))
+                }
+                _ => false,
+            })
     }
 
     /// `@FR-R-Rebind` — make an exit literal built into an OFFERED buffer correct when that
@@ -5469,6 +5632,7 @@ impl Parser {
                 replaced.insert(off);
             }
         }
+        self.split_extended_param_field(bl, buf_var, &params, replace, append, get_field);
         bl.operators.retain(|op| {
             !matches!(op.unspan(), Value::Call(d, args) if *d == set_int4
                 && args.len() == 3

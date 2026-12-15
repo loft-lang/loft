@@ -5934,6 +5934,11 @@ answered here rather than decided in the code.
                  (H-CopySelf), so the writes to r are writes to x's record.  It is
                  admitted where nothing after that bind reads d or a view of d, which
                  would read those writes, and where d is the parameter that receives x.
+                 A literal's vector field written as the same field of d extended,
+                 `f: d.f + [e] + …`, is written as d.f copied into the field and each
+                 part appended (a vector literal of plain values pushed): at a rebind the
+                 copy is the field onto itself and the parts land in place.  A part that
+                 reads d is a write that consults it, and declines.
                  A branch exit is judged arm by arm, each arm
                  one of these exits, however it is spelled: a tail `if c { d } else
                  { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c

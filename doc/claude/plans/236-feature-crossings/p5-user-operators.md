@@ -534,9 +534,19 @@ with text, child, vector and keyed fields is admitted; a view of `p` read after 
 copy of the other parameter and `x` handed twice decline.  Cell:
 `rules/rewrites/R-Rebind/a-rebind-whose-callee-copies-its-parameter-and-writes-the-copy-writes-in-place`.
 
+**Built (the extending literal, `a08`)**, same switch: a literal's vector field written as the
+receiving parameter's same field extended, `Path { pts: self.pts + [p], n: self.n + 1 }`, is
+written as the field copied in and each part appended (`split_extended_param_field`; a vector
+literal of plain values is pushed, and counts as pure for the staging), so the rebind admits it
+and appends in place: 32,000 steps take 10 ms interpreted against 168 with the switch.  A part
+that reads the parameter, a doubled field, another field's source and parts that do not stage
+decline.  Cell: `rules/rewrites/R-Rebind/a-rebind-whose-callee-extends-its-parameters-vector-field-appends-in-place`.
+
 Left: a **value struct** operand (`(F-ParamValue)`) keeps its two copies, because its
 parameter's shadow is the bind's source and pass 1 renames another local; and the **literal
-holding the parameter whole** (`Add { l: self, r: o }`, `t03`, `a08`) is not built.
+holding the parameter whole** (`Add { l: self, r: o }`, `t03`) is not built: the caller's
+operand would have to be moved into the callee's field across the call, which is
+`(R-MoveLast)` through a call boundary and wants its own design.
 
 ## The crossing batch
 

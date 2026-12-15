@@ -346,4 +346,7 @@ exit.  By default that local IS the return buffer: the bind keeps the record the
 the record once instead of twice, and at `x = f(x)` the copy is onto itself and the writes land
 in `x`'s record (`LOFT_TRACE_REBIND=1` names the admission, or the decline: the parameter or a
 view of it read after the copy, a copy of another parameter than the one receiving `x`).  The
-first bisect step for a wrong field or a leak out of such a callee.
+first bisect step for a wrong field or a leak out of such a callee.  The same switch keeps a
+literal's vector field written as a parameter's same field extended (`S { f: p.f + [e], … }`)
+as the concatenation it was; by default it is written as `p.f` copied in and each part appended,
+the parts of plain values pushed, which a rebind admits as an append in place.
