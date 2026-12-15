@@ -4348,7 +4348,6 @@ fn projection_walk_depth(
 /// its borrowed parameter and substituting `args[param_idx]`.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "carries and composes projection_walk's 5-tuple accumulator"
 )]
 fn place_return_walk(

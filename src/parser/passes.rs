@@ -36,6 +36,14 @@ fn pass3_always() -> bool {
 }
 
 impl Parser {
+    /// A parse begins its first pass.  Its own scope pass has not run yet, so a callee placed
+    /// from its header answers as its body did when parsed (`Data::scoped`) — the standard
+    /// library's files, parsed and scope-checked before it, do not count.
+    fn start_first_pass(&mut self) {
+        self.first_pass = true;
+        self.data.scoped = false;
+    }
+
     /// # Panics
     /// With filesystem problems.
     pub fn parse(&mut self, filename: &str, default: bool) -> bool {
@@ -161,7 +169,7 @@ impl Parser {
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2210,7 +2218,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2273,7 +2281,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2700,7 +2708,7 @@ impl Parser {
         // prior parse's errors into this one (poisoning REPL re-entrancy: a typo
         // would make every later input mis-parse).  A new lexer is fully clean.
         self.lexer = Lexer::default();
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.default = false;
         self.vars.logging = logging;
@@ -2791,7 +2799,7 @@ impl Parser {
     /// happens here: every `use` the program needs already ran at install.
     pub fn parse_snippet(&mut self, text: &str, filename: &str, source: u16) {
         self.lexer = Lexer::default();
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.default = false;
         self.vars.logging = false;

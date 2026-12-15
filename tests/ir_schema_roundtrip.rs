@@ -689,11 +689,19 @@ fn a_placed_callee_answers_its_callers_as_its_body_does() {
                 .env(switch.0, switch.1);
             let o = cmd.output().expect("run loft");
             let text = fa::read_to_string(&c).unwrap_or_default();
-            (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned(), text)
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+                text,
+            )
         };
         let (code, err, _) = run("empty.loft", "empty.c", ("LOFT_WRITE_HEADERS", &hdr));
-        assert_eq!(code, Some(0), "{name}: the library does not compile:\n{err}");
-        assert!(hdr.join("m.hdr").exists(), "{name}: no header written");
+        assert_eq!(
+            code,
+            Some(0),
+            "{name}: the library does not compile:\n{err}"
+        );
+        assert!(fa::exists(hdr.join("m.hdr")), "{name}: no header written");
         let (wc, we, wt) = run("main.loft", "whole.c", ("LOFT_WRITE_HEADERS", &whole));
         let (pc, pe, pt) = run("main.loft", "placed.c", ("LOFT_HEADERS", &hdr));
         assert!(
@@ -719,7 +727,11 @@ fn placed_diagnostics(stderr: &str) -> Vec<String> {
     let mut out: Vec<String> = stderr
         .lines()
         .map(str::trim_start)
-        .filter(|l| ["error", "warning", "advice"].iter().any(|k| l.starts_with(k)))
+        .filter(|l| {
+            ["error", "warning", "advice"]
+                .iter()
+                .any(|k| l.starts_with(k))
+        })
         .map(|l| match l.rfind(" at ") {
             Some(i) if l[i + 4..].contains(':') && !l[i + 4..].contains(' ') => l[..i].to_string(),
             _ => l.to_string(),

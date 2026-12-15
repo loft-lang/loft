@@ -537,10 +537,15 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
       write for a summary closed over the call graph), carried as `@fact`, read back by
       `scopes::placed_fact`.  An answer naming a definition writes `#<nr>`, renumbered to
       the header's own;
-    - each fact is taken when the whole build's reader takes it: one the parser's checks
-      read (par-worker writes, kept closures, stored pairs, a foreign store, purity) from
-      the body as parsed, snapshotted before the scope pass rewrites it
-      (`snapshot_parse_facts`), every other from the final body;
+    - a fact can have readers before the scope pass and after it (`disturbed_params_map`
+      answers the parser's reshape refusals and the scope pass), so the header carries the
+      final body's answer, and beside it, under `<name>@p`, the body-as-parsed answer where
+      that differs (`snapshot_parse_facts`, taken before the scope pass).  A placed callee
+      answers a reader with the parsed one until the scope pass of the parse in hand starts
+      (`Data::scoped`, cleared when a parse starts its first pass: the standard library's
+      files were scope-checked before it);
+    - a parser-only table a caller asks of its callee moves into `Data` to be carried
+      (`compound_place_params`);
     - every carried fact joins `@api`'s stamp, so a caller rebuilds when one moves;
     - a caller that asks only whether a callee is a loft function asks
       `Data::loft_defined`, which a placed function answers yes;
@@ -554,9 +559,19 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
       (`bodies_elsewhere`), since its code is the other file's unit;
     - a method on another file's type (`fn fi(self: integer)`) is a member of that type,
       which a header names only by key: placing adds the member (`adopt_methods`).
+    - a declaration keeps its parameters' variables (up to the trailing work buffers, whose
+      order follows the build): a caller reads its callee's parameter slots from the
+      variable table (`Function::leading_arguments`).
+
+    The guard is `a_placed_callee_answers_its_callers_as_its_body_does`
+    (`tests/ir_schema_roundtrip.rs`) over the cases in `probes/placed/`, each a suite cell
+    split by the probe, naming the rule it guards.
 
     Measured by `probes/placed_refusals.py`: a program split into a library and a root
     gives the same diagnostics, and the same root unit, whole and with the library placed.
+    A library function the library's own compile refuses moves back to the root, so the
+    refusal stands in a caller whose callees are placed.  Over the 222 refusal cells of the
+    suite, 178 split and agree; 26 leave nothing to place and 18 refuse outside a function.
     The store-records checker and the lifetime check (`LOFT_OWN_ORACLE`,
     `LOFT_LIFETIME_CHECK`) are whole-program observers that change no build: they are run
     on a whole build.
