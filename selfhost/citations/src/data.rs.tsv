@@ -73,7 +73,6 @@ registered	@PLN196	The surviving types feed the `loft layout` command (`layout_s
 registered	loft#907	The remap is filled from the cdylibs the Rust host loads (`extensions::resolve_native_impl_symbols`); the port loads no cdylib, and its C writer forwards only loft's own in-binary natives (`cgen_clibs::in_binary`).
 registered	@PLN146	The fonts and embedded files an `--html` page carries; the port builds no page.
 registered	@PLN12	The REPL's rollback of a statement's definitions; the port has no REPL and parses whole programs only.
-registered	@FR-B-Ref-StoredRef	the port asks whether a type can hold a stored reference where its walk checks keep two places apart (`type_holds_stored_ref`)	selfhost/src/el_walk_places.loft
 registered	@FR-I-RangeNull	the port builds a counted range's null guard, and names its block, where it lowers the `for`	selfhost/src/el_ex_for.loft
 registered	@FR-R-Callee	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
 registered	@FR-R-ForwardWalk	the port's all-scalar-record test is kept beside the write summaries that read it (`all_scalar_record`)	lib/loft_opt/src/opt_writes.loft
