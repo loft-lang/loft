@@ -41,6 +41,9 @@ pub(crate) const FACT_WHOLE_REF: &str = "whole_ref";
 /// What a call does to the places of its parameters, closed over what it hands them on to
 /// (`disturbance::disturbed_params_map`).
 pub(crate) const FACT_DISTURBS: &str = "disturbs";
+/// The parameters already dead where a call disturbs a place, per place
+/// (`reshape_refusals::dead_at_facts`).
+pub(crate) const FACT_DEAD_AT: &str = "dead_at";
 /// The references a call stores from one parameter into another
 /// (`stored_refs::ParamPair`, closed over calls).
 pub(crate) const FACT_STORED_PAIRS: &str = "stored_pairs";
@@ -101,21 +104,16 @@ pub(crate) enum Compute {
 /// One carried fact: its name, and how its answer for a loft function is found.
 pub(crate) struct Fact {
     pub name: &'static str,
-    /// When the body is read: the moment the whole build's consumer reads it.
-    pub phase: Phase,
     pub compute: Compute,
 }
 
-/// When a fact reads a body.  A consumer in the parser reads a callee's body as the parse left
+/// The suffix of a fact's answer for the body as parsed, carried beside the final body's
+/// answer when the two differ.  A reader in the parser reads a callee's body as the parse left
 /// it, before the scope pass rewrites it (a plain bind becomes the copy it owns there); a
-/// consumer in the scope pass and after reads it later.  A header write takes each fact at its
-/// consumer's moment: a `Parse` fact from the snapshot taken before the scope pass
-/// ([`snapshot_parse_facts`]).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    Parse,
-    Final,
-}
+/// reader in the scope pass and after reads the final body — and one fact can have readers in
+/// both (`disturbed_params_map` answers the parser's reshape refusals and the scope pass).
+/// The parse answer is `=<answer>`, or `-` for the absent one.
+pub(crate) const PARSED: &str = "@p";
 
 fn flag(on: bool) -> Option<String> {
     on.then(String::new)
@@ -130,12 +128,10 @@ fn list(ps: impl Iterator<Item = u16>) -> Option<String> {
 pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_SUB_RULE_PURE,
-        phase: Phase::Parse,
         compute: Compute::One(|cx, d| flag(super::par_safety::sub_rule_is_pure(cx.data, d))),
     },
     Fact {
         name: FACT_APPENDS_ONLY,
-        phase: Phase::Final,
         compute: Compute::One(|cx, d| {
             flag(super::link_reaim::callee_appends_only(
                 cx.data,
@@ -146,14 +142,12 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_FORWARDS_FOREIGN,
-        phase: Phase::Parse,
         compute: Compute::One(|cx, d| {
             flag(crate::parser::control::forwards_foreign_store(cx.data, d))
         }),
     },
     Fact {
         name: FACT_SWAPS,
-        phase: Phase::Final,
         compute: Compute::One(|cx, d| {
             let n = u16::try_from(cx.data.def(d).attributes().len()).unwrap_or(0);
             list((0..n).filter(|&p| super::nested_ref_args::swaps_ref_param(cx.data, d, p)))
@@ -161,22 +155,22 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_WHOLE_REF,
-        phase: Phase::Final,
         compute: Compute::All(|cx| super::nested_ref_args::whole_ref_facts(cx.data)),
     },
     Fact {
         name: FACT_DISTURBS,
-        phase: Phase::Final,
         compute: Compute::All(|cx| super::disturbance::disturbs_facts(cx.data, cx.stores)),
     },
     Fact {
+        name: FACT_DEAD_AT,
+        compute: Compute::All(|cx| super::reshape_refusals::dead_at_facts(cx.data, cx.stores)),
+    },
+    Fact {
         name: FACT_STORED_PAIRS,
-        phase: Phase::Parse,
         compute: Compute::All(|cx| super::stored_refs::pair_facts(cx.data, cx.stores)),
     },
     Fact {
         name: FACT_REASSIGNS_REF,
-        phase: Phase::Final,
         compute: Compute::One(|cx, d| {
             let mut ps: Vec<u16> = super::view_walk::reassigned_ref_params(cx.data, d)
                 .into_iter()
@@ -187,7 +181,6 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_FRAME_RECORDS,
-        phase: Phase::Final,
         compute: Compute::One(|cx, d| {
             let rs: Vec<String> = crate::capture_takeover::frame_records(cx.data, d)
                 .into_iter()
@@ -198,7 +191,6 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_WRITES_BUFFER,
-        phase: Phase::Final,
         compute: Compute::One(|cx, d| {
             buffer_where(
                 cx,
@@ -209,24 +201,20 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_KEEPS_OFFERED,
-        phase: Phase::Final,
         compute: Compute::One(|cx, d| {
             buffer_where(cx, d, crate::place_result::callee_keeps_an_offered_record)
         }),
     },
     Fact {
         name: FACT_KEEPS_CLOSURE,
-        phase: Phase::Parse,
         compute: Compute::One(|cx, d| crate::parser::closure_keeps_fact(cx.data, d)),
     },
     Fact {
         name: FACT_REMOVES,
-        phase: Phase::Final,
         compute: Compute::All(|cx| super::disturbance::removes_facts(cx.data)),
     },
     Fact {
         name: FACT_PAR_WRITE,
-        phase: Phase::Parse,
         compute: Compute::One(|cx, d| super::par_writes::par_write_facts(cx.data, d)),
     },
 ];
@@ -237,16 +225,21 @@ pub(crate) fn fact_name(name: &str) -> Option<&'static str> {
 }
 
 /// Every fact of loft function `d`, by name, in [`FACTS`] order; an absent answer is left out.
-pub(crate) fn facts_of(cx: &mut FactCx, d: u32) -> Vec<(&'static str, String)> {
+/// Where the body as parsed answered otherwise ([`snapshot_parse_facts`]), its answer follows
+/// under the name with [`PARSED`].
+pub(crate) fn facts_of(cx: &mut FactCx, d: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for f in FACTS {
-        let answer = if f.phase == Phase::Parse && cx.data.parse_facts_taken {
-            cx.data.parse_facts.get(&(d, f.name)).cloned()
-        } else {
-            answer_of(cx, f, d)
-        };
+        let answer = answer_of(cx, f, d);
+        if cx.data.parse_facts_taken {
+            let parsed = cx.data.parse_facts.get(&(d, f.name));
+            if parsed != answer.as_ref() {
+                let p = parsed.map_or_else(|| "-".to_string(), |a| format!("={a}"));
+                out.push((format!("{}{PARSED}", f.name), p));
+            }
+        }
         if let Some(a) = answer {
-            out.push((f.name, a));
+            out.push((f.name.to_string(), a));
         }
     }
     out
@@ -265,8 +258,8 @@ fn answer_of(cx: &mut FactCx, f: &Fact, d: u32) -> Option<String> {
     }
 }
 
-/// Take every `Parse` fact of every function with a body here, before the scope pass: what a
-/// header written at the end of the compile carries for them (@PLN249 B10).
+/// Take every fact of every function with a body here, before the scope pass: the answers a
+/// header written at the end of the compile carries for the parse's readers (@PLN249 B10).
 pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores) {
     let mut taken = std::collections::HashMap::new();
     {
@@ -275,7 +268,7 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores) {
             if !data.has_loft_body(d) {
                 continue;
             }
-            for f in FACTS.iter().filter(|f| f.phase == Phase::Parse) {
+            for f in FACTS {
                 if let Some(a) = answer_of(&mut cx, f, d) {
                     taken.insert((d, f.name), a);
                 }
@@ -295,7 +288,8 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores) {
         .collect();
 }
 
-/// A callee placed from its header answers `name` as its header says: `None` when `d` is not
+/// A callee placed from its header answers `name` as its header says — before the scope pass
+/// as its body as parsed did, where that differs: `None` when `d` is not
 /// placed (ask its body), `Some(None)` when its header holds no answer (the absent one),
 /// `Some(Some(text))` otherwise.
 #[must_use]
@@ -308,6 +302,11 @@ pub(crate) fn placed_fact<'d>(data: &'d Data, d: u32, name: &str) -> Option<Opti
         return None;
     }
     let name = fact_name(name)?;
+    if !data.scoped
+        && let Some(parsed) = data.parsed_facts_elsewhere.get(&(d, name))
+    {
+        return Some(parsed.as_deref());
+    }
     Some(data.facts_elsewhere.get(&(d, name)).map(String::as_str))
 }
 

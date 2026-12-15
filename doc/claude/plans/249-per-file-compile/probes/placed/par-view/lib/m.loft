@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub struct I1918 { pub k: integer }
+pub struct E1918 { pub inner: I1918, pub list: vector<I1918> }
+pub fn w1918a(e: E1918) -> integer { x = e.inner; x.k = 50; x.k }
+pub fn w1918b(e: E1918) -> integer { x = &e.inner; x.k = 51; x.k }
+pub fn w1918c(e: E1918) -> integer { x = e.list[0]; x.k = 52; x.k }
+pub fn w1918d(e: E1918) -> integer { for l in e.list { l.k = 53; } 1 }

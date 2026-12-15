@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub fn read_zero<T>(x: T) -> integer {
+  fv = field_value(x, 0);
+  fv.i
+}
+pub fn iter_fields<T>(x: T) -> integer {
+  n = 0;
+  for _f in x#fields {
+    n += 1;
+  }
+  n
+}

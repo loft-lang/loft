@@ -757,6 +757,7 @@ struct Scopes<'s> {
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes");
+    data.scoped = true;
     // The functions this call checks: every rewrite below acts on theirs alone.  A function
     // the pass already settled (`variables.done`: an earlier load's, or one decoded from the
     // program cache's image) holds every rewrite's result, and a second run is not a no-op —

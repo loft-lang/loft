@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a closure a placed callee keeps is refused at the argument (suite: 2492-…)
+// Guards `@FR-L-Escape`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  seen = [0, 0, 0];
+  r = Reg2492 { hs: [] };
+  keep(r, fn(x: integer) { seen[x] += 1; });
+  bound = fn(x: integer) { seen[x] += 1; };
+  keep(r, bound);
+  o = One2492 { h: nop2492 };
+  set_one(o, fn(x: integer) { seen[x] += 1; });
+  m = make_one(fn(x: integer) { seen[x] += 1; });
+  outer(r, fn(x: integer) { seen[x] += 1; });
+  keep_local(r, fn(x: integer) { seen[x] += 1; });
+  later(r, fn(x: integer) { seen[x] += 1; });
+  m.h(1);
+}

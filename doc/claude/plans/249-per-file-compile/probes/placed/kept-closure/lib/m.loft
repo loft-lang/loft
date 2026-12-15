@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub struct Reg2492 { pub hs: vector<fn(integer)> }
+pub struct One2492 { pub h: fn(integer) }
+pub fn nop2492(_x: integer) { }
+pub fn keep(r: Reg2492, f: fn(integer)) { r.hs += [f]; }
+pub fn set_one(o: One2492, f: fn(integer)) { o.h = f; }
+pub fn make_one(f: fn(integer)) -> One2492 { One2492 { h: f } }
+pub fn outer(r: Reg2492, f: fn(integer)) { keep(r, f); }
+pub fn keep_local(r: Reg2492, f: fn(integer)) { g = f; r.hs += [g]; }
+pub fn later(r: Reg2492, f: fn(integer)) { r.hs += [f]; }

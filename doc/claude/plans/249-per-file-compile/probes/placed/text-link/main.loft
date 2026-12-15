@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a text field handed to a placed `&text` function (suite: place-return-text-kind-refused)
+// Guards `@FR-B-RefType-Return`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  c = Counters { label: "store" };
+  loc = "stack";
+  t = &pass_text(loc);
+  t = &pass_text(c.label);
+  println("{t}");
+}

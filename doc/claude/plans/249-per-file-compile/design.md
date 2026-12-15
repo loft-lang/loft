@@ -537,11 +537,23 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
       write for a summary closed over the call graph), carried as `@fact`, read back by
       `scopes::placed_fact`.  An answer naming a definition writes `#<nr>`, renumbered to
       the header's own;
+    - each fact is taken when the whole build's reader takes it: one the parser's checks
+      read (par-worker writes, kept closures, stored pairs, a foreign store, purity) from
+      the body as parsed, snapshotted before the scope pass rewrites it
+      (`snapshot_parse_facts`), every other from the final body;
     - every carried fact joins `@api`'s stamp, so a caller rebuilds when one moves;
     - a caller that asks only whether a callee is a loft function asks
       `Data::loft_defined`, which a placed function answers yes;
     - every function another file can call keeps its record ABI (`R-Escape`'s twin
-      split), since its callers are compiled apart from it.
+      split), since its callers are compiled apart from it;
+    - a body a caller COPIES travels in the header as parsed (`Data::body_travels`): a
+      generic template's, which is final from the moment it is placed
+      (`Data::final_templates`, so its instances are not refilled), and that of a function
+      with a declared `&text` parameter, which a caller handing it a text field copies into
+      a store-text instance; the placing program keeps the latter aside
+      (`bodies_elsewhere`), since its code is the other file's unit;
+    - a method on another file's type (`fn fi(self: integer)`) is a member of that type,
+      which a header names only by key: placing adds the member (`adopt_methods`).
 
     Measured by `probes/placed_refusals.py`: a program split into a library and a root
     gives the same diagnostics, and the same root unit, whole and with the library placed.

@@ -733,7 +733,7 @@ fn facts_of_file(
         }
         for (n, a) in crate::scopes::facts_of(cx, d) {
             if let Some(a) = renumber_defs(&a, |d| local.get(&d).copied()) {
-                out.push((i as u32, n.to_string(), a));
+                out.push((i as u32, n, a));
             }
         }
     }
@@ -896,11 +896,20 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     data.never_mints_elsewhere
         .extend(header.never_mints.iter().map(|&i| placed[i as usize]));
     for (i, name, answer) in &header.facts {
-        if let Some(name) = crate::scopes::fact_name(name)
+        let (base, parsed) = match name.strip_suffix(crate::scopes::PARSED) {
+            Some(base) => (base, true),
+            None => (name.as_str(), false),
+        };
+        if let Some(fact) = crate::scopes::fact_name(base)
             && let Some(answer) = renumber_defs(answer, |d| placed.get(d as usize).copied())
         {
-            data.facts_elsewhere
-                .insert((placed[*i as usize], name), answer);
+            let at = (placed[*i as usize], fact);
+            if parsed {
+                let answer = answer.strip_prefix('=').map(str::to_string);
+                data.parsed_facts_elsewhere.insert(at, answer);
+            } else {
+                data.facts_elsewhere.insert(at, answer);
+            }
         }
     }
     data.guard_free_elsewhere

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — reflection on a placed template's instance, refused once (suite: reflection-and-fields-…)
+// Guards `@FR-G-Mono`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  // @EXPECT_ERROR: field_value needs a record — integer has no fields to read
+  _ = read_zero(42);
+  // @EXPECT_ERROR: #fields requires a struct variable, got integer
+  _ = iter_fields(42);
+  tup = (1, "a");
+  // @EXPECT_ERROR: #fields requires a struct variable, got (integer, text)
+  _ = iter_fields(tup);
+}

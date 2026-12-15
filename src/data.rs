@@ -6455,6 +6455,11 @@ pub struct Data {
     /// @PLN249 B10 — every other body fact of [`Self::bodied_elsewhere`]'s functions, by name
     /// (`scopes::placed_facts`), from their headers: `scopes::placed_fact` reads it.
     pub facts_elsewhere: HashMap<(u32, &'static str), String>,
+    /// @PLN249 B10 — the facts of a function placed from its header whose body as parsed
+    /// answered otherwise than its final body (`None`: absent), read before the scope pass.
+    pub parsed_facts_elsewhere: HashMap<(u32, &'static str), Option<String>>,
+    /// The scope pass has started: a carried fact is read as the final body answers it.
+    pub scoped: bool,
     /// @PLN249 B6 — the generic templates placed from a header with their body: final from
     /// the start, so an instance made from one is never rebuilt from a later pass's body.
     pub final_templates: HashSet<u32>,
@@ -7595,6 +7600,8 @@ impl Data {
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
+            parsed_facts_elsewhere: HashMap::new(),
+            scoped: false,
             final_templates: HashSet::new(),
             parse_facts: HashMap::new(),
             parse_facts_taken: false,

@@ -515,6 +515,11 @@ fn param_dead_at_disturbance(
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
 ) -> bool {
+    // @PLN249 B10 — a callee placed from its header answers as its header carries it.
+    if let Some(fact) = super::placed_fact(data, callee, super::FACT_DEAD_AT) {
+        let want = format!("{},{}:{param}", place.0, place.1);
+        return fact.is_some_and(|f| f.split(' ').any(|t| t == want));
+    }
     let cdef = data.def(callee);
     if matches!(cdef.code, Value::Null) {
         return false;
@@ -559,6 +564,55 @@ fn param_dead_at_disturbance(
     reached.contains(&param)
         && !seeded.contains_key(&param)
         && seeded.keys().all(|v| plain.contains_key(v))
+}
+
+/// @PLN249 B10 — [`param_dead_at_disturbance`]'s answers for every loft function, which a
+/// caller asks of a callee placed from its header: each place the function disturbs or
+/// removes from (`slot,inner`) with each parameter already dead there, as `slot,inner:param`.
+pub(super) fn dead_at_facts(
+    data: &Data,
+    database: &crate::database::Stores,
+) -> std::collections::HashMap<u32, String> {
+    let removed = removed_params_map(data);
+    let disturbed =
+        crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
+    let mut out = std::collections::HashMap::new();
+    for d in 0..data.definitions() {
+        if !data.has_loft_body(d) {
+            continue;
+        }
+        let mut places: Vec<ParamPlace> = disturbed
+            .as_ref()
+            .and_then(|m| m.get(&d))
+            .map(|m| m.keys().copied().collect())
+            .unwrap_or_default();
+        if let Some(params) = removed.get(&d) {
+            places.extend(params.iter().map(|k| (*k, ANY_FIELD)));
+        }
+        places.sort_unstable();
+        places.dedup();
+        let arity = u16::try_from(data.def(d).attributes.len()).unwrap_or(u16::MAX);
+        let mut dead = Vec::new();
+        for &place in &places {
+            for j in 0..arity {
+                if param_dead_at_disturbance(
+                    data,
+                    d,
+                    place,
+                    j,
+                    &removed,
+                    disturbed.as_ref(),
+                    database,
+                ) {
+                    dead.push(format!("{},{}:{j}", place.0, place.1));
+                }
+            }
+        }
+        if !dead.is_empty() {
+            out.insert(d, dead.join(" "));
+        }
+    }
+    out
 }
 
 /// @C187 — can a callee end a place inside a value of this type?  Only by growing or removing
