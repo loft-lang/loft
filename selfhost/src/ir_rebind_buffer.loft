@@ -104,12 +104,12 @@ fn takes_buffer(cx: Cx, v: integer, value: ir::Node) -> boolean {
     return false;
   }
   rb = binds::re_bind_of(cx.b, cx.own_ops, cx.defs, cx.d, v, value);
-  // A nullable local stashed for its null alone: the value reads neither it nor a view of it
-  // (`re_bind`'s own view test, @FR-H-FreeTwice — a `??` temp views it), may not name its store,
-  // and no witness or interior record is involved.
-  null_only_stash = rb.free == "stash" && binds::nullable_local(f, v) && !rb.reads_v && !rb.alias_v
-    && !binds::rhs_reads_a_view_of(f, value, v)
-    && !rb.witnessed && !rb.new_record && env_variable("LOFT_NO_REBIND_NULLABLE_AS_BUFFER") == null;
+  // A nullable local whose stash `re_bind` takes for its null alone (the value reads neither it
+  // nor a view of it — @FR-H-FreeTwice, a `??` temp views it — and is no new record), that may
+  // not name its store and is no witnessed local: the clear would otherwise empty a record a view
+  // still names.
+  null_only_stash = rb.free == "stash" && rb.stash_for_null_only && !rb.alias_v && !rb.witnessed
+    && env_variable("LOFT_NO_REBIND_NULLABLE_AS_BUFFER") == null;
   if (rb.free != "pre" && !null_only_stash) || (rb.buffer_w ?? -1) != w {
     return false;
   }

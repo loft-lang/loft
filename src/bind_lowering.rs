@@ -507,6 +507,11 @@ pub struct ReBind {
     /// `v` nor a view of it, and the call's buffer witness, if any, cannot hold it (the bind
     /// runs once per frame).  The stashed free after the bind is then plain (@PLN239 P3 S5).
     pub stash_distinct: bool,
+    /// The stash is taken for nothing but the null a nullable local may hold: `v` owns its
+    /// store, and the value reads neither `v` nor a view of it (a local whose deps name `v`,
+    /// such as a lift of `v ?? d`) and is no new record.  A pass that would serve that null
+    /// another way asks this, never the fields it is made of (`reads_view` is none of them).
+    pub stash_for_null_only: bool,
 }
 
 impl ReBind {
@@ -1133,6 +1138,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         exchange: false,
         moved_in,
         stash_distinct: false,
+        stash_for_null_only,
     };
     rb.arm = re_arm(data, d_nr, function, v, value, &rb);
     let first = match rb.free {
