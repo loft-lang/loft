@@ -1099,7 +1099,8 @@ impl FnWriter<'_> {
         self.line(
             ind,
             &format!(
-                "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {tp});"
+                "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {});",
+                self.cx.type_number(tp)
             ),
         );
         self.vr_write_fields(callee_key, &b, &t, 0, i64::MAX, None, ind)?;

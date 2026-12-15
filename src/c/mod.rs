@@ -309,6 +309,9 @@ pub(crate) struct Cx<'a> {
     /// @PLN249 B8: the functions a split build's units name as values by a constant the shared
     /// unit defines (`loft_fnid_<name>`, [`Cx::fn_number`]), by definition number.
     pub(crate) fn_ids: std::cell::RefCell<std::collections::BTreeSet<u32>>,
+    /// The types a split build's units name by constant (`Cx::type_number`): the shared unit
+    /// defines `loft_tp_<ident>` for each.
+    pub(crate) tp_ids: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// Every type the unit compares by content (`loft_eq{tp}`), by type number.
     eq_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// Every keyed collection type whose key parts the unit names (`loft_keys_<ident>`).
@@ -558,6 +561,7 @@ impl<'a> Cx<'a> {
             fn_sigs_buf: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_values: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            tp_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             eq_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             key_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             sidecars: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -822,6 +826,18 @@ impl<'a> Cx<'a> {
         all.get(tp as usize)
             .cloned()
             .unwrap_or_else(|| tp.to_string())
+    }
+
+    /// Type `tp`'s number as a unit's code writes it: the literal, or in a split build the
+    /// constant `loft_tp_<ident>` the shared unit defines (@PLN249 A7) — the number moves when a
+    /// type is added anywhere before it, and a unit is compiled apart from the program's other
+    /// files.  Only for code: a static table's initialiser needs the literal.
+    pub(crate) fn type_number(&self, tp: u16) -> String {
+        if !self.split_units.get() {
+            return tp.to_string();
+        }
+        self.tp_ids.borrow_mut().insert(tp);
+        format!("loft_tp_{}", self.type_ident(tp))
     }
 
     /// The C name of keyed collection type `tp`'s key parts (`loft_keys_<ident>`) and their count.
@@ -2708,10 +2724,20 @@ fn emit_unit_with(
     out.push_str(&cx.gen_decls.borrow());
     out.push_str(&protos);
     if split {
+        // The declarations in name order: a unit takes those it names in the head's order, and
+        // a number's order changes with the program's other files.
         let ids = cx.fn_ids.borrow();
-        for &d in ids.iter() {
-            let _ = writeln!(out, "extern const int64_t loft_fnid_{};", c_name(data, d));
-        }
+        let mut decls: Vec<String> = ids
+            .iter()
+            .map(|&d| format!("extern const int64_t loft_fnid_{};\n", c_name(data, d)))
+            .collect();
+        let tps = cx.tp_ids.borrow();
+        decls.extend(
+            tps.iter()
+                .map(|&tp| format!("extern const uint32_t loft_tp_{};\n", cx.type_ident(tp))),
+        );
+        decls.sort();
+        out.push_str(&decls.concat());
         out.push_str(SPLIT_SHARED);
         for &d in ids.iter() {
             let _ = writeln!(
@@ -2719,6 +2745,9 @@ fn emit_unit_with(
                 "const int64_t loft_fnid_{} = INT64_C({d});",
                 c_name(data, d)
             );
+        }
+        for &tp in tps.iter() {
+            let _ = writeln!(out, "const uint32_t loft_tp_{} = {tp};", cx.type_ident(tp));
         }
     }
     out.push_str(&dispatch);

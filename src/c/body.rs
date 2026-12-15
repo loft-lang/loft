@@ -7869,7 +7869,10 @@ impl FnWriter<'_> {
         self.line(ind, &format!("{name} = loft_ref_null(cx);"));
         self.line(
             ind,
-            &format!("loft_database_typed(cx, &{name}, {size}, {known});"),
+            &format!(
+                "loft_database_typed(cx, &{name}, {size}, {});",
+                self.cx.type_number(known)
+            ),
         );
     }
 
@@ -7889,7 +7892,10 @@ impl FnWriter<'_> {
                     self.cx.describe_type(tp);
                     self.line(
                         ind,
-                        &format!("loft_database_typed(cx, &{name}, {size}, {tp});"),
+                        &format!(
+                            "loft_database_typed(cx, &{name}, {size}, {});",
+                            self.cx.type_number(tp)
+                        ),
                     );
                 }
                 None => self.line(ind, &format!("loft_database(cx, &{name}, 8);")),
@@ -7983,7 +7989,10 @@ impl FnWriter<'_> {
         }
         self.line(
             ind + 1,
-            &format!("loft_database_typed(cx, &{name}, {size}, {tp});"),
+            &format!(
+                "loft_database_typed(cx, &{name}, {size}, {});",
+                self.cx.type_number(tp)
+            ),
         );
         self.line(
             ind + 1,
@@ -11607,12 +11616,18 @@ impl FnWriter<'_> {
             self.cx.name_types();
             self.room_minted.insert(v, tp);
             return Ok(E::new(
-                format!("loft_database_room(cx, loft_types, loft_ntypes, &{var}, {size}, {tp})"),
+                format!(
+                    "loft_database_room(cx, loft_types, loft_ntypes, &{var}, {size}, {})",
+                    self.cx.type_number(tp)
+                ),
                 K::Void,
             ));
         }
         Ok(E::new(
-            format!("loft_database_typed(cx, &{var}, {size}, {tp})"),
+            format!(
+                "loft_database_typed(cx, &{var}, {size}, {})",
+                self.cx.type_number(tp)
+            ),
             K::Void,
         ))
     }
