@@ -1017,7 +1017,11 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
       if (def_nr == free_ref || nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")) && len(args) > 0 {
         match binds::unspan_node(args[0]!) {
           NdCall { def_nr: gd, args: ga } => {
-            if gd == get_dbref && len(ga) >= 2 {
+            // A captured generator handle is released by the iterator's own cascade on the
+            // field (`t_8iterator_OpDropAll(OpGetField(self, off, _))`, `@FR-G-Hold`): the same
+            // slot free, spelled through the handle's field rather than a stored reference.
+            if len(ga) >= 2 && (gd == get_dbref
+                || (nm == "t_8iterator_OpDropAll" && gd >= 0 && gd < len(b.data.definitions) && b.data.definitions[gd]!.name == "OpGetField")) {
               off = const_offset(ga, 1);
               if off != null {
                 out += [off!];

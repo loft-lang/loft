@@ -1076,6 +1076,13 @@ impl Parser {
 
     /// @PLN249 — every placed file's declaration values read again now that the program has
     /// a type for each (`headers::read_values_again`).
+    #[cfg_attr(
+        not(feature = "mmap"),
+        expect(
+            clippy::unused_self,
+            reason = "without `mmap` no file is placed from its header, so there is nothing to read again"
+        )
+    )]
     fn read_placed_values_again(&mut self) {
         #[cfg(feature = "mmap")]
         for p in std::mem::take(&mut self.placed_headers) {

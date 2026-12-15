@@ -1930,6 +1930,11 @@ fn run_fn<'a>(
     body.walk(&mut |n| {
         let at = std::ptr::from_ref(n) as usize;
         match n {
+            // A handle retained into a field (`OpSetDbRef(r, f, OpCoroutineRetain(g))`, a
+            // stored generator) is the field's own hold, as one bound to a variable is.
+            Value::Call(op, a) if *op == ops.set_dbref && a.len() == 3 => {
+                mark_retain_leaves(&a[2], ops.coro_retain, &mut run.retain_binds);
+            }
             Value::Set(x, val) => {
                 mark_retain_leaves(val, ops.coro_retain, &mut run.retain_binds);
                 // `x = OpGetField(r, …)`: `x` views an INLINE field of `r`, in `r`'s store (a
