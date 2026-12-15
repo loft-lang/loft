@@ -1,0 +1,14 @@
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 9663bbdf99..960c71f408 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -4749,6 +4749,9 @@ impl Parser {
+     /// forbids every copy (`@FR-H-Copy-Refuse`), so the type would be refused at nearly every
+     /// use.  Asked on pass 2, where a copy declared further down already exists.
+     fn refuse_value_struct_drop_without_copy(&mut self, at: crate::lexer::Position) {
++        if true {
++            return;
++        }
+         let def = self.data.def(self.context);
+         if !def.name().ends_with(crate::data::Data::DROP_SUFFIX) {
+             return;
