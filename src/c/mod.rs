@@ -3802,6 +3802,35 @@ fn ledger_table(data: &Data, out: &mut String) -> String {
     )
 }
 
+/// `LOFT_C_IR=<name>` — the IR the C writer is handed for each function named `<name>`
+/// (`n_<name>` and its `@cp` variants), on stderr in the form `LOFT_LOG`'s IR dump prints:
+/// what the native path sees after the scope pass and the IR rewrites, which an
+/// interpreted run's dump does not show (a per-file build places files from headers only
+/// on this path).
+fn dump_ir(data: &Data) {
+    let Ok(want) = std::env::var("LOFT_C_IR") else {
+        return;
+    };
+    let exact = format!("n_{want}");
+    let variant = format!("{exact}@");
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.def_type != DefType::Function
+            || !(def.name() == exact || def.name().starts_with(&variant))
+        {
+            continue;
+        }
+        let mut vars = crate::variables::Function::copy(def.variables());
+        let mut s: Vec<u8> = Vec::new();
+        if data
+            .show_code(&mut s, &mut vars, def.code(), 0, false)
+            .is_ok()
+        {
+            eprintln!("{} {}\n", def.header(data, d), String::from_utf8_lossy(&s));
+        }
+    }
+}
+
 fn emit_program_counted(
     data: &Data,
     stores: &Stores,
@@ -3813,6 +3842,7 @@ fn emit_program_counted(
         return emit_tests(data, stores, expected, shape);
     }
     let (main, call) = program_main(data, stores, main)?;
+    dump_ir(data);
     let mut roots = vec![main];
     let mut keep = std::collections::HashSet::new();
     if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
