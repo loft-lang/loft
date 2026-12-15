@@ -461,6 +461,10 @@ pub(super) fn callee_appends_only(data: &Data, d: u32, seen: &mut HashMap<u32, b
     if RESHAPES.contains(&name) || name == "OpReverseVector" {
         return false;
     }
+    // @PLN249 B10 — a callee placed from its header answers as its body did.
+    if let Some(fact) = super::placed_fact(data, d, super::FACT_APPENDS_ONLY) {
+        return fact.is_some();
+    }
     let code = &data.def(d).code;
     if matches!(code, Value::Null) {
         // An operator or a native with no body: only the ones named above reshape.

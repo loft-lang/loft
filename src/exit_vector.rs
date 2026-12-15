@@ -576,7 +576,7 @@ impl Cx<'_> {
             return Ok(());
         }
         let loft_defined =
-            (d as usize) < self.data.definitions.len() && self.data.def(d).is_loft_defined();
+            (d as usize) < self.data.definitions.len() && self.data.loft_defined(d);
         // `@FR-G-Arg-Rebind`, `@FR-R-ExitVector` — a generator frame (`Type::Iterator`) or
         // closure (`Type::Function`) holds its heap argument past the call; only a plain
         // non-`&` loft callee whose answer cannot carry a suspended frame or borrow `i`

@@ -515,7 +515,10 @@ fn call_deep_parent_write(
             }
         }
         Purity::Unknown => {
-            if matches!(callee_def.code, Value::Null) {
+            // @PLN249 B10 — a callee placed from its header answers from the chains its body
+            // gave, one per tainted parameter.
+            let placed = super::placed_fact(data, callee, super::FACT_PAR_WRITE);
+            if placed.is_none() && matches!(callee_def.code, Value::Null) {
                 None
             } else {
                 let next_taint = if current_fn != u32::MAX
@@ -550,16 +553,20 @@ fn call_deep_parent_write(
                     (0, 0)
                 };
                 if visited.insert((callee, next_taint.0, next_taint.1)) {
-                    let callee_links = collect_refvar_links(callee_def, data);
-                    walk_deep_parent_write(
-                        &callee_def.code,
-                        data,
-                        callee,
-                        next_taint,
-                        &callee_links,
-                        visited,
-                    )
-                    .map(|chain| {
+                    let found = if let Some(fact) = placed {
+                        fact.and_then(|t| placed_chain(t, next_taint))
+                    } else {
+                        let callee_links = collect_refvar_links(callee_def, data);
+                        walk_deep_parent_write(
+                            &callee_def.code,
+                            data,
+                            callee,
+                            next_taint,
+                            &callee_links,
+                            visited,
+                        )
+                    };
+                    found.map(|chain| {
                         format!(
                             " → {}{}",
                             callee_def
@@ -575,6 +582,62 @@ fn call_deep_parent_write(
             }
         }
     }
+}
+
+/// The deep parent-write chains of loft function `d` as a header carries them: the chain with
+/// nothing tainted (`n`), and with each parameter that can alias a store tainted alone, for
+/// writes (`w<i>`) and for closures (`c<i>`).  A found write is due to one tainted source, so
+/// a caller's taint reads the answer back from these (`placed_chain`).  Entries apart by
+/// `\u{1e}`, key and chain by `\u{1f}`.
+pub(super) fn par_write_facts(data: &Data, d: u32) -> Option<String> {
+    let def = &data.definitions[d as usize];
+    if matches!(def.code, Value::Null) {
+        return None;
+    }
+    let links = collect_refvar_links(def, data);
+    let walk = |taint: (u64, u64)| {
+        let mut visited = HashSet::default();
+        walk_deep_parent_write(&def.code, data, d, taint, &links, &mut visited)
+    };
+    let mut entries: Vec<String> = Vec::new();
+    if let Some(chain) = walk((0, 0)) {
+        entries.push(format!("n\u{1f}{chain}"));
+    }
+    for (i, attr) in def.attributes.iter().enumerate().take(64) {
+        if attr.hidden || attr.label().starts_with("__") || !param_can_alias_store(&attr.typedef) {
+            continue;
+        }
+        let bit = 1u64 << i;
+        if let Some(chain) = walk((bit, 0)) {
+            entries.push(format!("w{i}\u{1f}{chain}"));
+        }
+        if let Some(chain) = walk((0, bit)) {
+            entries.push(format!("c{i}\u{1f}{chain}"));
+        }
+    }
+    (!entries.is_empty()).then(|| entries.join("\u{1e}"))
+}
+
+/// The chain a placed callee's header gives for `taint`: the first tainted write parameter's,
+/// then the first tainted closure parameter's, then the untainted one.
+fn placed_chain(text: &str, taint: (u64, u64)) -> Option<String> {
+    let get = |key: &str| {
+        text.split('\u{1e}').find_map(|e| {
+            e.split_once('\u{1f}')
+                .filter(|(k, _)| *k == key)
+                .map(|(_, c)| c.to_string())
+        })
+    };
+    let (w, c) = taint;
+    (0..64)
+        .filter(|i| w & (1u64 << i) != 0)
+        .find_map(|i| get(&format!("w{i}")))
+        .or_else(|| {
+            (0..64)
+                .filter(|i| c & (1u64 << i) != 0)
+                .find_map(|i| get(&format!("c{i}")))
+        })
+        .or_else(|| get("n"))
 }
 
 #[cfg(test)]

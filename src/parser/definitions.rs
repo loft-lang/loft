@@ -1816,7 +1816,7 @@ impl Parser {
             let def = data.def(g);
             let name = def.name();
             (name.starts_with("n_") || name.starts_with("t_"))
-                && def.is_loft_defined()
+                && data.loft_defined(g)
                 && def.rust().is_empty()
                 && !def.position().file.contains("default/")
                 && self.type_owns_heap(def.returned())
@@ -1861,7 +1861,7 @@ impl Parser {
             let projection =
                 name.starts_with("OpGet") || name == "OpLengthVector" || name == "t_6vector_len";
             let scalar_call = (name.starts_with("n_") || name.starts_with("t_"))
-                && data.def(*op).is_loft_defined()
+                && data.loft_defined(*op)
                 && scalar_or_text(data.def(*op).returned());
             // A hidden parameter is the compiler's (a text result's buffer), not the author's.
             if scalar_call {

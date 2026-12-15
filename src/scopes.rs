@@ -114,6 +114,13 @@ mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
+mod placed_facts;
+pub(crate) use placed_facts::{
+    FACT_APPENDS_ONLY, FACT_DISTURBS, FACT_FORWARDS_FOREIGN, FACT_FRAME_RECORDS,
+    FACT_KEEPS_OFFERED, FACT_PAR_WRITE, FACT_REASSIGNS_REF, FACT_REMOVES, FACT_STORED_PAIRS,
+    FACT_SUB_RULE_PURE, FACT_SWAPS, FACT_WHOLE_REF, FACT_WRITES_BUFFER, FactCx, fact_name,
+    facts_of, placed_fact, placed_params,
+};
 mod par_writes;
 mod phase;
 mod places;

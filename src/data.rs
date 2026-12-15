@@ -6452,6 +6452,9 @@ pub struct Data {
     /// @PLN249 B10 — the functions of [`Self::bodied_elsewhere`] that never mint the store
     /// they answer (`use_analysis::never_mints`), from their header.
     pub never_mints_elsewhere: HashSet<u32>,
+    /// @PLN249 B10 — every other body fact of [`Self::bodied_elsewhere`]'s functions, by name
+    /// (`scopes::placed_facts`), from their headers: `scopes::placed_fact` reads it.
+    pub facts_elsewhere: HashMap<(u32, &'static str), String>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -7577,6 +7580,7 @@ impl Data {
             returns_elsewhere: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
+            facts_elsewhere: HashMap::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),

@@ -1375,7 +1375,7 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
         {
             whole
         }
-        Value::Call(g, _) if !is_projection(data, *g) && data.def(*g).is_loft_defined() => {
+        Value::Call(g, _) if !is_projection(data, *g) && data.loft_defined(*g) => {
             *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
         }
         _ => match crate::use_analysis::ownership_of(data, f, val) {

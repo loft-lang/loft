@@ -1537,7 +1537,7 @@ impl Run<'_> {
     /// frame of its own (`@FR-G-Hold`).
     fn is_generator(&self, d: u32) -> bool {
         let def = self.data.def(d);
-        def.is_loft_defined()
+        self.data.loft_defined(d)
             && !matches!(def.code.unspan(), Value::Null)
             && matches!(def.returned.base(), crate::data::Type::Iterator(..))
     }

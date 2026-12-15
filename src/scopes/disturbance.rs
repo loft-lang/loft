@@ -862,6 +862,16 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
     let mut forwards: HashMap<(u32, u16), Vec<(u32, u16)>> = HashMap::default();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        // @PLN249 B10 — a function placed from its header removes what its header says,
+        // already closed over what it hands on.
+        if let Some(removed) = super::placed_params(data, d_nr, super::FACT_REMOVES) {
+            for k in removed {
+                if out.entry(d_nr).or_default().insert(k) {
+                    work.push((d_nr, k));
+                }
+            }
+            continue;
+        }
         if !def.is_loft_defined() {
             continue;
         }
@@ -875,7 +885,7 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
         }
         def.code.walk(&mut |v| {
             let Value::Call(callee, args) = v else { return };
-            if !data.def(*callee).is_loft_defined() {
+            if !data.loft_defined(*callee) {
                 return;
             }
             for (i, arg) in args.iter().enumerate() {
@@ -1333,7 +1343,7 @@ fn closure_capture_places(
     let mut fwd = Vec::new();
     code.walk(&mut |v| {
         let Value::Call(callee, args) = v else { return };
-        if !data.def(*callee).is_loft_defined() {
+        if !data.loft_defined(*callee) {
             return;
         }
         for (i, arg) in args.iter().enumerate() {
@@ -1393,7 +1403,7 @@ fn through_fn_values(
         let target = targets
             .get(fv)
             .copied()
-            .filter(|&t| t != u32::MAX && data.def(t).is_loft_defined());
+            .filter(|&t| t != u32::MAX && data.loft_defined(t));
         // A function-value PARAMETER holds what the program's calls hand it: where each is a
         // named function (`fn_param_targets`), the call answers with their facts, as a local
         // holding one function does.  `LOFT_NO_FN_PARAM_TARGETS=1` reads it as one that may
@@ -1500,6 +1510,16 @@ pub fn disturbed_params_map(
     let mut param_targets = super::fn_param_targets::FnParamTargets::new(data);
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        // @PLN249 B10 — a function placed from its header disturbs what its header says,
+        // already closed over what it hands on; its callers forward it as any callee's.
+        if let Some(fact) = super::placed_fact(data, d_nr, super::FACT_DISTURBS) {
+            for (place, d) in fact.map(decode_disturbs).unwrap_or_default() {
+                if record_param(out.entry(d_nr).or_default(), place, d) {
+                    work.push((d_nr, place));
+                }
+            }
+            continue;
+        }
         if !def.is_loft_defined() {
             continue;
         }
@@ -1522,7 +1542,7 @@ pub fn disturbed_params_map(
         let function = &def.variables;
         def.code.walk(&mut |v| {
             let Value::Call(callee, args) = v else { return };
-            if !data.def(*callee).is_loft_defined() {
+            if !data.loft_defined(*callee) {
                 return;
             }
             for (i, arg) in args.iter().enumerate() {
@@ -1575,6 +1595,101 @@ pub fn disturbed_params_map(
         }
     }
     out
+}
+
+/// [`removed_params_map`] as a header carries it: per function, the `&` parameters it removes
+/// from, closed over calls.
+pub(super) fn removes_facts(data: &Data) -> std::collections::HashMap<u32, String> {
+    removed_params_map(data)
+        .into_iter()
+        .filter(|(d, ps)| !ps.is_empty() && data.has_loft_body(*d))
+        .map(|(d, ps)| {
+            let mut ps: Vec<u16> = ps.into_iter().collect();
+            ps.sort_unstable();
+            let text: Vec<String> = ps.iter().map(u16::to_string).collect();
+            (d, text.join(" "))
+        })
+        .collect()
+}
+
+const CAUSES: [ViewCause; 7] = [
+    ViewCause::Reshaped,
+    ViewCause::Grown,
+    ViewCause::Reassigned,
+    ViewCause::Released,
+    ViewCause::Overwritten,
+    ViewCause::Written,
+    ViewCause::WrittenThrough,
+];
+
+/// [`disturbed_params_map`] as a header carries it, per function: one entry per place,
+/// `slot,offset,cause,depth,deepest,index,span,opaque,grows`, a `-` for an absent index or
+/// span, entries apart by a space.
+pub(super) fn disturbs_facts(
+    data: &Data,
+    stores: &crate::database::Stores,
+) -> std::collections::HashMap<u32, String> {
+    let opt = |v: Option<String>| v.unwrap_or_else(|| "-".to_string());
+    disturbed_params_map(data, Some(stores))
+        .into_iter()
+        .filter(|(d, m)| !m.is_empty() && data.has_loft_body(*d))
+        .map(|(d, m)| {
+            let mut es: Vec<(ParamPlace, ParamDisturbance)> = m.into_iter().collect();
+            es.sort_unstable_by_key(|(p, _)| *p);
+            let text: Vec<String> = es
+                .iter()
+                .map(|((slot, off), x)| {
+                    let cause = CAUSES.iter().position(|c| *c == x.cause).unwrap_or(0);
+                    format!(
+                        "{slot},{off},{cause},{},{},{},{},{},{}",
+                        x.at.depth,
+                        x.at.deepest,
+                        opt(x.at.index.map(|(a, b)| format!("{a}:{b}"))),
+                        opt(x.span.map(|s| s.to_string())),
+                        u8::from(x.opaque),
+                        u8::from(x.grows)
+                    )
+                })
+                .collect();
+            (d, text.join(" "))
+        })
+        .collect()
+}
+
+fn decode_disturbs(text: &str) -> Vec<(ParamPlace, ParamDisturbance)> {
+    text.split(' ')
+        .filter_map(|e| {
+            let f: Vec<&str> = e.split(',').collect();
+            let [slot, off, cause, depth, deepest, index, span, opaque, grows] = f[..] else {
+                return None;
+            };
+            let index = match index {
+                "-" => None,
+                i => {
+                    let (a, b) = i.split_once(':')?;
+                    Some((a.parse().ok()?, b.parse().ok()?))
+                }
+            };
+            Some((
+                (slot.parse().ok()?, off.parse().ok()?),
+                ParamDisturbance {
+                    cause: *CAUSES.get(cause.parse::<usize>().ok()?)?,
+                    at: ContainerAt {
+                        depth: depth.parse().ok()?,
+                        index,
+                        deepest: deepest.parse().ok()?,
+                    },
+                    span: if span == "-" {
+                        None
+                    } else {
+                        Some(span.parse().ok()?)
+                    },
+                    opaque: opaque == "1",
+                    grows: grows == "1",
+                },
+            ))
+        })
+        .collect()
 }
 
 /// `@FR-F-Ends` (@C199) — a `for` over a collection ends of its own unless its body ADDS to it:

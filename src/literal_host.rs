@@ -492,7 +492,7 @@ impl Cx<'_> {
             return Err("the literal is handed to an op that takes it as an owner");
         }
         let loft_defined =
-            (d as usize) < self.data.definitions.len() && self.data.def(d).is_loft_defined();
+            (d as usize) < self.data.definitions.len() && self.data.loft_defined(d);
         // `@FR-G-Arg-Rebind` — a generator or closure callee holds its heap argument past the call.
         let transient_loft_arg = |idx: usize| {
             if !loft_defined {

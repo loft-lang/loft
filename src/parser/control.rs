@@ -10293,26 +10293,13 @@ impl Parser {
     /// not parsed yet (forward ref, `code == Null`) is assumed to CONSUME —
     /// the common multi-site wrapper case #355 needs.
     pub(super) fn callee_forwards_foreign_store(&self, d_nr: u32) -> bool {
-        let def = self.data.def(d_nr);
-        if *def.code() == Value::Null {
-            return false; // unparsed / native stub — assume it consumes.
+        // @PLN249 B10 — a callee placed from its header answers what its body answered.
+        if let Some(fact) =
+            crate::scopes::placed_fact(&self.data, d_nr, crate::scopes::FACT_FORWARDS_FOREIGN)
+        {
+            return fact.is_some();
         }
-        fn tail_forwards(node: &Value, data: &crate::data::Data) -> bool {
-            match node.unspan() {
-                Value::Call(d, _) => {
-                    Parser::collect_hidden_ref_args(node, data).is_empty()
-                        && matches!(
-                            data.def(*d).returned(),
-                            Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                        )
-                }
-                Value::Block(bl) => bl.operators.last().is_some_and(|o| tail_forwards(o, data)),
-                Value::Insert(ops) => ops.last().is_some_and(|o| tail_forwards(o, data)),
-                Value::Return(inner) => tail_forwards(inner, data),
-                _ => false,
-            }
-        }
-        tail_forwards(def.code(), &self.data)
+        forwards_foreign_store(&self.data, d_nr)
     }
 
     pub(crate) fn collect_hidden_ref_args(val: &Value, data: &crate::data::Data) -> Vec<u16> {
@@ -19001,4 +18988,30 @@ fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<
         }
         _ => false,
     }
+}
+
+/// The body half of [`Parser::callee_forwards_foreign_store`]: does `d_nr`'s tail hand back a
+/// store its callee delivered itself, never one built into the buffer it was handed?  `false`
+/// for a function whose body is not here.
+pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> bool {
+    let def = data.def(d_nr);
+    if *def.code() == Value::Null {
+        return false; // unparsed / native stub — assume it consumes.
+    }
+    fn tail_forwards(node: &Value, data: &crate::data::Data) -> bool {
+        match node.unspan() {
+            Value::Call(d, _) => {
+                Parser::collect_hidden_ref_args(node, data).is_empty()
+                    && matches!(
+                        data.def(*d).returned(),
+                        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+                    )
+            }
+            Value::Block(bl) => bl.operators.last().is_some_and(|o| tail_forwards(o, data)),
+            Value::Insert(ops) => ops.last().is_some_and(|o| tail_forwards(o, data)),
+            Value::Return(inner) => tail_forwards(inner, data),
+            _ => false,
+        }
+    }
+    tail_forwards(def.code(), data)
 }

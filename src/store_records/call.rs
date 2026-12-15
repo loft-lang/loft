@@ -2497,7 +2497,7 @@ impl Run<'_> {
                     if let Some(inner) = cargs.first() {
                         self.check_unlifted_inline_generator_arg(inner);
                     }
-                } else if gdef.is_loft_defined()
+                } else if self.data.loft_defined(*g_nr)
                     && matches!(gdef.returned.base(), crate::data::Type::Iterator(..))
                 {
                     let site = self.site(arg, Origin::Call(*g_nr));

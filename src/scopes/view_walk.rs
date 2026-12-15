@@ -132,7 +132,11 @@ fn keyed_removal_keys(
 /// `RefVar`. Argument slots lead the variable numbering, so the slot number indexes the
 /// attribute list. A shape this does not recognise yields no fact and keeps today's
 /// behaviour — the same lower-bound stance as [`collect_reshaped_containers`].
-fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
+pub(super) fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
+    // @PLN249 B10 — a callee placed from its header answers as its body did.
+    if let Some(ps) = super::placed_params(data, d_nr, super::FACT_REASSIGNS_REF) {
+        return ps.into_iter().collect();
+    }
     let def = data.def(d_nr);
     let mut out: HashSet<u16> = HashSet::default();
     def.code.walk(&mut |v| {
@@ -3542,7 +3546,7 @@ fn established_stores(
                 Value::Call(f, _) => {
                     // A native's result is established as a loft body's is; a method's too.
                     let def = data.def(*f);
-                    def.name.starts_with("n_") || def.is_loft_defined()
+                    def.name.starts_with("n_") || data.loft_defined(*f)
                 }
                 // A struct-ENUM literal builds into a work-ref and hands the variable that
                 // block: `sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`.  The tail is
