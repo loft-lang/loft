@@ -114,7 +114,7 @@ struct Visit {
   at: integer
 }
 
-// port: work_buffer.rs fn callee_first_groups — the definitions in groups, callees first:
+// The definitions in groups, callees first:
 // each group is a strongly connected part of the call graph, and every definition a group
 // calls outside itself is in an earlier group.  Members keep definition order.  Tarjan's
 // algorithm, kept iterative.

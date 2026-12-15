@@ -1,8 +1,8 @@
 uncarried	0
+port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
-registered	@FR-Op-Std	A bound stub is re-resolved by the port's `re_resolve_stub`, which never answers a program's `fn Op…`.	selfhost/src/el_ex_base.loft
 registered	@FR-F-Recv	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
 registered	loft#1817	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft
 registered	loft#813	The port refuses a method stub at an enum variant binding: nothing answers it, and `instantiate` refuses "a generic body calling a bound's method this binding answers with no builtin".
@@ -11,7 +11,6 @@ registered	loft#1033	The port expands a template's `par` loop per instance (`el_
 registered	@FR-F-Std	The port has no par-worker retarget (a template's `par` is expanded per instance); the stdlib-only test on `n_parallel_…` is kept in `el_buffers`.	selfhost/src/el_buffers.loft
 registered	loft#1539	The port names an instance after its template's definition, which tells a method template from a free one.	selfhost/src/el_ex_generic.loft
 registered	@PLN235	The hidden return buffers of a monomorph's calls are reconciled by the port's `reconcile_monomorph_call_abis`.	selfhost/src/el_ex_base.loft
-registered	@FR-Op-Bound	A bound operator stub is answered by the concrete `operator` member in the port's `bound_op_member`.	selfhost/src/el_ex_base.loft
 registered	loft#2269	The port's `substitute_code` re-resolves only a stub of the variable it substitutes (`stub_call`).	selfhost/src/el_ex_base.loft
 registered	@FR-O-Proxy	Which work refs take a preamble null-init is the port's `el_expressions` preamble (`work_ref_takes_preamble`).	selfhost/src/el_expressions.loft
 registered	@C182	An instance's field is read by the port's `field_get`, which reads a linked (out-of-line) child through its child record.	selfhost/src/el_ex_base.loft

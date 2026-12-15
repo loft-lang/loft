@@ -974,7 +974,7 @@ pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
   tmp
 }
 
-// port: scan.rs fn alloc_lift_var — a `__lift_N` temp in the prologue's inits and the sweep's
+// A `__lift_N` temp in the prologue's inits and the sweep's
 // order; the caller homes it.
 pub fn alloc_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
   s.lift_counter += 1;
@@ -987,7 +987,7 @@ pub fn alloc_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
   tmp
 }
 
-// port: scan.rs fn attach_pending_join_witness — the join witness a pending join hands the lift.
+// The join witness a pending join hands the lift.
 pub fn attach_pending_join_witness(s: Scopes, tmp: integer) {
   witness = s.pending_join_witness;
   s.pending_join_witness = 65535;

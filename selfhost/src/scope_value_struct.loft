@@ -83,7 +83,7 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
 
 pub struct Walk { why: text }
 
-// port: value_struct.rs fn vs_source_temp — the view temp the copy's source is bound to, so it
+// The view temp the copy's source is bound to, so it
 // is evaluated once.  Typed from a destination with no deps it would read as an owner
 // (`@FR-O-Proxy`), so a projection's temp names the projection's root and is never freed
 // (`@FR-O-Override`).

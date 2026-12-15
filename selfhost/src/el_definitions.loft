@@ -3003,8 +3003,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // A lambda's is reserved between the passes (`reserve_late_return_buffers`), and so is a
     // hoisted default's: Rust's `default_value_fn` registers it with `add_made_fn`, which
     // reserves none.
-    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base`, `buffered_payload`); a nullable
-    // vector's delivery is not carried: refused by name.
+    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base` peels the `?` for the buffer,
+    // loft#938; `buffered_payload`); a nullable vector's delivery is not carried: refused by name.
     rp = match rt { TyOptional { inner } => inner, _ => rt };
     if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && (starts_with(name, "__lambda_") || starts_with(name, "__dflt_"))) {
       d = e.context;

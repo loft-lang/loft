@@ -404,7 +404,7 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
   objects_ok(cx, code)
 }
 
-// port: rebind_place.rs fn param_copy — where buffer `buf` is a named local whose one bind
+// Where buffer `buf` is a named local whose one bind
 // copies a parameter into it (`r = p`): `[the copy's statement index, the parameter]`, after the
 // buffer's guarded mint; `[]` for none.
 fn param_copy(b: ir::Bundle, callee: ir::Definition, buf: integer) -> vector<integer> {
@@ -434,7 +434,7 @@ fn is_var(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
 }
 
-// port: rebind_place.rs fn is_guarded_mint — `if <present> { null } else { OpDatabase(buf, …) }`.
+// `if <present> { null } else { OpDatabase(buf, …) }`.
 fn guarded_mint(b: ir::Bundle, n: ir::Node, buf: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdIf { t, f } => (mints(b, f, buf) && scope_fn::unspan(t) is NdNull) || (mints(b, t, buf) && scope_fn::unspan(f) is NdNull),
@@ -449,7 +449,7 @@ fn mints(b: ir::Bundle, x: ir::Node, buf: integer) -> boolean {
   }
 }
 
-// port: rebind_place.rs fn param_copy_ok — the copy is of the parameter receiving the local,
+// The copy is of the parameter receiving the local,
 // nothing before it names the buffer (its entry alias aside), and nothing after it reads the
 // parameter or a view of it.
 fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, at: integer, q: integer) -> boolean {

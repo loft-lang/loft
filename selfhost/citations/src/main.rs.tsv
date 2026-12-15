@@ -117,4 +117,3 @@ registered	tests/draw.loft	An example path in a comment, not a citation.
 registered	tests/t1.loft	An example path in a comment, not a citation.
 registered	tests/unit	An example path in a comment, not a citation.
 registered	@C67	the port owes it: it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)
-registered	@PLN249	per-file header placement is not ported yet; the port parses every used file in full

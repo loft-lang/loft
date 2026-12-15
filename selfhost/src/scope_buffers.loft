@@ -15,7 +15,7 @@ use scope_scan;
 use scope_args;
 use ir_pass_tree;
 
-// port: buffers.rs fn tail_calls — the calls at the VALUE positions of a branch, whose buffers
+// The calls at the VALUE positions of a branch, whose buffers
 // the binding adopts (`@FR-O-Buffer`).
 pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   u = scope_fn::unspan(v);
@@ -34,7 +34,7 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// port: buffers.rs fn coalesce_tail_calls — `{ t = call(…); if !t { return }; t }`, the call a
+// `{ t = call(…); if !t { return }; t }`, the call a
 // diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
@@ -332,7 +332,7 @@ fn null_init_at(ops: vector<ir::Node>, av: integer) -> integer {
   -1
 }
 
-// port: buffers.rs fn releases_what_it_held — does a refilled buffer of type `t` hold anything to
+// Does a refilled buffer of type `t` hold anything to
 // release?  Read on the base type: a nullable buffer has the record's shape (`@FR-N-Shape`).
 fn releases_what_it_held(b: ir::Bundle, t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {

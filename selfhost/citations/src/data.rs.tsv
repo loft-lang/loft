@@ -18,12 +18,10 @@ port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_member.loft
-port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_operator.loft
-port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_schema.loft
@@ -55,7 +53,6 @@ registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is 
 registered	@PLN88	the port spells a folded integer constant in its vector lowering	selfhost/src/el_ex_vector.loft
 registered	@FR-D-Coll	the port zeroes an omitted collection field's handle where it lowers the field's default	selfhost/src/el_ex_into.loft
 registered	@FR-R-LiftReuse	the port renumbers a merged lift's dep lists in its shared tree pass	selfhost/src/ir_pass_tree.loft
-registered	@FR-C-Refl	the port asks whether two scalar elements share one storage in its push-window pass	lib/loft_opt/src/opt_window.loft
 registered	tests/scripts	the port picks a corpus entry point where it decides which functions take a buffer	selfhost/src/el_buffers.loft
 registered	@C71	the port reads a bufferless text return in its contract report	selfhost/src/el_contract.loft
 registered	@FR-I-NullSrc	the port refuses a nullable collection as a loop source in its loop lowering (nullable_collection_refusal)	selfhost/src/el_ex_loop.loft
@@ -99,4 +96,4 @@ registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null li
 registered	loft#940	the port owes it: a missing warning (`shadowed-by-method`: a library free function whose bare name a standard-library method takes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1786	the port owes it: a missing error wording (a keyed collection named with its keys, `hash<Elm[name]>`, in the refusal of a local that changes type); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`, `ambiguous`) and refused only at a bare use, so a program that never writes the shared name bare compiles.	selfhost/src/el.loft
-registered	@PLN249	per-file header placement is not ported yet; the port parses every used file in full
+registered	@FR-R-GuardFree	a header's guard-free fact (`guard_free_elsewhere`) is per-file header placement, not ported yet; the port parses every used file in full

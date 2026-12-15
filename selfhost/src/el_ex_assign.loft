@@ -1114,7 +1114,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBool { b } => ex(ir::NdBoolean { b: b }, ir::TyBoolean),
     SNull => ex(ir::NdNull, ir::TyNull),
     SName { name, member, via, made } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via, made: made)),
-    // port: expressions.rs fn refuse_chained_assignment — `@FR-E-Asgn`: an assignment answers
+    // `@FR-E-Asgn`: an assignment answers
     // no value, so a second assignment operator is refused at it; the assignment is still read.
     SChained { at, op, next, e: first } => {
       el::diag_error(e, at, "An assignment answers no value, so `{op}` cannot be followed by `{next}`: write each assignment as its own statement");

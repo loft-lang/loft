@@ -579,7 +579,7 @@ fn mentions_var_outside(n: ir::Node, v: integer, lifted: vector<integer>) -> boo
   false
 }
 
-// port: arm_lift.rs fn lifts_arm_tails — does the bind of `v` to `value` give its arms temps of
+// Does the bind of `v` to `value` give its arms temps of
 // their own?  Read with `first_set` as the bind leaves it.
 pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, f: ir::Function) -> boolean {
   // A value BLOCK that ends in a local record hands the binding that local as an arm would.
@@ -594,7 +594,7 @@ pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v:
   !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail) && arm_tails_need_binding(s, b, value, v, f)
 }
 
-// port: arm_lift.rs fn pre_make_loop_arm_lifts — `@FR-O-Complete`, `@FR-H-Free`: the arm lifts
+// `@FR-O-Complete`, `@FR-H-Free`: the arm lifts
 // of each rebind in loop `lp` of a binding live on entry, made before the body is scanned, so
 // every exit the scan places frees them (an early `return` ahead of the bind leaked the store
 // the last pass left in the lift).  `LOFT_NO_LOOP_PRE_LIFT=1` makes each lift at its bind.
@@ -636,7 +636,7 @@ fn walk_pre_lift(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, f: ir::Fu
   }
 }
 
-// port: arm_lift.rs fn arm_bind_types — the types of the temps `lift_arm_tails_into` binds the
+// The types of the temps `lift_arm_tails_into` binds the
 // arms of `n` to, in its order.
 fn arm_bind_types(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, bound: integer, f: ir::Function, out: vector<ir::TypeT>) {
   match n {
@@ -675,7 +675,7 @@ fn arm_bind_types(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, bound: inte
   }
 }
 
-// port: arm_lift.rs fn take_pre_lift — the temp the loop's pre-pass made for the next arm of
+// The temp the loop's pre-pass made for the next arm of
 // `bound` that binds one of type `tp`; -1 where it made none.
 fn take_pre_lift(s: scope_scan::Scopes, bound: integer, tp: ir::TypeT, f: ir::Function) -> integer {
   for i in 0..len(s.pre_lift_bound) {
@@ -1682,8 +1682,9 @@ fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, pre
   ir::NdCall { def_nr: d, args: out }
 }
 
-// port: args.rs fn new_value_lift — a temp that holds an operand's value where it was
-// evaluated ahead of its call, initialised in the prologue as the other lifts are.
+// A temp that holds an operand's value where it was evaluated ahead of its call.  It is
+// released at its scope's end on every path, so its slot is initialised in the prologue as the
+// other lifts' are (loft#2600).
 fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp);
@@ -1768,7 +1769,7 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
   }
 }
 
-// port: args.rs fn writes_vector — can evaluating `n` change the CONTENTS of vector variable `x`
+// Can evaluating `n` change the CONTENTS of vector variable `x`
 // (`@FR-E-Left`): a rebind of `x`, a call through a fn-ref, a mutating operator or an `OpSet*`
 // whose target is reached from `x`, or a call handed `x` (or its `&`) at a parameter that is not
 // `const` and that the callee may write — a `&` parameter, a native, a loft body that writes it
@@ -1842,7 +1843,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
   false
 }
 
-// port: args.rs fn copy_vector_into_lift — a vector's contents taken into a `__lift_N` store of
+// A vector's contents taken into a `__lift_N` store of
 // its own (`main_vector<T>`), pushed on `preamble`; answers the copy's vector field, null where
 // the program has no `main_vector<T>` for the element type.
 fn copy_vector_into_lift(s: scope_scan::Scopes, b: ir::Bundle, src: ir::Node, elem: ir::TypeT, tp: ir::Node, preamble: vector<ir::Node>, f: ir::Function) -> ir::Node? {
@@ -1863,7 +1864,7 @@ fn copy_vector_into_lift(s: scope_scan::Scopes, b: ir::Bundle, src: ir::Node, el
   field
 }
 
-// port: args.rs fn read_compound_place_first — `@FR-E-Asgn-Compound` for a text or vector
+// `@FR-E-Asgn-Compound` for a text or vector
 // append whose right side writes the place's root: the place's value is read first.  A text
 // variable takes its value and the right side into temps and is set back before the append; a
 // vector place is copied, the right side appended to the copy, and the place cleared and given
@@ -1940,7 +1941,7 @@ fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integ
   postamble += [scope_fn::op(b, "OpAppendVector", [place, copy!, tp])];
 }
 
-// port: args.rs fn copy_heap_operand — `@FR-E-Left` for a struct or vector operand `ls[j]` read
+// `@FR-E-Left` for a struct or vector operand `ls[j]` read
 // by value: is it taken into a copy of its own before `writers` run?  An OPERATOR's operand (a
 // content comparison or a written `operator`) is a value, copied where a writer changes it
 // (C24-R1); a CALL's struct argument shares the caller's store (`@FR-F-ParamHeap`) and is
@@ -2456,7 +2457,7 @@ fn names_place_of_text(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
   }
 }
 
-// port: args.rs fn names_of_text — the variables whose write changes what text operand `x`
+// The variables whose write changes what text operand `x`
 // reads: `x`, and for a `&text` link its dependencies and, for a `&text` parameter, every `&`
 // parameter of the function (`@FR-E-Left`, @PLN236 P15-D4).  `LOFT_NO_OPERAND_LINK_WRITE=1`
 // answers `x` alone.
