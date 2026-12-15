@@ -1716,7 +1716,16 @@ fn no_link() -> RefLink {
 // `src` carries — the record, or a collection's elements — into its argument `dst`, itself (a
 // copy op, from the parameter or from a local bound to it) or through a callee it hands both to?
 fn carries_into(e: el::El, f: integer, src: integer, dst: integer, depth: integer) -> boolean {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
+  seen: vector<integer> = [];
+  carries_into_seen(e, f, src, dst, depth, seen)
+}
+
+// `seen` holds each `(f, src, dst)` already searched with its depth (`key * 16 + depth`): one
+// searched at the same depth or shallower reached at least as far under the bound, so a repeat
+// adds nothing.  Without it a function handing its parameters to N self-calls is walked N^8
+// times (a recursive walk over a node tree hung the elaborator).
+fn carries_into_seen(e: el::El, f: integer, src: integer, dst: integer, depth: integer, seen: vector<integer>) -> boolean {
+  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 || searched(seen, (f * 4096 + src) * 4096 + dst, depth) {
     return false;
   }
   sv = param_var(e, f, src);
@@ -1726,7 +1735,7 @@ fn carries_into(e: el::El, f: integer, src: integer, dst: integer, depth: intege
   }
   from: vector<integer> = [sv];
   copy_aliases(e, el::def(e, f).code[0]!, from);
-  copies_into(e, el::def(e, f).code[0]!, from, dv, depth)
+  copies_into(e, el::def(e, f).code[0]!, from, dv, depth, seen)
 }
 
 // The locals bound to one of `from` as a whole (`k = h`, `k = id(h)`): a copy of one copies
@@ -1763,7 +1772,7 @@ fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
   from.contains(walk_root(e, n))
 }
 
-fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer) -> boolean {
+fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -1779,7 +1788,7 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
         for a in args {
           for b in args {
             if a#index != b#index && walk_root(e, a) == dv && from.contains(walk_root(e, b))
-              && carries_into(e, def_nr, b#index, a#index, depth + 1) {
+              && carries_into_seen(e, def_nr, b#index, a#index, depth + 1, seen) {
               return true;
             }
           }
@@ -1789,7 +1798,7 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
     _ => {}
   }
   for c in el_ir::children(n) {
-    if copies_into(e, c, from, dv, depth) {
+    if copies_into(e, c, from, dv, depth, seen) {
       return true;
     }
   }
@@ -1800,13 +1809,30 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
 // reference field (`OpSetDbRef(…, pos, p)`), itself or through a callee it hands `p` to?
 // Answers the field, as `links_into` does; empty when it stores none.
 fn links_param(e: el::El, f: integer, p: integer, depth: integer) -> RefLink {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
-    return no_link();
-  }
-  stores_param(e, el::def(e, f).variables, el::def(e, f).code[0]!, p, depth)
+  seen: vector<integer> = [];
+  links_param_seen(e, f, p, depth, seen)
 }
 
-fn stores_param(e: el::El, vars: ir::Function, n: ir::Node, p: integer, depth: integer) -> RefLink {
+// `seen` as in `carries_into_seen`, keyed by `(f, p)`.
+fn links_param_seen(e: el::El, f: integer, p: integer, depth: integer, seen: vector<integer>) -> RefLink {
+  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 || searched(seen, f * 4096 + p, depth) {
+    return no_link();
+  }
+  stores_param(e, el::def(e, f).variables, el::def(e, f).code[0]!, p, depth, seen)
+}
+
+// Was `key` searched at `depth` or shallower?  If not, it is recorded at `depth` now.
+fn searched(seen: vector<integer>, key: integer, depth: integer) -> boolean {
+  for x in seen {
+    if x / 16 == key && x % 16 <= depth {
+      return true;
+    }
+  }
+  seen += [key * 16 + depth];
+  false
+}
+
+fn stores_param(e: el::El, vars: ir::Function, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> RefLink {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -1819,7 +1845,7 @@ fn stores_param(e: el::El, vars: ir::Function, n: ir::Node, p: integer, depth: i
       if el::def(e, def_nr).def_type == el::DT_FUNCTION {
         for a in args {
           if el_ir::unspan(a) == ir::NdVar { n: p } {
-            lk = links_param(e, def_nr, a#index, depth + 1);
+            lk = links_param_seen(e, def_nr, a#index, depth + 1, seen);
             if lk.field != "" {
               return lk;
             }
@@ -1830,7 +1856,7 @@ fn stores_param(e: el::El, vars: ir::Function, n: ir::Node, p: integer, depth: i
     _ => {}
   }
   for c in el_ir::children(n) {
-    lk = stores_param(e, vars, c, p, depth);
+    lk = stores_param(e, vars, c, p, depth, seen);
     if lk.field != "" {
       return lk;
     }
