@@ -1226,11 +1226,10 @@ fn answered_args(e: el::El, n: ir::Node) -> vector<ir::Node> {
         return res;
       }
       for dep in el_types::deps(cd.returned[0] ?? ir::TyVoid) {
-        // The dep is the callee's variable; the call lists its arguments.
-        for ca in args {
-          if param_var(e, def_nr, ca#index) == dep {
-            res += [ca];
-          }
+        // The dep is the callee's ARGUMENT position, not a variable number (a local numbered
+        // before a hidden parameter sets the two apart); the call lists its arguments in order.
+        if dep >= 0 && dep < len(args) {
+          res += [args[dep]];
         }
       }
     },

@@ -1847,12 +1847,16 @@ impl Walk<'_> {
         if def.name().starts_with("Op") {
             return Vec::new();
         }
-        let params = def.variables.arguments();
+        // A return dep is the callee's ARGUMENT position, as every reader of `returned` takes
+        // it, and the call lists its arguments in that order.  It is not a variable number: a
+        // local the parser numbered before a hidden parameter (a return buffer renamed onto a
+        // local leaves one) sets the two apart, as [`Self::arg_at`] says for the walk's own.
+        let count = def.attributes().len();
         def.returned
             .depend()
             .into_iter()
-            // The dep is the callee's variable; the call lists its arguments.
-            .filter_map(|dep| params.iter().position(|&a| a == dep))
+            .map(usize::from)
+            .filter(|&i| i < count)
             .filter_map(|i| args.get(i))
             .collect()
     }
