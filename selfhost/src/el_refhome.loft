@@ -1557,7 +1557,7 @@ fn copy_src_in(e: el::El, n: ir::Node, from: vector<integer>) -> boolean {
   from.contains(walk_root(e, n))
 }
 
-fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer) -> boolean {
+fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth: integer, seen: vector<integer>) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -1572,7 +1572,7 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
       if el::def(e, def_nr).def_type == el::DT_FUNCTION {
         for a in args {
           for b in args {
-            if a#index != b#index && walk_root(e, a) == dv && from.contains(walk_root(e, b)) && carries_into(e, def_nr, b#index, a#index, depth + 1) {
+            if a#index != b#index && walk_root(e, a) == dv && from.contains(walk_root(e, b)) && carries_into_seen(e, def_nr, b#index, a#index, depth + 1, seen) {
               return true;
             }
           }
@@ -1582,7 +1582,7 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
     _ => {}
   }
   for c in el_ir::children(n) {
-    if copies_into(e, c, from, dv, depth) {
+    if copies_into(e, c, from, dv, depth, seen) {
       return true;
     }
   }
@@ -1590,7 +1590,16 @@ fn copies_into(e: el::El, n: ir::Node, from: vector<integer>, dv: integer, depth
 }
 
 fn carries_into(e: el::El, f: integer, src_idx: integer, dst_idx: integer, depth: integer) -> boolean {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
+  seen: vector<integer> = [];
+  carries_into_seen(e, f, src_idx, dst_idx, depth, seen)
+}
+
+// `seen` holds each `(f, src, dst)` already searched with its depth (`key * 16 + depth`): one
+// searched at the same depth or shallower reached at least as far under the bound, so a repeat
+// adds nothing.  Without it a function handing its parameters to N self-calls is walked N^8
+// times (a recursive walk over a node tree hung the elaborator).
+fn carries_into_seen(e: el::El, f: integer, src_idx: integer, dst_idx: integer, depth: integer, seen: vector<integer>) -> boolean {
+  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 || searched(seen, (f * 4096 + src_idx) * 4096 + dst_idx, depth) {
     return false;
   }
   sv = param_var(e, f, src_idx);
@@ -1600,7 +1609,7 @@ fn carries_into(e: el::El, f: integer, src_idx: integer, dst_idx: integer, depth
   }
   from: vector<integer> = [sv];
   copy_aliases(e, el::def(e, f).code[0]!, from);
-  copies_into(e, el::def(e, f).code[0]!, from, dv, depth)
+  copies_into(e, el::def(e, f).code[0]!, from, dv, depth, seen)
 }
 
 fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
@@ -2196,17 +2205,34 @@ fn stores_into_info(e: el::El, fn_nr: integer, n: ir::Node, hv: integer, rv: int
 }
 
 fn links_param_field(e: el::El, f: integer, pos: integer, depth: integer) -> text {
-  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 {
+  seen: vector<integer> = [];
+  links_param_field_seen(e, f, pos, depth, seen)
+}
+
+// `seen` as in `carries_into_seen`, keyed by `(f, pos)`.
+fn links_param_field_seen(e: el::El, f: integer, pos: integer, depth: integer, seen: vector<integer>) -> text {
+  if depth > 8 || f < 0 || len(el::def(e, f).code) == 0 || searched(seen, f * 4096 + pos, depth) {
     return "";
   }
   pv = param_var(e, f, pos);
   if pv < 0 {
     return "";
   }
-  stores_param_field(e, f, el::def(e, f).code[0]!, pv, depth)
+  stores_param_field(e, f, el::def(e, f).code[0]!, pv, depth, seen)
 }
 
-fn stores_param_field(e: el::El, fn_nr: integer, n: ir::Node, p: integer, depth: integer) -> text {
+// Was `key` searched at `depth` or shallower?  If not, it is recorded at `depth` now.
+fn searched(seen: vector<integer>, key: integer, depth: integer) -> boolean {
+  for x in seen {
+    if x / 16 == key && x % 16 <= depth {
+      return true;
+    }
+  }
+  seen += [key * 16 + depth];
+  false
+}
+
+fn stores_param_field(e: el::El, fn_nr: integer, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> text {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -2221,7 +2247,7 @@ fn stores_param_field(e: el::El, fn_nr: integer, n: ir::Node, p: integer, depth:
       if el::def(e, def_nr).def_type == el::DT_FUNCTION {
         for a in args {
           if walk_root(e, a) == p {
-            sf = links_param_field(e, def_nr, a#index, depth + 1);
+            sf = links_param_field_seen(e, def_nr, a#index, depth + 1, seen);
             if sf != "" {
               return sf;
             }
@@ -2232,7 +2258,7 @@ fn stores_param_field(e: el::El, fn_nr: integer, n: ir::Node, p: integer, depth:
     _ => {}
   }
   for c in el_ir::children(n) {
-    cf = stores_param_field(e, fn_nr, c, p, depth);
+    cf = stores_param_field(e, fn_nr, c, p, depth, seen);
     if cf != "" {
       return cf;
     }
