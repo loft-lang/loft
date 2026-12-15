@@ -3324,7 +3324,7 @@ impl Parser {
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
-    /// `@FR-Op-Const` (@PLN236 P5-R3) — is `a` an operand an `operator` holds read-only?  Every
+    /// `@FR-Op-Const` (@C205, @PLN236 P5-R3) — is `a` an operand an `operator` holds read-only?  Every
     /// operand of a form that answers a value ([`crate::data::Data::operator_form_answers_value`])
     /// whose write would reach the caller's value (`@FR-F-ParamHeap`: a struct that is not a
     /// value struct, a vector, a keyed collection).  A value struct, a scalar and a text are the

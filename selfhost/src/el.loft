@@ -1565,6 +1565,13 @@ pub fn is_operator_form_name(name: text) -> boolean {
   name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name == "drop" || name == "copy" || name == "lit" || name.starts_with("to_") || name.starts_with("hole_")
 }
 
+// `Data::operator_form_answers_value` (`@FR-Op-Const`, @C205): a form that backs an expression
+// answering a value, whose operator leaves its operands as they were.  `next`, `lit`,
+// `hole_<kind>`, `copy` and `drop` change their receiver by design and are not here.
+pub fn operator_form_answers_value(name: text) -> boolean {
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name.starts_with("to_")
+}
+
 pub fn op_key(form: text) -> text {
   if form.starts_with("#") || !is_operator_form_name(form) { form } else { "#{form}" }
 }

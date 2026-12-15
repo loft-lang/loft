@@ -25,6 +25,7 @@ use syntax::*;
 use el;
 use el_vars;
 use el_types;
+use scope_fn;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
@@ -2519,6 +2520,23 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
 #long "inherited"
+// `Parser::const_operand` (`@FR-Op-Const`, @C205): an operand an `operator` that answers a value
+// holds read-only — one whose write would reach the caller's value (`@FR-F-ParamHeap`), not a
+// value struct, a scalar or a text, which are the operator's own values already.
+fn const_operand(e: el::El, is_op: boolean, written: text, a: Argument) -> boolean {
+  if !is_op || !el::operator_form_answers_value(written) || a.name.starts_with("__") || env_variable("LOFT_NO_CONST_OPERANDS") != null {
+    return false;
+  }
+  tp = match a.typedef { TyOptional { inner } => inner, _ => a.typedef };
+  if !scope_fn::holds_dbref(tp) {
+    return false;
+  }
+  match tp {
+    TyReference { n } => !e.value_structs.contains(n),
+    _ => true
+  }
+}
+
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
@@ -2958,7 +2976,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         // A `p: const T` parameter is value-const from the first pass on, a read-only borrow
         // that a rebind may still re-point (@PLN40 const-model.md).
-        if a.constant {
+        if a.constant || const_operand(e, is_op, name_in, a) {
           el_vars::set_value_const(vars, v, lam_site);
         }
       } else {
@@ -2968,8 +2986,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if a#index < len(vars.vars) && el_types::type_has_unresolved(el_vars::tp(vars, a#index)) && !el_types::type_has_unresolved(a.typedef) {
           vars.vars[a#index].type_def = [a.typedef];
         }
-        if a.constant {
+        if a.constant || const_operand(e, is_op, name_in, a) {
           el_vars::set_value_const(vars, a#index, lam_site);
+        }
+        if !a.constant && const_operand(e, is_op, name_in, a) && !vars.const_operands.contains(a#index) {
+          vars.const_operands += [a#index];
         }
         match a.typedef {
           TyVector { inner } => {
