@@ -708,6 +708,7 @@ pub(crate) fn kept_growth_param(data: &Data, d: u32) -> Option<usize> {
     };
     let owners: HashSet<u16> = [p].into_iter().collect();
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, d);
     let mut walk = ApartWalk {
         data,
         facts: &facts,

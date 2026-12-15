@@ -1166,7 +1166,7 @@ impl<'a> FnWriter<'a> {
             arm_fns: Vec::new(),
             param_decls: std::collections::HashMap::new(),
         };
-        cx.facts.borrow_mut().enter_fn();
+        cx.facts.borrow_mut().enter_fn(cx.data, d);
         w
     }
 }
@@ -12043,7 +12043,7 @@ impl FnWriter<'_> {
                 Ok(E::new(
                     format!(
                         "{neg}loft_eq_content(cx, {}, {}, {})",
-                        super::Cx::eq_fn(tp),
+                        self.cx.eq_fn(tp),
                         as_ref(a)?,
                         as_ref(b)?
                     ),

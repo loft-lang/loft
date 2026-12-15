@@ -855,6 +855,7 @@ pub(crate) fn tuple_param_candidates(
         if def.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
             continue;
         }
+        fx.set_home(data, d_nr);
         // A function the release machinery calls — a type's `OpDrop` hook or cascade — is
         // handed the record being released, by no call site this pass rewrites: its
         // parameters stay records.  (The `OpCopy` hook, which the copy machinery calls the

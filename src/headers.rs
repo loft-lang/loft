@@ -368,6 +368,14 @@ impl FileKeys {
     }
 }
 
+/// The names a header keys types by: [`crate::lib_ids::TypeNames`] with each file labelled by
+/// its [`FileKeys`] key, so a type has one name whether its file was parsed or placed, and
+/// whichever other files the program loads (@PLN249 B10b).
+#[must_use]
+pub fn type_names<'a>(data: &'a Data, stores: &'a Stores) -> TypeNames<'a> {
+    TypeNames::with_labels(data, stores, FileKeys::new(data).keys)
+}
+
 /// The program's files that have a header: its libraries and the program's own file — whose
 /// signatures a build placing the libraries from their headers must reproduce.
 fn files_of(data: &Data) -> Vec<(u16, String)> {

@@ -501,6 +501,23 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
 - **B10c — copies are weak, and checked.**  The invariant above, in the unit cut.  Guard: two
   files that instantiate one generic link to one copy; a copy made to differ is refused by
   name.
+- **What lil showed** (`probes/unit_alone.py` on `selfhost/bench/lil_elab.loft`, eight of its
+  files built alone against the whole build's cut).  Each class, and where it is cured:
+  - a function's name, a type's name and their labels: by key (B10b, `headers::type_names`
+    labels a file as its header does);
+  - the per-type helpers and tables (`loft_show`, `loft_eq`, `loft_ser`/`loft_de`,
+    `loft_enum`, `loft_swap_show`, the sidecars): named by the type's ident in a split build
+    (`Cx::table_suffix`);
+  - the upgrade fills (`__fill_<S>__<f>`), called only by the program's drain: rooted as
+    owned (`Parser::upgrade_fill_defs`);
+  - the `inline` hint (`Cx::hot_helpers`), which follows the loops of every caller: in a
+    per-file build every function another file can call seeds the walk;
+  - a callee's facts (`Facts::ask`: does it write a store, does it write in place): a callee
+    placed from a header was answered as a native op is, and in the whole build from its body.
+    Under per-file a `Facts` carries the asking function's file, and a callee outside it and
+    outside the standard library answers unknown in both builds (`Facts::out_of_sight`);
+  - open: `main_vector<Node>` minted twice for one layout (two definitions of `ir::Node`
+    with one key), and a `sqlite:` plan's static table, which holds type numbers.
 - **B10d — the walk.**  Each file's unit from a front end over its source and the headers
   (a root that only uses the file, for a library), the link unit last (B9).
 

@@ -106,6 +106,7 @@ pub fn rewrite_program(data: &mut Data) {
         }
         // A clone, so the callee summaries read every body — this one included — as written.
         let mut code = def.code().clone();
+        fx.set_home(data, f);
         rewrite(&mut code, data, &def.variables, &mut fx);
         data.definitions[f as usize].code = code;
     }

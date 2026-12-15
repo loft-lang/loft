@@ -296,7 +296,11 @@ impl FnWriter<'_> {
             ),
             _ => {
                 self.cx.ser_type(tp)?;
-                format!("loft_ser{tp}(cx, &loft_b, {}, loft_le);", as_ref(value)?)
+                format!(
+                    "loft_ser{}(cx, &loft_b, {}, loft_le);",
+                    self.cx.table_suffix(tp),
+                    as_ref(value)?
+                )
             }
         };
         self.line(ind, "{");
@@ -414,7 +418,10 @@ impl FnWriter<'_> {
             ),
             _ => {
                 self.cx.ser_type(tp)?;
-                format!("loft_de{tp}(cx, {name}, loft_le, loft_d, (size_t) loft_n);")
+                format!(
+                    "loft_de{}(cx, {name}, loft_le, loft_d, (size_t) loft_n);",
+                    self.cx.table_suffix(tp)
+                )
             }
         };
         self.line(ind, "{");

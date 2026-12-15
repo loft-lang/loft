@@ -277,6 +277,7 @@ pub fn borrowed_store_texts(
         .flatten()
         .map(|rb| frame_minted_locals(data, vars, body, &[rb]));
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, def_nr);
     for v in temps
         .iter()
         .chain(locals.iter())

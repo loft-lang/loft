@@ -10244,6 +10244,27 @@ impl Parser {
         )
     }
 
+    /// Every upgrade fill function the program holds ([`Parser::upgrade_fill_name`]).  Only the
+    /// upgrade drain calls one, and the drain is the program's (@PLN249 B10: the link unit), so
+    /// a per-file build writes each with the file of its struct.
+    #[must_use]
+    pub fn upgrade_fill_defs(data: &crate::data::Data) -> Vec<u32> {
+        let mut out = Vec::new();
+        for d_nr in 0..data.definitions() {
+            if data.def_type(d_nr) != DefType::Struct {
+                continue;
+            }
+            for a_nr in 0..data.def(d_nr).attributes().len() {
+                let name = Self::upgrade_fill_name(data, d_nr, a_nr);
+                let f = data.def_nr(&format!("n_{name}"));
+                if f != u32::MAX {
+                    out.push(f);
+                }
+            }
+        }
+        out
+    }
+
     /// `@FR-F-Default-Field`, @PLN196 step 5 — give every stored field whose default is NOT a constant a function
     /// that writes that default into a record, exactly as a construction site writes it for
     /// an omitted field: `fn __fill_<T>__<f>(self: T)`.  A store upgrade fills an added field

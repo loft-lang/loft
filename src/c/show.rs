@@ -92,14 +92,14 @@ impl Cx<'_> {
     /// which keeps every other render's output and code as they were.
     pub(crate) fn show_top_call(&self, tp: u16, s: &str, r: &str, fmt: &str) -> String {
         if self.stores.reaches_reference(tp, &mut Vec::new()) {
-            format!("loft_show_top(cx, {s}, {}, {r}, {fmt})", Self::show_fn(tp))
+            format!("loft_show_top(cx, {s}, {}, {r}, {fmt})", self.show_fn(tp))
         } else {
-            format!("{}(cx, {s}, {r}, {fmt}, 0)", Self::show_fn(tp))
+            format!("{}(cx, {s}, {r}, {fmt}, 0)", self.show_fn(tp))
         }
     }
 
     /// The C function that renders a value of type `tp`.
-    pub(crate) fn show_fn(tp: u16) -> String {
+    pub(crate) fn show_fn(&self, tp: u16) -> String {
         match tp {
             0 | 1 => "loft_show_long".into(),
             2 => "loft_show_single".into(),
@@ -107,7 +107,7 @@ impl Cx<'_> {
             4 => "loft_show_bool".into(),
             5 => "loft_show_text".into(),
             6 => "loft_show_char".into(),
-            _ => format!("loft_show{tp}"),
+            _ => format!("loft_show{}", self.table_suffix(tp)),
         }
     }
 
@@ -130,14 +130,15 @@ impl Cx<'_> {
             }
         }
         for &tp in types.iter() {
+            let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,
-                "static void loft_show{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);"
+                "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);"
             );
             if chains {
                 let _ = writeln!(
                     out,
-                    "static void loft_show1_{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);"
+                    "static void loft_show1_{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);"
                 );
             }
         }
@@ -148,14 +149,15 @@ impl Cx<'_> {
             }
         }
         for &tp in types.iter() {
+            let sx = self.table_suffix(tp);
             let body = if chains {
                 let _ = writeln!(
                     out,
-                    "static void loft_show{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n    loft_show_run(cx, s, loft_show1_{tp}, r, fmt, ind);\n}}"
+                    "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n    loft_show_run(cx, s, loft_show1_{sx}, r, fmt, ind);\n}}"
                 );
-                format!("loft_show1_{tp}")
+                format!("loft_show1_{sx}")
             } else {
-                format!("loft_show{tp}")
+                format!("loft_show{sx}")
             };
             let _ = writeln!(
                 out,
@@ -298,15 +300,17 @@ impl Cx<'_> {
                 // `@C182`, C18 step 5b — a LINKED tagged child continues the chain at its
                 // payload when its tag says present.
                 if let Some((payload_tp, pp)) = self.tagged_child_payload(c) {
+                    let psx = self.table_suffix(payload_tp);
                     let _ = writeln!(
                         out,
-                        "    loft_show_tail_tagged(cx, s, loft_show1_{payload_tp}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), {pp}, ind + 1);",
+                        "    loft_show_tail_tagged(cx, s, loft_show1_{psx}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), {pp}, ind + 1);",
                         f.position
                     );
                 } else {
+                    let csx = self.table_suffix(c);
                     let _ = writeln!(
                         out,
-                        "    loft_show_tail(cx, s, loft_show1_{c}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), ind + 1);",
+                        "    loft_show_tail(cx, s, loft_show1_{csx}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), ind + 1);",
                         f.position
                     );
                 }
@@ -317,13 +321,13 @@ impl Cx<'_> {
                     out,
                     "    loft_show_ref_field(cx, s, loft_field(cx, r, {}), fmt, ind + 1, {});",
                     f.position,
-                    Self::show_fn(f.target)
+                    self.show_fn(f.target)
                 );
             } else {
                 let _ = writeln!(
                     out,
                     "    {}(cx, s, loft_field(cx, r, {}), fmt, ind + 1);",
-                    Self::show_fn(f.content),
+                    self.show_fn(f.content),
                     f.position
                 );
             }
@@ -380,7 +384,7 @@ impl Cx<'_> {
                     },
                     i32::from(e.is_complex()),
                     i32::from(matches!(e.parts, Parts::Struct(_) | Parts::EnumValue(..))),
-                    Self::show_fn(*elem)
+                    self.show_fn(*elem)
                 );
             }
             Parts::Vector(elem) | Parts::Sorted(elem, _) => {
@@ -391,7 +395,7 @@ impl Cx<'_> {
                     self.stores.size(*elem),
                     i32::from(e.is_complex()),
                     i32::from(matches!(e.parts, Parts::Struct(_) | Parts::EnumValue(..))),
-                    Self::show_fn(*elem)
+                    self.show_fn(*elem)
                 );
             }
             Parts::Byte(min, nullable) => {
@@ -436,7 +440,7 @@ impl Cx<'_> {
                 let _ = writeln!(
                     out,
                     "    {}(cx, s, loft_ref_from_child_rec(cx, r), fmt, ind);",
-                    Self::show_fn(*c)
+                    self.show_fn(*c)
                 );
             }
             _ => out.push_str("    (void) fmt; (void) ind;\n    loft_show_child(cx, s, r);\n"),
@@ -491,7 +495,7 @@ impl Cx<'_> {
                         out,
                         "    case {}: {}(cx, s, loft_field(cx, r, {}), fmt, ind); return;",
                         i + 1,
-                        Self::show_fn(pf.content),
+                        self.show_fn(pf.content),
                         pf.position
                     );
                 }

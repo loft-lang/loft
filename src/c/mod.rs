@@ -806,13 +806,13 @@ impl<'a> Cx<'a> {
     /// that share a name keep their number beside it, so no two C names collide.
     pub(crate) fn type_ident(&self, tp: u16) -> String {
         let all = self.type_idents.get_or_init(|| {
-            // @PLN249 B10b — a per-file build names a type by its key (`lib_ids::TypeNames`):
+            // @PLN249 B10b — a per-file build names a type by its key (`headers::type_names`):
             // the store's name of a type is qualified only when another file defines the same
             // name, which a file's unit built apart cannot see.
             let keys = self
                 .data
                 .per_file
-                .then(|| crate::lib_ids::TypeNames::new(self.data, self.stores));
+                .then(|| crate::headers::type_names(self.data, self.stores));
             let names: Vec<String> = (0..self.stores.types.len())
                 .map(|tp| match &keys {
                     Some(k) => c_ident(&k.key(tp as u16)),
@@ -918,13 +918,15 @@ impl<'a> Cx<'a> {
         format!("&loft_sidecar{}", self.table_suffix(tp))
     }
 
-    /// The part of a per-type table's name that stands for type `tp` (`loft_sidecar<…>`,
-    /// `loft_up<…>`): its number, or in a split build its ident (`_<ident>`, [`Cx::type_ident`]).
-    /// The number moves when a type is added anywhere before it, and the table belongs to the
-    /// shared unit alone, which a unit compiled apart names it in (@PLN249 B10a).
+    /// The part of a per-type table's or helper's name that stands for type `tp`
+    /// (`loft_sidecar<…>`, `loft_show<…>`, `loft_eq<…>`): its number, or in a split build its
+    /// ident (`__<ident>`, [`Cx::type_ident`]).  The number moves when a type is added anywhere
+    /// before it, and a unit is compiled apart from the program's other files (@PLN249 B10a).
+    /// A builtin type keeps its number: the runtime defines its helpers (`loft_ser5`).  The
+    /// double underscore keeps a type's name clear of the runtime's (`loft_show_text`).
     pub(crate) fn table_suffix(&self, tp: u16) -> String {
-        if self.split_units.get() {
-            format!("_{}", self.type_ident(tp))
+        if self.split_units.get() && tp >= crate::database::BASE_TYPES {
+            format!("__{}", self.type_ident(tp))
         } else {
             tp.to_string()
         }
@@ -1078,7 +1080,7 @@ impl<'a> Cx<'a> {
     /// The C name of plain enum type `tp`'s value names, indexed by value (1-based).
     pub(crate) fn enum_names(&self, tp: u16) -> String {
         self.enum_names.borrow_mut().insert(tp);
-        format!("loft_enum{tp}")
+        format!("loft_enum{}", self.table_suffix(tp))
     }
 
     /// The C name of record type `tp`'s default bytes — what the interpreter's default walk
@@ -1685,7 +1687,8 @@ impl<'a> Cx<'a> {
                 .collect();
             let _ = writeln!(
                 out,
-                "static const char *const loft_enum{tp}[] = {{ \"\", {} }};",
+                "static const char *const loft_enum{}[] = {{ \"\", {} }};",
+                self.table_suffix(*tp),
                 names.join(", ")
             );
         }
@@ -1768,7 +1771,8 @@ impl<'a> Cx<'a> {
             let call = self.show_top_call(tp, "s", "r", "2");
             let _ = writeln!(
                 out,
-                "static void loft_swap_show{tp}(loft_cx *cx, loft_text *s, loft_ref r) {{ {call}; }}"
+                "static void loft_swap_show{}(loft_cx *cx, loft_text *s, loft_ref r) {{ {call}; }}",
+                self.table_suffix(tp)
             );
         }
         out.push_str(&self.deliver_code());
@@ -2073,6 +2077,19 @@ impl Cx<'_> {
             if cands.contains(&c) {
                 hot.insert(c);
                 work.push(c);
+            }
+        }
+        // @PLN249 B10 — in a per-file build a function another file can call may be called
+        // from that file's loops, which a unit built apart cannot see: it is taken as reached
+        // from one, so a function's storage class is a fact of its own file.
+        if self.data.per_file {
+            for d in 0..self.data.definitions() {
+                if self.data.callable_elsewhere(d) {
+                    if cands.contains(&d) {
+                        hot.insert(d);
+                    }
+                    work.push(d);
+                }
             }
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -3811,8 +3828,12 @@ fn emit_program_counted(
 /// A file's unit is then a function of its own source and the headers it reads, never of what
 /// the program it was built for happens to call: the program that links it may call more.
 /// A generic's template is no function until it is instantiated, and an instance or a
-/// standard-library function belongs to no one file, so neither roots a unit.
+/// standard-library function belongs to no one file, so neither roots a unit.  An upgrade fill
+/// roots its struct's file: the program's drain calls it, whichever files load a store.
 fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
+    let fills: std::collections::HashSet<u32> = crate::parser::Parser::upgrade_fill_defs(data)
+        .into_iter()
+        .collect();
     (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -3823,7 +3844,7 @@ fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
                 && def.type_params.is_empty()
                 && !def.is_instance()
                 && !def.is_stdlib()
-                && data.callable_elsewhere(d)
+                && (data.callable_elsewhere(d) || fills.contains(&d))
         })
         .collect()
 }
