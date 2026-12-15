@@ -674,7 +674,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           if wa >= 0 && wfe != null && e.p.nodes[wfe!] is SVecLit && indexes_name(e, wfe!, el_vars::name_of(vars, v)) {
             match el_types::base(el::def(e, d).attributes[wa]!.typedef[0]) {
               TyVector { inner: wvi } => {
-                wmd = el::def_nr(e, "main_vector<{el_types::elem_name(e, wvi)}>");
+                wmd = el_schema::wrapper_def_of(e, ir::TyVector { inner: wvi, dep: [] }, el_types::elem_name(e, wvi));
                 if wmd >= 0 {
                   // `snapshot_read_destination`'s copy, as Rust makes it before the build takes
                   // another route: `_build_src_N` and then the store it is built in, the copy
@@ -1677,9 +1677,18 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         }
         saved_sr = vars.self_read;
         saved_lr = vars.lit_root;
+        outer_en_f = vars.expect_node;
+        outer_ex_f = ex(ir::NdNull, vars.expect);
+        flc = el_ex_object::literal_context(e, at);
+        if !(flc is TyVoid) {
+          vars.expect_node = fe!;
+          vars.expect = flc;
+        }
         vars.self_read = -1;
         vars.lit_root = -1;
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_operand != null { amp_operand! } else { fe! });
+        vars.expect_node = outer_en_f;
+        vars.expect = outer_ex_f.tp;
         amp_addr_ok = true;
         if el_types::is_pointer(at) && amp_operand != null {
           amp_addr_ok = match e.p.nodes[amp_operand!] {
@@ -2241,10 +2250,16 @@ pub fn nullable_payload(e: el::El, syn: integer) -> integer {
   -1
 }
 
-// Is syntax node `node` a plain literal `S { … }` of struct `sd` (no update base)?
+// Is syntax node `node` a plain literal `S { … }` of struct `sd` or its template (no update base)?
 pub fn literal_of(e: el::El, node: integer, sd: integer) -> boolean {
   match e.p.nodes[node] {
-    SStructLit { name: ln, member: lm, base: lb } => lm == "" && lb == null && sd >= 0 && el::def_nr(e, ln) == sd,
+    SStructLit { name: ln, member: lm, base: lb } => {
+      if (lm != "" && !el::use_exists(e, ln)) || lb != null || sd < 0 {
+        return false;
+      }
+      ld = el::qualified_def(e, ln, lm);
+      ld == sd || (el::def(e, sd).instance_of >= 0 && ld == el::def(e, sd).instance_of)
+    },
     _ => false
   }
 }
@@ -2514,6 +2529,7 @@ pub fn nullable_some_literal(e: el::El, vars: el_vars::Vars, syn: integer, node:
   some_d = el::variant_of(e, syn, "Some");
   sd = nullable_payload(e, syn);
   fields = match e.p.nodes[node] { SStructLit { fields: lf } => lf, _ => [] };
+  el_ex_literal::name_fields(e, sd, fields);
   if e.first_pass {
     // (The literal's fields are read on the first pass as any literal's are: a format's work
     // text is minted there, ahead of the second pass's own temporaries.)
@@ -2656,12 +2672,20 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   // (`inner: Nd::Leaf { v: 1 }` is the variant's literal, as at every other literal road).
   el_ex_place::unqualify_literal(e, fe);
   vl = el_ex_literal::variant_literal_def(e, fe);
-  literal = struct_literal_def(e, fe) == sd || (vl >= 0 && el::def(e, vl).parent == sd);
+  literal = el_ex_base::literal_matches_struct(e, fe, sd) || (vl >= 0 && el::def(e, vl).parent == sd);
   saved_lp = vars.lit_place;
   saved_lr = vars.lit_root;
+  saved_en = vars.expect_node;
+  saved_ex = ex(ir::NdNull, vars.expect);
   vars.lit_place = [];
   vars.lit_root = -1;
+  if sd >= 0 {
+    vars.expect_node = fe;
+    vars.expect = if el::def(e, sd).def_type == el::DT_ENUM { ir::TyEnum { n: sd, is_ref: true, dep: [] } } else { ir::TyReference { n: sd, dep: [] } };
+  }
   x = el_ex_assign::expression(e, vars, fe);
+  vars.expect_node = saved_en;
+  vars.expect = saved_ex.tp;
   vars.lit_place = saved_lp;
   vars.lit_root = saved_lr;
   from_tag = is_nullable_wrapper(e, x.tp);
@@ -2674,6 +2698,10 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   }
   if e.first_pass {
     return ir::NdInsert { items: [] };
+  }
+  if !literal && match e.p.nodes[fe] { SStructLit { base: fb } => fb == null, _ => false } {
+    lxd = match el_types::base(el_types::peel_link(x.tp)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+    literal = lxd >= 0 && (lxd == sd || (el::def(e, lxd).def_type == el::DT_ENUM_VALUE && el::def(e, lxd).parent == sd));
   }
   if init && len(vars.lit_place) == 1 && vars.lit_root < 0 && owner_d >= 0 && el::def(e, owner_d).def_type == el::DT_ENUM_VALUE {
     vpl = vars.lit_place[0]!;

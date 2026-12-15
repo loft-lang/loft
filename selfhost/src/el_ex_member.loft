@@ -70,6 +70,49 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       _ => -1
     };
     vd = if qd >= 0 && el::def(e, qd).def_type == el::DT_ENUM { el::variant_of(e, qd, name) } else { -1 };
+    // (A generic enum template's qualified unit variant `Tree.Leaf` resolves against `vars.expect`,
+    // `@FR-G-Type`.)
+    if vd < 0 && qd >= 0 && el::def(e, qd).def_type == el::DT_TYPE_TEMPLATE && el::variant_of(e, qd, name) >= 0 {
+      in_tpl = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
+      exp_inst = match el_types::base(vars.expect) {
+        TyReference { n: ein } => if el::def(e, ein).instance_of == qd && (in_tpl || !el_types::is_open_instance(e, ein)) { ein } else { -1 },
+        TyEnum { n: een } => if el::def(e, een).instance_of == qd && (in_tpl || !el_types::is_open_instance(e, een)) { een } else { -1 },
+        _ => -1
+      };
+      if exp_inst < 0 {
+        if !e.first_pass {
+          tdecl = el::def(e, qd).name;
+          el::diag_error(e, -1, "`{tdecl}.{name}` is a variant of a generic enum, whose type arguments come from the target — bind it to a typed local (`x: {tdecl}<…> = {name}`) or pass it where a `{tdecl}<…>` is expected");
+        }
+        return ex(ir::NdNull, el::def(e, qd).returned[0] ?? ir::TyUnknown { n: 0 });
+      }
+      tvd = el::variant_of(e, exp_inst, name);
+      if tvd >= 0 {
+        q_tref = match e.p.nodes[re!] {
+          SName { name: qtln, member: qtem } => qtem != "" && el::use_exists(e, qtln) && el_diag::check_qualified_visibility(e, el::get_source(e, qtln), qtln, qtem, at),
+          _ => false
+        };
+        if !q_tref {
+          _ = el_diag::check_visibility(e, "variant", tvd, -1, at);
+        }
+        if (el::def(e, exp_inst).returned[0] ?? ir::TyVoid) == ir::TyEnum { n: exp_inst, is_ref: false, dep: [] } {
+          ta = attr_nr(el::def(e, exp_inst), name);
+          if ta >= 0 {
+            tval = el::def(e, exp_inst).attributes[ta]!.value[0];
+            return ex(if e.first_pass { tval } else { ir::NdSpan { pos: el::pos_at(e, at), inner: tval } }, ir::TyEnum { n: exp_inst, is_ref: false, dep: [] });
+          }
+        }
+        if el_types::is_open_instance(e, exp_inst) {
+          oetp = ir::TyEnum { n: exp_inst, is_ref: true, dep: [] };
+          return ex(if e.first_pass { ir::NdNull } else { el_ir::v_block([ir::NdInt { n: tvd }, ir::NdText { s: e.file }, ir::NdInt { n: e.line }], oetp, "tvobject") }, oetp);
+        }
+        tqv = el_ex_name::unit_variant(e, vars, exp_inst, tvd);
+        if e.first_pass || tqv.code is NdNull {
+          return tqv;
+        }
+        return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: tqv.code }, tqv.tp);
+      }
+    }
     // (A struct enum's only: a plain enum's qualified value keeps the path it had, which
     // wraps it in its position.)
     if vd >= 0 && (el::def(e, qd).returned[0] ?? ir::TyVoid) == ir::TyEnum { n: qd, is_ref: true, dep: [] } {

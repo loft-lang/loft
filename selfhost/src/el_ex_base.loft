@@ -2358,13 +2358,13 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
     TyReference { n } => true,
     TyEnum { n } => true,
     TyRewritten { inner } => bare_over(inner, h, tuples),
-    TyVector { inner } => bare_over(inner, h),
+    TyVector { inner } => bare_over(inner, h, true),
     TyOptional { inner } => bare_over(inner, h, tuples),
     TyRefVar { inner } => bare_over(inner, h),
     TyIterator { step, inner } => bare_over(step, h) && bare_over(inner, h),
     TyFunction { args, result } => {
       for a in args {
-        if !bare_over(a, h) {
+        if !bare_over(a, h, true) {
           return false;
         }
       }
@@ -2375,7 +2375,7 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
         return !type_mentions(t, h);
       }
       for m in elems {
-        if !bare_over(m, h) {
+        if !bare_over(m, h, tuples) {
           return false;
         }
       }
@@ -3669,7 +3669,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   if !empty_narrow {
     int4_rows(e, t);
   }
-  if el_schema::wants_vector_def(e, nm) {
+  if el_schema::wants_vector_def(e, nm, t: t) {
     tok = 0;
     match e.p.nodes[lit] {
       SVecLit { at } => { tok = at; },
@@ -3715,7 +3715,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     e.b.data.definitions[fvd].parent = el::source_nr(e, 0, "i32");
     e.b.data.definitions[fvd].known_type = el_schema::vector_type(e, el_schema::content_type(e, t));
   }
-  md = el::def_nr(e, "main_vector<{nm}>");
+  md = el_schema::wrapper_def_of(e, t, nm);
   // (A wrapper the second pass makes — the element declared below the literal, unknown to the
   // first — is laid out where it is made, its field's vector store type with it: Rust's
   // `main_vector<Node>` store type ahead of `vector<Node>`'s.)
@@ -3786,14 +3786,14 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
   }
   td = el_types::tuple_def(e, elems, pos);
   nm = "({sp})";
-  if el_schema::wants_vector_def(e, nm) {
+  if el_schema::wants_vector_def(e, nm, t: t) {
     el_schema::make_vector_def(e, t, nm, pos, true);
     vd = el::def_nr(e, "vector<{nm}>");
     if vd >= 0 {
       e.b.data.definitions[vd].parent = td;
     }
   }
-  md = el::def_nr(e, "main_vector<{nm}>");
+  md = el_schema::wrapper_def_of(e, t, nm);
   tk = el::def(e, td).known_type;
   if e.first_pass || md < 0 || tk == el_schema::NO_TYPE || el::def(e, md).known_type == el_schema::NO_TYPE {
     return null;
@@ -3963,7 +3963,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     },
     _ => {}
   }
-  el_schema::schema_type(e, "vector<{nm}>")
+  el_schema::elem_vector_store(e, t, nm)
 }
 
 // A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its

@@ -54,10 +54,24 @@ fn sig_params(key: text) -> vector<SigParam> {
   if head == "" {
     return out;
   }
-  for p in head.split(',') {
-    colon = p.find(":") ?? p.size();
-    out += [SigParam { shape: p[0..colon], mode: if p[colon + 1..p.size()] == "1" { 1 } else if p[colon + 1..p.size()] == "2" { 2 } else { 0 } }];
+  start = 0;
+  depth = 0;
+  for i in 0..head.size() {
+    ch = head[i..i + 1];
+    if ch == "(" {
+      depth += 1;
+    } else if ch == ")" {
+      depth -= 1;
+    } else if ch == "," && depth == 0 {
+      p = head[start..i];
+      colon = p.find(":") ?? p.size();
+      out += [SigParam { shape: p[0..colon], mode: if p[colon + 1..p.size()] == "1" { 1 } else if p[colon + 1..p.size()] == "2" { 2 } else { 0 } }];
+      start = i + 1;
+    }
   }
+  p0 = head[start..head.size()];
+  colon0 = p0.find(":") ?? p0.size();
+  out += [SigParam { shape: p0[0..colon0], mode: if p0[colon0 + 1..p0.size()] == "1" { 1 } else if p0[colon0 + 1..p0.size()] == "2" { 2 } else { 0 } }];
   out
 }
 

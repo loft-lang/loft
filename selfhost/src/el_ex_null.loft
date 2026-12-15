@@ -1140,16 +1140,19 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if e.first_pass {
     // A subject that is no local is held in its `_ncr_N` on this pass too: the variable takes
     // its number here, before the second pass's stores and closures (a closure's type names
-    // its record's variable by number).
+    // its record's variable by number), and stands as the block's tail so `compound_answers_place`
+    // agrees across both passes.
+    held1 = -1;
     if !(el_ir::unspan(x.code) is NdVar) && !(e.p.nodes[pe!] is SName) {
-      _ = el_vars::create_unique(vars, "ncr", b);
+      held1 = el_vars::create_unique(vars, "ncr", b);
     }
     // A record's `!` is a block typed as what it borrows on this pass too: a tail `t!` answers
     // a view of the parameter `t` (`MergeAttr`) from the first pass on, so a call of this
     // function made before its body is done already reads it as handing its argument back.
     bt1 = ncr_type(e, x.code, b);
     if record || el_convert::struct_enum(b) || b is TyVector {
-      return ex(el_ir::v_block([x.code], bt1, "ncr"), bt1);
+      ops1: vector<ir::Node> = if held1 >= 0 { [x.code, ir::NdVar { n: held1 }] } else { [x.code] };
+      return ex(el_ir::v_block(ops1, bt1, "ncr"), bt1);
     }
     return ex(ir::NdNull, bt1);
   }

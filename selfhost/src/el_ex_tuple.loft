@@ -244,7 +244,8 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [pmn])];
       continue;
     }
-    if !(is_scalar(x.tp) || x.tp is TyText || x.tp is TyIterator || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || plain_inner || call_rec) {
+    ncr_place = (el_types::base(x.tp) is TyReference || el_convert::struct_enum(el_types::base(x.tp)) || el_types::base(x.tp) is TyVector || keyed_kind(el_types::base(x.tp))) && match el_ir::unspan(x.code) { NdBlock { block: nb } => nb[0].name == "ncr", _ => false };
+    if !(is_scalar(x.tp) || x.tp is TyText || x.tp is TyIterator || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || plain_inner || call_rec || ncr_place) {
       el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1272,15 +1273,21 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
           return ex(el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: vmk }]), el_types::with_deps(mt, if vroot >= 0 { [vroot] } else { [] }));
         }
       }
-      // A narrow member of an element is read at its width (`OpGetByte`, `OpGetShortRaw`).
-      if td >= 0 && elem_read && index >= 0 && index < len(ee) && match mt { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false } {
+      // A narrow, plain-enum, nullable-scalar/text, or nested-tuple member of an element is read
+      // through `field_get` (`OpGetByte`, `OpGetEnum`, `NdTuple`, …).
+      mb0 = el_types::base(mt);
+      plain_en0 = !el_convert::struct_enum(mb0) && (mb0 is TyEnum);
+      via_fg = match mt { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false } || plain_en0 || (mt is TyTuple) || ((mt is TyOptional) && (el_convert::plain_scalar(mb0) || (mb0 is TyText) || plain_en0));
+      if td >= 0 && elem_read && index >= 0 && index < len(ee) && via_fg {
         nw = unbox_cursor(e, vars, td, x.code);
         if e.first_pass {
           return ex(ir::NdNull, mt);
         }
         ng = field_get(e, td, index, x.code);
         if ng != null {
-          return ex(ng!, mt);
+          froot = place_root(e, x.code);
+          fmt = if (mt is TyOptional) && (mb0 is TyText) && froot >= 0 { ir::TyOptional { inner: ir::TyText { dep: [froot] } } } else { mt };
+          return ex(ng!, fmt);
         }
       }
       if td >= 0 && elem_read && index >= 0 && index < len(ee) && (mt is TyText || (el_convert::plain_scalar(mt) && read_op(mt) != "" && match mt { TyInteger { spec } => spec.forced_size == 0 && el_types::narrow_width(spec) == 0, _ => true })) {
@@ -1552,24 +1559,31 @@ pub fn has_tvnull(n: ir::Node) -> boolean {
 // synthetic struct?  A tuple LOCAL counts as a literal does: a `??` binds its subject to a
 // local, so `v[i] ?? (0, "none")` meets the join as a local on one arm and a literal on the
 // other, and both arms are boxed alike (loft#821).
-fn yields_stack_tuple(v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
+fn yields_stack_tuple(e: el::El, v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
   match el_ir::unspan(v) {
-    NdReturn { inner } => yields_stack_tuple(inner, vars, true),
+    NdReturn { inner } => {
+      rr = yields_stack_tuple(e, inner, vars, true);
+      rr
+    },
     NdTuple { items: _ } => tail,
     NdVar { n } => tail && n >= 0 && n < len(vars.vars) && (el_types::base(el_vars::tp(vars, n)) is TyTuple),
     NdCallRef { var, args: _ } => tail && var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) { TyFunction { result } => el_types::base(result) is TyTuple, _ => false },
-    NdIf { cond: _, t, f } => yields_stack_tuple(t, vars, tail) || yields_stack_tuple(f, vars, tail),
+    NdCall { def_nr, args: _ } => tail && def_nr >= 0 && def_nr < len(e.b.data.definitions) && (el_types::base(el::def(e, def_nr).returned[0] ?? ir::TyVoid) is TyTuple),
+    NdIf { cond: _, t, f } => {
+      ir0 = yields_stack_tuple(e, t, vars, tail) || yields_stack_tuple(e, f, vars, tail);
+      ir0
+    },
     NdBlock { block } => {
       n = len(block[0].operators);
-      len([for op in block[0].operators if yields_stack_tuple(op, vars, tail && op#index + 1 == n) { 1 }]) > 0
+      len([for op in block[0].operators if yields_stack_tuple(e, op, vars, tail && op#index + 1 == n) { 1 }]) > 0
     },
     NdLoop { block } => {
       n = len(block[0].operators);
-      len([for op in block[0].operators if yields_stack_tuple(op, vars, tail && op#index + 1 == n) { 1 }]) > 0
+      len([for op in block[0].operators if yields_stack_tuple(e, op, vars, tail && op#index + 1 == n) { 1 }]) > 0
     },
     NdInsert { items } => {
       n = len(items);
-      len([for op in items if yields_stack_tuple(op, vars, tail && op#index + 1 == n) { 1 }]) > 0
+      len([for op in items if yields_stack_tuple(e, op, vars, tail && op#index + 1 == n) { 1 }]) > 0
     },
     _ => false
   }
@@ -1634,7 +1648,7 @@ pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
   match code {
     NdBlock { block } => {
       bl = block[0];
-      if len([for op in bl.operators if yields_stack_tuple(op, vars, true) { 1 }]) == 0 {
+      if len([for op in bl.operators if yields_stack_tuple(e, op, vars, true) { 1 }]) == 0 {
         return;
       }
       if el::def(e, synth).known_type == el_schema::NO_TYPE {

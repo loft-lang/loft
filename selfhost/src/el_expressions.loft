@@ -112,7 +112,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -127,8 +127,9 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   }
   def = el::def(e, td);
   members: vector<ir::Node> = [];
+  stash_ops: vector<ir::Node> = [];
   from_var = n is NdVar;
-  match n {
+  match el_ir::unspan(n) {
     NdTuple { items } => { members = items; },
     NdVar { n: tv } => {
       match el_vars::tp(vars, tv) {
@@ -140,12 +141,49 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         _ => {}
       }
     },
+    NdCallRef { var: fv, args: _ } => {
+      if fv >= 0 && fv < len(vars.vars) {
+        match el_types::base(el_vars::tp(vars, fv)) {
+          TyFunction { result } => match el_types::base(result) {
+            TyTuple { elems } => {
+              tup_tp = ir::TyTuple { elems: elems };
+              tmp = el_vars::work_ref(vars, tup_tp);
+              if !e.first_pass {
+                el_vars::set_var_type(vars, tmp, tup_tp);
+              }
+              stash_ops += [el_ir::v_set(tmp, n)];
+              for m in elems {
+                members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+              }
+            },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
+    },
+    NdCall { def_nr: scd, args: _ } => {
+      if !e.first_pass && scd >= 0 && scd < len(e.b.data.definitions) {
+        match el_types::base(el::def(e, scd).returned[0] ?? ir::TyVoid) {
+          TyTuple { elems } => {
+            tup_tp = ir::TyTuple { elems: elems };
+            tmp = el_vars::work_ref(vars, tup_tp);
+            el_vars::set_var_type(vars, tmp, tup_tp);
+            stash_ops += [el_ir::v_set(tmp, n)];
+            for m in elems {
+              members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+            }
+          },
+          _ => {}
+        }
+      }
+    },
     _ => {}
   }
   if len(members) == 0 || len(members) != len(def.attributes) {
     return null;
   }
-  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: def.known_type }])];
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: def.known_type }])] + stash_ops;
   for m in members {
     full = def.attributes[m#index]!.typedef[0] ?? ir::TyVoid;
     mt = el_types::base(full);

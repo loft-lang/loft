@@ -651,6 +651,16 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
                   }
                   return el_ir::respan(n, unrolled);
                 }
+                if !e.first_pass {
+                  sv_f = match el_ir::unspan(args[3]!) { NdVar { n: svn } => svn, _ => -1 };
+                  concrete_f = if sv_f >= 0 && sv_f < len(vars.vars) {
+                    el_types::peel_link(el_vars::tp(vars, sv_f))
+                  } else {
+                    el_types::peel_link(el_types::close_open(e, substitute(ir::TyReference { n: holder, dep: [] }, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]))
+                  };
+                  el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, concrete_f)}");
+                }
+                return ir::NdNull;
               }
             }
           },

@@ -1548,6 +1548,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         // not an empty store (@PLN25), a struct enum's not a discriminant byte (loft#1065), and a
         // `JsonValue?` place keeps its null rather than `JNull` (`@FR-D-Opt`).  A type variable's
         // null waits for its binding (Rust's `TV_NULL_BLOCK`): not carried.
+        if inner is TyReference && el_types::type_var(e, inner) >= 0 {
+          return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(should), "tvnull");
+        }
         if el_types::is_collection(inner) || inner is TyReference && el_types::type_var(e, inner) < 0 || struct_enum(inner) {
           d = el::def_nr(e, "OpNullRefSentinel");
           return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };

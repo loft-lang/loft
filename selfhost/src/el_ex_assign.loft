@@ -4232,7 +4232,7 @@ fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
       kt = el::def(e, struct_ref(e, vb)).known_type;
       // (An update literal is a literal: its record is a work reference this frame frees, as
       // `call_return_frees_source` answers for any value that is no call.)
-      lit = e.p.nodes[rhs] is SStructLit && (struct_literal_def(e, rhs) == struct_ref(e, vb) || upd != null);
+      lit = e.p.nodes[rhs] is SStructLit && (el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) || upd != null);
       return ex(el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]), ir::TyVoid);
     }
     el::refuse(e, "a whole-value write through a `&` link to a record place");

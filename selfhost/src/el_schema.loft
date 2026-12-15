@@ -127,7 +127,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       match a.typedef[0] {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && el::def_nr(e, "main_vector<{nm}>") < 0 {
+          if nm != "" && wrapper_def_of(e, inner, nm) < 0 {
             make_vector_def(e, inner, nm, eof, false, store: false);
           }
           // A tuple element (`vector_wrapper_name` of a tuple, `vector_def` with
@@ -372,8 +372,74 @@ fn keyed_content_known(e: el::El, t: ir::TypeT) -> boolean {
 // the standard library) has none, `main_vector<T>` where no source has one — it is global.  A
 // program's first `vector<lib::Pair>` makes its own `vector<Pair>` beside the library's and finds
 // the library's wrapper.
-pub fn wants_vector_def(e: el::El, nm: text) -> boolean {
-  el::def_nr(e, "vector<{nm}>") < 0 || el::def_nr(e, "main_vector<{nm}>") < 0
+fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, out: &text) {
+  cur = t0;
+  #ends "cur steps into one inner type former per round"
+  while true {
+    b = el_types::base(cur);
+    d = match b {
+      TyReference { n } => n,
+      TyEnum { n } => n,
+      _ => -1
+    };
+    if d >= 0 && d < len(e.b.data.definitions) && !seen.contains(d) && !el_types::is_type_var_placeholder(e, d) {
+      dnm = el::def(e, d).name;
+      earlier = false;
+      for fd in 0..d {
+        fdef = el::def(e, fd);
+        ft = fdef.def_type;
+        if fdef.name == dnm && !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
+          earlier = true;
+          break;
+        }
+      }
+      if earlier {
+        seen += [d];
+        out += "#{d}";
+      }
+      return;
+    }
+    match b {
+      TyVector { inner } => { cur = inner; },
+      TyRefVar { inner } => { cur = inner; },
+      TyRewritten { inner } => { cur = inner; },
+      TyTuple { elems } => {
+        for m in elems {
+          collect_wrapper_disambig(e, m, seen, out);
+        }
+        return;
+      },
+      _ => { return; }
+    }
+  }
+}
+
+pub fn wrapper_name(e: el::El, t: ir::TypeT, nm: text) -> text {
+  out = "main_vector<{nm}>";
+  seen: vector<integer> = [];
+  collect_wrapper_disambig(e, t, seen, out);
+  out
+}
+
+pub fn wrapper_def_of(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  if nm == "" { -1 } else { el::def_nr(e, wrapper_name(e, t, nm)) }
+}
+
+pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  match t {
+    TyReference { n } => if n >= 0 && el_types::type_var(e, t) < 0 && el::def(e, n).known_type != NO_TYPE {
+      return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+    },
+    TyEnum { n, is_ref } => if is_ref && n >= 0 && el::def(e, n).known_type != NO_TYPE {
+      return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+    },
+    _ => {}
+  }
+  schema_type(e, "vector<{nm}>")
+}
+
+pub fn wants_vector_def(e: el::El, nm: text, t: ir::TypeT = ir::TyVoid) -> boolean {
+  el::def_nr(e, "vector<{nm}>") < 0 || wrapper_def_of(e, t, nm) < 0
 }
 
 pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, typed: boolean, narrow_early: boolean = true, store: boolean = true) {
@@ -397,8 +463,9 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
       _ => el::source_nr(e, 0, nm)
     };
   }
+  wnm = wrapper_name(e, t, nm);
   // (The global wrapper another source made is this one's too: its rows were made with it.)
-  if el::def_nr(e, "main_vector<{nm}>") >= 0 {
+  if el::def_nr(e, wnm) >= 0 {
     return;
   }
   // A narrow integer's element and `vector<…>` store types are made with the definitions, ahead
@@ -423,7 +490,7 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   if store && !typed && !starts_with(nm, "__nullable<") && el_types::struct_enum_def(t) < 0 {
     vector_store_type(e, t, nm);
   }
-  md = el::add_def(e, "main_vector<{nm}>", pos, el::DT_STRUCT);
+  md = el::add_def(e, wnm, pos, el::DT_STRUCT);
   // (Global, as Rust's `vector_def` makes it: source 0 and bound there, so a program's
   // `vector<lib::Pair>` finds the wrapper its library made.)
   el::make_global(e, md);

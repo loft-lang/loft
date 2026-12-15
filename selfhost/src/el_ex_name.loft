@@ -1433,8 +1433,9 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
       return ex(ir::NdNull, ret_fv);
     }
     p0 = el_types::peel_link(a0.tp);
-    if !(p0 is TyReference) && !el_convert::struct_enum(p0) {
-      el::refuse(e, "`field_value` on a non-record type");
+    is_rec0 = el_convert::struct_enum(p0) || match p0 { TyReference { n: cd0 } => cd0 >= 0 && !starts_with(el::def(e, cd0).name, "__tuple<"), _ => false };
+    if !is_rec0 {
+      el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p0)} has no fields to read");
       return ex(ir::NdNull, ret_fv);
     }
     path_stride = match el_types::peel_link(a1.tp) {
@@ -1515,9 +1516,13 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
               e.pending_reflect_types += [tp3];
               return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: -2147483643 }, ir::NdInt { n: nidx3 + stride3 * 16777216 }] });
             }
-            if !(el_types::peel_link(tp3) is TyReference) {
-              el::refuse(e, "`field_value` instantiated on a non-record type");
-              return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: 0 }] });
+            p3 = el_types::peel_link(tp3);
+            is_rec3 = el_convert::struct_enum(p3) || match p3 { TyReference { n: cd3 } => cd3 >= 0 && !starts_with(el::def(e, cd3).name, "__tuple<"), _ => false };
+            if !is_rec3 {
+              if !e.first_pass {
+                el::diag_error(e, -1, "field_value needs a record — {el_convert::source_type_name(e, p3)} has no fields to read");
+              }
+              return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + 65535 }] });
             }
             kt3 = reflect_type_id(e, tp3);
             return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
@@ -1823,6 +1828,17 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               } else if el_types::base(at) is TyText {
                 conv_t = stored(e, vars, ex(fval, ftp), at) ?? fval;
                 list += [el::cl(e, "OpSetTextReplace", [r, ir::NdInt { n: fpos }, conv_t])];
+              } else if is_nullable_wrapper(e, at) {
+                nsed0 = el_types::struct_enum_def(at);
+                nkt0 = ir::NdInt { n: el::def(e, nsed0).known_type };
+                nslot0 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt0]);
+                if ftp is TyNull {
+                  list += [el_ex_into::nullable_set_null(e, nsed0, nslot0)];
+                } else if is_nullable_wrapper(e, ftp) {
+                  list += [el::cl(e, "OpCopyRecord", [fval, nslot0, nkt0])];
+                } else {
+                  list += el_ex_into::nullable_slot_write(e, vars, nsed0, nslot0, fval);
+                }
               } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
                 sd0 = if el_types::base(at) is TyReference { struct_ref(e, el_types::base(at)) } else { el_types::struct_enum_def(el_types::base(at)) };
                 skt0 = el::def(e, sd0).known_type;
@@ -1838,6 +1854,23 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               }
             } else if keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyVector) {
               list += open_keyed_field_write(e, def.known_type, r, a, fpos, at, fval, ftp, false);
+            } else if is_nullable_wrapper(e, at) {
+              nsed1 = el_types::struct_enum_def(at);
+              nkt1 = ir::NdInt { n: el::def(e, nsed1).known_type };
+              nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
+              list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
+              if ftp is TyNull {
+                list += [el_ex_into::nullable_set_null(e, nsed1, nslot1)];
+              } else if is_nullable_wrapper(e, ftp) {
+                list += [el::cl(e, "OpCopyRecord", [fval, nslot1, nkt1])];
+              } else {
+                list += el_ex_into::nullable_slot_write(e, vars, nsed1, nslot1, fval);
+              }
+            } else if at is TyTuple { elems } {
+              tw1 = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, fval, ftp, "tuple_field_set");
+              if tw1 != null {
+                list += [tw1!];
+              }
             } else {
               if el_types::base(at) is TyVector {
                 list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];

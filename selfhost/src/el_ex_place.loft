@@ -2100,7 +2100,7 @@ pub fn qualified_variant(e: el::El, name: text, member: text) -> text {
   }
   en = el::def_nr(e, name);
   vd = el::def_nr(e, member);
-  if en >= 0 && vd >= 0 && el::def(e, en).def_type == el::DT_ENUM && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == en {
+  if en >= 0 && vd >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == en {
     return member;
   }
   ""
@@ -2215,7 +2215,17 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
     },
     _ => {}
   }
-  if struct_literal_def(e, rhs) != rd {
+  lit_match = struct_literal_def(e, rhs) == rd;
+  if !lit_match && rd >= 0 && el::def(e, rd).instance_of >= 0 {
+    lit_match = match e.p.nodes[rhs] {
+      SStructLit { name: rqn, member: rmb, fields: rfs, base: rbs } => rbs == null && el_ex_object::literal_instance(e, vars, el::qualified_def(e, rqn, rmb), rfs, expected: ir::TyReference { n: rd, dep: [] }) == rd,
+      _ => false
+    };
+    if lit_match {
+      el_ex_literal::name_fields(e, rd, fields);
+    }
+  }
+  if !lit_match {
     el::refuse(e, "a record place given a value of another type: a literal");
     return ex(ir::NdNull, ir::TyVoid);
   }

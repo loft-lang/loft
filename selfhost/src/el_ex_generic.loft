@@ -185,13 +185,15 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
       vars.bare_literal = node;
     }
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+    hlc = el_ex_object::literal_context(e, hpt);
     // (A format string handed to a parameter an interpolation targets is read against that
-    // parameter, its expectation set for this argument alone — @PLN124.)
-    if el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
+    // parameter, its expectation set for this argument alone — @PLN124; a generic literal or
+    // template-qualified variant takes its expected instance from `hlc`, loft#2731.)
+    if !(hlc is TyVoid) || el_ex_format::interpolation_target(e, hpt) >= 0 || ((e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch || e.p.nodes[node] is SComprehension) && el_types::base(hpt) is TyVector && el_types::type_var(e, el_types::base(hpt)) < 0) {
       outer_en = vars.expect_node;
       outer_ex = ex(ir::NdNull, vars.expect);
       vars.expect_node = node;
-      vars.expect = hpt;
+      vars.expect = if !(hlc is TyVoid) { hlc } else { hpt };
       sx = el_ex_assign::expression(e, vars, node);
       vars.expect_node = outer_en;
       vars.expect = outer_ex.tp;
@@ -297,6 +299,14 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
       return;
     },
     _ => {}
+  }
+  // A tagged nullable record field (`__nullable<S>`) binds the declared `S?` type (loft#2729).
+  if is_nullable_wrapper(e, a) {
+    npay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(a));
+    if npay >= 0 {
+      bind_type_vars(e, p, ir::TyOptional { inner: ir::TyReference { n: npay, dep: [] } }, b);
+      return;
+    }
   }
   match p {
     TyRefVar { inner: plinked } => {
@@ -647,7 +657,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         r0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
         return if r0 != "" { r0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
       }
-      if cd.def_type == el::DT_GENERIC && !e.bodies2.contains(def_nr) {
+      if cd.def_type == el::DT_GENERIC && !el_ex_call::has_body(e, def_nr) {
         return "a call of a generic whose second-pass body is not read yet";
       }
       // A vector write's triplet, a collection format and a liveness test over the variable are

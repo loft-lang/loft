@@ -1396,7 +1396,7 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       // (A type variable's placeholder is spelled as its row is registered, `__typevar_<name>`,
       // as `elem_name` spells a bare one: `vector<(__typevar_T#4, __typevar_U#1)>`.)
-      m = match t { TyReference { n, dep } => if n >= 0 && len(dep) == 0 && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
+      m = match t { TyReference { n, dep } => if n >= 0 && !dep.contains(MARKER) && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
     }
     // A narrow integer member is spelled by its range (`integer(0, 255)`).
     if m == "" {
@@ -1406,9 +1406,13 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       m = match t { TyTuple { elems: ie } => { isp = tuple_spelling_e(e, ie, ", "); if isp == "" { "" } else { "({isp})" } }, _ => "" };
     }
-    // A struct-enum member by its enum's name (`(integer, En)`), as `Type::name` spells it.
+    // An enum member by its enum's name (`(integer, En)`), as `Type::name` spells it.
     if m == "" {
-      m = match t { TyEnum { n: sen, is_ref: ser } => if ser && sen >= 0 { el::def(e, sen).name } else { "" }, _ => "" };
+      m = match t { TyEnum { n: sen } => if sen >= 0 { el::def(e, sen).name } else { "" }, _ => "" };
+    }
+    // A nullable member by its inner spelling followed by `?`.
+    if m == "" {
+      m = match t { TyOptional { inner: oi } => { osp = tuple_spelling_e(e, [oi], sep); if osp == "" { "" } else { "{osp}?" } }, _ => "" };
     }
     // A vector member as its type is named (`vector<integer>`).
     if m == "" {
@@ -1449,12 +1453,15 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
     }
   }
   nm = tuple_name(e, elems);
-  d = el::def_nr(e, nm);
+  d = el::source_nr(e, el::STD_SOURCE, nm);
+  if d < 0 {
+    d = el::def_nr(e, nm);
+  }
   if d >= 0 {
     return d;
   }
   d = el::add_def(e, nm, pos, el::DT_STRUCT);
-  e.b.data.definitions[d].source = el::STD_SOURCE;
+  el::make_global(e, d);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   idx: vector<integer> = [];
   size = 0;
@@ -2469,7 +2476,7 @@ fn boxed_fn_result(e: el::El, t: ir::TypeT) -> ir::TypeT {
           concern = true;
         }
       }
-      td = if concern { tuple_def_of(e, elems) } else { -1 };
+      td = if concern { tuple_def(e, [for m in elems { without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if td < 0 { t } else { ir::TyReference { n: td, dep: [] } }
     },
     _ => t
