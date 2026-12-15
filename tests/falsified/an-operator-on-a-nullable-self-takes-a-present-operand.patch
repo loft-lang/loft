@@ -1,0 +1,17 @@
+diff --git a/src/data.rs b/src/data.rs
+index 33e59bc305..f1839d678b 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -12518,11 +12518,7 @@ impl Data {
+         // (`(N-Intro)`), and a `τ?` one falls back to `self: τ`.
+         let base = self.key_type_name(type_nr);
+         let sig = Self::sig_type_name(&base, tp);
+-        let other = if sig == base {
+-            format!("{base}?")
+-        } else {
+-            base
+-        };
++        let other = if sig == base { sig.clone() } else { base };
+         for spelling in [&sig, &other] {
+             let d_nr = self.source_nr(source, &Self::mangle_method(spelling, fn_name));
+             if d_nr != u32::MAX {
