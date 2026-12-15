@@ -344,10 +344,13 @@ def main():
         sys.exit(f"own_sweep: no program {c} here or under {a.suite}")
     cells = [resolve(c) for c in a.cell] or cells_of(os.path.abspath(a.suite), a.chapter)
     switches = a.switch if a.switch is not None else [""]
-    jobs = [(c, s) for s in switches for c in cells]
+    # One cell's runs go in sequence on one worker: a cell writes its files (a trace) beside
+    # itself, so two of its switches at once read each other's writes and both answer wrong.
+    def runs_of(c):
+        return [run(a.loft, c, s, a.timeout) for s in switches]
     results = []
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-        results = list(ex.map(lambda j: run(a.loft, j[0], j[1], a.timeout), jobs))
+        results = [r for rs in ex.map(runs_of, cells) for r in rs]
     # A switched run answers its faults only with findings its cell's no-switch run lacks.
     baseline = {r[0]: r[6] for r in results if r[1] == "" and r[2] != "timeout"}
     rows = []
