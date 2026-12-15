@@ -1050,13 +1050,18 @@ impl Parser {
         if !self.programs_own_left(types) {
             return String::new();
         }
-        // `@FR-Op-Left` — a variant takes its enum's operators and none of its own, so the
-        // definition a program writes names the enum (`Shape`, not `Circle`).
+        // `@FR-Op-Order`, `@FR-Op-Left` — an order is the type's: `sort`, an `Ordered` bound and
+        // `<=>` on every pair need `operator compare` on the ENUM, which a variant on the left
+        // takes, where a `compare` on two variants orders that one pair.  So an order form's
+        // cure names a variant's enum (`Shape`, not `Circle`); any other form's names the
+        // operands as written, a variant's own definition being one a program can write.
+        let order = matches!((spelled, types.len()), ("<" | "<=" | ">" | ">=", 2));
         let spell = |p: &Self, tp: &Type| {
             let tp = tp.peel_link();
-            p.variant_parent_enum(tp)
-                .unwrap_or_else(|| tp.clone())
-                .source_name(&p.data)
+            match p.variant_parent_enum(tp) {
+                Some(e) if order => e.source_name(&p.data),
+                _ => tp.source_name(&p.data),
+            }
         };
         let t = spell(self, &types[0]);
         let u = types.get(1).map_or_else(|| t.clone(), |r| spell(self, r));

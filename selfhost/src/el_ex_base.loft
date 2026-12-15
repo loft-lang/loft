@@ -4381,11 +4381,12 @@ pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
   d
 }
 
-// One operand as `operator_cure` names it: a variant takes its enum's operators and none of its
-// own (`@FR-Op-Left`), so it is named by its enum.
-fn cure_spelling(e: el::El, t: ir::TypeT) -> text {
+// One operand as `operator_cure` names it (`@FR-Op-Order`, `@FR-Op-Left`): an order is the
+// type's, so an order form's cure names a variant's enum; any other form's names the operand as
+// written, a variant's own definition being one a program can write.
+fn cure_spelling(e: el::El, t: ir::TypeT, order: boolean) -> text {
   b = el_types::base(el_types::unlink(t));
-  pe = el_types::variant_parent(e, b);
+  pe = if order { el_types::variant_parent(e, b) } else { -1 };
   el_convert::source_type_name(e, if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { b })
 }
 
@@ -4395,9 +4396,10 @@ fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
   if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
     return "";
   }
-  t = cure_spelling(e, types[0]!);
-  u = if len(types) > 1 { cure_spelling(e, types[1]!) } else { t };
   form = operator_form_of(spelled, len(types));
+  order = form == "compare" && spelled != "<=>";
+  t = cure_spelling(e, types[0]!, order);
+  u = if len(types) > 1 { cure_spelling(e, types[1]!, order) } else { t };
   if form == "compare" && spelled != "<=>" {
     return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";
   }
