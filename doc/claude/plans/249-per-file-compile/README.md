@@ -17,12 +17,22 @@ copies, checked), B9 (the link unit), B10d (the driver), the lil classes still o
 loft-in-loft twin (B11).  [probe.md](probe.md) holds what a build cost before; the scripts are in
 [probes/](probes/).
 
-**Where it applies (owner, 2026-12-15).**  The per-file build becomes the default of the
-SEMANTICS tier (`--native`, the test runner, lil's stages: NATIVE.md § Optimisation tiers) once
-it passes its gate: every lil file built alone equals its cut, the linked program answers as the
-one-unit build over the suite and `lil_check`, and one edited body costs one front end and one C
-compile.  The performance and shipped tiers stay whole-program: the first measures exactly what
-the second ships.  A plain native-emit of lil_elab takes 32 minutes and 6.9 GB; one of its files
+**Where it applies (owner, 2026-12-15).**  Every build but the closed ones, once the per-file
+build passes its gate (every lil file built alone equals its cut, the linked program answers as
+the one-unit build over the suite and `lil_check`, one edited body costs one front end and one C
+compile):
+
+| build | per file | C | a fault |
+|---|---|---|---|
+| semantics (`--native`) | yes | `-O1`, named frames | stops |
+| production (`--native --production`) | yes | `-O3`, named frames | logged, the run goes on |
+| performance lanes | no | `-O3` | stops |
+| shipped (`--ship`) | no | `-O3`, lean | stops |
+
+The production row is new: today `--production` builds in the semantics tier at `-O1`
+(`c_driver::Tier::Check`).  It keeps its frames, so a fault it logs names its call chain, and
+gets its own `Tier`, chosen with B10d's driver; its flags are in each unit's cache key.  The
+performance lanes stay whole because they measure exactly what `--ship` ships.  A plain native-emit of lil_elab takes 32 minutes and 6.9 GB; one of its files
 built alone takes one to two.
 
 Today the unit of compilation is the program.  `LOFT_C_UNITS=1` cuts the C into one unit per
