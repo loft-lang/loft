@@ -157,7 +157,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (Op-Conv)    `x as T` is one call of `operator to_t(x)` where `t` is T's name in snake case (`DateTime` →
                `date_time`; an all-capital run is one word, `HTTPRequest` → `http_request`; a
                digit stays with the word before it, `Vec2` → `vec2`), and the definition answers
-               exactly T.  T is one of the six base types or a non-generic struct or enum; a
+               T — or T? for a conversion that can fail (`operator to_money(self: text) ->
+               Money?`), whose form is then a `Money?` (Op-Result): `"x" as Money` answers null,
+               discharged as any nullable value.  T is one of the six base types or a non-generic struct or enum; a
                generic instance and a narrowed integer have no `to_` name.  `x as σ` into a
                narrowed integer σ (a regime file's `integer`, an `i32`, a `u8`, a `limit`) is
                `operator to_integer(x)`, the conversion to the 64-bit integer, crossing at the
