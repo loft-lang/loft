@@ -2037,7 +2037,7 @@ fn work_twin(x: Cx, d: integer) -> text {
 // `crate::c::frame_push`: pushes the frame every form of a call of `d` keeps (`@FR-F-Rec`).
 pub fn frame_push(x: Cx, d: integer) -> text {
   def = x.b.data.definitions[d]!;
-  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else if def.name.starts_with("t_") { ir::reader_name_of_key(def.name) } else { def.name };
   "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n"
 }
 
