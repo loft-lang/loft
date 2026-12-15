@@ -298,10 +298,11 @@ impl Parser {
         });
     }
 
-    /// The refusal of a call by name of the operator form `name`, naming the form to write;
-    /// `d` is the operator definition when known (a conversion names its target type).
-    pub(super) fn operator_by_name_message(&self, name: &str, d: Option<u32>) -> String {
-        let form = match name {
+    /// The form a program writes for the operator `name` (`@FR-Op-Name`): `a + b` for `plus`,
+    /// `x as Money` for `to_money` — `d` is the operator definition when known, a conversion
+    /// naming its target type.  `None` for a hook, which has no form to write.
+    pub(super) fn operator_form_written(&self, name: &str, d: Option<u32>) -> Option<String> {
+        Some(match name {
             "plus" => "a + b".to_string(),
             "minus" => "a - b".to_string(),
             "times" => "a * b".to_string(),
@@ -311,22 +312,8 @@ impl Parser {
             "compare" => "a <=> b".to_string(),
             "next" => "for x in it { … }".to_string(),
             "to_text" => "x as text".to_string(),
-            // `@FR-Op-Hook` — a hook has no form to write: the compiler calls it on its own.
-            "drop" => {
-                return "`drop` is an `operator` the compiler runs when the value's owner \
-                             ends, and is not called by name"
-                    .to_string();
-            }
-            "copy" => {
-                return "`copy` is an `operator` the compiler runs on the new value a copy \
-                             makes, and is not called by name"
-                    .to_string();
-            }
-            n if n == "lit" || n.starts_with("hole_") => {
-                return format!(
-                    "`{n}` is an `operator` a format string reaches with each piece it builds, \
-                     and is not called by name — write the format string"
-                );
+            n if n == "drop" || n == "copy" || n == "lit" || n.starts_with("hole_") => {
+                return None;
             }
             _ => format!(
                 "x as {}",
@@ -335,8 +322,30 @@ impl Parser {
                     |d| self.data.def(d).returned().base().source_name(&self.data)
                 )
             ),
-        };
-        format!("`{name}` is an `operator` definition and is not called by name — write `{form}`")
+        })
+    }
+
+    /// The refusal of a call by name of the operator form `name`, naming the form to write;
+    /// `d` is the operator definition when known (a conversion names its target type).
+    pub(super) fn operator_by_name_message(&self, name: &str, d: Option<u32>) -> String {
+        if let Some(form) = self.operator_form_written(name, d) {
+            return format!(
+                "`{name}` is an `operator` definition and is not called by name — write `{form}`"
+            );
+        }
+        // `@FR-Op-Hook` — a hook has no form to write: the compiler calls it on its own.
+        match name {
+            "drop" => "`drop` is an `operator` the compiler runs when the value's owner \
+                       ends, and is not called by name"
+                .to_string(),
+            "copy" => "`copy` is an `operator` the compiler runs on the new value a copy \
+                       makes, and is not called by name"
+                .to_string(),
+            n => format!(
+                "`{n}` is an `operator` a format string reaches with each piece it builds, \
+                 and is not called by name — write the format string"
+            ),
+        }
     }
 
     /// @FR-F-Surface (loft#2115) — a METHOD its library declares without `pub` is not on the
