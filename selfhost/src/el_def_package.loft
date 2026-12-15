@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @F47, @F77 — Declarations, part: a file's `use` region — the library each `use`
+// @F47, @I77 — Declarations, part: a file's `use` region — the library each `use`
 // names, found beside the program, on the `--lib` path, through the package's `loft.toml`
 // and lock file or in the registry, loaded once — and the imports the region queues.
 use ir;
