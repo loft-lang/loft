@@ -38,6 +38,7 @@ use el_ex_return;
 use el_ex_match;
 use el_ex_cast;
 use el_ex_link;
+use el_refnull;
 use el_ex_loop;
 use el_ex_pattern;
 use el_ex_literal;
@@ -1949,6 +1950,31 @@ fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::
   null
 }
 
+// `@FR-H-RefHome`, `@FR-H-Removed` (`Parser::referenced_record_write`) — a reassignment `p = value`
+// of a named local whose OWN record a stored reference names: the store stays `p`'s, so the
+// reference never names a freed one.  The value is built in a temp first (it may read `p`), then a
+// present value is written INTO `p`'s record; an absent `p` takes a record first.  A null removes
+// the record: `p`'s store goes with it, so each holder field that still names the record is set
+// to null first — put in the `home_remove` block by `el_refnull::insert_home_removals`.
+fn referenced_record_write(e: el::El, vars: el_vars::Vars, v: integer, d: integer, target: integer, rhs: integer) -> Ex {
+  ft = el_vars::tp(vars, v);
+  tmp = el_vars::create_unique(vars, "__home_val", el_types::without_deps(ft));
+  el_vars::set_defined(vars, tmp);
+  x = assign_existing_var(e, vars, tmp, target, rhs);
+  kt = ir::NdInt { n: el::def(e, d).known_type };
+  p = ir::NdVar { n: v };
+  tv = ir::NdVar { n: tmp };
+  p_absent = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [p])]);
+  mint = el::cl(e, "OpDatabase", [p, kt]);
+  write = el_ir::v_block([el_ir::v_if(p_absent, mint, ir::NdNull), el::cl(e, "OpCopyRecord", [tv, p, kt])], ir::TyVoid, "home_write");
+  stmt = write;
+  if ft is TyOptional {
+    remove = el_ir::v_block([el_ir::v_set(v, el::cl(e, "OpNullRefSentinel", []))], ir::TyVoid, el_refnull::HOME_REMOVE);
+    stmt = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [tv]), write, remove);
+  }
+  ex(ir::NdInsert { items: [x.code, stmt] }, x.tp)
+}
+
 pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: integer, rhs: integer) -> Ex {
   assignment_inner(e, vars, 0, false, "=", target, rhs, var_override: v)
 }
@@ -2528,6 +2554,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `record_replace_write` (`@FR-I-Replace`): a whole `=` of a walked local marks its statement.
   if !e.first_pass {
     el_walk_replace::record_write(e, vars, ir::NdVar { n: v }, op, el_vars::tp(vars, v));
+  }
+  // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a struct local whose own record a
+  // stored reference names is written in place when reassigned (`referenced_record_write`).
+  if !e.first_pass && !declaring && op == "=" && rhs != null && e.referenced_locals.contains(e.context * 65536 + v) {
+    match el_types::base(el_vars::tp(vars, v)) {
+      TyReference { n: hd } => if el::def(e, hd).def_type == el::DT_STRUCT {
+        return referenced_record_write(e, vars, v, hd, target, rhs!);
+      },
+      _ => {}
+    }
   }
   // `@FR-H-RefHome`, `@FR-H-Removed` (`referenced_locals`): a local collection a stored reference
   // names into is emptied in place when reassigned, then refilled through `+=`.

@@ -1413,6 +1413,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
     // `@FR-H-RefHome`: the tuple member the field now names keeps its record (`note_member_home`).
     el_ex_into::note_member_home(e, vars, x.code);
+    // `@FR-H-RefHome` — the local whose record the field now names is reassigned in place from
+    // here on, as for a literal's reference field (`set_field_check`).
+    el_ex_into::note_referenced_local(e, vars, x.code);
+    el_ex_into::note_referenced_record_local(e, vars, x.code);
     pv = if x.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { x.code };
     p_ed = el_types::struct_enum_def(el_types::base(pt));
     x_ed = el_types::struct_enum_def(el_types::base(x.tp));

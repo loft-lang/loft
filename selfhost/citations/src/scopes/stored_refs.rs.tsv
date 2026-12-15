@@ -1,6 +1,5 @@
 uncarried	0
 port	selfhost/src/el_refhome.loft
+port	selfhost/src/el_refnull.loft
 port	selfhost/src/scope_literal_host.loft
 port	selfhost/src/scope_stored_refs.loft
-registered	@FR-H-Removed	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft shows it
-registered	loft#2620	the call-graph summary serves the write-through walk of `@FR-H-Removed`, which the port owes: the loft-in-loft holdout loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft shows it

@@ -32,6 +32,5 @@ registered	@FR-B-Ref-Reshape	the port runs the reshape refusal in its own pass, 
 registered	@FR-P-Cursor	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a guard or a nested match to leave
 registered	loft#2322	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a nested match to clear
 registered	@FR-WF-Pure	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/WF-Pure/a-sub-rule-that-prints-or-reads-the-clock-is-refused.loft shows it
-registered	@FR-H-Removed	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft shows it
 registered	@C191	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft shows it
 registered	loft#1410	the port owes it: a missing error wording (the near-cursor struct refusal names the field that disqualified it); the program's answer is the same — loft-in-loft parity, @PLN91

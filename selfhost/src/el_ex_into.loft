@@ -1117,6 +1117,33 @@ pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   }
 }
 
+// `@FR-H-RefHome` (`Parser::referenced_record_local`): the named local whose OWN record a stored
+// reference is set to (`R { r: p }`, `h.r = p!`): its reassignment writes into that record or
+// removes it (`el_ex_assign`'s `referenced_record_write`), where a new store would free it under
+// the reference.
+pub fn note_referenced_record_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
+  u = el_ir::unspan(val);
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 {
+        return;
+      }
+      u = el_ir::unspan(ops[-1]!);
+    },
+    _ => {}
+  }
+  match u {
+    NdVar { n: v } => if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !starts_with(el_vars::label(vars, v), "__") && el_types::base(el_vars::tp(vars, v)) is TyReference {
+      key = e.context * 65536 + v;
+      if !e.referenced_locals.contains(key) {
+        e.referenced_locals += [key];
+      }
+    },
+    _ => {}
+  }
+}
+
 // `@FR-H-RefHome` (`Parser::note_member_home`): a stored reference set to a tuple local's member
 // (`R { r: t.0! }`, `h.r = t.0!`) names the member's record, so a whole write of the member is
 // refused where the reference may still name it (`el_ex_assign`'s tuple member write, @PLN236
@@ -1567,6 +1594,10 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
             note_referenced_local(e, vars, fc!);
+            // (A closure's capture record shares the local it captures: `@FR-L-CapRebind`.)
+            if !starts_with(el::def(e, d).name, "__closure") {
+              note_referenced_record_local(e, vars, fc!);
+            }
             // (`@FR-H-RefHome`: a fresh record — a literal, a call's result — whose home lasts
             // one loop pass is built in the holder's store, or refused where it is written, by
             // `el_refhome`'s walk: `Place`, `offered_buffer`.)

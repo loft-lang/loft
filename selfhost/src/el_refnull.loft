@@ -1,0 +1,443 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-RefHome`, `@FR-H-Removed` (`Walk::resolve_nulls`, `insert_home_removals`): a null
+// written into a named local whose record a stored reference names (`el_ex_assign`'s
+// `referenced_record_write`, its `home_remove` block) frees the local's store, so each reference
+// field that still names the record is set to null first — with no test at run time.  `el_refhome`'s walk logs here every write that may change a reference field of a
+// variable's record, each write of a local's record into a place that is no variable's field, and
+// each such null; `resolve` then decides per null which fields it clears, and refuses the null
+// where a field may name either the record or another one, or the reference sits at no fixed
+// place.
+use ir;
+use el;
+use el_ir;
+use el_types;
+
+// The block a null written into a referenced home local is lowered in (`Parser::HOME_REMOVE`).
+pub const HOME_REMOVE = "home_remove";
+
+// What a write leaves in a reference field (Rust's `Wrote`): a local's record (its variable
+// number, `>= 0`), null, or a record of anything else.
+pub const W_NULL = -1;
+pub const W_OTHER = -2;
+
+// The whole record: `PlaceWrite::to` of a write that may change any byte (`u16::MAX`).
+pub const ALL = 65535;
+
+// `if` arms take ids counting down from `ARM_TOP`; a block's id is far below `ARM_IDS`.
+const ARM_TOP = 2000000000;
+const ARM_IDS = 1000000000;
+
+// A write that may change a reference field of a variable's record (`PlaceWrite`): a field
+// write, a whole assignment, a record copied in, or a call that may write through it.  `at` is
+// where it runs (`Pos`): per enclosing block or `if` arm, its id and the statement in it, flat.
+pub struct PlaceWrite {
+  holder: integer,
+  from: integer,
+  to: integer,
+  values: vector<integer>,
+  // It writes whenever its statement runs (a callee's write may not happen).
+  sure: boolean,
+  at: vector<integer>,
+  order: integer
+}
+
+// A local's record written into a place that is no variable's field (`StrayWrite`).
+pub struct StrayWrite {
+  homes: vector<integer>,
+  at: vector<integer>,
+  order: integer
+}
+
+// A null written into a referenced home local (`HomeNull`).
+pub struct HomeNull {
+  ordinal: integer,
+  home: integer,
+  at: vector<integer>,
+  path: vector<integer>,
+  order: integer,
+  line: integer
+}
+
+// The reference at byte `fld` of `holder` set to null in front of the null of `home_remove`
+// block number `ordinal` (`HomeRemoval`).
+pub struct HomeRemoval {
+  pub ordinal: integer,
+  pub holder: integer,
+  pub fld: integer,
+  pub home: integer
+}
+
+// The walk's log of writes and nulls (`Walk`'s `pos`, `next_arm`, `events`, `place_writes`,
+// `strays`, `home_nulls`, `aliased`, `home_removes`).
+pub struct NullLog {
+  pos: vector<integer>,
+  next_arm: integer,
+  events: integer,
+  home_removes: integer,
+  place_writes: vector<PlaceWrite>,
+  strays: vector<StrayWrite>,
+  home_nulls: vector<HomeNull>,
+  // The locals whose record a reference names: as a holder, another name reaches it.
+  aliased: vector<integer>
+}
+
+pub fn new_log() -> NullLog {
+  NullLog { pos: [], next_arm: ARM_TOP, events: 0, home_removes: 0, place_writes: [], strays: [], home_nulls: [], aliased: [] }
+}
+
+// The walk enters block or arm `id`: its statement 0.
+pub fn enter(nl: NullLog, id: integer) {
+  nl.pos += [id, 0];
+}
+
+// The walk is at statement `i` of the innermost block.
+pub fn at_stmt(nl: NullLog, i: integer) {
+  if len(nl.pos) >= 2 {
+    nl.pos[len(nl.pos) - 1] = i;
+  }
+}
+
+pub fn leave(nl: NullLog) {
+  if len(nl.pos) >= 2 {
+    nl.pos = nl.pos[0..len(nl.pos) - 2];
+  }
+}
+
+// Each `if` arm runs on some paths only: it takes a place of its own in `pos`.
+pub fn enter_arm(nl: NullLog) {
+  enter(nl, nl.next_arm);
+  nl.next_arm -= 1;
+}
+
+fn event(nl: NullLog) -> integer {
+  nl.events += 1;
+  nl.events
+}
+
+pub fn log_write(nl: NullLog, holder: integer, from: integer, to: integer, values: vector<integer>, sure: boolean) {
+  for v in values {
+    if v >= 0 && !nl.aliased.contains(v) {
+      nl.aliased += [v];
+    }
+  }
+  order = event(nl);
+  nl.place_writes += [PlaceWrite { holder: holder, from: from, to: to, values: values, sure: sure, at: [for x in nl.pos { x }], order: order }];
+}
+
+pub fn log_stray(nl: NullLog, values: vector<integer>) {
+  homes: vector<integer> = [for v in values if v >= 0 { v }];
+  if len(homes) == 0 {
+    return;
+  }
+  for h in homes {
+    if !nl.aliased.contains(h) {
+      nl.aliased += [h];
+    }
+  }
+  order = event(nl);
+  nl.strays += [StrayWrite { homes: homes, at: [for x in nl.pos { x }], order: order }];
+}
+
+// A null written into a referenced home local (the `home_remove` block): kept until the walk has
+// seen every write, for `resolve`.
+pub fn home_removal(nl: NullLog, ops: vector<ir::Node>, path: vector<integer>, line: integer) {
+  ordinal = nl.home_removes;
+  nl.home_removes += 1;
+  home = -1;
+  for o in ops {
+    if home < 0 {
+      match el_ir::unspan(o) {
+        NdSet { var: sv } => { home = sv; },
+        _ => {}
+      }
+    }
+  }
+  if home < 0 {
+    return;
+  }
+  order = event(nl);
+  nl.home_nulls += [HomeNull { ordinal: ordinal, home: home, at: [for x in nl.pos { x }], path: [for x in path { x }], order: order, line: line }];
+}
+
+pub fn is_null(e: el::El, value: ir::Node) -> boolean {
+  match el_ir::unspan(value) {
+    NdNull => true,
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+fn path_starts_with(full: vector<integer>, prefix: vector<integer>) -> boolean {
+  if len(prefix) > len(full) {
+    return false;
+  }
+  for p in prefix {
+    if full[p#index] != p {
+      return false;
+    }
+  }
+  true
+}
+
+// Does the write at `w` run whenever the node at `n` runs, before it: it sits in an earlier
+// statement of a block `n` is in, and only in blocks that always run (no `if` arm, no loop).
+fn dominates(w: vector<integer>, n: vector<integer>, loops: vector<integer>) -> boolean {
+  j = -1;
+  k = 0;
+  #decreases len(w) - k
+  while k + 1 < len(w) && k + 1 < len(n) && j < 0 {
+    if w[k] != n[k] || w[k + 1] != n[k + 1] {
+      j = k;
+    }
+    k += 2;
+  }
+  if j < 0 {
+    return false;
+  }
+  if w[j] != n[j] || w[j + 1]! >= n[j + 1]! {
+    return false;
+  }
+  i = j + 2;
+  #decreases len(w) - i
+  while i + 1 < len(w) {
+    b = w[i]!;
+    if b >= ARM_IDS || loops.contains(b) {
+      return false;
+    }
+    i += 2;
+  }
+  true
+}
+
+// Is the write at `at` inside a loop around the null at `nat` that the null's deciding write
+// (`from`, when `has_from`) is not in: a later pass runs it before the null.
+fn in_loop_around(loops: vector<integer>, at: vector<integer>, nat: vector<integer>, from: vector<integer>, has_from: boolean) -> boolean {
+  i = 0;
+  #decreases len(nat) - i
+  while i + 1 < len(nat) {
+    l = nat[i]!;
+    if loops.contains(l) && (!has_from || !pos_has(from, l)) && pos_has(at, l) {
+      return true;
+    }
+    i += 2;
+  }
+  false
+}
+
+fn pos_has(p: vector<integer>, b: integer) -> boolean {
+  i = 0;
+  #decreases len(p) - i
+  while i + 1 < len(p) {
+    if p[i] == b {
+      return true;
+    }
+    i += 2;
+  }
+  false
+}
+
+// The values field `fld` of `h` can hold where null `n` runs: the latest write that always runs
+// before it (or anything, without one), every write after that, and every write in a loop around
+// the null that write is not in.
+fn values_at(nl: NullLog, loops: vector<integer>, h: integer, fld: integer, n: HomeNull) -> vector<integer> {
+  last = -1;
+  for w in nl.place_writes {
+    if w.holder == h && w.from <= fld && fld < w.to && w.sure && w.order < n.order && dominates(w.at, n.at, loops) {
+      if last < 0 || w.order > nl.place_writes[last]!.order {
+        last = w#index;
+      }
+    }
+  }
+  values: vector<integer> = [];
+  from: vector<integer> = [];
+  if last < 0 {
+    values += [W_OTHER];
+  } else {
+    values += nl.place_writes[last]!.values;
+    from += nl.place_writes[last]!.at;
+  }
+  last_order = if last < 0 { -1 } else { nl.place_writes[last]!.order };
+  for w in nl.place_writes {
+    if w.holder != h || !(w.from <= fld && fld < w.to) || w#index == last {
+      continue;
+    }
+    after = last < 0 || w.order > last_order;
+    if (after && w.order < n.order) || in_loop_around(loops, w.at, n.at, from, last >= 0) {
+      values += w.values;
+    }
+  }
+  values
+}
+
+// `Walk::resolve_nulls` — decide, for each null written into a referenced home local, which
+// reference fields it clears, with no test at run time.  A field is cleared where every value it
+// can hold at the null is the home's record or null; it is left where none is the home's
+// record; a field that may hold either, or a reference at no fixed place, refuses the null.
+// `first_set`/`has_first` say where each variable is declared; `refused(line, message)` is
+// answered as a vector of line, message pairs in `refusals`.
+pub fn resolve(e: el::El, nl: NullLog, f: ir::Function, code: ir::Node, loops: vector<integer>, first_set: vector<vector<integer>>, has_first: vector<boolean>, lines: vector<integer>, messages: vector<text>) -> vector<HomeRemoval> {
+  out: vector<HomeRemoval> = [];
+  opaque_done: vector<integer> = [];
+  opaque_val: vector<boolean> = [];
+  for n in nl.home_nulls {
+    p = n.home;
+    name = f.variables[p]!.name;
+    stray = false;
+    for s in nl.strays {
+      if s.homes.contains(p) && (s.order < n.order || in_loop_around(loops, s.at, n.at, [], false)) {
+        stray = true;
+      }
+    }
+    for w in nl.place_writes {
+      if w.to != w.from + 1 && w.values.contains(p) && (w.order < n.order || in_loop_around(loops, w.at, n.at, [], false)) {
+        stray = true;
+      }
+    }
+    if stray {
+      lines += [n.line];
+      messages += ["`{name} = null` frees the record a stored reference names, and that reference is not a field of a variable here, so it cannot be told: set the reference to another record first, or write a new value into `{name}` instead of null"];
+      continue;
+    }
+    // The fixed places a write may leave the home's record in, sorted and without repeats.
+    places: vector<integer> = [];
+    for w in nl.place_writes {
+      if w.to == w.from + 1 && w.values.contains(p) {
+        key = w.holder * 65536 + w.from;
+        at = len(places);
+        dup = false;
+        for k in places {
+          if k == key {
+            dup = true;
+          } else if k > key && at == len(places) {
+            at = k#index;
+          }
+        }
+        if !dup {
+          places = places[0..at] + [key] + places[at..];
+        }
+      }
+    }
+    found: vector<HomeRemoval> = [];
+    mixed = -1;
+    for key in places {
+      h = key / 65536;
+      fld = key % 65536;
+      if h == p || !live_at(f, first_set, has_first, h, n.path) {
+        continue;
+      }
+      values = values_at(nl, loops, h, fld, n);
+      oi = -1;
+      for od in opaque_done {
+        if od == h {
+          oi = od#index;
+        }
+      }
+      if oi < 0 {
+        opaque_done += [h];
+        opaque_val += [opaque_holder(e, nl, f, h, code)];
+        oi = len(opaque_val) - 1;
+      }
+      if opaque_val[oi]! {
+        values += [W_OTHER];
+      }
+      if !values.contains(p) {
+        continue;
+      }
+      all_home = true;
+      for v in values {
+        if v != p && v != W_NULL {
+          all_home = false;
+        }
+      }
+      if all_home {
+        found += [HomeRemoval { ordinal: n.ordinal, holder: h, fld: fld, home: p }];
+      } else {
+        mixed = h;
+      }
+    }
+    if mixed >= 0 {
+      holder = f.variables[mixed]!.name;
+      lines += [n.line];
+      messages += ["`{name} = null` ends the record `{holder}` may name, but by then `{holder}` may name another record (set on another path, or through another name), so the null cannot tell whether to clear it: set the reference in `{holder}` on every path before the null, or write a new value into `{name}` instead of null"];
+      continue;
+    }
+    out += found;
+  }
+  out
+}
+
+// Is `h` still a variable where the null runs: a parameter, or declared in a block the null is in.
+fn live_at(f: ir::Function, first_set: vector<vector<integer>>, has_first: vector<boolean>, h: integer, path: vector<integer>) -> boolean {
+  if f.variables[h]!.argument {
+    return true;
+  }
+  h < len(has_first) && has_first[h]! && path_starts_with(path, first_set[h]!)
+}
+
+// Can a holder's record change where the walk does not see it: another name reaches it (a link,
+// a stored reference, a capture), it may be null, or an operation the walk does not read takes it.
+fn opaque_holder(e: el::El, nl: NullLog, f: ir::Function, h: integer, code: ir::Node) -> boolean {
+  nl.aliased.contains(h) || (f.variables[h]!.type_def[0] ?? ir::TyVoid) is TyOptional || !uses_known(e, f, code, h, true)
+}
+
+// Is every use of `h` in `node` one the walk accounts for?  `plain` is whether the place `node`
+// sits in only reads `h` or writes through it where the walk sees.
+fn uses_known(e: el::El, f: ir::Function, node: ir::Node, h: integer, plain: boolean) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n: v } => v != h || plain,
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      for a in args {
+        ok = if starts_with(nm, "Op") { known_op(nm, a#index) } else { true };
+        if !uses_known(e, f, a, h, ok) {
+          return false;
+        }
+      }
+      true
+    },
+    NdSet { var: w, inner } => {
+      // A copy of the record, never a second name for it.
+      copy = match el_types::base(f.variables[w]!.type_def[0] ?? ir::TyVoid) { TyReference { dep } => len(dep) == 0, _ => false };
+      known = uses_known(e, f, inner, h, copy || w == h);
+      known
+    },
+    NdBlock { block } => ops_known(e, f, block[0]!.operators, h, plain),
+    NdLoop { block } => ops_known(e, f, block[0]!.operators, h, plain),
+    NdInsert { items } => ops_known(e, f, items, h, plain),
+    NdIf { cond, t, f: no } => {
+      known = uses_known(e, f, cond, h, true) && uses_known(e, f, t, h, plain) && uses_known(e, f, no, h, plain);
+      known
+    },
+    NdReturn { inner } => uses_known(e, f, inner, h, true),
+    _ => {
+      for c in el_ir::children(u) {
+        if !uses_known(e, f, c, h, false) {
+          return false;
+        }
+      }
+      true
+    }
+  }
+}
+
+fn ops_known(e: el::El, f: ir::Function, ops: vector<ir::Node>, h: integer, plain: boolean) -> boolean {
+  n = len(ops);
+  for o in ops {
+    if !uses_known(e, f, o, h, o#index + 1 < n || plain) {
+      return false;
+    }
+  }
+  true
+}
+
+// An operation that only reads its record argument `i`, or writes through it where the walk logs
+// the write: every other one may keep a second name for it.
+fn known_op(name: text, i: integer) -> boolean {
+  if name == "OpSetDbRef" {
+    return i < 2;
+  }
+  starts_with(name, "OpGet") || starts_with(name, "OpSet") || starts_with(name, "OpConvBool") || starts_with(name, "OpFormat") || name == "OpEqRef" || name == "OpNeRef" || name == "OpFreeRef" || name == "OpDatabase" || name == "OpCopyRecord" || name == "OpRefIsNull" || name == "OpNot"
+}

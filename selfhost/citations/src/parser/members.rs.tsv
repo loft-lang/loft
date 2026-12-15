@@ -26,7 +26,6 @@ registered	@FR-L-Narrow	A narrow integer member or field is written through its 
 registered	@FR-N-Shape	A tuple member write is the port's `el_ex_object` (`tuple_field_set`).	selfhost/src/el_ex_object.loft
 registered	@C75	The refusal of a copy of a type that owns a release is the port's scope lints.	selfhost/src/post_scope_lints.loft
 registered	@FR-H-Move	A stored reference's owned field taking the record is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
-registered	@FR-L-CapRebind	A closure's capture record sharing the local it captures is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	STORE_RECORDS.md	Names the use of a `LOFT_*` switch, which the port does not carry.
 registered	@C182	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft shows it
 registered	@FR-H-LongRef	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vector-is-refused.loft shows it

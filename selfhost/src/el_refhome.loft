@@ -23,6 +23,8 @@ use opt_length;
 use diagnostics;
 use binds;
 use scope_place_result;
+use scope_view_walk;
+use el_refnull;
 
 struct RefHoist {
   owner: integer,
@@ -112,7 +114,13 @@ struct RefWalk {
   // The line of the statement the walk is in (`Value::Line`), and the function's file.
   line: integer,
   file: text,
-  refusals: vector<RefRefusal>
+  refusals: vector<RefRefusal>,
+  // The writes and nulls `el_refnull` resolves (`@FR-H-Removed`): `Walk`'s `pos`, `place_writes`,
+  // `strays`, `home_nulls`, `aliased`.
+  nl: el_refnull::NullLog,
+  // `params_written_through`'s memo over the whole call graph (loft#2620).
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>
 }
 
 pub fn check_stored_reference_homes(e: el::El) {
@@ -121,6 +129,10 @@ pub fn check_stored_reference_homes(e: el::El) {
   if !has_reference_fields(e) {
     return;
   }
+  // The callees' written parameters, summarised once over the whole call graph (loft#2620):
+  // `call_writes` asks at every call site passing a local record.
+  cw_done: vector<boolean> = [for _ in e.b.data.definitions { false }];
+  cw_mask: vector<integer> = [for _ in e.b.data.definitions { 0 }];
   for d in e.b.data.definitions {
     if !el::is_active_source(e, d.source) || d.def_type != el::DT_FUNCTION {
       continue;
@@ -131,7 +143,7 @@ pub fn check_stored_reference_homes(e: el::El) {
       return;
     }
     // A refused function is reported where each reference is kept; its homes stay as they are.
-    if !reshape_function_homes(e, d#index, code) {
+    if !reshape_function_homes(e, d#index, code, cw_done, cw_mask) {
       continue;
     }
   }
@@ -165,7 +177,7 @@ fn placed_in_caller_holder(e: el::El, vars: ir::Function, n: ir::Node) -> boolea
 }
 
 #long "inherited"
-fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
+fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> boolean {
   vc = len(el::def(e, d_nr).variables.variables);
   w = RefWalk {
     d_nr: d_nr,
@@ -188,9 +200,23 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
     cur_lit: false,
     line: el::def(e, d_nr).position.line,
     file: el::def(e, d_nr).position.file,
-    refusals: []
+    refusals: [],
+    nl: el_refnull::new_log(),
+    cw_done: cw_done,
+    cw_mask: cw_mask
   };
   walk_ref_node(e, w, code);
+  for cd in w.cw_done {
+    cw_done[cd#index] = cd;
+    cw_mask[cd#index] = w.cw_mask[cd#index]!;
+  }
+  // `Walk::resolve_nulls`: the nulls of referenced home locals, once every write is seen.
+  r_lines: vector<integer> = [];
+  r_msgs: vector<text> = [];
+  removals = el_refnull::resolve(e, w.nl, el::def(e, d_nr).variables, code, w.loops, w.first_set, w.has_first, r_lines, r_msgs);
+  for rm in r_msgs {
+    w.refusals += [RefRefusal { line: r_lines[rm#index]!, message: rm }];
+  }
   // Each refusal where its reference is written, copied or linked, as Rust reports it.
   for r in w.refusals {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", r.message, w.file, r.line, 1);
@@ -338,8 +364,38 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
       nc = insert_hoists_node(nc, blk_cnt, inserts);
     }
   }
+  if len(removals) > 0 {
+    nc = insert_home_removals(e, nc, removals);
+  }
   e.b.data.definitions[d_nr].code = [nc];
   true
+}
+
+// `@FR-H-RefHome`, `@FR-H-Removed` (`scopes::insert_home_removals`) — put each removal in front of
+// the null in its `home_remove` block: the holder's reference is set to null, which is what it
+// reads after a removal, before the null frees the home's store.  The walk proved the field names
+// the home's record or null there (`el_refnull::resolve`), so no test runs.
+fn insert_home_removals(e: el::El, code: ir::Node, removals: vector<el_refnull::HomeRemoval>) -> ir::Node {
+  seen = [0];
+  insert_removals_in(code, seen, removals, el::def_nr(e, "OpSetDbRef"), el::def_nr(e, "OpNullRefSentinel"))
+}
+
+fn insert_removals_in(n: ir::Node, seen: vector<integer>, removals: vector<el_refnull::HomeRemoval>, set_ref: integer, null_ref: integer) -> ir::Node {
+  match n {
+    NdBlock { block } => if block[0]!.name == el_refnull::HOME_REMOVE {
+      clears: vector<ir::Node> = [for r in removals if r.ordinal == seen[0]! { ir::NdCall { def_nr: set_ref, args: [ir::NdVar { n: r.holder }, ir::NdInt { n: r.fld }, ir::NdCall { def_nr: null_ref, args: [] }] } }];
+      seen[0] = seen[0]! + 1;
+      bl = block[0]!;
+      bl.operators = clears + bl.operators;
+      return ir::NdBlock { block: [bl] };
+    },
+    _ => {}
+  }
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  with_kids(n, [for c in kids { insert_removals_in(c, seen, removals, set_ref, null_ref) }])
 }
 
 fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
@@ -650,21 +706,27 @@ fn walk_ref_block(e: el::El, w: RefWalk, ops: vector<ir::Node>) {
   saved_line = w.line;
   for s in ops {
     w.stmt_at[len(w.stmt_at) - 1] = s#index;
+    el_refnull::at_stmt(w.nl, s#index);
     match el_ir::unspan(s) { NdLine { n: ln } => w.line = ln, _ => {} }
     walk_ref_node(e, w, s);
   }
   w.line = saved_line;
   w.stmt_at = w.stmt_at[0..len(w.stmt_at) - 1];
   w.path = w.path[0..len(w.path) - 1];
+  el_refnull::leave(w.nl);
 }
 
 fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
   u = el_ir::unspan(code);
   match u {
     NdBlock { block } => {
+      if block[0]!.name == el_refnull::HOME_REMOVE {
+        el_refnull::home_removal(w.nl, block[0]!.operators, w.path, w.line);
+      }
       bid = w.next_block;
       w.next_block += 1;
       w.path += [bid];
+      el_refnull::enter(w.nl, bid);
       walk_ref_block(e, w, block[0]!.operators);
       return;
     },
@@ -673,7 +735,19 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       w.next_block += 1;
       w.loops += [bid];
       w.path += [bid];
+      el_refnull::enter(w.nl, bid);
       walk_ref_block(e, w, block[0]!.operators);
+      return;
+    },
+    // Each arm runs on some paths only: it takes a place of its own in `pos`.
+    NdIf { cond, t, f: no } => {
+      walk_ref_node(e, w, cond);
+      el_refnull::enter_arm(w.nl);
+      walk_ref_node(e, w, t);
+      el_refnull::leave(w.nl);
+      el_refnull::enter_arm(w.nl);
+      walk_ref_node(e, w, no);
+      el_refnull::leave(w.nl);
       return;
     },
     NdInsert { items } => {
@@ -689,6 +763,10 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       walk_ref_node(e, w, inner);
       walk_assigned(w, sv);
       f = el::def(e, w.d_nr).variables;
+      if el_types::base(f.variables[sv]!.type_def[0] ?? ir::TyVoid) is TyReference {
+        wv = if el_refnull::is_null(e, inner) { el_refnull::W_NULL } else { el_refnull::W_OTHER };
+        el_refnull::log_write(w.nl, sv, 0, el_refnull::ALL, [wv], true);
+      }
       match el_ir::unspan(inner) {
         NdVar { n: rw } => {
           vt = f.variables[sv]!.type_def[0] ?? ir::TyVoid;
@@ -707,47 +785,56 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
       return;
     },
     NdCall { def_nr, args } => {
-      for a in args {
-        walk_ref_node(e, w, a);
-      }
-      nm = el::def(e, def_nr).name;
-      if nm == "OpDatabase" && len(args) >= 1 {
-        match el_ir::unspan(args[0]!) {
-          NdVar { n: dv } => walk_assigned(w, dv),
-          _ => {}
-        }
-      } else if nm == "OpSetDbRef" && len(args) == 3 {
-        site = w.site_ord;
-        w.site_ord += 1;
-        walk_write(e, w, args[0]!, args[1]!, args[2]!, site);
-      } else if nm == "OpCopyRecord" && len(args) == 3 {
-        walk_copy(e, w, args[0]!, args[1]!);
-      } else if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) == 3 {
-        // A whole collection copied into another carries the references its elements hold.
-        walk_copy(e, w, args[1]!, args[0]!);
-      } else if nm == "OpReplaceKeyed" && len(args) == 3 {
-        walk_copy(e, w, args[0]!, args[1]!);
-      } else if !starts_with(nm, "Op") {
-        // The return buffer's value begins at the call, before what the call writes into it.
-        f = el::def(e, w.d_nr).variables;
-        for a in args {
-          match el_ir::unspan(a) {
-            NdVar { n: bv } => {
-              if bv >= 0 && bv < len(f.variables) && starts_with(own::var_label(f, bv), "__ref") {
-                walk_assigned(w, bv);
-              }
-            },
-            _ => {}
-          }
-        }
-        walk_call(e, w, def_nr, args);
-      }
+      walk_ref_call(e, w, def_nr, args);
       return;
     },
     _ => {}
   }
   for c in el_ir::children(u) {
     walk_ref_node(e, w, c);
+  }
+}
+
+// A call met by the walk (`Walk::node`'s `Value::Call` arm): its arguments, then what it writes.
+fn walk_ref_call(e: el::El, w: RefWalk, def_nr: integer, args: vector<ir::Node>) {
+  for a in args {
+    walk_ref_node(e, w, a);
+  }
+  nm = el::def(e, def_nr).name;
+  if nm == "OpDatabase" && len(args) >= 1 {
+    match el_ir::unspan(args[0]!) {
+      NdVar { n: dv } => {
+        walk_assigned(w, dv);
+        el_refnull::log_write(w.nl, dv, 0, el_refnull::ALL, [el_refnull::W_NULL], true);
+      },
+      _ => {}
+    }
+  } else if nm == "OpSetDbRef" && len(args) == 3 {
+    site = w.site_ord;
+    w.site_ord += 1;
+    walk_write(e, w, args[0]!, args[1]!, args[2]!, site);
+  } else if nm == "OpCopyRecord" && len(args) == 3 {
+    walk_copy(e, w, args[0]!, args[1]!);
+  } else if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) == 3 {
+    // A whole collection copied into another carries the references its elements hold.
+    walk_copy(e, w, args[1]!, args[0]!);
+  } else if nm == "OpReplaceKeyed" && len(args) == 3 {
+    walk_copy(e, w, args[0]!, args[1]!);
+  } else if !starts_with(nm, "Op") {
+    // The return buffer's value begins at the call, before what the call writes into it.
+    f = el::def(e, w.d_nr).variables;
+    for a in args {
+      match el_ir::unspan(a) {
+        NdVar { n: bv } => {
+          if bv >= 0 && bv < len(f.variables) && starts_with(own::var_label(f, bv), "__ref") {
+            walk_assigned(w, bv);
+          }
+        },
+        _ => {}
+      }
+    }
+    call_writes(e, w, def_nr, args);
+    walk_call(e, w, def_nr, args);
   }
 }
 
@@ -1151,6 +1238,20 @@ fn only_literal_mints_in(e: el::El, n: ir::Node, v: integer, counts: vector<inte
 fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: ir::Node, site: integer) {
   f = el::def(e, w.d_nr).variables;
   pos = match el_ir::unspan(pos_node) { NdInt { n: pn } => pn, _ => -1 };
+  // `@FR-H-Removed` — what the write leaves in its field, logged at the field when that is a
+  // fixed place of a variable, else as a stray (`Walk::write`).
+  wrote = wrote_values(e, w, f, val);
+  wfp = fixed_place(e, f, holder);
+  if len(wfp) == 2 && (el_ir::unspan(pos_node) is NdInt) && !ref_hidden(f, wfp[0]!) {
+    o = wfp[1]! + pos;
+    if o >= 0 && o < el_refnull::ALL {
+      el_refnull::log_write(w.nl, wfp[0]!, o, o + 1, wrote, true);
+    } else {
+      el_refnull::log_write(w.nl, wfp[0]!, 0, el_refnull::ALL, wrote, false);
+    }
+  } else {
+    el_refnull::log_stray(w.nl, wrote);
+  }
   hkt = place_record_kt(e, f, holder);
   vkt = place_record_kt(e, f, val);
   tkt = if pos >= 0 { ref_field_target_kt(e, hkt, pos, vkt) } else { -1 };
@@ -1255,14 +1356,23 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
     return;
   }
   hs = holds_of(w, f, s);
-  if len(hs) == 0 {
-    return;
-  }
   // A parameter's references are the caller's to judge: a copy of them into another parameter
   // is the callee summary's (`carries_into`); one into a local is remembered for its copies.
   // A collection's elements land at no fixed place of the copy.
   whole = (el_ir::unspan(src) is NdVar) && place_record_kt(e, f, src) >= 0;
   dst_fp = fixed_place(e, f, dst);
+  // `@FR-H-Removed` — the copy may change every reference field of the bytes it lands in.
+  if len(dst_fp) == 2 && !ref_hidden(f, dst_fp[0]!) {
+    dkt = place_record_kt(e, f, dst);
+    size = if dkt >= 0 && dkt < len(e.b.types) { e.b.types[dkt]!.size } else { 0 };
+    if el_ir::unspan(dst) is NdVar {
+      el_refnull::log_write(w.nl, dst_fp[0]!, 0, el_refnull::ALL, [el_refnull::W_OTHER], true);
+    } else if size > 0 {
+      el_refnull::log_write(w.nl, dst_fp[0]!, dst_fp[1]!, min(dst_fp[1]! + size, el_refnull::ALL), [el_refnull::W_OTHER], true);
+    } else {
+      el_refnull::log_write(w.nl, dst_fp[0]!, 0, el_refnull::ALL, [el_refnull::W_OTHER], false);
+    }
+  }
   adj: vector<RefHold> = [];
   for h0 in hs {
     hm = h0;
@@ -1279,6 +1389,16 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
     }
     adj += [hm];
   }
+  for hm in adj {
+    if hm.at_var >= 0 && !ref_hidden(f, hm.at_var) {
+      el_refnull::log_write(w.nl, hm.at_var, hm.at_off, hm.at_off + 1, [hm.home], true);
+    } else {
+      el_refnull::log_stray(w.nl, [hm.home]);
+    }
+  }
+  if len(adj) == 0 {
+    return;
+  }
   ch_d: vector<integer> = [];
   caller = ref_chain(f, d, ch_d) < 0;
   lp = holder_block_life(w, f, d);
@@ -1290,6 +1410,78 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
   // The compiler's temporary for a copied collection is no name the author wrote.
   via = if ref_hidden(f, s) { "" } else { " (copied from `{f.variables[s]!.name}`)" };
   walk_carry(e, w, d, caller, lp ?? [], adj, via, el_ir::unspan(dst) is NdVar);
+}
+
+// `@FR-H-Removed` (`Walk::wrote`) — what a reference write leaves in its field: the local whose
+// record it names, null, or a record of anything else.  `h.r = g.r` may name any record `g` holds.
+fn wrote_values(e: el::El, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<integer> {
+  if el_refnull::is_null(e, value) {
+    return [el_refnull::W_NULL];
+  }
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 {
+      src = walk_root(e, args[0]!);
+      if src >= 0 {
+        out: vector<integer> = [for hd in holds_of(w, f, src) { hd.home }];
+        out += [el_refnull::W_OTHER];
+        return out;
+      }
+    },
+    _ => {}
+  }
+  h = value_home(e, f, value);
+  if h >= 0 && !f.variables[h]!.argument { [h] } else { [el_refnull::W_OTHER] }
+}
+
+// `@FR-H-Removed` (`Walk::call_writes`) — a call that may write through an argument rooted at a
+// local record: any reference field of it may change, to a record the callee links there or
+// another.  (`params_written_through` is `scope_view_walk::callee_written_mask`.)
+fn call_writes(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
+  f = el::def(e, w.d_nr).variables;
+  cd = el::def(e, callee);
+  for a in args {
+    i = a#index;
+    h = walk_root(e, a);
+    if h < 0 || h >= len(f.variables) || !(el_types::base(f.variables[h]!.type_def[0] ?? ir::TyVoid) is TyReference) {
+      continue;
+    }
+    param = param_var(e, callee, i);
+    if param < 0 {
+      continue;
+    }
+    by_ref = el_types::base(cd.variables.variables[param]!.type_def[0] ?? ir::TyVoid) is TyRefVar;
+    if !by_ref {
+      mask = scope_view_walk::callee_written_mask(e.b, callee, w.cw_done, w.cw_mask, []);
+      if param >= 60 || ((mask >> param) & 1) == 0 {
+        continue;
+      }
+    }
+    values: vector<integer> = [el_refnull::W_OTHER];
+    for m in args {
+      j = m#index;
+      if j == i {
+        continue;
+      }
+      if links_into(e, callee, j, i, 0).field != "" {
+        home = value_home(e, f, m);
+        if home >= 0 {
+          values += [home];
+        }
+      }
+      if carries_into(e, callee, j, i, 0) {
+        // The references the argument carries, copied in.
+        src = value_home(e, f, m);
+        if src >= 0 {
+          for hd in holds_of(w, f, src) {
+            if hd.param < 0 {
+              values += [hd.home];
+            }
+          }
+        }
+      }
+    }
+    el_refnull::log_write(w.nl, h, 0, el_refnull::ALL, values, false);
+  }
 }
 
 fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {

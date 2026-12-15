@@ -2650,7 +2650,7 @@ fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
   out
 }
 
-fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
+pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
   if callee < 0 || callee >= len(b.data.definitions) {
     return 0;
   }
