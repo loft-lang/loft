@@ -13744,6 +13744,22 @@ impl Data {
     /// method stub (`OpLt(self: Self, …)`) is emitted on purpose — so the answer is `false`
     /// for every definition this does not positively recognise, and a `false` only keeps a
     /// function the backends generated already.
+    /// A generic FUNCTION's template: no instance, and a parameter or the result names a type
+    /// variable.  A caller makes its instances from its IR, so a header carries its body
+    /// (@PLN249 B6).
+    #[must_use]
+    pub fn is_generic_template(&self, d_nr: u32) -> bool {
+        let Some(d) = self.definitions.get(d_nr as usize) else {
+            return false;
+        };
+        d.def_type == DefType::Function
+            && !d.is_instance()
+            && (self.mentions_type_var(&d.returned)
+                || d.attributes
+                    .iter()
+                    .any(|a| self.mentions_type_var(&a.typedef)))
+    }
+
     #[must_use]
     pub fn is_placeholder_instance(&self, d_nr: u32) -> bool {
         let Some(d) = self.definitions.get(d_nr as usize) else {

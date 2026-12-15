@@ -279,8 +279,10 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
     for g in &mut def.field_groups {
         m.type_nr(&mut g.instance);
     }
-    // A constant's value (`declaration`); every other header definition's is `Null`.
+    // A constant's value and a generic template's body (`declaration_of`); every other header
+    // definition's is `Null`, and its variable table empty.
     map_value(&mut def.code, m);
+    def.variables.for_each_type_mut(|t| map_type(t, m));
     for a in &mut def.attributes {
         map_type(&mut a.typedef, m);
         map_value(&mut a.value, m);
@@ -637,7 +639,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
     let mut at = 0;
     while at < own.len() + stubs.len() {
         let mut decl = if at < own.len() {
-            declaration(data.def(own[at]))
+            declaration_of(data, own[at])
         } else {
             header_stub(data, &keys, stubs[at - own.len()])
         };
@@ -1071,7 +1073,7 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
             } else {
                 String::new()
             };
-            (format!("{}{body}", keys.def(d)), declaration(data.def(d)))
+            (format!("{}{body}", keys.def(d)), declaration_of(data, d))
         })
         .collect();
     // Numbers become places in the sorted keys they name: the file's own numbering moves
@@ -1175,6 +1177,17 @@ fn without_lines(json: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// What a header holds of definition `d`: [`declaration`], and for a generic template its body
+/// and variable table too, which a caller's instance is made from (@PLN249 B6).
+#[must_use]
+pub fn declaration_of(data: &Data, d: u32) -> Definition {
+    let def = data.def(d);
+    if data.is_generic_template(d) {
+        return def.clone();
+    }
+    declaration(def)
 }
 
 /// An outside definition as a header names it: its key as its name, nothing else.
@@ -1912,7 +1925,7 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
     let back = read(header, data, stores, source, &placed)?;
     for (i, decl) in back.iter().enumerate() {
         let want =
-            crate::ir_schema::definition_to_json(&comparable(declaration(data.def(placed[i]))));
+            crate::ir_schema::definition_to_json(&comparable(declaration_of(data, placed[i])));
         let got = crate::ir_schema::definition_to_json(&comparable(decl.clone()));
         if want != got {
             let at = want
@@ -1941,7 +1954,7 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
                 );
                 seen
             };
-            let named = numbers(&declaration(data.def(placed[i])))
+            let named = numbers(&declaration_of(data, placed[i]))
                 .into_iter()
                 .zip(numbers(decl))
                 .find(|(a, b)| a != b)

@@ -23,23 +23,14 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
         return None;
     }
     let def = &data.definitions[worker_d_nr as usize];
-    let write_taint = visible_param_bits(def, 0);
-    // Root parameter 0 is an element of the `par` source collection, where `@C116` already
-    // prohibits capturing closures and structs carrying them; standalone
-    // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
-    let closure_taint = visible_param_bits(def, 1);
-    let links = collect_refvar_links(def, data);
-    let mut visited = HashSet::default();
     let worker_name = def.name.strip_prefix("n_").unwrap_or(&def.name).to_string();
-    walk_deep_parent_write(
-        &def.code,
-        data,
-        worker_d_nr,
-        (write_taint, closure_taint),
-        &links,
-        &mut visited,
-    )
-    .map(|chain| {
+    // @PLN249 B10 — a worker placed from its header answers as its body did.
+    let found = if let Some(fact) = super::placed_fact(data, worker_d_nr, super::FACT_PAR_WRITE) {
+        fact.and_then(|t| fact_entry(t, "W"))
+    } else {
+        worker_chain(data, worker_d_nr)
+    };
+    found.map(|chain| {
         if worker_name.starts_with("__par_") {
             chain.strip_prefix(" → ").unwrap_or(&chain).to_string()
         } else if chain == worker_name {
@@ -48,6 +39,30 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
             format!("{worker_name}{chain}")
         }
     })
+}
+
+/// The worker walk of [`worker_calls_parent_write_deep`] over `d`'s own body: the chain before
+/// the worker's name is put in front of it.
+fn worker_chain(data: &Data, d: u32) -> Option<String> {
+    let def = &data.definitions[d as usize];
+    if matches!(def.code, Value::Null) {
+        return None;
+    }
+    let write_taint = visible_param_bits(def, 0);
+    // Root parameter 0 is an element of the `par` source collection, where `@C116` already
+    // prohibits capturing closures and structs carrying them; standalone
+    // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
+    let closure_taint = visible_param_bits(def, 1);
+    let links = collect_refvar_links(def, data);
+    let mut visited = HashSet::default();
+    walk_deep_parent_write(
+        &def.code,
+        data,
+        d,
+        (write_taint, closure_taint),
+        &links,
+        &mut visited,
+    )
 }
 
 /// Map each local `Type::RefVar(_)` binding (`p = &bag.n`, `_plink_1 = slot_n(bag)`, …) in `def`
@@ -584,11 +599,11 @@ fn call_deep_parent_write(
     }
 }
 
-/// The deep parent-write chains of loft function `d` as a header carries them: the chain with
-/// nothing tainted (`n`), and with each parameter that can alias a store tainted alone, for
-/// writes (`w<i>`) and for closures (`c<i>`).  A found write is due to one tainted source, so
-/// a caller's taint reads the answer back from these (`placed_chain`).  Entries apart by
-/// `\u{1e}`, key and chain by `\u{1f}`.
+/// The deep parent-write chains of loft function `d` as a header carries them: the worker
+/// walk's (`W`, [`worker_chain`]), the chain with nothing tainted (`n`), and with each
+/// parameter that can alias a store tainted alone, for writes (`w<i>`) and for closures
+/// (`c<i>`).  A found write is due to one tainted source, so a caller's taint reads the answer
+/// back from these (`placed_chain`).  Entries apart by `\u{1e}`, key and chain by `\u{1f}`.
 pub(super) fn par_write_facts(data: &Data, d: u32) -> Option<String> {
     let def = &data.definitions[d as usize];
     if matches!(def.code, Value::Null) {
@@ -600,6 +615,9 @@ pub(super) fn par_write_facts(data: &Data, d: u32) -> Option<String> {
         walk_deep_parent_write(&def.code, data, d, taint, &links, &mut visited)
     };
     let mut entries: Vec<String> = Vec::new();
+    if let Some(chain) = worker_chain(data, d) {
+        entries.push(format!("W\u{1f}{chain}"));
+    }
     if let Some(chain) = walk((0, 0)) {
         entries.push(format!("n\u{1f}{chain}"));
     }
@@ -620,14 +638,16 @@ pub(super) fn par_write_facts(data: &Data, d: u32) -> Option<String> {
 
 /// The chain a placed callee's header gives for `taint`: the first tainted write parameter's,
 /// then the first tainted closure parameter's, then the untainted one.
+fn fact_entry(text: &str, key: &str) -> Option<String> {
+    text.split('\u{1e}').find_map(|e| {
+        e.split_once('\u{1f}')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, c)| c.to_string())
+    })
+}
+
 fn placed_chain(text: &str, taint: (u64, u64)) -> Option<String> {
-    let get = |key: &str| {
-        text.split('\u{1e}').find_map(|e| {
-            e.split_once('\u{1f}')
-                .filter(|(k, _)| *k == key)
-                .map(|(_, c)| c.to_string())
-        })
-    };
+    let get = |key: &str| fact_entry(text, key);
     let (w, c) = taint;
     (0..64)
         .filter(|i| w & (1u64 << i) != 0)

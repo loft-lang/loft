@@ -159,6 +159,82 @@ fn kept_here(
     seen.into_iter().filter(|&v| is_fn_param(v)).collect()
 }
 
+/// Which parameters each of `roots` keeps, by itself or handed on to a callee that keeps it
+/// (a fixpoint over the forwards), and which of them it yields.  A function placed from its
+/// header (@PLN249) answers as its body did.
+pub(crate) fn closure_keeps(
+    data: &Data,
+    mut queue: Vec<u32>,
+) -> (
+    FxHashMap<u32, FxHashSet<u16>>,
+    FxHashMap<u32, FxHashSet<u16>>,
+) {
+    let mut kept: FxHashMap<u32, FxHashSet<u16>> = FxHashMap::default();
+    let mut yielded: FxHashMap<u32, FxHashSet<u16>> = FxHashMap::default();
+    let mut forwards = Vec::new();
+    let mut asked: FxHashSet<u32> = FxHashSet::default();
+    while let Some(f) = queue.pop() {
+        if !asked.insert(f) || (f as usize) >= data.definitions.len() {
+            continue;
+        }
+        if let Some(fact) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_KEEPS_CLOSURE) {
+            let (mut k, mut y) = (FxHashSet::default(), FxHashSet::default());
+            for t in fact.unwrap_or("").split(' ') {
+                if let Some(p) = t.strip_prefix('k').and_then(|p| p.parse().ok()) {
+                    k.insert(p);
+                } else if let Some(p) = t.strip_prefix('y').and_then(|p| p.parse().ok()) {
+                    y.insert(p);
+                }
+            }
+            kept.insert(f, k);
+            yielded.insert(f, y);
+            continue;
+        }
+        let start = forwards.len();
+        let here = kept_here(data, f, &mut forwards, yielded.entry(f).or_default());
+        kept.insert(f, here);
+        for &(_, _, d, _) in &forwards[start..] {
+            queue.push(d);
+        }
+    }
+    // A parameter handed on to a callee's kept parameter is kept too.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &(caller, param, callee, arg) in &forwards {
+            let callee_keeps = kept
+                .get(&callee)
+                .is_some_and(|k| u16::try_from(arg).is_ok_and(|a| k.contains(&a)));
+            if callee_keeps && kept.entry(caller).or_default().insert(param) {
+                changed = true;
+            }
+        }
+    }
+    (kept, yielded)
+}
+
+/// [`closure_keeps`] of one function as a header carries it: `k<p>` for a kept parameter,
+/// `y<p>` for a yielded one.
+pub(crate) fn closure_keeps_fact(data: &Data, d: u32) -> Option<String> {
+    let (kept, yielded) = closure_keeps(data, vec![d]);
+    let mut ks: Vec<u16> = kept
+        .get(&d)
+        .map(|k| k.iter().copied().collect())
+        .unwrap_or_default();
+    let mut ys: Vec<u16> = yielded
+        .get(&d)
+        .map(|y| y.iter().copied().collect())
+        .unwrap_or_default();
+    ks.sort_unstable();
+    ys.sort_unstable();
+    let t: Vec<String> = ks
+        .iter()
+        .map(|p| format!("k{p}"))
+        .chain(ys.iter().map(|p| format!("y{p}")))
+        .collect();
+    (!t.is_empty()).then(|| t.join(" "))
+}
+
 impl Parser {
     /// Record each argument of the call to `callee` (`actual`, defaults filled) that may carry a
     /// closure record, for [`Self::check_closure_keeps`].
@@ -187,35 +263,7 @@ impl Parser {
         if checks.is_empty() {
             return;
         }
-        let mut kept: FxHashMap<u32, FxHashSet<u16>> = FxHashMap::default();
-        let mut yielded: FxHashMap<u32, FxHashSet<u16>> = FxHashMap::default();
-        let mut forwards = Vec::new();
-        let mut asked: FxHashSet<u32> = FxHashSet::default();
-        let mut queue: Vec<u32> = checks.iter().map(|c| c.callee).collect();
-        while let Some(f) = queue.pop() {
-            if !asked.insert(f) || (f as usize) >= self.data.definitions.len() {
-                continue;
-            }
-            let start = forwards.len();
-            let here = kept_here(&self.data, f, &mut forwards, yielded.entry(f).or_default());
-            kept.insert(f, here);
-            for &(_, _, d, _) in &forwards[start..] {
-                queue.push(d);
-            }
-        }
-        // A parameter handed on to a callee's kept parameter is kept too.
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for &(caller, param, callee, arg) in &forwards {
-                let callee_keeps = kept
-                    .get(&callee)
-                    .is_some_and(|k| u16::try_from(arg).is_ok_and(|a| k.contains(&a)));
-                if callee_keeps && kept.entry(caller).or_default().insert(param) {
-                    changed = true;
-                }
-            }
-        }
+        let (kept, yielded) = closure_keeps(&self.data, checks.iter().map(|c| c.callee).collect());
         for c in checks {
             let Ok(arg) = u16::try_from(c.arg) else {
                 continue;
@@ -225,7 +273,10 @@ impl Parser {
             }
             let def = self.data.def(c.callee);
             let callee = def.name().trim_start_matches("n_").to_string();
-            let param = def.variables().name(arg).to_string();
+            let param = def
+                .attributes()
+                .get(usize::from(arg))
+                .map_or_else(String::new, |a| a.name.clone());
             if yielded.get(&c.callee).is_some_and(|y| y.contains(&arg)) {
                 diagnostic_at!(
                     self.lexer,

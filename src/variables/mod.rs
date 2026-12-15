@@ -7663,6 +7663,13 @@ impl Function {
         }
     }
 
+    /// Every variable's type, to renumber what the types name (`headers::map_definition`).
+    pub fn for_each_type_mut(&mut self, mut f: impl FnMut(&mut Type)) {
+        for v in &mut self.variables {
+            f(&mut v.type_def);
+        }
+    }
+
     pub fn set_type(&mut self, var_nr: u16, tp: Type) {
         self.trace_type_change(var_nr, &tp, "set_type");
         self.variables[var_nr as usize].type_def = tp;

@@ -59,6 +59,9 @@ pub(crate) const FACT_FRAME_RECORDS: &str = "frame_records";
 /// The hidden return buffer a function writes as a literal on every exit
 /// (`place_result::callee_writes_buffer_at_every_exit`): its number.
 pub(crate) const FACT_WRITES_BUFFER: &str = "writes_buffer";
+/// The function parameters a function keeps or yields, closed over calls
+/// (`parser::closure_flow::closure_keeps`): `k<p>` and `y<p>`.
+pub(crate) const FACT_KEEPS_CLOSURE: &str = "keeps_closure";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
@@ -186,6 +189,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| {
             buffer_where(cx, d, crate::place_result::callee_keeps_an_offered_record)
         }),
+    },
+    Fact {
+        name: FACT_KEEPS_CLOSURE,
+        compute: Compute::One(|cx, d| crate::parser::closure_keeps_fact(cx.data, d)),
     },
     Fact {
         name: FACT_REMOVES,
