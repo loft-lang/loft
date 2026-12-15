@@ -4073,76 +4073,8 @@ impl Parser {
                     self.vars.mark_used(v);
                 }
             }
-            // `@FR-F-ParamTuple` — a by-value tuple parameter with a heap member is the callee's
-            // own value: it takes an owned shadow (`__tp_<name>`) from the start of PASS 1, so
-            // both passes parse the body against the same local and agree on the signature
-            // its returns imply.  Seeded at entry: a copy, or the parameter itself where the
-            // finished body only reads (`passes::MemberWalk::only_read`).
-            // `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter the caller's tuple.
-            // `@FR-F-ParamValue` (@C198) — a plain value-struct parameter, `self` included, takes
-            // the same shadow, seeded with a copy (`value_param_seed`): a local from the start, so
-            // a closure that captures it, a whole write and its release are a local's.
-            if self.first_pass
-                && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
-            {
-                for v in 0..self.vars.count() {
-                    if self.vars.is_argument(v)
-                        && !self.vars.label(v).starts_with("__")
-                        && !matches!(self.vars.tp(v), Type::RefVar(_))
-                        && (Self::tuple_carries_heap(self.vars.tp(v))
-                            || self.is_value_param(self.vars.tp(v)))
-                    {
-                        let name = self.vars.name(v).to_string();
-                        let tp = self.vars.tp(v).clone();
-                        let shadow = self.vars.add_variable(
-                            VarName::made(&format!("__tp_{name}")),
-                            &tp,
-                            &mut self.lexer,
-                        );
-                        self.vars.set_promoted_from(shadow, v);
-                        if self.vars.is_value_const(v) {
-                            self.vars.set_value_const(shadow);
-                        }
-                        if self.vars.is_const_binding(v) {
-                            self.vars.set_const_binding(shadow);
-                        }
-                        self.vars.remap_name(
-                            crate::variables::VarName::new(&name, self.vars.name_kind(v)),
-                            shadow,
-                        );
-                        self.vars.defined(shadow);
-                    }
-                }
-            }
-            // re-apply name remaps for promoted text arguments in second pass.
+            self.shadow_by_value_params();
             if !self.first_pass {
-                self.tuple_param_seeds.clear();
-                for (shadow, original) in self.vars.promoted_text_args() {
-                    let orig_name = self.vars.name(original).to_string();
-                    self.vars.remap_name(
-                        crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
-                        shadow,
-                    );
-                    // `@FR-F-ParamTuple` — a tuple shadow with a heap member is seeded with the
-                    // whole-tuple bind's copy, and takes that copy's type BEFORE the body is
-                    // read, as a user's `u = t` would: the members then name the frame-local
-                    // backings that own them, and nothing frees them twice.
-                    if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
-                        && Self::tuple_carries_heap(self.vars.tp(original))
-                    {
-                        let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
-                        self.vars.set_type(shadow, owned);
-                        self.tuple_param_seeds.push((shadow, seed));
-                    }
-                    // The shadow is seeded from the parameter at function entry (the
-                    // preamble in `expressions.rs`), so it holds a value from the first
-                    // statement on.  Without this a read BEFORE the promoting write — the
-                    // condition of the `if` whose arm writes the parameter — found the
-                    // shadow undefined and reported `Unknown variable '__tp_<name>'`.
-                    self.vars.defined(shadow);
-                    // Mark original as used so test_used doesn't warn.
-                    self.vars.mark_used(original);
-                }
                 // Plan-22 phase 02d-iii.e — ACTIVATE the type
                 // flip.  After this point, every mutated-scalar-
                 // capture local in this function carries
@@ -8475,6 +8407,75 @@ impl Parser {
         clippy::too_many_lines,
         reason = "mirrors parse_function's two-pass body pipeline"
     )]
+    /// `@FR-F-ParamTuple`, `@FR-F-ParamValue` (@C198), `@FR-F-ParamScalar` — every by-value
+    /// parameter of a body is its own value, whichever body it is: a named function, a lambda
+    /// or an interface's default.  The one home for the two steps that make it so.
+    ///
+    /// On PASS 1 a tuple parameter with a heap member, and a plain value-struct parameter
+    /// (`self` included), takes an owned shadow `__tp_<name>` before the body is read, so both
+    /// passes parse the body against the same local and agree on the signature its returns
+    /// imply; a parameter declared below as a stub gets it between the passes
+    /// (`promote_forward_value_params`).  `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter
+    /// the caller's.  On PASS 2 every shadow pass 1 made — these, and a written text's
+    /// (`@FR-F-ParamScalar`) — is bound to the parameter's name again; a tuple shadow takes
+    /// the whole-tuple bind's copy as its seed and that copy's type, as a user's `u = t`
+    /// would, so its members name the frame-local backings that own them.  The shadow is
+    /// seeded at entry (`promoted_arg_seed`), so it is defined from the first statement on.
+    pub(crate) fn shadow_by_value_params(&mut self) {
+        if self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
+        {
+            for v in 0..self.vars.count() {
+                if self.vars.is_argument(v)
+                    && !self.vars.label(v).starts_with("__")
+                    && !matches!(self.vars.tp(v), Type::RefVar(_))
+                    && (Self::tuple_carries_heap(self.vars.tp(v))
+                        || self.is_value_param(self.vars.tp(v)))
+                {
+                    let name = self.vars.name(v).to_string();
+                    let tp = self.vars.tp(v).clone();
+                    let shadow = self.vars.add_variable(
+                        VarName::made(&format!("__tp_{name}")),
+                        &tp,
+                        &mut self.lexer,
+                    );
+                    self.vars.set_promoted_from(shadow, v);
+                    if self.vars.is_value_const(v) {
+                        self.vars.set_value_const(shadow);
+                    }
+                    if self.vars.is_const_binding(v) {
+                        self.vars.set_const_binding(shadow);
+                    }
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                        shadow,
+                    );
+                    self.vars.defined(shadow);
+                }
+            }
+        }
+        if !self.first_pass {
+            self.tuple_param_seeds.clear();
+            for (shadow, original) in self.vars.promoted_text_args() {
+                let orig_name = self.vars.name(original).to_string();
+                self.vars.remap_name(
+                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                    shadow,
+                );
+                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
+                    && Self::tuple_carries_heap(self.vars.tp(original))
+                {
+                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
+                    self.vars.set_type(shadow, owned);
+                    self.tuple_param_seeds.push((shadow, seed));
+                }
+                self.vars.defined(shadow);
+                // The parameter is read by the seed: no unused warning.
+                self.vars.mark_used(original);
+            }
+        }
+    }
+
     /// `@FR-G-Default` — lower `fn m(self: Self, p̄) -> R { body }` inside `interface I` to the
     /// synthesised `DefType::Generic` template `n___iface_dflt_<LEN><I>_<arity>_<m>` over a
     /// bounded `Self` type-variable placeholder (`Self#N: I`).
@@ -8656,55 +8657,8 @@ impl Parser {
                 self.vars.mark_used(v);
             }
         }
-        if self.first_pass
-            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
-        {
-            for v in 0..self.vars.count() {
-                if self.vars.is_argument(v)
-                    && !self.vars.label(v).starts_with("__")
-                    && !matches!(self.vars.tp(v).base(), Type::RefVar(_))
-                    && Self::tuple_carries_heap(self.vars.tp(v))
-                {
-                    let name = self.vars.name(v).to_string();
-                    let tp = self.vars.tp(v).clone();
-                    let shadow = self.vars.add_variable(
-                        VarName::made(&format!("__tp_{name}")),
-                        &tp,
-                        &mut self.lexer,
-                    );
-                    self.vars.set_promoted_from(shadow, v);
-                    if self.vars.is_value_const(v) {
-                        self.vars.set_value_const(shadow);
-                    }
-                    if self.vars.is_const_binding(v) {
-                        self.vars.set_const_binding(shadow);
-                    }
-                    self.vars.remap_name(
-                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
-                        shadow,
-                    );
-                    self.vars.defined(shadow);
-                }
-            }
-        }
+        self.shadow_by_value_params();
         if !self.first_pass {
-            self.tuple_param_seeds.clear();
-            for (shadow, original) in self.vars.promoted_text_args() {
-                let orig_name = self.vars.name(original).to_string();
-                self.vars.remap_name(
-                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
-                    shadow,
-                );
-                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
-                    && Self::tuple_carries_heap(self.vars.tp(original))
-                {
-                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
-                    self.vars.set_type(shadow, owned);
-                    self.tuple_param_seeds.push((shadow, seed));
-                }
-                self.vars.defined(shadow);
-                self.vars.mark_used(original);
-            }
             self.flip_scalars_to_box_types();
         }
         self.vars.mark_declared_parameters(&self.data, tmpl_nr);

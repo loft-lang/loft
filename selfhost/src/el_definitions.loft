@@ -3122,6 +3122,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
       }
     }
+    // `Parser::shadow_by_value_params` (`@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar`),
+    // for a definition and a lambda alike, both read here.
     // `tuple_carries_heap`: a tuple parameter holding a collection is read through its own
     // `__tp_<name>` from the first statement on (made at the start of the first pass, before the body,
     // as Rust's `parse_function` makes it: the body's mentions of the name read the shadow).
