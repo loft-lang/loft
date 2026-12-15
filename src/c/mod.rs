@@ -903,7 +903,19 @@ impl<'a> Cx<'a> {
         if self.needs_rekey(tp) {
             let _ = self.copy_type(tp);
         }
-        format!("&loft_sidecar{tp}")
+        format!("&loft_sidecar{}", self.table_suffix(tp))
+    }
+
+    /// The part of a per-type table's name that stands for type `tp` (`loft_sidecar<…>`,
+    /// `loft_up<…>`): its number, or in a split build its ident (`_<ident>`, [`Cx::type_ident`]).
+    /// The number moves when a type is added anywhere before it, and the table belongs to the
+    /// shared unit alone, which a unit compiled apart names it in (@PLN249 B10a).
+    pub(crate) fn table_suffix(&self, tp: u16) -> String {
+        if self.split_units.get() {
+            format!("_{}", self.type_ident(tp))
+        } else {
+            tp.to_string()
+        }
     }
 
     /// A whole-image load of a store minted as `tp` converts an image of another layout
@@ -940,25 +952,26 @@ impl<'a> Cx<'a> {
                 .map(|r| r.old),
         );
         let desc = self.stores.layout_descriptor(&roots);
+        let sx = self.table_suffix(tp);
         let text = format!("{}--facts--\n{}", desc.render_dump(), desc.render_facts());
         let mut v: Vec<String> = text.bytes().map(|b| b.to_string()).collect();
         v.push("0".into());
         let _ = writeln!(
             out,
-            "static const char loft_upd{tp}[] = {{ {} }};",
+            "static const char loft_upd{sx}[] = {{ {} }};",
             v.join(", ")
         );
         let names: Vec<String> = desc.names.values().map(|n| body::c_string(n)).collect();
         let ids: Vec<String> = desc.names.keys().map(u16::to_string).collect();
         let _ = writeln!(
             out,
-            "static const char *const loft_upn{tp}[] = {{ {} }};\nstatic const uint16_t loft_upt{tp}[] = {{ {} }};",
+            "static const char *const loft_upn{sx}[] = {{ {} }};\nstatic const uint16_t loft_upt{sx}[] = {{ {} }};",
             names.join(", "),
             ids.join(", ")
         );
         let _ = writeln!(
             out,
-            "static const loft_upgrade loft_up{tp} = {{ loft_upd{tp}, loft_upn{tp}, loft_upt{tp}, {}, {} }};",
+            "static const loft_upgrade loft_up{sx} = {{ loft_upd{sx}, loft_upn{sx}, loft_upt{sx}, {}, {} }};",
             names.len(),
             body::c_string(&self.stores.release().version)
         );
@@ -1013,24 +1026,25 @@ impl<'a> Cx<'a> {
         for &tp in self.sidecars.borrow().iter() {
             let id = crate::schema_sidecar::LayoutIdentity::of_store(self.stores, u16::MAX, tp);
             let text = id.to_sidecar();
+            let sx = self.table_suffix(tp);
             let marker = format!("slot={}\n", u16::MAX);
             let (before, after) = text.split_once(&marker).unwrap_or((&text, ""));
-            let _ = writeln!(out, "static const char loft_scb{tp}[] = {};", bytes(before));
-            let _ = writeln!(out, "static const char loft_sca{tp}[] = {};", bytes(after));
+            let _ = writeln!(out, "static const char loft_scb{sx}[] = {};", bytes(before));
+            let _ = writeln!(out, "static const char loft_sca{sx}[] = {};", bytes(after));
             let _ = writeln!(
                 out,
-                "static const char loft_scd{tp}[] = {};",
+                "static const char loft_scd{sx}[] = {};",
                 bytes(&id.dump)
             );
             let up = if self.upgrades.borrow().contains(&tp) {
                 self.upgrade_table(&mut out, tp);
-                format!("&loft_up{tp}")
+                format!("&loft_up{sx}")
             } else {
                 "0".to_string()
             };
             let _ = writeln!(
                 out,
-                "static const loft_sidecar loft_sidecar{tp} = {{ {tp}, loft_scb{tp}, loft_sca{tp}, UINT64_C({}), loft_scd{tp}, {}, {}, {}, {}, {up} }};",
+                "static const loft_sidecar loft_sidecar{sx} = {{ {tp}, loft_scb{sx}, loft_sca{sx}, UINT64_C({}), loft_scd{sx}, {}, {}, {}, {}, {up} }};",
                 id.layout_hash,
                 body::c_string(&self.stores.release().oldest),
                 body::c_string(&self.stores.release().bridge),
@@ -3777,7 +3791,7 @@ fn emit_program_counted(
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
-    Ok(units::into_units(&out, RUNTIME_END))
+    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
 
 /// @PLN249 B10 — the functions a per-file build writes beside what `main` reaches: every

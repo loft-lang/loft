@@ -407,11 +407,15 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
     loop {
         let mut grew = false;
         for (k, item) in items.iter().enumerate() {
-            if !own && table(item) {
+            if !own && (table(item) || sidecar(item)) {
                 continue;
             }
             let state = own && item.text.lines().any(|l| l.starts_with("LOFT_STATE "));
-            if !take[k] && (item.always || state || item.defines.iter().any(|d| want.contains(d))) {
+            // The owning unit defines every sidecar, whoever names it: its users are the units.
+            let owned = own && sidecar(item);
+            if !take[k]
+                && (item.always || state || owned || item.defines.iter().any(|d| want.contains(d)))
+            {
                 take[k] = true;
                 grew = true;
                 want.extend(identifiers(&item.text).into_iter().map(str::to_string));
@@ -423,7 +427,7 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
     }
     let mut head = String::new();
     for (item, _) in items.iter().zip(&take).filter(|(_, t)| **t) {
-        if own && table(item) {
+        if own && (table(item) || sidecar(item)) {
             head.push_str(&table_linkage(&item.text, false));
         } else {
             head.push_str(&item.text);
@@ -437,7 +441,22 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
             .collect();
         head.insert_str(0, &declared);
     }
+    if !own {
+        let declared: String = items
+            .iter()
+            .filter(|i| sidecar(i) && i.defines.iter().any(|d| want.contains(d)))
+            .map(|i| table_linkage(&i.text, true))
+            .collect();
+        head.insert_str(0, &declared);
+    }
     head
+}
+
+/// A store image's sidecar named by its type (`Cx::table_suffix`): its text holds type
+/// numbers, which only the unit that owns the type table may write, so that unit defines it
+/// and every other declares it (@PLN249 B10a).
+fn sidecar(item: &Item) -> bool {
+    item.defines.iter().any(|d| d.starts_with("loft_sidecar_"))
 }
 
 /// The names of the program's type table (`Cx::type_table`), which one unit of a split build
@@ -615,6 +634,17 @@ fn exported_fns(
 /// `runtime_end` closes the runtime in the head: nothing before it is rewritten.  A unit with no
 /// `SPLIT_SHARED` mark is returned as it is.
 pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
+    into_units_exporting(unit, runtime_end, &HashSet::new())
+}
+
+/// [`into_units`], with the functions named in `called_elsewhere` given external linkage
+/// whether or not another unit here names them: a per-file build's unit is called from units
+/// other builds write (@PLN249 B10a).
+pub(crate) fn into_units_exporting(
+    unit: &str,
+    runtime_end: &str,
+    called_elsewhere: &HashSet<String>,
+) -> String {
     let Some(at) = unit.find(SPLIT_SHARED) else {
         return unit.to_string();
     };
@@ -663,7 +693,13 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     // A function needs external linkage only when something outside its own unit names it: the
     // head, or another unit.  Every other keeps its storage, so the C compiler still inlines it
     // and drops what nothing calls, as in the one-unit build.
-    let exported = exported_fns(&bodies, &definer, &head_names, &callbacks);
+    let mut exported = exported_fns(&bodies, &definer, &head_names, &callbacks);
+    exported.extend(
+        called_elsewhere
+            .iter()
+            .filter(|n| definer.contains_key(n.as_str()))
+            .cloned(),
+    );
     // A function another unit names that the head declares nowhere (a helper the writer defined
     // before its callers, as the function-value calls are) is declared from its definition.
     let declared: HashSet<String> = moved.iter().map(|(n, _)| n.clone()).collect();

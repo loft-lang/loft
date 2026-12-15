@@ -52,7 +52,8 @@ def labels(hdr):
                 for line in f:
                     if line.startswith("@use "):
                         label, _, file = line[5:].rstrip("\n").partition("\t")
-                        out[os.path.abspath(file)] = (label, name[: -len(".keys")])
+                        # `headers::header_path`: the used file's header is its key's.
+                        out[os.path.abspath(file)] = (label, label.replace("::", ".") + ".hdr")
     return out
 
 
@@ -89,11 +90,16 @@ def main():
             p = os.path.join(held, header + suffix)
             if os.path.exists(p):
                 os.remove(p)
-        root = os.path.join(work, "root.loft")
+        # Beside the program: a file is named from the program's directory in what a build
+        # writes (`source_name`), and the driver builds a file's unit for that program.
+        root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}.loft")
         with open(root, "w", encoding="utf-8") as f:
             f.write(f"use {label};\n\nfn main() {{\n}}\n")
         alone = os.path.join(work, f"alone-{label.replace('::', '.')}.c")
-        emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
+        try:
+            emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
+        finally:
+            os.remove(root)
         mine = units(alone).get(f"file {file}", [])
         theirs = cut.get(f"file {file}", [])
         diff = [
