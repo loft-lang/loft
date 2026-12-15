@@ -266,7 +266,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if par != null && (x.tp is TyText || x.tp is TyIterator) && !(x.code is NdIter) {
     return par_text(e, vars, h, x, par!, loop_nr);
   }
-  if par != null && (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex || el_types::base(x.tp) is TyHash) && !(x.code is NdIter) && el_ir::unspan(x.code) is NdVar {
+  if par != null && (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex || el_types::base(x.tp) is TyHash) && !(x.code is NdIter) {
     return par_keyed(e, vars, h, x, par!, loop_nr);
   }
   if par != null && (x.code is NdIter || keyed_kind(x.tp) || x.tp is TyIterator || x.tp is TyText) {
@@ -1276,7 +1276,8 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   ct = el_types::base(x.tp);
   el_d = el_types::keyed_elem(ct);
   src_var = match el_ir::unspan(x.code) { NdVar { n } => n, _ => -1 };
-  elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [src_var]);
+  src_deps = if src_var >= 0 { [src_var] } else { el_types::deps(x.tp) };
+  elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, src_deps);
   nm = el::def(e, el_d).name;
   // (A hash is walked through a scratch copy of its records, `keyed_snapshot` — unsorted for a
   // `par` loop, `n_hash_unsorted` — minted ahead of the vector, on both passes.)

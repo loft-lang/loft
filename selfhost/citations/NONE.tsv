@@ -199,8 +199,6 @@ src/rpc.rs	host
 src/runtime_error.rs	runtime
 src/scopes/by_index.rs	not ported
 src/scopes/leak_check.rs	not ported
-src/scopes/link_reaim.rs	not ported
-src/scopes/par_safety.rs	not ported
 src/scopes/text_return_check.rs	not ported
 src/scopes/view_walk/write_back.rs	not ported
 src/self_update.rs	host

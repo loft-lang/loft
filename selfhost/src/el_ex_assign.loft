@@ -1152,6 +1152,23 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       fbt = match e.p.nodes[target] { SName { name: fbn, member: fbm, made: fbmade } => if fbm == "" { el_vars::var(vars, fbn, el_vars::node_kind(fbmade)) } else { -2 }, _ => -2 };
       first = fbt == -1 || (fbt >= 0 && !el_vars::was_defined(vars, fbt) && !vars.vars[fbt].argument);
       ab = assignment(e, vars, at, fixed, op, target, rhs);
+      if fixed {
+        fcv = if op == "=" {
+          match e.p.nodes[target] {
+            SName { name: ctn, member: ctm, made: ctmade } => if ctm == "" { el_vars::var(vars, ctn, el_vars::node_kind(ctmade)) } else { -1 },
+            _ => -1
+          }
+        } else {
+          -1
+        };
+        if fcv >= 0 {
+          if !vars.const_bindings.contains(fcv) {
+            vars.const_bindings += [fcv];
+          }
+        } else if !e.first_pass {
+          el::diag_error(e, at, "const keyword requires a variable assignment");
+        }
+      }
       // `@FR-L-CapRebind` with `@FR-O-Detach`: a whole rebind of a keyed local a live closure
       // captured — whatever its value's spelling — is preceded by the detach guard.
       if !e.first_pass && op == "=" {
@@ -1376,7 +1393,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 fn value_is_foreign(e: el::El, vars: el_vars::Vars, n: ir::Node, scope: vector<ir::Node>, asked: vector<integer>) -> boolean {
   match n {
     NdSpan { pos: _, inner } => value_is_foreign(e, vars, inner, scope, asked),
-    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_const,
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && !el::def(e, def_nr).returned_ref && el::def(e, def_nr).returned_const,
     NdIf { cond: _, t, f } => value_is_foreign(e, vars, t, scope, asked) || value_is_foreign(e, vars, f, scope, asked),
     NdBlock { block } => len(block[0].operators) > 0 && value_is_foreign(e, vars, block[0].operators[-1]!, block[0].operators, asked),
     NdVar { n: x } => {
@@ -2170,16 +2187,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // loft#1205 (`@FR-E-Asgn-Discharge`): `n[i]? += 1` — the `?` is peeled to the element it
   // reads, the compound written through that place (bound once where its index has an effect),
   // and an integer element seeded with its default where it is null first (`discharge_seed`:
-  // `if !n[i] { n[i] = 0 }`), so `null? + 1` is 1.  Another element type is refused by name.
-  if op != "=" && rhs != null {
+  // `if !n[i] { n[i] = 0 }`), so `null? + 1` is 1.  `place? = e` is `place = e`.
+  if rhs != null {
     match e.p.nodes[target] {
       SPostfix { op: dop, e: din } => {
-        if dop == "?" && din != null && (e.p.nodes[din!] is SIndex || e.p.nodes[din!] is SMember) {
-          if !e.first_pass {
-            _ = el_vars::create_unique(vars, "_ncc", count_type(e));
-          }
+        if dop == "?" && din != null && op == "=" && (e.p.nodes[din!] is SName) {
+          target = din!;
+        } else if dop == "?" && din != null && (e.p.nodes[din!] is SIndex || e.p.nodes[din!] is SMember) {
+          _ = el_vars::create_unique(vars, "_ncc", count_type(e));
           dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
-          if e.first_pass {
+          if op == "=" || e.first_pass {
             return dw;
           }
           dseeded = el_ex_bind::discharge_seeded(e, dw.code);
@@ -3891,8 +3908,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     capture_bind = match el_ir::unspan(x.code) { NdVar { n: cbv } => el_vars::label(vars, cbv).starts_with("_mv_") && el_types::is_same(slot, x.tp), _ => false };
     // (`convert` first: an integer that may not fit a narrow `τ?` local is the checked cast of the
     // value as it is (`dn4cast`, the assignment seam), the slot's range guard around it.)
-    if g == null && !capture_bind && slot is TyOptional && !(x.tp is TyNull) && el_convert::narrowing_store(el_types::base(x.tp), el_types::base(slot)) {
-      vars.assign_seam = true;
+    if g == null && !capture_bind && !(x.tp is TyNull) && el_convert::narrowing_store(el_types::base(x.tp), el_types::base(slot)) {
+      vars.assign_seam = slot is TyOptional;
       cc = el_convert::convert_store(e, vars, x.code, x.tp, slot);
       vars.assign_seam = false;
       if cc != null {

@@ -2125,7 +2125,20 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       return a;
     }
     // (A tuple's record is made first: `r = &b` of a tuple local makes `__tuple<integer,integer>`.)
-    match el_types::base(a.tp) { TyTuple { elems: re } => { _ = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }))); }, _ => {} }
+    match el_types::base(a.tp) {
+      TyTuple { elems: re } => {
+        t_pos = el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }));
+        t_def = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], t_pos);
+        if !(a.code is NdVar) && place_root(e, a.code) < 0 {
+          if !e.first_pass {
+            el::diag_error(e, e.at, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
+          }
+          t_ret = if t_def >= 0 { ir::TyReference { n: t_def, dep: [] } } else { el_types::base(a.tp) };
+          return ex(ir::NdNull, ir::TyRefVar { inner: t_ret });
+        }
+      },
+      _ => {}
+    }
     el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {type_kind(el_types::base(a.tp))}");
     // Refused; a link to a KEYED collection keeps Rust's type (`@FR-B-Ref-Uniform`: `&τ` is a
     // link to the place of any `τ`): unknown, the link's next use read its operand untyped, so

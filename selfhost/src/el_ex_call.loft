@@ -164,6 +164,38 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     el::refuse(e, "a generic call whose argument types bind no type");
     return -1;
   }
+  in_template = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
+  unbound: vector<text> = [];
+  for bt in b!.types {
+    mentions_own = false;
+    for tv in b!.vars {
+      if el_types::type_mentions(e, bt, tv) {
+        mentions_own = true;
+      }
+    }
+    if mentions_own {
+      tv_def = el::def(e, b!.vars[bt#index] ?? 0).name;
+      hash_at = tv_def.find("#");
+      unbound += [if hash_at != null { tv_def[0..hash_at!] } else { tv_def }];
+    }
+  }
+  if len(unbound) > 0 {
+    if in_template || e.first_pass {
+      return g;
+    }
+    g_disp = if tmpl.name.starts_with("n_") { tmpl.name[2..] } else { tmpl.name };
+    first_tmpl = if len(tmpl.attributes) > 0 {
+      match el_types::base(tmpl.attributes[0]!.typedef[0] ?? ir::TyVoid) {
+        TyReference { n: pd } | TyEnum { n: pd } => {
+          iof = el::def(e, pd).instance_of;
+          el::def(e, if iof >= 0 { iof } else { pd }).name
+        },
+        _ => ""
+      }
+    } else { "" };
+    el::diag_error(e, e.at, "`{g_disp}` cannot tell what {unbound.join(" and ")} is — no argument's type names it (a variant with no field of that type names none); give it a type where it is bound: `x: {first_tmpl}<…> = …`");
+    return -1;
+  }
   ab = el_dispatch::associated_bindings(e, g, b!);
   if !e.first_pass && el_dispatch::check_template_bounds(e, g, b!, e.at) {
     return -1;
@@ -1007,7 +1039,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     code = el_ex_base::reconcile_monomorph_call_abis(e, f2, code);
   }
   e.b.data.definitions[d].code = [code];
-  el_par::expand_deferred_par(e, d, h, bound);
+  par_hs = if len(all_hs) > 0 { all_hs } else { [h] };
+  par_bs = if len(all_bounds) > 0 { all_bounds } else { [bound] };
+  el_par::expand_deferred_par(e, d, par_hs, par_bs);
   // The return deps again, now that the nested calls name their instances: a tail forwarding
   // a nested generic's borrow read the template's dep-free result before (loft#1934).
   if !join_bind {

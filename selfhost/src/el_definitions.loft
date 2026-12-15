@@ -1586,10 +1586,11 @@ fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer
       el::set_returned(e, d, t!);
     }
   }
-  if size != null && e.first_pass {
+  eff_sz = if size != null { size } else if tp != null { match e.p.nodes[tp!] { STy { inline_size } => inline_size, _ => null } } else { null };
+  if eff_sz != null && e.first_pass {
     width = -1;
     sat = at;
-    match e.p.nodes[size ?? 0] {
+    match e.p.nodes[eff_sz!] {
       SInt { at: sa, v } => {
         width = v;
         sat = sa;

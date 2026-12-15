@@ -1128,6 +1128,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
     c = el_ex_call::width32_op(e, op[..-1], pt, x.tp, c);
+    if !e.first_pass && !check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     // `@FR-N-Store` (`compound_null_store`): a step that may answer null, into a field or an
     // element with no null of its own, is asked the store's question.
     match el_ex_call::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
@@ -1618,6 +1621,35 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   ex(w!, ir::TyVoid)
 }
 
+fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
+  pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
+  cb = el_types::base(composed);
+  pb = el_types::base(pl);
+  if el_types::is_unknown(composed) || el_types::is_unknown(pl) || el_types::is_unknown(rhs_tp) || cb is TyNull || cb is TyNever || cb is TyVoid {
+    return true;
+  }
+  fits = (cb is TyInteger && pb is TyInteger)
+    || (cb is TyFloat && pb is TyFloat)
+    || (cb is TySingle && pb is TySingle)
+    || (cb is TyBoolean && pb is TyBoolean)
+    || (cb is TyCharacter && pb is TyCharacter)
+    || match cb { TyReference { n: a } => match pb { TyReference { n: b } => a == b, _ => false }, _ => false }
+    || match cb { TyEnum { n: a } => match pb { TyEnum { n: b } => a == b, _ => false }, _ => false }
+    || (el_dispatch::identity(e, cb) != "" && el_dispatch::identity(e, cb) == el_dispatch::identity(e, pb));
+  if !fits {
+    p_name = el_convert::source_type_name(e, pl);
+    r_name = el_convert::source_type_name(e, rhs_tp);
+    c_name = el_convert::source_type_name(e, composed);
+    cure = if el_ex_call::scalar(pb) {
+      "write it out and convert the result (`x = (x {bin} e) as {p_name}`)"
+    } else {
+      "declare the operator on {p_name} to return {p_name}"
+    };
+    el::diag_error(e, e.at, "`{bin}=` on {p_name} with {r_name} computes {c_name}, which the {p_name} place cannot hold; {cure}");
+  }
+  fits
+}
+
 // The item count of a vector literal node, or -1 for any other node.
 pub fn vec_lit_len(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
@@ -1814,6 +1846,9 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
     return ex(ir::NdNull, ir::TyVoid);
   }
   if el_types::is_unknown(c.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  if !check_compound_result(e, bin, pb, x.tp, c.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
   if struct_ref(e, el_types::base(c.tp)) < 0 && el_types::struct_enum_def(el_types::base(c.tp)) < 0 {
@@ -2937,6 +2972,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         if e.first_pass || el_types::is_unknown(crc.tp) {
           return ex(ir::NdNull, ir::TyVoid);
         }
+        if !check_compound_result(e, op[..-1], crt, cx.tp, crc.tp) {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
         return ex(copy_keeping_keys(e, vars, crx.code, crc.code, crt), ir::TyVoid);
       }
     }
@@ -3274,6 +3312,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if !check_compound_result(e, bin, lk, x.tp, rc.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     if into_place {
       return ex(compound_into_place(e, vars, v, lk, rc.code), ir::TyVoid);
     }
@@ -3313,6 +3354,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // `change_var_type`'s nullable arm makes it (`compound_null_store`); a declared slot keeps its
   // declaration (`@FR-N-Decl`) and a link the type of the place it names.
   r.tp = el_ex_call::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
+  if !e.first_pass && !check_compound_result(e, bin, vt, x.tp, r.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   declared = vars.vars[v].argument || vars.annotated.contains(v);
   // `@FR-N-Store` (`compound_null_store`): a declared local or a parameter stepped by a value
   // that may be null is asked the store's question; a narrow slot never holds the null, its
@@ -3394,14 +3438,16 @@ pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integ
     return;
   }
   nm = el_vars::written_name_of(vars, nr);
+  raw_nm = el_vars::label(vars, nr);
   is_arg = vars.vars[nr].argument;
-  if nm.starts_with("__tp_") {
-    orig = nm[5..];
+  if raw_nm.starts_with("__tp_") {
+    orig = raw_nm[5..];
     ov = el_vars::var(vars, orig);
     if ov >= 0 {
       nm = orig;
       is_arg = vars.vars[ov].argument;
-    } else {
+    }
+    if !is_arg {
       for pv in vars.vars {
         if pv.name == orig && pv.argument {
           nm = orig;
@@ -3421,7 +3467,7 @@ pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integ
   for cv in vars.const_view_vars {
     if cv == nr {
       place = vars.const_view_places[cv#index] ?? "const variable '{nm}'";
-      el::diag_error(e, at, "Cannot modify {place}; remove 'const' or use a local copy");
+      el::diag_error(e, at, "Cannot modify '{nm}': it is a view of {place}, whose value is read-only; remove 'const' there, or copy what you change into a local");
       return;
     }
   }
@@ -3444,7 +3490,9 @@ pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: in
       if v < 0 || (!el_vars::was_defined(vars, v) && !vars.vars[v].argument) {
         return;
       }
-      if vars.const_bindings.contains(v) {
+      vbase = el_types::base(el_vars::tp(vars, v));
+      collapses = el_ex_base::is_scalar(vbase) || (vbase is TyRefVar);
+      if vars.const_bindings.contains(v) && (op == "=" || collapses) {
         report_const_write(e, vars, at, v);
         return;
       }
@@ -3593,7 +3641,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
       rv = srv;
     }
   }
-  if rv >= 0 && rv < len(vars.vars) && (vars.vars[rv].value_const || vars.foreign_bound.contains(rv) || vars.const_bindings.contains(rv) || vars.const_view_vars.contains(rv)) {
+  if rv >= 0 && rv < len(vars.vars) && (vars.vars[rv].value_const || vars.foreign_bound.contains(rv) || vars.const_view_vars.contains(rv)) {
     report_const_write(e, vars, at, rv);
     return;
   }

@@ -2074,10 +2074,14 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
-      if binds::is_loft_defined(d) || d.name.starts_with("Op") {
+      if (binds::is_loft_defined(d) && !d.returned_ref) || d.name.starts_with("Op") {
         return -1;
       }
-      for dep in scope_fn::depend(d.returned[0] ?? ir::TyVoid) {
+      rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
+      if len(rdeps) == 0 && d.returned_ref {
+        rdeps = [0];
+      }
+      for dep in rdeps {
         if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {
           continue;
         }

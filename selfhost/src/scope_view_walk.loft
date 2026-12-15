@@ -47,6 +47,8 @@ use cgen_types;
 use scope_value_struct;
 use ir_same_read;
 use scope_index_proof;
+use scope_link_reaim;
+use opt_vr_leaves;
 use vp_census;
 
 const ANY = 4294967295;
@@ -100,6 +102,7 @@ struct VW {
   // The deepest element-read count below each open view's root, -1 unknown: a disturbance of a
   // container at depth k ends the views deeper than k (`@FR-B-View-Depth`).
   view_depth: vector<integer>,
+  view_key: vector<text>,
   idx_has: vector<boolean>,
   idx_run: vector<integer>,
   idx_val: vector<integer>,
@@ -164,13 +167,33 @@ struct VW {
   alias_q: vector<integer>,
   // Whether `alias_q[i]` can hold what a write to the whole collection `alias_p[i]` moves (its
   // element: `collection_element`), true where `alias_p[i]` is no collection.
-  alias_moved: vector<boolean>
+  alias_moved: vector<boolean>,
+  // `@C191` — the re-aim mode.
+  reaim: scope_link_reaim::Reaim,
+  rem_keys: vector<RemKey>
+}
+
+struct RemKey {
+  v: integer,
+  f: integer,
+  sig: text,
+  ambig: boolean
+}
+
+struct Followed {
+  view: integer,
+  after: integer,
+  shaken: integer,
+  shaken_by: integer,
+  out: integer,
+  out_c: integer
 }
 
 // The state an `if` arm or a loop's second walk starts from and leaves.
 struct Snap {
   open: vector<Entry>,
   view_depth: vector<integer>,
+  view_key: vector<text>,
   idx_has: vector<boolean>,
   idx_run: vector<integer>,
   idx_val: vector<integer>,
@@ -369,6 +392,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     open: [],
     bound_at: [for _ in 0..n { -1 }],
     view_depth: [for _ in 0..n { -1 }],
+    view_key: [for _ in 0..n { "" }],
     idx_has: [for _ in 0..n { false }],
     idx_run: [for _ in 0..n { ANY }],
     idx_val: [for _ in 0..n { 0 }],
@@ -409,7 +433,9 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     proven: scope_index_proof::of(b, code, f),
     alias_p: alias_p,
     alias_q: alias_q,
-    alias_moved: alias_moved
+    alias_moved: alias_moved,
+    reaim: scope_link_reaim::empty_reaim(),
+    rem_keys: []
   }
 }
 
@@ -421,6 +447,7 @@ fn snap(w: VW) -> Snap {
   Snap {
     open: [for e in w.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }],
     view_depth: [for x in w.view_depth { x }],
+    view_key: [for x in w.view_key { x }],
     idx_has: [for x in w.idx_has { x }],
     idx_run: [for x in w.idx_run { x }],
     idx_val: [for x in w.idx_val { x }],
@@ -434,6 +461,7 @@ fn snap(w: VW) -> Snap {
 fn restore(w: VW, s: Snap) {
   w.open = [for e in s.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.view_depth = [for x in s.view_depth { x }];
+  w.view_key = [for x in s.view_key { x }];
   w.idx_has = [for x in s.idx_has { x }];
   w.idx_run = [for x in s.idx_run { x }];
   w.idx_val = [for x in s.idx_val { x }];
@@ -519,10 +547,18 @@ fn merge(a: Snap, b: Snap) -> Snap {
       iv_vec[i] = a.idx_val[i]!;
     }
   }
-  Snap { open: open, view_depth: depth, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb }
+  vk: vector<text> = [for x in a.view_key {
+    i = x#index;
+    if x != "" && x == b.view_key[i]! { x } else { "" }
+  }];
+  Snap { open: open, view_depth: depth, view_key: vk, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb }
 }
 
 fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
+  walk_block_ids(w, b, stmts, []);
+}
+
+fn walk_block_ids(w: VW, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   for s in stmts {
     match scope_fn::unspan(s) {
       NdLine { n } => {
@@ -531,33 +567,36 @@ fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
       },
       _ => {}
     }
-    walk_stmt(w, b, s);
+    kid = if s#index < len(kids) { kids[s#index]! } else { scope_link_reaim::empty_id_tree() };
+    walk_stmt_id(w, b, s, kid);
   }
 }
 
 // A nested block in its own frame.
-fn scoped(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
+fn scoped_ids(w: VW, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   w.nframes += 1;
-  walk_block(w, b, stmts);
+  walk_block_ids(w, b, stmts, kids);
   w.nframes -= 1;
   top = w.nframes;
   w.open = [for e in w.open if e.frame < top { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
 }
 
-// Descend in source order.  A form not listed here is taken whole by `leaf`, so an unrecognised
+// Descend in source order.  A form not listed here is taken whole by `leaf_id`, so an unrecognised
 // construct cannot hide a removal.
-fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
+fn walk_stmt_id(w: VW, b: ir::Bundle, stmt: ir::Node, idt: scope_link_reaim::IdTree) {
   u = scope_fn::unspan(stmt);
+  uid = scope_link_reaim::unwrap_id(stmt, idt);
   match u {
-    NdInsert { items } => walk_block(w, b, items),
-    NdBlock { block } => scoped(w, b, block[0].operators),
-    NdLoop { block } => walk_loop(w, b, u, block[0].operators),
-    NdIf { cond, t, f } => walk_if(w, b, cond, t, f),
+    NdInsert { items } => walk_block_ids(w, b, items, uid.kids),
+    NdBlock { block } => scoped_ids(w, b, block[0].operators, uid.kids),
+    NdLoop { block } => walk_loop_ids(w, b, u, block[0].operators, uid.kids),
+    NdIf { cond, t, f } => walk_if_ids(w, b, cond, t, f, uid),
     NdSet { inner } => {
       ru = scope_fn::unspan(inner);
       // A `Set`'s value is walked first, then the statement's disturbances, then its bind: the
       // order is known, so a view shaken and used inside the value is seen (loft#1394).
       if carries_statements(ru) {
+        scope_link_reaim::at_statement(w.reaim, u);
         note_binding_depth(w, u);
         // A `match` payload binding bound in an arm of this value belongs to the block that
         // holds the statement (`LOFT_NO_PAYLOAD_VIEW_FRAME`).
@@ -568,27 +607,29 @@ fn walk_stmt(w: VW, b: ir::Bundle, stmt: ir::Node) {
             w.bound_at[p] = len_open(w);
           }
         }
-        walk_stmt(w, b, ru);
-        disturb(w, b, u);
+        ru_id = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
+        walk_stmt_id(w, b, inner, ru_id);
+        disturb_id(w, b, u, uid.id);
         record_target(w, b, u);
+        reaim_after(w, b, u, uid.id);
       } else {
-        leading_then_leaf(w, b, u);
+        leading_then_leaf_id(w, b, u, uid);
       }
     },
     // Any other statement evaluates its operands first, in their order, and a value among them
     // that carries statements runs them then: walked first wherever nothing with an effect is
     // evaluated before it, for the binds it makes; the statement is then one step as written
     // (`@FR-B-Copy`: `keep(match n { V { block } => { bl = block[0]!; bl.ops = …; bl } })`).
-    _ => leading_then_leaf(w, b, u)
+    _ => leading_then_leaf_id(w, b, u, uid)
   }
 }
 
-fn leading_then_leaf(w: VW, b: ir::Bundle, u: ir::Node) {
+fn leading_then_leaf_id(w: VW, b: ir::Bundle, u: ir::Node, uid: scope_link_reaim::IdTree) {
   if (env_variable("LOFT_NO_LEADING_VALUE_WALK") ?? "") == "" && holds_carrier(u) {
-    _ = walk_leading_values(w, b, u);
-    leaf(w, b, u);
+    _ = walk_leading_values_id(w, b, u, uid);
+    leaf_id(w, b, u, uid.id);
   } else {
-    leaf(w, b, u);
+    leaf_id(w, b, u, uid.id);
   }
 }
 
@@ -608,27 +649,38 @@ fn holds_carrier(n: ir::Node) -> boolean {
 // anything with an effect, walked in evaluation order: an arm that hands a payload view to a
 // callee replacing its holder is walked for its binds first (`@FR-B-Disturb`, `@FR-I-Replace`).  Answers whether evaluating `v` has no
 // effect besides those values' own statements.
-fn walk_leading_values(w: VW, b: ir::Bundle, v: ir::Node) -> boolean {
+fn walk_leading_values_id(w: VW, b: ir::Bundle, v: ir::Node, vid: scope_link_reaim::IdTree) -> boolean {
   vu = scope_fn::unspan(v);
+  uid = scope_link_reaim::unwrap_id(v, vid);
   if carries_statements(vu) {
-    walk_stmt(w, b, vu);
+    walk_stmt_id(w, b, v, vid);
     return true;
   }
   match vu {
     NdCall { def_nr: cd, args: cargs } => {
       for a in cargs {
-        if !walk_leading_values(w, b, a) {
+        akid = if a#index < len(uid.kids) { uid.kids[a#index]! } else { scope_link_reaim::empty_id_tree() };
+        if !walk_leading_values_id(w, b, a, akid) {
           return false;
         }
       }
       ir_same_read::pure(b, ir::NdCall { def_nr: cd, args: [] })
     },
     NdSet { inner: si } => {
-      _ = walk_leading_values(w, b, si);
+      skid = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
+      _ = walk_leading_values_id(w, b, si, skid);
       false
     },
-    NdReturn { inner: ri } => walk_leading_values(w, b, ri),
-    NdDrop { inner: di } => walk_leading_values(w, b, di),
+    NdReturn { inner: ri } => {
+      rkid = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
+      ok_r = walk_leading_values_id(w, b, ri, rkid);
+      ok_r
+    },
+    NdDrop { inner: di } => {
+      dkid = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
+      ok_d = walk_leading_values_id(w, b, di, dkid);
+      ok_d
+    },
     NdText => true,
     NdEnum => true,
     _ => ir_same_read::pure(b, vu)
@@ -663,15 +715,19 @@ fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
 // the second walk binds what the first did (its starting state differs only in records), so the
 // views it leaves open are the first walk's; the records after the loop are either walk's.  The
 // second walk is what supplies the use that condemns a view the body itself binds (loft#1184).
-fn walk_loop(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>) {
+fn walk_loop_ids(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   w.loop_level += 1;
   level = w.loop_level;
-  disturb_loop_edge(w, b, stmt, level);
-  scoped(w, b, ops);
-  disturb_loop_edge(w, b, stmt, level);
+  reaim_entry = scope_link_reaim::enter_loop(w.reaim, b, w.f, stmt);
+  _ = disturb_loop_edge(w, b, stmt, level);
+  scope_link_reaim::start_pass(w.reaim, reaim_entry);
+  scoped_ids(w, b, ops, kids);
+  _ = disturb_loop_edge(w, b, stmt, level);
   once = [for x in w.shaken { x }];
   once_by = [for x in w.shaken_by { x }];
-  scoped(w, b, ops);
+  scope_link_reaim::start_pass(w.reaim, reaim_entry);
+  scoped_ids(w, b, ops, kids);
+  scope_link_reaim::leave_loop(w.reaim, reaim_entry);
   for x in once {
     i = x#index;
     if x >= 0 && (w.shaken[i]! < 0 || x < w.shaken[i]!) {
@@ -688,11 +744,44 @@ fn walk_loop(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>) {
   w.loop_level -= 1;
 }
 
-fn disturb_loop_edge(w: VW, b: ir::Bundle, stmt: ir::Node, level: integer) {
+fn disturb_loop_edge(w: VW, b: ir::Bundle, stmt: ir::Node, level: integer) -> vector<integer> {
   outer = w.loop_edge;
   w.loop_edge = level;
-  disturb(w, b, stmt);
+  link_v: vector<integer> = [];
+  link_sh: vector<integer> = [];
+  link_by: vector<integer> = [];
+  link_out: vector<integer> = [];
+  link_oc: vector<integer> = [];
+  if scope_link_reaim::enabled() {
+    for e in w.open {
+      v = e.view;
+      if in_range(w, v) && w.f.variables[v]!.amp_link && !scope_fn::has(link_v, v) {
+        link_v += [v];
+        link_sh += [w.shaken[v]!];
+        link_by += [w.shaken_by[v]!];
+        link_out += [w.out[v]!];
+        link_oc += [w.out_c[v]!];
+      }
+    }
+  }
+  disturb_id(w, b, stmt, -1);
+  left: vector<integer> = [];
+  for v in link_v {
+    k = v#index;
+    now_sh = w.shaken[v]!;
+    now_by = w.shaken_by[v]!;
+    is_inline_grown = now_sh >= 0 && now_by >= 0 && w.dists[now_by]!.cause == GROWN && w.dists[now_by]!.via < 0;
+    if (now_sh == link_sh[k]! && now_by == link_by[k]!) || !is_inline_grown {
+      continue;
+    }
+    left += [v];
+    w.shaken[v] = link_sh[k]!;
+    w.shaken_by[v] = link_by[k]!;
+    w.out[v] = link_out[k]!;
+    w.out_c[v] = link_oc[k]!;
+  }
   w.loop_edge = outer;
+  left
 }
 
 // Does this arm end in a `return`, `Line` markers skipped?
@@ -711,28 +800,48 @@ fn arm_returns(branch: ir::Node) -> boolean {
 }
 
 // Each arm from the state before the `if`.
-fn walk_if(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node) {
-  leaf(w, b, cond);
+fn walk_if_ids(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, uid: scope_link_reaim::IdTree) {
+  leaf_id(w, b, cond, -1);
   before = snap(w);
+  binds_before = if w.reaim.on { scope_link_reaim::clone_binds(w.reaim.binds) } else { [] };
+  t_binds: vector<scope_link_reaim::BindEntry> = [];
+  e_binds: vector<scope_link_reaim::BindEntry> = [];
   ends: vector<Snap> = [];
   returns: vector<boolean> = [];
   fill = absent_member_fill(b, cond, t);
-  for branch in [scope_fn::unspan(t), scope_fn::unspan(e)] {
+  raw_branches = [t, e];
+  for raw_br in raw_branches {
+    arm_i = raw_br#index;
+    branch = scope_fn::unspan(raw_br);
+    br_kid = if arm_i + 1 < len(uid.kids) { uid.kids[arm_i + 1]! } else { scope_link_reaim::empty_id_tree() };
+    br_uid = scope_link_reaim::unwrap_id(raw_br, br_kid);
     restore(w, before);
+    if w.reaim.on {
+      w.reaim.binds = scope_link_reaim::clone_binds(binds_before);
+    }
     returns += [arm_returns(branch)];
     w.absent_fill = fill && len(ends) == 0;
     match branch {
-      NdBlock { block } => scoped(w, b, block[0].operators),
-      NdInsert { items } => scoped(w, b, items),
-      NdIf => walk_stmt(w, b, branch),
-      _ => leaf(w, b, branch)
+      NdBlock { block } => scoped_ids(w, b, block[0].operators, br_uid.kids),
+      NdInsert { items } => scoped_ids(w, b, items, br_uid.kids),
+      NdIf => walk_stmt_id(w, b, raw_br, br_kid),
+      _ => leaf_id(w, b, branch, br_uid.id)
     }
     w.absent_fill = false;
+    if w.reaim.on {
+      if arm_i == 0 {
+        t_binds = scope_link_reaim::clone_binds(w.reaim.binds);
+      } else {
+        e_binds = scope_link_reaim::clone_binds(w.reaim.binds);
+      }
+    }
     ends += [snap(w)];
   }
-  if returns[0]! && !returns[1]! {
+  kept_arm = if returns[0]! && !returns[1]! { 1 } else if returns[1]! && !returns[0]! { 0 } else { -1 };
+  scope_link_reaim::merge_arms(w.reaim, t_binds, e_binds, kept_arm);
+  if kept_arm == 1 {
     restore(w, ends[1]!);
-  } else if returns[1]! && !returns[0]! {
+  } else if kept_arm == 0 {
     restore(w, ends[0]!);
   } else {
     restore(w, merge(ends[0]!, ends[1]!));
@@ -766,23 +875,38 @@ fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
 // A use inside an argument that cannot carry the view into the callee is not live across that
 // call's event (`@FR-B-View`, OWNERSHIP_MODEL.md § "A view lasts as long as the thing it
 // names").
-fn leaf(w: VW, b: ir::Bundle, stmt: ir::Node) {
+fn leaf_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
+  scope_link_reaim::at_statement(w.reaim, stmt);
   note_binding_depth(w, stmt);
   early = callee_argument_uses(w, b, stmt);
   if len(early) > 0 {
-    producers(w, b, stmt);
+    disturb_inline_id(w, b, stmt, stmt_id);
     shake_written_inline(w, b, stmt);
     established(w, b, stmt);
     null_released(w, b, stmt);
     note_uses(w, b, stmt, []);
-    callees(w, b, stmt);
+    callees_id(w, b, stmt, stmt_id);
     shake_written_by_calls(w, b, stmt);
     note_uses(w, b, stmt, early);
   } else {
-    disturb(w, b, stmt);
+    disturb_id(w, b, stmt, stmt_id);
     note_uses(w, b, stmt, []);
   }
   record_target(w, b, stmt);
+  reaim_after(w, b, stmt, stmt_id);
+}
+
+fn reaim_after(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
+  if !w.reaim.on {
+    return;
+  }
+  open_views: vector<integer> = [];
+  for e in w.open {
+    if !scope_fn::has(open_views, e.view) {
+      open_views += [e.view];
+    }
+  }
+  scope_link_reaim::after_statement(w.reaim, b, w.f, stmt, stmt_id, open_views);
 }
 
 // Note where each variable is first bound.  A `Set(v, Null)` is a hoisted declaration, not a
@@ -852,10 +976,17 @@ fn shake_here(w: VW, c: integer, f: integer, min: integer, reassigned: boolean, 
     }
   }
   eff_min = if w.cause == REASSIGNED || w.cause == RELEASED { min } else if min < 1 { 1 } else { min };
+  rem_sig = if w.cause == RESHAPED && w.via < 0 { lookup_rem_key(w.rem_keys, c, f) } else { "" };
   for e in w.open {
     // `names_container_itself`: a binding of the container itself is not inside it.
     if w.vlink[e.view]! && w.wc_c[e.view]! == c || !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
       continue;
+    }
+    if rem_sig != "" && in_range(w, e.view) {
+      held_sig = w.view_key[e.view]!;
+      if held_sig != "" && same_key_arity(rem_sig, held_sig) && rem_sig != held_sig {
+        continue;
+      }
     }
     raw_d = w.view_depth[e.view] ?? -1;
     if e.c == c && (e.f == f || e.f == ANY || f == ANY) && vdepth(w, e.view) >= eff_min && (reach < 0 || raw_d < 0 || raw_d <= reach) {
@@ -1044,8 +1175,180 @@ fn int_arg(args: vector<ir::Node>, i: integer) -> integer? {
   }
 }
 
+// Canonical key signature `"N<n>:..."` when `value`
+// is `OpGetRecord(coll, tp, n, k1..kn)` with `n > 0` and all `n` keys bare `Int` or `Text` literals.
+fn lit_key_sig(b: ir::Bundle, value: ir::Node) -> text {
+  match scope_fn::unspan(value) {
+    NdCall { def_nr, args } => {
+      if scope_args::def_name(b, def_nr) != "OpGetRecord" {
+        return "";
+      }
+      n = int_arg(args, 2) ?? -1;
+      if n <= 0 || len(args) < 3 + n {
+        return "";
+      }
+      sig = "N{n}:";
+      for i in 0..n {
+        match scope_fn::unspan(args[3 + i]!) {
+          NdInt { n: iv } => { sig += "I{iv};"; },
+          NdText { s: sv } => { sig += "S{len(sv)}:{sv};"; },
+          _ => return ""
+        }
+      }
+      sig
+    },
+    _ => ""
+  }
+}
+
+fn same_key_arity(a: text, b_sig: text) -> boolean {
+  ca = a.find(":");
+  cb = b_sig.find(":");
+  ca != null && cb != null && a[0..ca!] == b_sig[0..cb!]
+}
+
+fn collect_rem_keys_walk(w: VW, b: ir::Bundle, n: ir::Node, out: &vector<RemKey>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpHashRemove" && len(args) >= 2 {
+      q = arg_place(b, args, 0);
+      if q.v >= 0 && q.depth == 0 {
+        is_sorted = if q.f == ANY {
+          opt_names::peel_link(scope_fn::tp(w.f, q.v)) is TySorted
+        } else {
+          raw_tp = int_arg(args, 2) ?? -1;
+          tp = if raw_tp >= 0 { raw_tp & 32767 } else { -1 };
+          tp < 0 || tp >= len(b.types) || len(b.types[tp]!.parts) == 0 || (b.types[tp]!.parts[0]! is PtSorted) || (b.types[tp]!.parts[0]! is PtOrdered)
+        };
+        if !is_sorted {
+          ksig = lit_key_sig(b, args[1]!);
+          found = -1;
+          for rk in out {
+            if rk.v == q.v && rk.f == q.f {
+              found = rk#index;
+              break;
+            }
+          }
+          if found < 0 {
+            out += [RemKey { v: q.v, f: q.f, sig: ksig, ambig: ksig == "" }];
+          } else {
+            out[found].sig = "";
+            out[found].ambig = true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_rem_keys_walk(w, b, c, out);
+  }
+}
+
+fn lookup_rem_key(rks: vector<RemKey>, c: integer, f: integer) -> text {
+  for rk in rks {
+    if rk.v == c && rk.f == f {
+      return if rk.ambig { "" } else { rk.sig };
+    }
+  }
+  ""
+}
+
+fn followable_links(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) -> vector<scope_link_reaim::FollowTarget> {
+  out: vector<scope_link_reaim::FollowTarget> = [];
+  if !w.reaim.on || w.loop_edge != 0 || !scope_link_reaim::is_placeable(stmt_id) {
+    return out;
+  }
+  appends = scope_link_reaim::appends_only(b, stmt);
+  for bind in w.reaim.binds {
+    e = bind.link;
+    if !in_range(w, e) || w.shaken[e]! >= 0 || scope_link_reaim::mentions(stmt, e) {
+      continue;
+    }
+    if scope_link_reaim::literal_key_type(b, bind.rhs) >= 0 {
+      after = scope_link_reaim::keyed_follow(w.reaim, stmt_id, e, bind, b);
+      if after >= 0 {
+        out += [scope_link_reaim::FollowTarget { link: e, after: after }];
+      }
+    } else if appends {
+      out += [scope_link_reaim::FollowTarget { link: e, after: stmt_id }];
+    }
+  }
+  out
+}
+
+fn hold_followed(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) -> vector<Followed> {
+  [for ft in followable_links(w, b, stmt, stmt_id) {
+    v = ft.link;
+    Followed {
+      view: v,
+      after: ft.after,
+      shaken: w.shaken[v]!,
+      shaken_by: w.shaken_by[v]!,
+      out: w.out[v]!,
+      out_c: w.out_c[v]!
+    }
+  }]
+}
+
+fn release_followed(w: VW, before: vector<Followed>) {
+  for fd in before {
+    now_sh = w.shaken[fd.view]!;
+    now_by = w.shaken_by[fd.view]!;
+    if now_sh == fd.shaken && now_by == fd.shaken_by {
+      continue;
+    }
+    if now_by < 0 || w.dists[now_by]!.cause != GROWN {
+      continue;
+    }
+    w.shaken[fd.view] = fd.shaken;
+    w.shaken_by[fd.view] = fd.shaken_by;
+    w.out[fd.view] = fd.out;
+    w.out_c[fd.view] = fd.out_c;
+    scope_link_reaim::push_pending(w.reaim, fd.view, fd.after);
+  }
+}
+
+fn followable_removal_links(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if !w.reaim.on || w.loop_edge != 0 || !scope_link_reaim::is_placeable(stmt_id) {
+    return out;
+  }
+  rc = scope_link_reaim::removal_container(b, stmt);
+  if rc == null {
+    return out;
+  }
+  rc_u = scope_fn::unspan(rc!);
+  for bind in w.reaim.binds {
+    e = bind.link;
+    if !in_range(w, e) || w.shaken[e]! >= 0 || len(bind.saved) > 0 || !scope_link_reaim::same_block(bind.at, stmt_id) || scope_link_reaim::mentions(stmt, e) {
+      continue;
+    }
+    bt = scope_fn::base(scope_fn::tp(w.f, e));
+    ok_tp = (bt is TyReference) && !opt_vr_leaves::owns_droppable(b, bt);
+    if !ok_tp {
+      continue;
+    }
+    ec = scope_link_reaim::element_container(b, bind.rhs);
+    if ec != null && scope_fn::unspan(ec!) == rc_u {
+      out += [e];
+    }
+  }
+  for i in 1..len(out) {
+    j = i;
+    #decreases j
+    while j > 0 && out[j]! < out[j - 1]! {
+      tmp = out[j]!;
+      out[j] = out[j - 1]!;
+      out[j - 1] = tmp;
+      j -= 1;
+    }
+  }
+  out
+}
+
 // Every disturbance anywhere in `stmt`.
-fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
+fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
   spared = scope_index_proof::spared(b, w.proven, stmt);
@@ -1053,6 +1356,12 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
   kept_by: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken_by[v]! } else { -1 } }];
   kept_out: vector<integer> = [for v in spared { if in_range(w, v) { w.out[v]! } else { -1 } }];
   kept_c: vector<integer> = [for v in spared { if in_range(w, v) { w.out_c[v]! } else { -1 } }];
+  rem_followed = followable_removal_links(w, b, stmt, stmt_id);
+  rem_sh: vector<integer> = [for v in rem_followed { w.shaken[v]! }];
+  rem_by: vector<integer> = [for v in rem_followed { w.shaken_by[v]! }];
+  rem_out: vector<integer> = [for v in rem_followed { w.out[v]! }];
+  rem_oc: vector<integer> = [for v in rem_followed { w.out_c[v]! }];
+  grow_kept = hold_followed(w, b, stmt, stmt_id);
   // `disturb_parts`: a statement that gives a collection local a new value names it, so the
   // growth that refills it reads as a new value (`Disturbance::replaced`).
   match scope_fn::unspan(stmt) {
@@ -1065,9 +1374,22 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
     },
     _ => {}
   }
+  rks: vector<RemKey> = [];
+  collect_rem_keys_walk(w, b, stmt, rks);
+  w.rem_keys = rks;
   w.via = -1;
   w.opaque = false;
   producers(w, b, stmt);
+  w.rem_keys = [];
+  release_followed(w, grow_kept);
+  for v in rem_followed {
+    k = v#index;
+    scope_link_reaim::follow_removal(w.reaim, stmt_id, v);
+    w.shaken[v] = rem_sh[k]!;
+    w.shaken_by[v] = rem_by[k]!;
+    w.out[v] = rem_out[k]!;
+    w.out_c[v] = rem_oc[k]!;
+  }
   for v in spared {
     if in_range(w, v) {
       k = v#index;
@@ -1077,10 +1399,15 @@ fn disturb(w: VW, b: ir::Bundle, stmt: ir::Node) {
       w.out_c[v] = kept_c[k]!;
     }
   }
+}
+
+// disturb / disturb_parts — every disturbance anywhere in `stmt`.
+fn disturb_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
+  disturb_inline_id(w, b, stmt, stmt_id);
   shake_written_inline(w, b, stmt);
   established(w, b, stmt);
   null_released(w, b, stmt);
-  callees(w, b, stmt);
+  callees_id(w, b, stmt, stmt_id);
   shake_written_by_calls(w, b, stmt);
 }
 
@@ -1111,7 +1438,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         w.cause = if nm == "OpMoveChildRec" { RELEASED } else if nm == "OpClearVector" { REASSIGNED } else { RESHAPED };
       } else if nm == "OpHashRemove" {
         q = arg_place(b, args, 0);
-        if q.v >= 0 && q.f == ANY && q.depth == 0 && scope_fn::is_keyed(scope_fn::tp(w.f, q.v)) {
+        if q.v >= 0 && q.depth == 0 && (q.f != ANY || scope_fn::is_keyed(opt_names::peel_link(scope_fn::tp(w.f, q.v)))) {
           p = q;
           p_arg = 0;
         }
@@ -1482,14 +1809,104 @@ fn shake_fn_value_call(w: VW, b: ir::Bundle, fv: integer, args: vector<ir::Node>
   }
 }
 
-// The places a callee disturbs through its parameters
-// (`disturb_via_calls`), and a `&` argument it reassigns (`established_stores`'s
-// `Establish::Callees`).
-fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
+fn collect_callee_hits(w: VW, b: ir::Bundle, n: ir::Node, callees_out: &vector<integer>, all_grown: &boolean, any_hit: &boolean) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => {
-      shake_callee(w, b, def_nr, args, -1);
+      if def_nr >= 0 && def_nr < len(w.dhas) && w.dhas[def_nr]! {
+        for e in w.dmap {
+          if e.d == def_nr && e.slot < len(args) && opt_vr_disturb::call_arg_place(b, args[e.slot]!).v >= 0 {
+            any_hit = true;
+            if e.cause != opt_vr_disturb::GROWN {
+              all_grown = false;
+            } else if !callees_out.contains(def_nr) {
+              callees_out += [def_nr];
+            }
+          }
+        }
+      }
+    },
+    NdCallRef { var, args } => if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null && (len(w.defs.fnref_var) > 0 || len(w.defs.cap_fn) > 0) {
+      t = own::fnref_target(w.defs, var);
+      if t != null && t! >= 0 && t! < len(w.dhas) {
+        if w.dhas[t!]! {
+          for e in w.dmap {
+            if e.d == t! {
+              has_base = if e.slot >= opt_vr_fnvalue::CAPTURE {
+                off = (e.slot - opt_vr_fnvalue::CAPTURE) * 4;
+                hit_cap = false;
+                for c in w.defs.cap_fn {
+                  if c == var && (w.defs.cap_off[c#index] ?? -1) == off && (w.defs.cap_var[c#index] ?? -1) >= 0 {
+                    hit_cap = true;
+                  }
+                }
+                hit_cap
+              } else {
+                e.slot < len(args) && opt_vr_disturb::call_arg_place(b, args[e.slot]!).v >= 0
+              };
+              if has_base {
+                any_hit = true;
+                if e.cause != opt_vr_disturb::GROWN {
+                  all_grown = false;
+                } else if !callees_out.contains(t!) {
+                  callees_out += [t!];
+                }
+              }
+            }
+          }
+        }
+      } else {
+        for pt in opt_vr_fnvalue::fn_params(scope_fn::tp(w.f, var)) {
+          i = pt#index;
+          if holds_dbref_tp(pt) && i < len(args) && opt_vr_disturb::call_arg_place(b, args[i]!).v >= 0 {
+            any_hit = true;
+            all_grown = false;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_callee_hits(w, b, c, callees_out, all_grown, any_hit);
+  }
+}
+
+fn callees_only_append(w: VW, b: ir::Bundle, stmt: ir::Node) -> boolean {
+  callees_out: vector<integer> = [];
+  all_grown = true;
+  any_hit = false;
+  collect_callee_hits(w, b, stmt, callees_out, all_grown, any_hit);
+  if !any_hit || !all_grown {
+    return false;
+  }
+  seen: vector<scope_link_reaim::SeenCallee> = [];
+  for cd in callees_out {
+    if !scope_link_reaim::callee_appends_only(b, cd, seen) {
+      return false;
+    }
+  }
+  true
+}
+
+fn via_calls_walk(w: VW, b: ir::Bundle, n: ir::Node) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => shake_callee(w, b, def_nr, args, -1),
+    NdCallRef { var, args } => if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
+      shake_fn_value_call(w, b, var, args);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    via_calls_walk(w, b, c);
+  }
+}
+
+fn callees_established_walk(w: VW, b: ir::Bundle, n: ir::Node) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
       if d != null && binds::is_loft_defined(d!) {
         for i in reassigned_ref_params(d!) {
@@ -1502,16 +1919,22 @@ fn callees(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       }
     },
-    NdCallRef { var, args } => {
-      if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
-        shake_fn_value_call(w, b, var, args);
-      }
-    },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    callees(w, b, c);
+    callees_established_walk(w, b, c);
   }
+}
+
+// The places a callee disturbs through its parameters
+// (`disturb_via_calls`), and a `&` argument it reassigns (`established_stores`'s
+// `Establish::Callees`).
+fn callees_id(w: VW, b: ir::Bundle, n: ir::Node, stmt_id: integer) {
+  follow = w.reaim.on && callees_only_append(w, b, n);
+  kept = if follow { hold_followed(w, b, n, stmt_id) } else { [] };
+  via_calls_walk(w, b, n);
+  release_followed(w, kept);
+  callees_established_walk(w, b, n);
 }
 
 struct Early {
@@ -1865,6 +2288,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.vlink[var] = false;
   w.wc_f[var] = -1;
   w.view_depth[var] = -1;
+  w.view_key[var] = "";
   w.idx_has[var] = false;
   w.idx_run[var] = ANY;
   w.idx_val[var] = 0;
@@ -1903,6 +2327,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
     inherit_linked_view(w, b, var, idx, rhs);
     open_const_view(w, var, idx);
   } else {
+    w.view_key[var] = lit_key_sig(b, rhs);
     ri_rhs = root_elem_idx(b, rhs);
     if ri_rhs != null {
       w.idx_has[var] = true;
@@ -2673,6 +3098,9 @@ fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::
   if w.view_depth[src]! >= 0 {
     w.view_depth[v] = w.view_depth[src]!;
   }
+  if w.view_key[src]! != "" {
+    w.view_key[v] = w.view_key[src]!;
+  }
   if w.idx_has[src]! {
     w.idx_has[v] = true;
     w.idx_run[v] = w.idx_run[src]!;
@@ -3386,5 +3814,51 @@ fn closure_written_captures(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>
   }
   for ch in scope_fn::children(u) {
     closure_written_captures(b, ch, cw_done, cw_mask, written);
+  }
+}
+
+fn has_fn_var_in(f: ir::Function) -> boolean {
+  for v in f.variables {
+    if scope_fn::base(v.type_def[0] ?? ir::TyVoid) is TyFunction {
+      return true;
+    }
+  }
+  false
+}
+
+// rewrite_program (`@FR-B-Ref-Reshape`, @C191)
+pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
+  if !scope_link_reaim::enabled() {
+    return;
+  }
+  dmap = opt_vr_disturb::params_map(b);
+  ops = own::ops_of(b);
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    has_amp = false;
+    for vr in def.variables.variables {
+      if vr.amp_link && !(scope_fn::base(vr.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+        has_amp = true;
+        break;
+      }
+    }
+    if !has_amp {
+      continue;
+    }
+    code = def.code[0]!;
+    idt = scope_link_reaim::number_root(code);
+    w = new_walk(b, code, def.variables, dmap, false);
+    if has_fn_var_in(def.variables) {
+      w.defs = own::function_defs(b, d_nr, ops);
+    }
+    w.line = def.position.line;
+    w.reaim = scope_link_reaim::of(b, code, idt);
+    walk_block_ids(w, b, [code], [idt]);
+    if len(w.reaim.confirmed) > 0 || len(w.reaim.removals) > 0 {
+      scope_link_reaim::apply_plan(b, d_nr, code, idt, w.reaim.confirmed, w.reaim.removals);
+    }
   }
 }

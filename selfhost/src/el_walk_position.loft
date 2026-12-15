@@ -125,6 +125,11 @@ struct VecWalkKind {
   rev: boolean
 }
 
+struct FnCalledParams {
+  d_nr: integer,
+  slots: vector<integer> = []
+}
+
 struct FnWalkEnv {
   d_nr: integer,
   is_coroutine: boolean,
@@ -136,6 +141,7 @@ struct FnWalkEnv {
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
   fnref_targets: vector<el_walk_places::FnRefEntry>,
+  calls_param: vector<FnCalledParams> = [],
   op_ids: WalkOpIds,
   walk_tp: ir::TypeT,
   code_snap: ir::Node,
@@ -496,6 +502,122 @@ fn map_callee_effects(
   }
 }
 
+fn called_param_slots(table: vector<FnCalledParams>, d_nr: integer) -> vector<integer> {
+  for row in table {
+    if row.d_nr == d_nr {
+      return row.slots;
+    }
+  }
+  []
+}
+
+fn add_called_slot(table: &vector<FnCalledParams>, d_nr: integer, slot: integer) -> boolean {
+  for row in table {
+    if row.d_nr == d_nr {
+      if row.slots.contains(slot) {
+        return false;
+      }
+      table[row#index].slots += [slot];
+      return true;
+    }
+  }
+  table += [FnCalledParams { d_nr: d_nr, slots: [slot] }];
+  true
+}
+
+fn scan_direct_callrefs(node: ir::Node, args_map: vector<integer>, d_nr: integer, table: &vector<FnCalledParams>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCallRef { var: fv } => {
+      for pv in args_map {
+        if pv == fv {
+          _ = add_called_slot(table, d_nr, pv#index);
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_direct_callrefs(ch, args_map, d_nr, table);
+  }
+}
+
+fn scan_forwarded_callrefs(node: ir::Node, args_map: vector<integer>, d_nr: integer, table: &vector<FnCalledParams>, changed: &boolean) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: callee, args } => {
+      for k in called_param_slots(table, callee) {
+        if k >= 0 && k < len(args) {
+          match el_ir::unspan(args[k]!) {
+            NdVar { n: av } => {
+              for pv in args_map {
+                if pv == av && add_called_slot(table, d_nr, pv#index) {
+                  changed = true;
+                }
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    scan_forwarded_callrefs(ch, args_map, d_nr, table, changed);
+  }
+}
+
+fn build_fn_called_params(e: el::El) -> vector<FnCalledParams> {
+  table: vector<FnCalledParams> = [];
+  for def in e.b.data.definitions {
+    d_nr = def#index;
+    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      continue;
+    }
+    pvars = el_walk_places::fn_arguments(def.variables);
+    if len(pvars) > 0 {
+      scan_direct_callrefs(def.code[0]!, pvars, d_nr, table);
+    }
+  }
+  more = len(table) > 0;
+  #ends "bounded by total (function, parameter_slot) pairs in e.b.data.definitions"
+  while more {
+    more = false;
+    for def in e.b.data.definitions {
+      d_nr = def#index;
+      if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+        continue;
+      }
+      pvars = el_walk_places::fn_arguments(def.variables);
+      if len(pvars) > 0 {
+        scan_forwarded_callrefs(def.code[0]!, pvars, d_nr, table, more);
+      }
+    }
+  }
+  table
+}
+
+fn fn_arg_targets(arg: ir::Node, fnrefs: vector<el_walk_places::FnRefEntry>) -> vector<el_walk_places::FnRefPair> {
+  cur = arg;
+  for _ in 0..32 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar { n: v } => return el_walk_places::lookup_fnref_targets(fnrefs, v),
+      NdFnRef { def_nr, var: clos_var } => return [el_walk_places::FnRefPair { d_nr: def_nr, clos_var: clos_var }],
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) == 0 {
+          return [];
+        }
+        cur = ops[len(ops) - 1]!;
+      },
+      _ => return []
+    }
+  }
+  []
+}
+
 fn walk_call_effects(
   e: el::El,
   f: ir::Function,
@@ -504,6 +626,7 @@ fn walk_call_effects(
   clos_builds: vector<el_walk_places::ClosCapEntry>,
   links: vector<el_walk_places::LinkEntry>,
   aliases: vector<el_walk_places::LinkEntry>,
+  calls_param: vector<FnCalledParams>,
   reorder_map: vector<FnEffects>,
   move_map: vector<FnEffects>,
   grow_map: vector<FnEffects>,
@@ -517,6 +640,15 @@ fn walk_call_effects(
       map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, reorder_map, cr);
       map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, move_map, cm);
       map_callee_effects(e, f, callee, args, 65535, clos_builds, links, aliases, grow_map, cg);
+      for k in called_param_slots(calls_param, callee) {
+        if k >= 0 && k < len(args) {
+          for t in fn_arg_targets(args[k]!, fnrefs) {
+            map_callee_effects(e, f, t.d_nr, [], t.clos_var, clos_builds, links, aliases, reorder_map, cr);
+            map_callee_effects(e, f, t.d_nr, [], t.clos_var, clos_builds, links, aliases, move_map, cm);
+            map_callee_effects(e, f, t.d_nr, [], t.clos_var, clos_builds, links, aliases, grow_map, cg);
+          }
+        }
+      }
     },
     NdCallRef { var: fn_var, args } => {
       targets = el_walk_places::lookup_fnref_targets(fnrefs, fn_var);
@@ -529,7 +661,7 @@ fn walk_call_effects(
     _ => {}
   }
   for ch in el_ir::children(u) {
-    walk_call_effects(e, f, ch, fnrefs, clos_builds, links, aliases, reorder_map, move_map, grow_map, cr, cm, cg);
+    walk_call_effects(e, f, ch, fnrefs, clos_builds, links, aliases, calls_param, reorder_map, move_map, grow_map, cr, cm, cg);
   }
 }
 
@@ -658,6 +790,7 @@ fn build_vector_effect_maps(
     }
   }
 
+  calls_param = build_fn_called_params(e);
   changed = len(reorder_map) > 0 || len(move_map) > 0 || len(grow_map) > 0;
   #ends "a fixpoint: a round goes on only when an effect map gains a new (slot, steps) entry, and steps are cut at max_steps"
   while changed {
@@ -675,7 +808,7 @@ fn build_vector_effect_maps(
       cr: vector<el_walk_rec::ReplacePlace> = [];
       cm: vector<el_walk_rec::ReplacePlace> = [];
       cg: vector<el_walk_rec::ReplacePlace> = [];
-      walk_call_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, reorder_map, move_map, grow_map, cr, cm, cg);
+      walk_call_effects(e, def.variables, code, fnrefs, clos_builds, links, aliases, calls_param, reorder_map, move_map, grow_map, cr, cm, cg);
       for p in cr {
         if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, reorder_map) { changed = true; }
         if record_param_or_capture_effect(d_nr, p, def.variables, max_steps, move_map) { changed = true; }
@@ -1697,7 +1830,7 @@ fn stmt_reordered_places(
   cr: vector<el_walk_rec::ReplacePlace> = [];
   cm: vector<el_walk_rec::ReplacePlace> = [];
   cg: vector<el_walk_rec::ReplacePlace> = [];
-  walk_call_effects(e, f, stmt, env.fnref_targets, clos_builds, env.links, env.aliases, reorder_map, move_map, grow_map, cr, cm, cg);
+  walk_call_effects(e, f, stmt, env.fnref_targets, clos_builds, env.links, env.aliases, env.calls_param, reorder_map, move_map, grow_map, cr, cm, cg);
   for p in cr {
     el_walk_places::push_unique_place(reorders, p);
   }
@@ -2302,7 +2435,7 @@ fn walk_decline_reason(
   call_grows: vector<el_walk_rec::ReplacePlace> = [];
   dummy_cr: vector<el_walk_rec::ReplacePlace> = [];
   for s in body_stmts {
-    walk_call_effects(e, f, s, env.fnref_targets, clos_builds, env.links, env.aliases, reorder_map, move_map, grow_map, dummy_cr, call_moves, call_grows);
+    walk_call_effects(e, f, s, env.fnref_targets, clos_builds, env.links, env.aliases, env.calls_param, reorder_map, move_map, grow_map, dummy_cr, call_moves, call_grows);
   }
   for gp in direct_grows {
     if is_strict_holder_prefix(e.b, gp, src_places) {
@@ -3392,6 +3525,7 @@ pub fn register_moved_vector_walks(e: el::El) {
   move_map: vector<FnEffects> = [];
   grow_map: vector<FnEffects> = [];
   build_vector_effect_maps(e, op_ids, reorder_map, move_map, grow_map);
+  calls_param = build_fn_called_params(e);
   shared_at_calls = param_pairs_shared_at_calls(e);
   walk_tp = el::def(e, op_ids.begin).returned[0] ?? ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
 
@@ -3424,6 +3558,7 @@ pub fn register_moved_vector_walks(e: el::El) {
       links: links,
       aliases: aliases,
       fnref_targets: fnref_targets,
+      calls_param: calls_param,
       op_ids: op_ids,
       walk_tp: walk_tp,
       code_snap: code_snap,
