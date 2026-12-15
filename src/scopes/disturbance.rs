@@ -1024,6 +1024,11 @@ pub struct ParamDisturbance {
     /// the reshape (the cause with a remedy at the container), and still adds to it — the
     /// one fact a walk over it needs (`@FR-F-Ends`).
     pub grows: bool,
+    /// The place is CLEARED — `p.clear()`, or a whole new value `p = [..]`, which lowers to a
+    /// clear and appends: every element it held is released, so no position the caller kept
+    /// names anything of its after the call, and the refusal's cure is not the index
+    /// (`@FR-B-Disturb`).
+    pub cleared: bool,
 }
 
 impl ParamDisturbance {
@@ -1035,6 +1040,7 @@ impl ParamDisturbance {
             span,
             opaque: false,
             grows: cause == ViewCause::Grown,
+            cleared: false,
         }
     }
 
@@ -1054,6 +1060,7 @@ impl ParamDisturbance {
         };
         self.opaque |= other.opaque;
         self.grows |= other.grows;
+        self.cleared |= other.cleared;
         *self != before
     }
 }
@@ -1124,6 +1131,7 @@ fn disturbed_param_places(
                     span: None,
                     opaque: false,
                     grows: false,
+                    cleared: true,
                 },
             );
         }
@@ -1158,6 +1166,7 @@ fn disturbed_param_places(
                     span: None,
                     opaque: false,
                     grows: true,
+                    cleared: false,
                 },
             );
         }
@@ -1176,6 +1185,7 @@ fn disturbed_param_places(
                     span: None,
                     opaque: false,
                     grows: false,
+                    cleared: false,
                 },
             );
         }
@@ -1317,6 +1327,7 @@ fn closure_capture_places(
                     span: None,
                     opaque: false,
                     grows: false,
+                    cleared: true,
                 },
             );
         }
@@ -1458,6 +1469,7 @@ fn through_fn_values(
                     span: None,
                     opaque: true,
                     grows: false,
+                    cleared: false,
                 };
                 opaque.push((place, d));
             }
@@ -1565,6 +1577,7 @@ pub fn disturbed_params_map(
                 span: d.span,
                 opaque: d.opaque,
                 grows: d.grows,
+                cleared: d.cleared,
             };
             if record_param(out.entry(caller).or_default(), place, up) {
                 if trace {

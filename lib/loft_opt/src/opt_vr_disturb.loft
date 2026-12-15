@@ -174,6 +174,8 @@ pub const REMOVED = 0;
 pub const GROWN = 1;
 pub const RELEASED = 2;
 pub const OVERWRITTEN = 3;
+// A raw producer's cause only: a clear, recorded as `REMOVED` with `DPlace::cleared` set.
+pub const CLEARED = 4;
 
 // `ContainerAt::merge`: past this many element reads a deepest growth is unbounded.
 const DEEPEST_BOUND = 16;
@@ -207,6 +209,9 @@ pub struct DPlace {
   // `ParamDisturbance::grows` — the place GROWS, whatever `cause` reports: a callee that removes
   // and appends reports the removal, and still adds to it (`@FR-F-Ends`).
   pub grows: boolean,
+  // `ParamDisturbance::cleared` — the place is cleared or given a new value: every element is
+  // released, so the refusal's cure is not the index (`@FR-B-Disturb`).
+  pub cleared: boolean,
 }
 
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
@@ -214,7 +219,7 @@ pub struct DPlace {
 // other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
 // moves its own container's elements and nothing a further element read reaches, so the
 // shallowest and deepest depths bound the views it ends (@C189).
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean) -> boolean {
+fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
       ndepth = if depth < e.depth { depth } else { e.depth };
@@ -226,10 +231,12 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       nopaque = e.opaque || opaque;
       nspan = if span > e.span { span } else { e.span };
       ngrows = e.grows || grows;
-      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows {
+      ncleared = e.cleared || cleared;
+      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows && ncleared == e.cleared {
         return false;
       }
       out[e#index].grows = ngrows;
+      out[e#index].cleared = ncleared;
       out[e#index].depth = ndepth;
       out[e#index].deepest = ndeep;
       out[e#index].cause = ncause;
@@ -238,7 +245,7 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       return true;
     }
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows }];
+  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared }];
   true
 }
 
@@ -281,9 +288,9 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
   match u {
     NdCall { def_nr, args } => {
       nm = def_name(b, def_nr);
-      // A clear of a field: a reshape of its elements.
+      // A clear of a field: a reshape of its elements, every one of them released.
       if nm == "OpClearVector" && len(args) > 0 {
-        add(out, named_place(b, args[0]!), REMOVED);
+        add(out, named_place(b, args[0]!), CLEARED);
       }
       // Growth.
       // (`grown_containers`: `OpFillKeyed(parent, src, ktp, tp, fld)` names its container as
@@ -435,11 +442,11 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
       released_slots(b, def.code[0]!, false, raw);
       // `disturbed_param_places` records the growths, then the removals, then the overwrites:
       // a place two events reach keeps the first one's cause unless the other is a removal.
-      for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
+      for cause in [GROWN, REMOVED, CLEARED, OVERWRITTEN, RELEASED] {
         for r in raw {
           if r#index % 5 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
             dp = raw[r#index + 2]!;
-            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!, cause == GROWN) {
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, if cause == CLEARED { REMOVED } else { cause }, false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED) {
               work += [d, r, raw[r#index + 1]!];
             }
           }
@@ -473,6 +480,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     opaque = false;
     span = -1;
     grows = false;
+    cleared = false;
     for e in out {
       if e.d == callee && e.slot == slot && e.f == inner {
         depth = e.depth;
@@ -481,6 +489,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         opaque = e.opaque;
         span = e.span;
         grows = e.grows;
+        cleared = e.cleared;
       }
     }
     if depth < 0 {
@@ -492,7 +501,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
         p = compose(base, inner, depth);
         deep = base.depth + deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows) {
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows, cleared) {
           work += [caller, p.v, p.f];
         }
       }
@@ -634,13 +643,13 @@ fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<i
   }
   raw: vector<integer> = [];
   producers(b, cv.vars, cv.code, raw);
-  for cause in [GROWN, REMOVED, OVERWRITTEN, RELEASED] {
+  for cause in [GROWN, REMOVED, CLEARED, OVERWRITTEN, RELEASED] {
     for r in raw {
       if r#index % 5 == 0 && raw[r#index + 3]! == cause {
         slot = opt_vr_fnvalue::slot_of(cv, r);
         if slot >= 0 {
           dp = raw[r#index + 2]!;
-          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!, cause == GROWN) {
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, if cause == CLEARED { REMOVED } else { cause }, false, raw[r#index + 4]!, cause == GROWN, cause == CLEARED) {
             work += [d, slot, raw[r#index + 1]!];
           }
         }
@@ -726,7 +735,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
           p = call_arg_place(b, a);
           if is_param(f, p.v) {
             pc = compose(p, ANY, 0);
-            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false) {
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false, false) {
               work += [d, pc.v, pc.f];
             }
           }
