@@ -662,3 +662,24 @@ Decided 2026-12-09 (owner, @PLN236 P5-R3) — [record](plans/236-feature-crossin
 **Guard:** `loft-suite/rules/operators/Op-Const/an-operator-that-writes-its-operand-is-refused.loft`,
 `…/an-operator-that-writes-its-other-operand-is-refused.loft`,
 `…/an-operator-answers-without-changing-its-operands.loft`.
+
+## C206 — A number on the left of an operator is written by the type on its right
+
+**Decision.** A two-operand operator form (`compare`, `plus`, `minus`, `times`, `divided_by`,
+`remainder`) may be defined with a built-in `self` — a number, a boolean, a character or a text
+— when its other operand is a struct or enum declared in the same source:
+`operator times(self: float, v: V2) -> V2` is what `2.0 * v` calls.  Nothing is commuted
+(`10.0 - v` is a definition of its own), the right operand's type is asked only for where the
+one definition lives, and a text's `+`, which already appends any value, takes none.
+**Why.** `(Op-Home)` keeps one definition per pair: only the source that owns the right
+operand's type can write it, and the stdlib names no type of a program, the same reason
+`(Op-Conv)` lets a conversion INTO a type of this source take a foreign `self`.  It is the
+shape Rust, C++, C#, Kotlin and Swift take, and every form it admits was refused before.
+
+**Revisit when.** A program wants the pair for a type another library owns, or a stdlib type on
+the right.
+Decided 2026-12-09 (owner, @PLN236 P5-F1, "C25: B") — [record](plans/236-feature-crossings/p5-user-operators.md#a-number-on-the-left-p5-f1).
+**Catalogue:** @F124 (operators) · `formal/operators.md` `(Op-Home)`.
+**Guard:** `loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`,
+`…/a-number-on-the-left-of-another-packages-type-is-refused.loft`.
+

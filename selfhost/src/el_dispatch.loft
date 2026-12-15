@@ -164,6 +164,73 @@ fn declared(e: el::El, d: integer) -> text {
   }
 }
 
+// `Data::builtin_left_operand` (`@FR-Op-Home`, @C206): the right operand's type when an operator of
+// `form` on `params` (its visible parameters, `self` first) has a built-in `self` beside a struct
+// or enum of THIS source, so only that source can write the pair; -1 for any other definition.  A
+// struct declared below is still its stub on the first pass.  A text's `+` appends any value
+// (`@FR-F-Render`): no exception, and `@FR-Op-Home` refuses it.
+pub fn builtin_left_operand(e: el::El, form: text, params: vector<ir::TypeT>) -> integer {
+  if e.source == el::STD_SOURCE || len(params) != 2 {
+    return -1;
+  }
+  if form != "compare" && form != "plus" && form != "minus" && form != "times" && form != "divided_by" && form != "remainder" {
+    return -1;
+  }
+  builtin = match el_types::base(params[0]!) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText => form != "plus",
+    _ => false
+  };
+  if !builtin {
+    return -1;
+  }
+  d = match el_types::base(params[1]!) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyUnknown { n } => n,
+    _ => -1
+  };
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  if el::def(e, el::method_family(e, d)).source == e.source { d } else { -1 }
+}
+
+// `Data::builtin_left_operator` (`@FR-Op-Home`, @C206, `@FR-Op-Left`): the definition a built-in
+// left operand reaches for `form` with a struct or enum right operand — keyed by the pair, in the
+// source of the right operand's type; -1 where that source writes none.
+pub fn builtin_left_operator(e: el::El, form: text, l: ir::TypeT, r: ir::TypeT) -> integer {
+  d = match el_types::base(r) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    _ => -1
+  };
+  if d < 0 {
+    return -1;
+  }
+  key = builtin_left_key(e, form, l, d);
+  if key == "" {
+    return -1;
+  }
+  el::source_nr(e, el::def(e, el::method_family(e, d)).source, key)
+}
+
+// The key such a definition lives under: its pair's full spelling, the right operand spelled by
+// its definition, which a struct declared below already is on the first pass (where Rust's
+// erasing spelling names the stub), so both passes and the lookup key it alike.
+pub fn builtin_left_key(e: el::El, form: text, l: ir::TypeT, rd: integer) -> text {
+  ls = identity(e, el_types::base(l));
+  if ls == "" {
+    return "";
+  }
+  full = "{ls}#{declared(e, rd)}";
+  "t_{len(full)}{full}_{el::op_key(form)}"
+}
+
 // `Data::full_spelling`: every declared parameter's identity joined with `#` — the spelling a
 // member of a set is keyed and labelled by.  "" when a parameter has no identity here.
 pub fn full_spelling(e: el::El, types: vector<ir::TypeT>) -> text {

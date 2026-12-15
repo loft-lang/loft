@@ -8591,6 +8591,65 @@ impl Data {
         main != u32::MAX && self.def(main).def_type == DefType::Dynamic
     }
 
+    /// `@FR-Op-Home` (@C206) — the right operand's type when an operator of `form` on `params`
+    /// (its visible parameters, `self` first) is the exception (Op-Home) makes for a built-in
+    /// left operand: `self` a number, a boolean, a character or a text, the other operand a
+    /// struct or enum of THIS source (`operator times(self: float, v: V2) -> V2`), so only the
+    /// source that owns the right operand's type can write the pair, and the stdlib, which
+    /// names no type of a program, holds no definition it could meet.  `None` for any other
+    /// definition.  A struct declared below is still its stub on the first pass (`@FR-F-Order`).
+    /// A text's `+` already appends any value (`@FR-F-Render`), so `text + T` has a meaning a
+    /// definition could not change: it is no exception, and (Op-Home) refuses it.
+    #[must_use]
+    pub(crate) fn builtin_left_operand(&self, form: &str, params: &[&Type]) -> Option<u32> {
+        if self.source == STD_SOURCE
+            || (form == "plus" && matches!(params.first().map(|t| t.base()), Some(Type::Text(_))))
+            || params.len() != 2
+            || !matches!(
+                form,
+                "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder"
+            )
+            || !matches!(
+                params[0].base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Text(_)
+            )
+        {
+            return None;
+        }
+        let (Type::Reference(d, _) | Type::Enum(d, _, _) | Type::Unknown(d)) = params[1].base()
+        else {
+            return None;
+        };
+        if (*d as usize) >= self.definitions.len() {
+            return None;
+        }
+        let home = self.method_family(*d);
+        (self.def(home).source == self.source).then_some(*d)
+    }
+
+    /// `@FR-Op-Home` (@C206), `@FR-Op-Left` — the definition a built-in `left` operand reaches for
+    /// `form` with a struct or enum `right` ([`Self::builtin_left_operand`]): keyed by the pair,
+    /// in the source of the right operand's type.  `u32::MAX` where that source writes none.
+    #[must_use]
+    pub(crate) fn builtin_left_operator(&self, form: &str, left: &Type, right: &Type) -> u32 {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = right.base() else {
+            return u32::MAX;
+        };
+        let source = self.def(self.method_family(*d)).source;
+        let pair = [left.base().clone(), right.base().clone()];
+        let Some(full) = self.full_spelling(pair.iter()) else {
+            return u32::MAX;
+        };
+        self.def_names
+            .get(&Self::mangle_method(&full, &Self::op_key(form)), source)
+            .unwrap_or(u32::MAX)
+    }
+
     /// The source whose overload set `name` a call on `receiver` chooses among: the caller's
     /// scope (`u16::MAX`) when the set is there, else the source that declares the receiver's
     /// TYPE when that source has one.  `(Op-Left)` and `x.m(…)` choose among the members of
@@ -11462,6 +11521,31 @@ impl Data {
             );
             String::new()
         });
+        // `@FR-Op-Home` (@C206) — an operator on a built-in left operand and a type of this source
+        // is keyed by the pair and takes no slot on the built-in type: the stdlib's own
+        // operators there are neither met nor joined (`builtin_left_operator` finds it).
+        let builtin_left = is_self
+            && fn_name.starts_with('#')
+            && self
+                .builtin_left_operand(
+                    &fn_name[1..],
+                    &arguments
+                        .iter()
+                        .filter(|a| !a.name.starts_with("__"))
+                        .map(|a| &a.typedef)
+                        .collect::<Vec<_>>(),
+                )
+                .is_some();
+        if builtin_left
+            && let Some(full) = self.full_spelling(
+                arguments
+                    .iter()
+                    .filter(|a| !a.name.starts_with("__"))
+                    .map(|a| &a.typedef),
+            )
+        {
+            name = Self::mangle_method(&full, fn_name);
+        }
         // @PLN102 @C97 — a LIBRARY (source ≥ 2, i.e. not the stdlib prelude and not the user's
         // MAIN program) defines its public symbols MODULE-SCOPED: they live under the library's
         // own source and are reached as `lib::name`, never injected into the global namespace.
@@ -11928,7 +12012,7 @@ impl Data {
             // all calls to the function. Attribute.constant/mutable semantics are only correct
             // for operator definitions (add_op), where non-mutable params are bytecode constants.
         }
-        if is_self || is_both {
+        if (is_self || is_both) && !builtin_left {
             // A method of a generic struct is a member of the TEMPLATE, where it is keyed
             // (`key_type_name`, @PLN165 D6): every instance, open or concrete, reaches it there.
             let type_nr = self.method_family(self.referent_def_nr(&arguments[0].typedef));
@@ -11993,10 +12077,25 @@ impl Data {
                     // `@FR-Op-Name` — an operator is reached by its form, which can back only
                     // one definition per type; named as written, never by its key.
                     let form = Self::form_of_key(fn_name);
+                    // `@FR-Op-Home` (@C206) — a two-operand form on a built-in `self` is written
+                    // only for a struct or enum of this package on the right; say so.
+                    let pair = if matches!(
+                        form,
+                        "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder"
+                    ) && !matches!(
+                        arguments[0].typedef.base(),
+                        Type::Reference(..) | Type::Enum(..)
+                    ) {
+                        format!(
+                            "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package (`operator {form}(self: {tname}, other: MyType)`)"
+                        )
+                    } else {
+                        String::new()
+                    };
                     diagnostic!(
                         lexer,
                         Level::Error,
-                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it)",
+                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it){pair}",
                     );
                 } else if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
                     diagnostic!(

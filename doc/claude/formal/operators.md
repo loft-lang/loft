@@ -43,7 +43,15 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                that compiles backs its form.
 
   (Op-Home)    the `self` type of an `operator` definition is declared in the same source as
-               the definition; on a built-in type it is refused.
+               the definition; on a built-in type it is refused, with one exception (@C206): a
+               two-operand form (`compare`, `plus`, `minus`, `times`, `divided_by`,
+               `remainder`) may take a built-in `self` (a number, a boolean, a character or a
+               text) when its other operand is a struct or enum declared in the same source —
+               `operator times(self: float, v: V2) -> V2` is what `2.0 * v` calls (Op-Left).  Only
+               the source of the right operand's type can write the pair, and the stdlib names
+               no type of a program, so no two definitions can claim it; nothing is commuted, and
+               `10.0 - v` is its own definition.  A text's `+` already appends any value
+               (F-Render), so `text + T` takes none.
 
   (Op-Shape)   `compare` takes `self` and one more parameter and answers `Ordering`; `plus`,
                `minus`, `times`, `divided_by` and `remainder` take `self` and one more parameter
