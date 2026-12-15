@@ -507,13 +507,20 @@ impl Run<'_> {
                 self.data.def_nr("OpFreeRef"),
                 self.data.def_nr("OpGetDbRef"),
             );
+            // A captured generator handle is released by the iterator's own cascade on the
+            // field (`t_8iterator_OpDropAll(OpGetField(self, off, _))`, `@FR-G-Hold`): the
+            // same slot free, spelled through the handle's field rather than a stored reference.
+            let (iter_drop, get_field) = (
+                self.data.def_nr("t_8iterator_OpDropAll"),
+                self.data.def_nr("OpGetField"),
+            );
             self.data.def(drop).code.walk(&mut |n| {
                 if let Value::Call(op, a) = n.unspan()
-                    && *op == free
+                    && (*op == free || (*op == iter_drop && iter_drop != u32::MAX))
                     && let [inner] = a.as_slice()
                     && let Value::Call(g, b) = inner.unspan()
-                    && *g == get
-                    && let [_, off] = b.as_slice()
+                    && ((*op == free && *g == get) || (*op == iter_drop && *g == get_field))
+                    && let [_, off, ..] = b.as_slice()
                     && let Value::Int(o) = off.unspan()
                 {
                     offs.insert(*o);

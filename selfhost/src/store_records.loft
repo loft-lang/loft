@@ -679,6 +679,11 @@ fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
       }
     }
     NdCall { def_nr: op, args } => {
+      // A handle retained into a field (`OpSetDbRef(r, f, OpCoroutineRetain(g))`, a stored
+      // generator) is the field's own hold, as one bound to a variable is.
+      if op == r.ops.set_dbref && len(args) == 3 {
+        mark_retain_leaves(r.sub_size, args[2]!, child_nids(r.sub_size, nid, 3)[2]!, r.ops.coro_retain, r.retain_binds);
+      }
       xv = first_var(args, 0);
       if (op == r.ops.free_ref || op == r.ops.free_if_distinct) && xv != null {
         x = xv!;
