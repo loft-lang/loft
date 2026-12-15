@@ -286,8 +286,10 @@ fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: b
     pts
   };
   any_param = false;
+  // The record a parameter's slot names is the caller's too (`@FR-H-RefHome`).
+  maybe_slot = !env_on("LOFT_RECORDS_NO_MAYBE_SLOT_END");
   for p in params {
-    if p.kind == PT_PARAM {
+    if p.kind == PT_PARAM || (maybe_slot && p.kind == PT_SLOT) {
       any_param = true;
     }
   }

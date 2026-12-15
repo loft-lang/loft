@@ -233,12 +233,20 @@ impl Run<'_> {
         // nothing at run time tells the paths apart, so on the one where it names the caller's
         // store, that store is released under the caller (the source-free's twin).  A guarded
         // end (`only`) asked its witness already.  `LOFT_RECORDS_NO_MAYBE_PARAM_END=1` leaves it
-        // unreported.
+        // unreported.  The record a parameter's slot names (`Pt::Slot`, a stored reference read
+        // off a holder the caller brought in) is the caller's in the same way: beside a store of
+        // this frame's own it is a join's answer adopted against the wrong witness, and the free
+        // releases the linked record under its home (`@FR-H-RefHome`, loft#2916).
+        // `LOFT_RECORDS_NO_MAYBE_SLOT_END=1` leaves that one unreported.
+        let maybe_slot =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_MAYBE_SLOT_END").is_some());
         if report
             && only.is_none()
             && how == "OpFreeRef"
             && params.len() > 1
-            && params.iter().any(|p| matches!(p, Pt::Param(_)))
+            && params
+                .iter()
+                .any(|p| matches!(p, Pt::Param(_)) || (maybe_slot && matches!(p, Pt::Slot(..))))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_MAYBE_PARAM_END").is_some())
         {
             let name = self.var_name(v);

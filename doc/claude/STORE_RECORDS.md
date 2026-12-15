@@ -231,7 +231,8 @@ neither the destination nor a bracket's protected argument names it: a call that
 argument on some path hands the caller's store to that free (`LOFT_RECORDS_NO_PARAM_SOURCE_FREE=1`
 leaves it unreported).  A plain free of a variable that may name the caller's store beside
 stores of the frame's own is one too: nothing at run time tells the paths apart
-(`LOFT_RECORDS_NO_MAYBE_PARAM_END=1`).  A record written whole through a `&` parameter that is
+(`LOFT_RECORDS_NO_MAYBE_PARAM_END=1`), and so is one that may name the record a parameter's
+stored reference links to (`h.link`, `@FR-H-RefHome`; `LOFT_RECORDS_NO_MAYBE_SLOT_END=1`).  A record written whole through a `&` parameter that is
 another argument's store (`out = args[1]!`, a view of `x`) is a wrong end as well: the caller's
 local then names a record it does not own, and its release frees it
 (`LOFT_RECORDS_NO_AMP_PARAM_STORE=1` leaves it unreported).  A capture a lambda reads out of its own closure record
@@ -362,7 +363,10 @@ the end.
 A bind that joins at run time, first or a reassignment, copies what lies in its witness's
 store and adopts the rest, so a store the value names while another variable holds it (a branch arm's call that
 answered into the frame's buffer) has both as holders, and a free through each is a second
-free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).
+free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).  The record a
+parameter's stored reference names lies outside the witness's store unless the witness names
+that record itself, so such a join adopts it, and the bound local then names the caller's
+record (`@FR-H-RefHome`; `LOFT_RECORDS_NO_JOIN_ADOPT_SLOT=1` reads it as copied).
 A native is read by its declaration: `-> T[p]` answers a view of parameter `p`, and a public
 native none of whose parameters holds a store answers a store of its own; any other native's
 answer is not followed (`LOFT_RECORDS_NO_NATIVE_ANSWERS=1` follows none).

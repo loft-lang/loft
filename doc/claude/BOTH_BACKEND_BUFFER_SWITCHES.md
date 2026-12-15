@@ -34,10 +34,13 @@ record into the field again where `h = T { …, f: h }` or `o.g = T { …, f: o.
 literal rebinding an enum local or a return buffer on a work reference again, and so also
 turns off `(R-Demote)`'s variant clause: the next bisect step for an enum list or tree.
 
-Three switches turn off how a call's argument is named for the copy-or-adopt of its answer
+Four switches turn off how a call's argument is named for the copy-or-adopt of its answer
 (`@FR-H-Free`, `@FR-H-FreeTwice`, scope pass, BOTH backends; the guards are
-`heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built` and
-`heap/H-FreeTwice/2638-…`).  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into
+`heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built`,
+`heap/H-FreeTwice/2638-…` and `heap/H-RefHome/2916-…`).  **`LOFT_NO_LINK_ARG_LIFT=1`** leaves a
+stored `reference<T>` read (`f(g.b, …)`) unbound: the answer is compared with `g`'s store
+instead of the linked one, so a record of the linked store is adopted and freed twice, and where
+no compare is made the record the callee made leaks.  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into
 the caller's buffer (`first(none())`) unnamed: the copy of the answer loses its source-free and
 the record the callee made leaks.  **`LOFT_NO_JOIN_ARG_LIFT=1`** leaves a `??`
 argument whose default the caller builds in a buffer unbound: an answer that is that default is
