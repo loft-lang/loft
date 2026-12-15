@@ -397,6 +397,9 @@ only thing written.
   - which of its functions keep no fn-ref buffer guard (`@guard_free`);
   - what it does with a parameter that can carry a closure (`@closure_params`): only calls
     it, or hands it back;
+  - what each function answers through its hidden result buffer (`@buffer`): always the
+    buffer it is handed, or that buffer or null — read by `buffer_guards::placed_verdict`, so
+    a caller frees no buffer a placed callee answers;
   - and no twin of a callee in another file: the work-buffer, transient-producer,
     append, destination, buffer-return and ranged-call twins are taken only of a callee whose
     body the unit sees (`Cx::body_seen`).
@@ -410,12 +413,20 @@ only thing written.
   measured on `p1`'s unit: no change in its compile time, 27 % more object.  The one-unit and
   the shipped build keep the smallest set.  Open: the features that link a library
   (`LOFT_ENGINE`, the fetch and TLS defines, `LOFT_FFI`) still follow the program.
+- **A body is any code.**  A rewrite can root a body in an insert rather than a block (a
+  library function answering a struct with an enum-vector field), so "has a loft body" asks
+  for any code, or a header that says the body is elsewhere (`Data::has_loft_body`).
+- **A placed signature's vectors have their wrapper types.**  A caller mints a lifted work
+  buffer by the vector's wrapper type (`main_vector<T>`), which a parse makes for every vector
+  it reads; placement makes the wrappers for every vector in a placed signature, or the
+  buffer's type number is the absent one.
 - **The type table** is defined by the shared unit with external linkage and declared
   (`extern`, no length) by every unit that names it (`units::unit_head`): its address stays a
   constant, which another unit's static table (an image's sidecar, a query plan) is
   initialised with.
 - **Measured:** `probes/ids/p1`–`p4`, `p6`, `p9`, `p12`–`p14` and the toy program's unit equal
-  the cut; `p5`, `p7`, `p15` differ only in type numbers.
+  the cut; `p5`, `p7`, `p15` differ only in type numbers.  The lil stage (`bench/lil_elab.loft`,
+  162 functions placed from headers) equals the cut: 8 s against 384 s for the whole build.
 
 ### B9 — the link unit from headers (M) — README `P5`
 
