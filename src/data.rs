@@ -12561,7 +12561,7 @@ impl Data {
     }
 
     /// @PLN99 Arc A completion — resolve ONLY a user-defined operator METHOD
-    /// (`t_<len><Type>_<fn>`, with the `τ?`→base fallback), and NOTHING ELSE: no
+    /// (`t_<len><Type>_<fn>`, under either nullability, `@FR-F-Recv`), and NOTHING ELSE: no
     /// `n_<fn>` global, no `possible`-map / built-in fallback.  `call_op` calls this
     /// BEFORE its built-in `possible` loop so a first-grade struct's OWN operator wins
     /// over built-in reference-identity (`==`) and conversion-coercion (`a - b` when a
@@ -12581,14 +12581,18 @@ impl Data {
         if type_nr == u32::MAX {
             return u32::MAX;
         }
+        // `@FR-F-Recv` — the receiver's own nullability first, then the other, as a call
+        // `a.m(b)` finds its method: a `τ` operand reaches `operator ⊕(self: τ?)` for free
+        // (`(N-Intro)`), and a `τ?` one falls back to `self: τ`.
         let base = self.key_type_name(type_nr);
         let sig = Self::sig_type_name(&base, tp);
-        let d_nr = self.source_nr(source, &Self::mangle_method(&sig, fn_name));
-        if d_nr != u32::MAX {
-            return d_nr;
-        }
-        if sig != base {
-            let d_nr = self.source_nr(source, &Self::mangle_method(&base, fn_name));
+        let other = if sig == base {
+            format!("{base}?")
+        } else {
+            base
+        };
+        for spelling in [&sig, &other] {
+            let d_nr = self.source_nr(source, &Self::mangle_method(spelling, fn_name));
             if d_nr != u32::MAX {
                 return d_nr;
             }
