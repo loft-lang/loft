@@ -8601,10 +8601,10 @@ use a separate collection or add after the loop"
         // the name resolves to whichever loop most recently bound it, exactly as the loop
         // variable does.
         //
-        // ⚠ STRICTLY ADDITIVE, and that is the property the whole cut rests on.  It fires
-        // only where `retype_would_be_refused` says the program is rejected TODAY, so no
-        // program that compiles can change behaviour.  The gate matters: an unconditional
-        // per-loop rebind would break the accumulator idiom — `for … { total = total + x.v }
+        // ⚠ It fires where `retype_would_be_refused` says the program is rejected, where the
+        // two binds differ in absence, and on pass 1 where the ended binding has no type yet
+        // (`loop_split_unforced`) — never between two typed binds that agree.  The gate
+        // matters: an unconditional per-loop rebind would break the accumulator idiom — `for … { total = total + x.v }
         // for … { total = total + 1 }` re-types nothing, so it must keep ONE binding, and a
         // fresh one would read an unwritten slot.  That predicate is conservative on
         // purpose; see its doc for why it is not a second opinion about `change_var_type`.
@@ -8636,7 +8636,14 @@ use a separate collection or add after the loop"
                 .retype_would_be_refused(var_nr, &s_type, &self.data)
                 // A bind that differs from the ended one in absence starts a binding too:
                 // `@FR-N-Join` joins the writes of one binding, not of two loops.
-                || self.vars.rebind_differs_in_absence(var_nr, &s_type))
+                || self.vars.rebind_differs_in_absence(var_nr, &s_type)
+                // Pass 1 cannot type the ended binding yet (it reads a struct or calls a
+                // function declared below), so it cannot tell a refusal from an acceptance.
+                // Bound onto the ended variable, the new binding's type became the ended
+                // one's, and pass 2's first bind of the ENDED binding met it as a type change
+                // (loft#2913).  Splitting there is the statement's split on both passes:
+                // pass 2's `start_loop` hands each loop the binding pass 1 gave it.
+                || self.loop_split_unforced(var_nr))
         {
             // The SOURCE spelling, not the bound one.  A variable already split once is
             // named `e#b1`, and registering the next split under that would key the third
