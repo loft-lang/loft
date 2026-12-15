@@ -1641,6 +1641,37 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       out += [param_why];
       continue;
     }
+    // `@FR-G-Sat` with `(Const-Value)` — a member's `const` is part of its signature: an
+    // implementation taking it plain would let the generic body's `const` value be written.
+    // Judged by the declaration (C124); a scalar or `text` is copied, an operator's operands
+    // are read-only whatever they are declared.
+    const_why = "";
+    if !el::def(e, found).operator_form {
+      fattrs: vector<ir::Attribute> = [];
+      for fa in el::def(e, found).attributes {
+        if !fa.hidden {
+          fattrs += [fa];
+        }
+      }
+      ci = 0;
+      for ca in c.attributes {
+        if ca.hidden {
+          continue;
+        }
+        if const_why == "" && ci < len(fattrs) {
+          fa = fattrs[ci]!;
+          ft = fa.typedef[0] ?? ir::TyVoid;
+          if ca.value_const && !fa.value_const && el_types::names_callers_value(ft) {
+            const_why = "`{method}` takes `{fa.name}` plain where the interface declares it `const` — declare `{fa.name}: const {source_type_name(e, ft)}`";
+          }
+        }
+        ci += 1;
+      }
+    }
+    if const_why != "" {
+      out += [const_why];
+      continue;
+    }
     // The implementor's return is part of satisfaction (@PLN125 A2a).
     rw = c.returned[0] ?? ir::TyVoid;
     want0 = if self_nr >= 0 { el_ex_base::substitute(rw, self_nr, concrete_type) } else { rw };

@@ -544,6 +544,9 @@ impl Parser {
                     }
                 }
             }
+            if misfit.is_none() && found != u32::MAX {
+                misfit = self.const_misfit(child_nr, found, Data::form_of_key(&method_suffix));
+            }
             if self.builtin_bound_satisfied(
                 (child_nr, &method_suffix, want, raw_found, concrete_nr),
                 &mut found,
@@ -1126,6 +1129,36 @@ impl Parser {
             let d = self.data.find_plain_method(u16::MAX, name, concrete);
             d != u32::MAX && !self.data.def(d).operator_form()
         }
+    }
+
+    /// `@FR-G-Sat` with binding.md `(Const-Value)` — a member's `const` is part of its signature:
+    /// a generic body hands a `const` value to the member, so an implementation that takes the
+    /// parameter plain would write through it.  Judged by the declaration, as every hand-off of
+    /// a `const` value is (C124): a plain parameter is refused even where the body only reads.
+    /// A scalar or `text` parameter takes its own copy and is not asked; an `operator`'s
+    /// operands are read-only whatever they are declared.
+    fn const_misfit(&self, member: u32, found: u32, method: &str) -> Option<String> {
+        if self.data.def(found).operator_form() {
+            return None;
+        }
+        let want = self
+            .data
+            .def(member)
+            .attributes
+            .iter()
+            .filter(|a| !a.hidden);
+        let have = self.data.def(found).attributes.iter().filter(|a| !a.hidden);
+        want.zip(have)
+            .find(|(w, h)| w.value_const && !h.value_const && Self::names_callers_value(&h.typedef))
+            .map(|(_, h)| {
+                format!(
+                    "`{method}` takes `{}` plain where the interface declares it `const` — \
+                     declare `{}: const {}`",
+                    h.name,
+                    h.name,
+                    h.typedef.source_name(&self.data)
+                )
+            })
     }
 
     pub(super) fn param_misfit(&self, found: u32, params: &[Type], method: &str) -> Option<String> {

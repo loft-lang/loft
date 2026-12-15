@@ -37,6 +37,13 @@ pub fn unlink(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// port: Parser::names_callers_value — does a plain parameter of this type name the caller's
+// value (a record, a reference enum, a collection), so a `const` value may not reach it (C124)?
+pub fn names_callers_value(pt: ir::TypeT) -> boolean {
+  peeled = base(peel_link(pt));
+  peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false })
+}
+
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;
