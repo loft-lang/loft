@@ -4,6 +4,7 @@
 // A keyed collection's key fields, judged for their TYPE once the file's second pass has read
 // every declaration: `type_of` queues each key it meets (`el::queue_key_check`), and
 // `run_key_checks` reports them at the type that named them.
+// Part of the parser (`@I58`).
 use ir;
 use el;
 use el_types;
