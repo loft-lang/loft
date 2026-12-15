@@ -1863,7 +1863,7 @@ impl Run<'_> {
                     run.shape.lost.insert(g.nodes[n as usize].site);
                 }
                 let t = run.walk_node(&g, w);
-                if matches!(own, Tgt::Node(_)) || run.replaces_walked_whole(&g, w, t) {
+                if !run.below_walked(&g, w, t) {
                     run.replace_walked(&mut g, t, &cause);
                 }
                 vec![g]
@@ -1888,23 +1888,29 @@ impl Run<'_> {
         Tgt::Unknown
     }
 
-    /// `@FR-I-Replace` — does replacing `w`, which names no store of its own and reaches the
-    /// walked collection in node `t` only through what it views, replace that collection?  Only
-    /// where `w` IS the walked collection — the local a walk keeps, or a link to it, of its
-    /// type.  A part below it (an element `v[i]`, a field of one) is written in place and the
-    /// walk goes on over the collection it started with, as `ReplacePlace::replaces` reads a
-    /// longer place.  A part of the collection's own type (a recursive record's child vector)
-    /// reads as the collection, which can only report more.
-    fn replaces_walked_whole(&self, g: &Graph, w: u16, t: Tgt) -> bool {
+    /// `@FR-I-Replace` — is `w` a part BELOW a collection a walk keeps in node `t`: a place
+    /// other than that collection's local whose type views it (an element `v[i]`, a field of
+    /// one, a link to either)?  Replacing such a part writes it in place, and the walk goes on
+    /// over the collection it started with — the parser reads a longer place the same way
+    /// (`ReplacePlace::replaces`).  The collection itself, a link to it and a record holding
+    /// it name no walked local in their deps, so their replacement stays a replacement.
+    fn below_walked(&self, g: &Graph, w: u16, t: Tgt) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
-        let peel = |tp: &crate::data::Type| match tp.base() {
-            crate::data::Type::RefVar(inner) => inner.base().clone(),
-            other => other.clone(),
-        };
-        let wt = peel(vars.tp(w));
-        g.holds
-            .values()
-            .any(|(c, n, _)| *n == t && (*c == w || peel(vars.tp(*c)).is_equal(&wt)))
+        g.holds.values().any(|&(c, n, _)| {
+            if n != t || c == w {
+                return false;
+            }
+            let mut todo = vec![(w, 0u8)];
+            while let Some((v, depth)) = todo.pop() {
+                if v != w && v == c {
+                    return true;
+                }
+                if depth < 3 && v < vars.count() {
+                    todo.extend(vars.tp(v).depend().into_iter().map(|d| (d, depth + 1)));
+                }
+            }
+            false
+        })
     }
 
     /// The collection in node `t` is replaced in place: every walk over it reads what replaced
