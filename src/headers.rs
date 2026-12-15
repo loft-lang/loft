@@ -17,7 +17,7 @@
 //! read by a program that numbers differently can show it: [`check_all`] writes headers in
 //! one run (`LOFT_WRITE_HEADERS=<dir>`) and compares them in another (`LOFT_CHECK_HEADERS`).
 
-use crate::data::{Data, DefType, Definition, Type, Value};
+use crate::data::{Data, Definition, Type, Value};
 use crate::database::{BASE_TYPES, Stores};
 use crate::lib_ids::TypeNames;
 use std::collections::{HashMap, HashSet};
@@ -148,7 +148,6 @@ impl Rows {
     }
 }
 
-#[cfg(feature = "mmap")]
 impl<'a> Numbers<'a> {
     /// A mapping between numbers of one program, where a type row stays as it is.
     pub(crate) fn plain(
@@ -738,6 +737,7 @@ fn calls_a_store_load(data: &Data, d: u32) -> bool {
 /// What a placed file's bodies do, which a caller asks and a declaration cannot answer: which
 /// functions have loft code (`Data::has_loft_body`) and which parameters each writes through
 /// (`use_analysis::callee_written_params`).  `placed` maps a header's place to its definition.
+#[cfg(feature = "mmap")]
 fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     data.bodied_elsewhere
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
@@ -1568,7 +1568,7 @@ fn make_vector_wrappers(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed
     let mut elms: Vec<Type> = Vec::new();
     for &d in placed {
         let def = data.def(d);
-        if def.def_type() != DefType::Function {
+        if def.def_type() != crate::data::DefType::Function {
             continue;
         }
         for tp in def

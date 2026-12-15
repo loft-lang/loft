@@ -998,6 +998,10 @@ pub struct Parser {
     placed_files: std::collections::HashSet<String>,
     /// @PLN249 — each placed file's header, kept until the program has laid out its types
     /// (`headers::read_values_again`, `between_passes`).
+    #[cfg_attr(
+        not(feature = "mmap"),
+        expect(dead_code, reason = "read only where headers are read, behind `mmap`")
+    )]
     placed_headers: Vec<crate::headers::PlacedFile>,
     /// The source the first pass gave each file it loaded (canonical path): the second pass
     /// loads the file at the same number (`use_add_file`).
