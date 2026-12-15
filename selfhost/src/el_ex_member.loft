@@ -15,6 +15,7 @@ use scope_fn;
 use fold;
 use el_vars;
 use el_types;
+use binds;
 use el_schema;
 use el_convert;
 use frame;
@@ -725,6 +726,17 @@ pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   }
 }
 
+// Every dep of a call's result names `buf`, the callee's hidden return buffer: none borrows a
+// parameter (`call_member_view`).
+fn buffer_only(dep: vector<integer>, buf: integer) -> boolean {
+  for a in dep {
+    if a != buf {
+      return false;
+    }
+  }
+  true
+}
+
 // `call_member_view`: a member `d` that owns a droppable, projected straight out of a user
 // function's fresh record (not `-> S?`), read where it lives — the record bound to a work ref
 // that adopts it and is released whole at its scope end.  Null for any other shape.  The copy
@@ -756,11 +768,16 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
             return null;
           }
           call_tp = el::def(e, fd).returned[0] ?? ir::TyVoid;
-          plain = match call_tp { TyReference { dep } => len(dep) == 0, _ => false };
-          if starts_with(el::def(e, fd).name, "Op") || !plain {
+          // A fresh record: its deps name no parameter, at most the callee's hidden return
+          // buffer, which a returned local is delivered through — the caller's own store.
+          buf = binds::hidden_return_buffer_attr(el::def(e, fd)) ?? -1;
+          fresh = match call_tp { TyReference { dep } => buffer_only(dep, buf), _ => false };
+          if starts_with(el::def(e, fd).name, "Op") || !fresh {
             return null;
           }
-          holder = el_vars::work_ref(vars, call_tp);
+          // The holder owns the record, so it carries no deps; a pass-2 site, its name an
+          // owner's, so the bind adopts the store the callee minted.
+          holder = el_vars::work_ref_p2(vars, match call_tp { TyReference { n } => ir::TyReference { n: n, dep: [] }, _ => call_tp });
           el_vars::mark_inline(vars, holder, "call_member_view");
           tp = ir::TyReference { n: d, dep: [holder] };
           na = [ir::NdVar { n: holder }] + pargs[1..];
