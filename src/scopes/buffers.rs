@@ -425,7 +425,7 @@ fn releases_what_it_held(data: &Data, tp: &Type) -> bool {
 
 /// The ops that name a store only to release it or to compare its identity: a buffer
 /// mentioned in nothing else is never read, so it needs no store.
-fn free_ops(data: &Data) -> Vec<u32> {
+pub(crate) fn free_ops(data: &Data) -> Vec<u32> {
     [
         "OpFreeRef",
         "OpFreeRefIfDistinct",

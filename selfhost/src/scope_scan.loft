@@ -155,6 +155,10 @@ pub struct Scopes {
   pub scan_depth: integer,
   pub lift_counter: integer,
   pub lift_vars: vector<integer>,
+  // The arm lifts a loop's pre-pass made, in the order the scan takes them: the joined binding
+  // and its temp, one entry each (`scope_args::pre_make_loop_arm_lifts`).
+  pub pre_lift_bound: vector<integer>,
+  pub pre_lift_tmp: vector<integer>,
   pub ncc_lifts: vector<integer>,
   pub ncc_home: vector<integer>,
   pub ncc_bound: vector<integer>,
@@ -923,11 +927,28 @@ pub fn snapshot_witness_for(s: Scopes, v: integer, base: integer, f: ir::Functio
 // port: scan.rs fn new_lift_var — a `__lift_N` temporary that owns an inline value, taking the
 // join witnesses `inline_struct_return` left for it.
 pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
+  tmp = alloc_lift_var(s, f, t);
+  attach_pending_join_witness(s, tmp);
+  put(s.lift_decl_depth, tmp, len(s.loops));
+  set_scope_of(s, tmp, s.scope);
+  tmp
+}
+
+// port: scan.rs fn alloc_lift_var — a `__lift_N` temp in the prologue's inits and the sweep's
+// order; the caller homes it.
+pub fn alloc_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", t);
   if !scope_fn::has(f.inline_refs, tmp) {
     f.inline_refs += [tmp];
   }
+  s.var_order += [tmp];
+  s.lift_vars += [tmp];
+  tmp
+}
+
+// port: scan.rs fn attach_pending_join_witness — the join witness a pending join hands the lift.
+pub fn attach_pending_join_witness(s: Scopes, tmp: integer) {
   witness = s.pending_join_witness;
   s.pending_join_witness = 65535;
   extra = copy_ints(s.pending_extra_witnesses);
@@ -940,11 +961,6 @@ pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
       }
     }
   }
-  put(s.lift_decl_depth, tmp, len(s.loops));
-  set_scope_of(s, tmp, s.scope);
-  s.var_order += [tmp];
-  s.lift_vars += [tmp];
-  tmp
 }
 
 // port: scan.rs fn lift_set — a lifted `??` whose default is a literal accumulator frees against
@@ -1252,6 +1268,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
         }
       }
       scope_scan_set::pre_arm_loop_literal_buffers(s, b, lp, f);
+      scope_args::pre_make_loop_arm_lifts(s, b, lp, f);
       ls = scope_convert::convert(s, b, lp, f, false);
       owned_after_body = copy_ints(s.owned_refs);
       s.owned_refs.clear();

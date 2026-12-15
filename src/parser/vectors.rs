@@ -1847,6 +1847,19 @@ impl Parser {
                 Type::RefVar(inner) => (n, *inner),
                 other => (n, other),
             })
+            // A capture's deps are the ENCLOSING function's variable numbers, which name
+            // unrelated locals in the lambda (`e: text["a3"]`, or out of range): the placeholder
+            // and every read of the capture borrowed one (loft#666's class).  The lambda reaches
+            // the value through its closure record (`@FR-L-CapScalar`, `@FR-L-CapHeap`), so the
+            // shape is all the type keeps.
+            // `LOFT_NO_CAPTURE_DEP_STRIP=1` keeps the enclosing numbers.
+            .map(|(n, t)| {
+                if crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_DEP_STRIP").is_some()) {
+                    (n, t)
+                } else {
+                    (n, t.without_deps())
+                }
+            })
             .collect();
         let mut owner: std::collections::HashMap<String, u32> = ctx
             .iter()

@@ -205,6 +205,7 @@ pub(super) fn run_scan_phase(
         scan_depth: 0,
         lift_counter: 0,
         lift_vars: Vec::new(),
+        pre_lifts: HashMap::default(),
         ncc_lifts: Vec::new(),
         ncc_home: HashMap::default(),
         ncc_bound: HashMap::default(),

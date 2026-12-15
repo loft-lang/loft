@@ -3555,11 +3555,16 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           if literal_backing_store(block[0]) >= 0 {
-            // The buffer renamed onto a local on the first pass: the literal is copied into it
-            // where it is returned (`parse_return`'s `clear + append + Return(buf)`).
+            // The buffer renamed onto a local on the first pass, or a result the first pass
+            // merged a visible parameter into (a parameter tail, copied into the buffer at the
+            // end): the literal is copied into it where it is returned (`parse_return`'s `clear +
+            // append + Return(buf)`).  A result naming only the buffer is renamed onto the tail
+            // literal instead, at the end (`rename_onto`), and its `return` copies nothing.
             rbuf = if e.first_pass { -1 } else { vector_buffer(e, vars) };
             rrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
-            if rbuf >= 0 && rrow >= 0 && el_vars::label(vars, rbuf) != "__retbuf" {
+            rdef = el::def(e, e.context);
+            merged_param = len([for ra in vars.start_ret_deps if ra >= 0 && ra < len(rdef.attributes) && !rdef.attributes[ra]!.hidden { ra }]) > 0;
+            if rbuf >= 0 && rrow >= 0 && (el_vars::label(vars, rbuf) != "__retbuf" || merged_param) {
               b = ir::NdVar { n: rbuf };
               return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, v.code, ir::NdInt { n: rrow }]), ir::NdReturn { inner: b }] }, ir::TyNever);
             }
@@ -3945,7 +3950,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && (x is NdNull) && len(el_types::deps(v.tp)) == 1 {
     ncc_d0 = el_types::deps(v.tp)[0]!;
     if ncc_d0 >= 0 && ncc_d0 < len(vars.vars) && !vars.vars[ncc_d0].argument && starts_with(el_vars::label(vars, ncc_d0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, ncc_d0))) == 0 && !made_in_loop(e, vars, ncc_d0) {
-      rename_onto(e, vars, rb, ncc_d0);
+      rename_onto_at_return(e, vars, rb, ncc_d0);
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
   }
@@ -4054,7 +4059,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     return ex(ir::NdReturn { inner: x }, ir::TyNever);
   }
   if w >= 0 && w_shape_ok && e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && (own_view || el_expressions::rename_candidate(e, vars, v.code, x) == w) {
-    rename_onto(e, vars, rb, w);
+    rename_onto_at_return(e, vars, rb, w);
   }
   // (The argument-view call answering in its own buffer is handed back as it stands: the
   // buffer it was renamed onto joins the result's borrows, `MergeAttr` on the second pass.)
@@ -4072,7 +4077,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // not renamed onto them: each is copied in, `materialize_match_value` below.)
   vmatch = match el_ir::unspan(x) { NdBlock { block: vmb } => vmb[0].name == "vector_match", _ => false };
   if w < 0 && e.first_pass && unrenamed && !el_expressions::buffer_bound(e) && branch_value(x) && owned_arms(e, vars, x) && first_arm_ref(vars, x) >= 0 && !vmatch {
-    rename_onto(e, vars, rb, first_arm_ref(vars, x));
+    rename_onto_at_return(e, vars, rb, first_arm_ref(vars, x));
   }
   // (A struct enum keeps `__retbuf`: the exit's work ref is minted and substituted out, on
   // both passes — `wrong_shape_for_buffer`.)
@@ -4369,7 +4374,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     mw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
     if e.first_pass {
       if unrenamed && !el_expressions::buffer_bound(e) {
-        rename_onto(e, vars, rb, mw);
+        rename_onto_at_return(e, vars, rb, mw);
         if !e.view_renamed.contains(d) {
           e.view_renamed += [d];
         }
@@ -4436,7 +4441,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     if e.first_pass {
       // (A struct enum's buffer is bound, never renamed: `wrong_shape_for_buffer`.)
       if unrenamed && !el_expressions::buffer_bound(e) && !el_convert::struct_enum(el_types::base(result)) {
-        rename_onto(e, vars, rb, pw);
+        rename_onto_at_return(e, vars, rb, pw);
       } else {
         el_vars::unregister_work_ref(vars, pw);
         if unrenamed && el_convert::struct_enum(el_types::base(result)) {
@@ -4460,7 +4465,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
           e.b.data.definitions[d].returned = [el_types::with_deps(lret, el_types::deps(lret) + [lba])];
         }
       } else {
-        rename_onto(e, vars, rb, pw);
+        rename_onto_at_return(e, vars, rb, pw);
         unrenamed = false;
       }
     }
@@ -4495,7 +4500,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     jdeep = el_expressions::ls_views_local(e, vars, el_types::deps(v.tp));
     jw = if jdeep { el_vars::work_ref(vars, if jenum { ir::TyReference { n: jtd, dep: [] } } else { el_types::without_deps(el_types::base(result)) }) } else { -1 };
     if jdeep && unrenamed && !el_expressions::buffer_bound(e) && !jenum {
-      rename_onto(e, vars, rb, jw);
+      rename_onto_at_return(e, vars, rb, jw);
     } else {
       if e.first_pass && jw >= 0 {
         el_vars::unregister_work_ref(vars, jw);
@@ -4545,7 +4550,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
         if deep {
           nw = el_vars::work_ref(vars, el_types::without_deps(el_types::base(result)));
           if unrenamed && !el_expressions::buffer_bound(e) {
-            rename_onto(e, vars, rb, nw);
+            rename_onto_at_return(e, vars, rb, nw);
           } else if e.first_pass {
             el_vars::unregister_work_ref(vars, nw);
           }

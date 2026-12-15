@@ -619,9 +619,21 @@ impl Scopes<'_> {
                 // the arm that first bound it — `@FR-B-Scope` puts it at the statement — so a
                 // `for` loop after the `if` took its slot and the arm's value read back empty
                 // (loft#2636).
-                let deps_ready = function.tp(resolved).depend().iter().all(|d| {
-                    *d == resolved || self.var_scope.contains_key(d) || result.contains(d)
-                });
+                // A vector's null-init reads no dep: it mints the local's own store or writes
+                // the null sentinel (`gen_set_first_vector_null`, the nullable twin).  A dep
+                // still to come — the subject temp of a later `x = alt(x) ?? x` that `x` may
+                // adopt — refused it all the same, so the local was homed in the arm that
+                // first bound it, and the binds after the `if` split it into a fresh variable
+                // read before any bind (`@FR-B-Scope`: the slot reads empty or poisoned).
+                // `LOFT_NO_VECTOR_PREINIT_ANY_DEP=1` refuses it again.
+                let reads_no_dep = matches!(function.tp(resolved).base(), Type::Vector(_, _))
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_NO_VECTOR_PREINIT_ANY_DEP").is_some()
+                    );
+                let deps_ready = reads_no_dep
+                    || function.tp(resolved).depend().iter().all(|d| {
+                        *d == resolved || self.var_scope.contains_key(d) || result.contains(d)
+                    });
                 if !self.var_scope.contains_key(&resolved)
                     && needs_pre_init(function.tp(resolved))
                     && deps_ready

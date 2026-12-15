@@ -46,6 +46,7 @@ pub mod push_window;
 pub mod quiet_log;
 pub mod range;
 pub mod ranged_call;
+pub mod rebind_buffer;
 pub mod ret_adopt;
 pub mod store_text_borrow;
 pub mod stream;

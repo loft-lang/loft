@@ -230,7 +230,7 @@ fn fresh_rebind(b: ir::Bundle, code: ir::Node, d: integer, op: ir::Node, param: 
               return false;
             }
           }
-          ir_buffer_guards::answers_live_buffer(b, callee, []) && fresh_buffer(b, code, buf, d, ops.free)
+          binds::answers_live_buffer(b, callee, []) && fresh_buffer(b, code, buf, d, ops.free)
         },
         NdVar { n: src } => src != wit && is_var_copy_rebind(b, ops.own_ops, d, param, val, src),
         NdBlock { block } => {

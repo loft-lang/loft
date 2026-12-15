@@ -46,6 +46,7 @@ rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_N
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_REBIND_TURN	MISS
 rules/heap/H-Drop/2751-a-member-of-a-struct-literal-temp-handed-on-is-released-once.loft	LOFT_NO_LITERAL_MEMBER_VIEW	MISS
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
+rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	MISS
 rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
 rules/heap/H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
 rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	LOFT_NO_CLEAR_RELEASE	MISS

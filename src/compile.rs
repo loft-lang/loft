@@ -203,6 +203,11 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // variables, on both backends.  Last: it renumbers variables the passes above name.
     // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
     // guards nothing; asked of `re_bind` on the closed program, so after every pass above.
+    // @PLN239 P3 S5 — a call rebind hands its local as the return buffer; ahead of the let-go
+    // cut, which reads the `re_bind` answer this changes.
+    crate::timeout::checkpoint_phase("close/rebind_buffer");
+    crate::opt::rebind_buffer::rewrite_program(data);
+    laps.lap("rebind_buffer");
     crate::timeout::checkpoint_phase("close/viewer_let_go");
     crate::opt::viewer_let_go::rewrite_program(data);
     laps.lap("viewer_let_go");

@@ -4157,6 +4157,7 @@ impl Parser {
                 self.add_capture_owner_slots(self.context);
                 self.box_nested_capture_attrs(self.context);
                 self.reject_shared_mutable_scalar_captures(self.context);
+                self.unrename_mixed_mid_return_locals(self.context);
             }
             // reset transient closure state after each function body.
             // Without this, a lambda inside make_adder leaks last_closure_work_var

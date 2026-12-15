@@ -3886,6 +3886,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if e.first_pass {
       withdraw_written_text_buffers(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
+      el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!);
     }
     // `infer_function_null_safe` (@PLN46 W3): a function whose every parameter is null-guarded
     // at its entry (`if p == null { return … }`) is `#null_safe` without saying so.

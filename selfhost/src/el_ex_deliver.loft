@@ -47,6 +47,14 @@ fn bind_local(vars: el_vars::Vars, tail: ir::Node, allow_opt: boolean = false) -
   }
 }
 
+// The dense vector parameter a tail answers whole (`… a }`), the caller's own, or -1.
+fn param_tail(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> integer {
+  match tail {
+    NdVar { n } => if vars.vars[n].argument && !hidden_param(e, vars, n) && (el_vars::tp(vars, n) is TyVector) { n } else { -1 },
+    _ => -1
+  }
+}
+
 // The `return`s in `ops` that answer a slice's own `iter_vec` build.
 fn slice_returns(ops: vector<ir::Node>) -> integer {
   r = 0;
@@ -226,6 +234,20 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           }
         }
         if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > allowed_nulls {
+          el::refuse(e, "a vector `return` before the body's end");
+          return code;
+        }
+        code = ir::NdBlock { block: [bl] };
+      } else if tail_buf < 0 && param_tail(e, vars, tail) >= 0 && !(result is TyOptional) && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::buffer_returns(mids, rb) {
+        // A parameter tail (`fn w(a) { if c { return [..]; } a }`): every earlier `return`
+        // delivers into the buffer (`deliver_mid_vector_returns`), and the tail is copied in by
+        // `copy_borrow_tail_into_retbuf` below (`borrow_tail_copy_104`).
+        for op in bl.operators {
+          if op#index < len(bl.operators) - 1 {
+            bl.operators[op#index] = mid_deliver(e, vars, op, rb, row);
+          }
+        }
+        if el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], rb) > 0 {
           el::refuse(e, "a vector `return` before the body's end");
           return code;
         }

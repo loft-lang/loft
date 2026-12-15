@@ -218,6 +218,22 @@ pub(crate) struct SlotLinkFacts {
 /// lookup nor a whole write builds the owned `String` key: a name is spelled into the map
 /// only when a `&` bind or a hand-on gives it facts that can matter.  Keying every write
 /// cost two allocations per assignment on the front-end pins (`tests/frontend_counts.rs`).
+/// One rename of a local onto the return buffer at a mid-body `return` on pass 1, with what
+/// the rename changed, so [`Parser::unrename_mixed_mid_return_locals`] can take it back.
+pub(crate) struct MidReturnRename {
+    /// The local renamed onto the buffer.
+    pub(crate) local: u16,
+    /// The buffer's attribute.
+    pub(crate) attr: usize,
+    /// The `__retbuf` placeholder the rename retired, or `u16::MAX`.
+    pub(crate) placeholder: u16,
+    /// The local's `defined` and `stack_allocated` flags before it became the argument.
+    pub(crate) defined: bool,
+    pub(crate) stack_allocated: bool,
+    /// The placeholder's skip-free flag before the rename set it.
+    pub(crate) placeholder_skip_free: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct SlotLinks {
     facts: HashMap<(u32, String), SlotLinkFacts>,
@@ -1910,6 +1926,13 @@ pub struct Parser {
     /// The `referenced_locals` pass 2 has seen assigned already: the next `=` is a
     /// reassignment.
     pub(crate) referenced_assigned: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// `@FR-O-Witness` with `@FR-O-Buffer` — pass 1's renames of a local onto the return
+    /// buffer at a mid-body `return`, by function.  Read once the body is whole
+    /// ([`Parser::unrename_mixed_mid_return_locals`]).
+    pub(crate) mid_return_renames: HashMap<u32, Vec<MidReturnRename>>,
+    /// The locals, by (function, name), that pass 1 renamed at a mid-body `return` and found
+    /// bound from a `??`: pass 2 never renames them onto the buffer.
+    pub(crate) mixed_mid_return_locals: HashSet<(u32, String)>,
     /// `@FR-H-RefHome` — the tuple locals' `S?` members a stored `reference<T>` was set to, as
     /// (function, tuple, member), kept across both passes; and those pass 2 has parsed the
     /// reference of so far.  A whole write of such a member is refused where the reference
@@ -2871,6 +2894,8 @@ impl Parser {
             referenced_members: crate::fxhash::FxHashSet::default(),
             referenced_members_seen: crate::fxhash::FxHashSet::default(),
             referenced_assigned: crate::fxhash::FxHashSet::default(),
+            mid_return_renames: HashMap::new(),
+            mixed_mid_return_locals: HashSet::new(),
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),

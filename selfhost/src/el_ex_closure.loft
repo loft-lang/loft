@@ -192,6 +192,9 @@ fn first_pass_record(e: el::El, vars: el_vars::Vars, rec_nm: text, cnames: vecto
     if wr && !((record_type(e, ct) || el_convert::struct_enum(el_types::base(ct))) && !(ct is TyOptional)) && !shared_coll && el_cell::cell_name(e, ct) != "" {
       rwritten += [c];
     }
+    // A capture borrows nothing of the lambda's frame: the enclosing function's dep numbers
+    // would name its unrelated locals, loft#666's class (Rust's `Parser::enter_capture_scope`
+    // keeps them only under LOFT_NO_CAPTURE_DEP_STRIP; the port strips always).
     rcaps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
   }
   build_closure_record(e, vars, rec_nm, rcaps, body, rwritten)

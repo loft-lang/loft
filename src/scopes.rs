@@ -82,7 +82,7 @@ mod branches;
 mod buffer_detach;
 mod buffers;
 mod by_index;
-pub(crate) use buffers::body_block_mut;
+pub(crate) use buffers::{body_block_mut, free_ops};
 pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
@@ -260,6 +260,9 @@ struct Scopes<'s> {
     /// `OpFreeRef(__lift_N)` at function exit reads a slot that was never
     /// allocated along every execution path.
     lift_vars: Vec<u16>,
+    /// The arm lifts a loop's pre-pass made, per joined binding, in the order the scan takes
+    /// them (`Scopes::pre_make_loop_arm_lifts`).
+    pre_lifts: HashMap<u16, std::collections::VecDeque<u16>>,
     /// The subject temps of inline owned `??` values (`Scopes::ncc_statement_scope`): the
     /// statement's, as a lift is, so a value block's hoist moves them as it moves a lift.
     ncc_lifts: Vec<u16>,

@@ -510,6 +510,7 @@ impl Scopes<'_> {
                 // names pointing at that store on the next pass, so an exit ahead of the
                 // rebind needs the pairing before the body's statements are scanned.
                 self.pre_arm_loop_literal_buffers(lp, function, data);
+                self.pre_make_loop_arm_lifts(lp, function, data);
                 let ls = self.convert(lp, function, data, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the
@@ -1713,10 +1714,27 @@ impl Scopes<'_> {
     }
 
     pub(super) fn new_lift_var(&mut self, function: &mut Function, tp: &Type) -> u16 {
+        let tmp = self.alloc_lift_var(function, tp);
+        self.attach_pending_join_witness(tmp);
+        self.lift_decl_depth.insert(tmp, self.loops.len());
+        self.var_scope.insert(tmp, self.scope);
+        tmp
+    }
+
+    /// A `__lift_N` temp: null-initialised in the prologue (`lift_vars`) and in the sweep's
+    /// order (`var_order`).  The caller homes it (`var_scope`, `lift_decl_depth`).
+    pub(super) fn alloc_lift_var(&mut self, function: &mut Function, tp: &Type) -> u16 {
         self.lift_counter += 1;
         let name = format!("__lift_{}", self.lift_counter);
         let tmp = function.add_temp_var(&name, tp);
         function.mark_inline_ref(tmp);
+        self.var_order.push(tmp);
+        self.lift_vars.push(tmp);
+        tmp
+    }
+
+    /// The join witness a pending join hands the lift it binds (`pending_join_witness`).
+    pub(super) fn attach_pending_join_witness(&mut self, tmp: u16) {
         let witness = self.pending_join_witness.replace(u16::MAX);
         let extra = self.pending_extra_witnesses.take();
         if witness != u16::MAX {
@@ -1725,11 +1743,6 @@ impl Scopes<'_> {
                 self.lift_extra_witnesses.insert(tmp, extra);
             }
         }
-        self.lift_decl_depth.insert(tmp, self.loops.len());
-        self.var_scope.insert(tmp, self.scope);
-        self.var_order.push(tmp);
-        self.lift_vars.push(tmp);
-        tmp
     }
 
     /// loft#722 — the variables a block's RESULT may point INTO.

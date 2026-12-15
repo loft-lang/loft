@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+use el_length;
 use fold;
 use el_vars;
 use el_types;
@@ -558,6 +559,89 @@ pub fn hidden_ref_arg(vars: el_vars::Vars, args: vector<ir::Node>) -> integer {
     }
   }
   -1
+}
+
+// `rename_onto` at a `return` statement: on pass 1 the rename is recorded with the flags it
+// changes, so the body's end can take it back (`Parser::mid_return_renames`).
+pub fn rename_onto_at_return(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
+  a = attr_nr(el::def(e, e.context), "__retbuf");
+  if e.first_pass && a >= 0 && !starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
+    e.mid_renames += [el::MidRename { fn_nr: e.context, local: v, attr: a, placeholder: rb, defined: el_vars::was_defined(vars, v), stack_allocated: vars.vars[v].stack_allocated, placeholder_skip_free: rb >= 0 && vars.vars[rb].skip_free }];
+  }
+  rename_onto(e, vars, rb, v);
+}
+
+// Does the syntax under `n` bind `name` from a `??` whose subject a temp holds — Rust's `Set` of
+// an `ncc` block (`binds_from_coalesce`)?  A `??` over anything but a local holds its subject in
+// a `__ncc_N` first (`el_ex_bind::runs_a_call`); a lambda's body is a function of its own.
+fn syn_binds_from_coalesce(e: el::El, n: integer, name: text) -> boolean {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return false;
+  }
+  av = match e.p.nodes[n] {
+    SAssign { op, target, e: ae } => if op == "=" && ae != null && (match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false }) { ae! } else { -1 },
+    SLet { name: ln, e: le } => if ln == name && le != null { le! } else { -1 },
+    _ => -1
+  };
+  while av >= 0 && e.p.nodes[av] is SParen {
+    av = match e.p.nodes[av] { SParen { e: pe } => pe ?? -1, _ => -1 };
+  }
+  if av >= 0 {
+    match e.p.nodes[av] {
+      SBin { op: bop, l: bl } => { if bop == "??" && !(e.p.nodes[bl] is SName) { return true; } },
+      _ => {}
+    }
+  }
+  for c in el_length::children(e, n) {
+    if syn_binds_from_coalesce(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-O-Witness` with `@FR-O-Buffer` (`Parser::unrename_mixed_mid_return_locals`): at the end of
+// a body's first pass, a local renamed onto the buffer at a `return` and bound from a `??`
+// gives the buffer its name back, the variable table its flags back, and pass 2 never renames
+// it.  `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
+pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, body: integer) {
+  mine = [for r in e.mid_renames if r.fn_nr == d { r }];
+  e.mid_renames = [for r in e.mid_renames if r.fn_nr != d { r }];
+  if env_variable("LOFT_NO_MIXED_MID_RETURN_UNRENAME") != null {
+    return;
+  }
+  for r in mine {
+    name = el_vars::name_of(vars, r.local);
+    if !syn_binds_from_coalesce(e, body, name) {
+      continue;
+    }
+    if attr_nr(el::def(e, d), name) != r.attr {
+      continue;
+    }
+    e.b.data.definitions[d].attributes[r.attr].name = "__retbuf";
+    e.b.data.definitions[d].attributes[r.attr].name_made = true;
+    vars.vars[r.local].argument = false;
+    vars.defined[r.local] = r.defined;
+    vars.vars[r.local].stack_allocated = r.stack_allocated;
+    if r.placeholder >= 0 {
+      el_vars::become_argument(vars, r.placeholder);
+      if !r.placeholder_skip_free {
+        vars.vars[r.placeholder].skip_free = false;
+      }
+    }
+    e.mixed_mid_fn += [d];
+    e.mixed_mid_name += [name];
+  }
+}
+
+// Did pass 1 find the local named `n` renamed at a `return` and bound from a `??`?
+pub fn mixed_mid_return(e: el::El, n: text) -> boolean {
+  for f in e.mixed_mid_fn {
+    if f == e.context && e.mixed_mid_name[f#index] == n {
+      return true;
+    }
+  }
+  false
 }
 
 // `RetPromotion::Rename` itself: the `__retbuf` attribute takes `v`'s name, the placeholder

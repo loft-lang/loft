@@ -581,7 +581,7 @@ pub struct Header {
     /// stores it nowhere, and a declaration has no body to ask.
     pub closure_params: Vec<(u32, u16, u8)>,
     /// What each own loft function that takes a hidden return buffer answers, by `(place,
-    /// bits)` ([`BUFFER_LIVE`], [`BUFFER_LIVE_OR_NULL`], [`BUFFER_ITS`]): a caller drops the
+    /// bits)` ([`BUFFER_LIVE`], [`BUFFER_LIVE_OR_NULL`]): a caller drops the
     /// guard on, or rebinds to, a buffer the callee always answers, and a declaration has no
     /// body to ask.
     pub buffers: Vec<(u32, u8)>,
@@ -758,9 +758,6 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
 pub const BUFFER_LIVE: u8 = 1;
 /// [`Header::buffers`]: the function answers its live buffer or null on every exit.
 pub const BUFFER_LIVE_OR_NULL: u8 = 2;
-/// [`Header::buffers`]: the function answers its hidden buffer on every exit and writes that
-/// slot only by a mint (`use_analysis::answers_its_buffer`).
-pub const BUFFER_ITS: u8 = 4;
 
 /// [`Header::buffers`]: by place among the file's declarations, what each loft function with a
 /// hidden return buffer answers.
@@ -777,9 +774,6 @@ fn buffers_of(data: &Data, own: &[u32]) -> Vec<(u32, u8)> {
             }
             if crate::opt::buffer_guards::answers_live_buffer_or_null(data, d) {
                 bits |= BUFFER_LIVE_OR_NULL;
-            }
-            if crate::use_analysis::answers_its_buffer(data, d) {
-                bits |= BUFFER_ITS;
             }
             (bits != 0).then_some((i as u32, bits))
         })
