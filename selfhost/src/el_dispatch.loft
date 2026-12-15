@@ -1662,7 +1662,23 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
           fa = fattrs[ci]!;
           ft = fa.typedef[0] ?? ir::TyVoid;
           if ca.value_const && !fa.value_const && el_types::names_callers_value(ft) {
-            const_why = "`{method}` takes `{fa.name}` plain where the interface declares it `const` — declare `{fa.name}: const {source_type_name(e, ft)}`";
+            // A struct enum's method dispatches to its variants: name the variant that is plain.
+            shown = source_type_name(e, ft);
+            en = match el_types::base(el_types::peel_link(ft)) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+            if en >= 0 {
+              for vd in e.b.data.definitions {
+                if vd.def_type == el::DT_ENUM_VALUE && vd.parent == en && shown == source_type_name(e, ft) {
+                  vf = el_ex_member::find_fn(e, method, ir::TyReference { n: vd#index, dep: [] });
+                  if vf >= 0 {
+                    vis = [for va in el::def(e, vf).attributes if !va.hidden { va }];
+                    if ci < len(vis) && !vis[ci]!.value_const {
+                      shown = vd.name;
+                    }
+                  }
+                }
+              }
+            }
+            const_why = "`{method}` takes `{fa.name}` plain where the interface declares it `const` — declare `{fa.name}: const {shown}`";
           }
         }
         ci += 1;
@@ -2853,6 +2869,26 @@ pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
 // returned text local, `acc`): it is marked `hidden`, and arity reads that flag, never a `__`
 // spelling, so it is not counted as one argument too many (`@FR-F-Arity`, loft#2780).
 #long "inherited"
+// Does every implementation in `nrs` declare the parameter `param` `const` ("" = `self`)?
+fn all_impls_const(e: el::El, nrs: vector<integer>, param: text) -> boolean {
+  for nr in nrs {
+    found = false;
+    for a in el::def(e, nr).attributes {
+      if param == "" {
+        found = a#index == 0 && a.value_const;
+        break;
+      }
+      if a#index > 0 && !a.hidden && a.name == param && a.value_const {
+        found = true;
+      }
+    }
+    if !found {
+      return false;
+    }
+  }
+  true
+}
+
 fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if en < 0 || len(nrs) == 0 {
     return;
@@ -2931,9 +2967,11 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   raw_self_t = el::def(e, from).attributes[0]!.typedef[0] ?? ir::TyVoid;
   base_self_t = ir::TyEnum { n: en, is_ref: true, dep: [] };
   self_t = if raw_self_t is TyRefVar { ir::TyRefVar { inner: base_self_t } } else { base_self_t };
-  args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: false, dflt: ir::NdNull }];
+  // `@FR-Const-Value` (C124) — a dispatcher's parameter is `const` exactly when every variant's
+  // implementation declares it so: it hands what it is given to one of them.
+  args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: all_impls_const(e, nrs, ""), dflt: ir::NdNull }];
   for a in visible[..common] {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
+    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: all_impls_const(e, nrs, a.name), dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
   }
   // (The arms write into the caller's buffers: the first implementation's hidden ones are the
   // dispatcher's own parameters, a text result's `___tret_N` added as any text function's is.)
