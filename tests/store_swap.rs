@@ -391,9 +391,10 @@ fn a_copied_answer_is_exchanged_into_the_store_the_local_holds() {
         "--interpret under the switch: the answer"
     );
     assert_eq!(off, 8, "--interpret: the stores made without the exchange");
-    // With the copy variant (the default), `either@cp3` answers its buffer and the literal
-    // the parser placed in a buffer for the shared callee is copied into `x` (p4-design.md
-    // § S6b, owed): eight stores, no bracket.
+    // With the copy variant (the default), `x = either(u, w, i)` hands `x` to the call as its
+    // return buffer (`LOFT_NO_REBIND_AS_BUFFER`, @FR-O-Buffer): `either` copies the chosen arm
+    // into the store `x` holds, so the variant makes as few stores as the exchange.  With the
+    // hand-off switched off, the literal is freed and the callee mints: eight.
     let (variant, out) = interpreter_makes(&[("LOFT_NO_COPY_BRACKET", "")]);
     assert_eq!(
         out.trim(),
@@ -401,8 +402,21 @@ fn a_copied_answer_is_exchanged_into_the_store_the_local_holds() {
         "--interpret with the copy variant: the answer"
     );
     assert_eq!(
-        variant, 8,
+        variant, 6,
         "--interpret with the copy variant: the stores made"
+    );
+    let (minted, out) = interpreter_makes(&[
+        ("LOFT_NO_COPY_BRACKET", ""),
+        ("LOFT_NO_REBIND_AS_BUFFER", "1"),
+    ]);
+    assert_eq!(
+        out.trim(),
+        "16 5 7",
+        "--interpret with the copy variant, no hand-off: the answer"
+    );
+    assert_eq!(
+        minted, 8,
+        "--interpret with the copy variant, no hand-off: the stores made"
     );
     let (n, out) = strict_swaps("--native", "copied", ANSWER_COPIED);
     assert_eq!(out.trim(), "16 5 7", "--native: the answer");
