@@ -5660,8 +5660,17 @@ impl Parser {
         if self.first_pass || !self.literal_values_are_pure(bl) {
             return;
         }
+        self.stage_param_reads(&mut bl.operators, buf_var, &viewers);
+    }
+
+    /// `@FR-R-InPlaceLiteral`'s staging clause: each scalar field write of the literal whose
+    /// value reads a by-value parameter of the literal's type (through one of `viewers`) gets
+    /// its value staged into a temp ahead of the first write, so every field is read before any
+    /// is overwritten.  A text, reference or enum field is left as written: the scope pass
+    /// declines the site instead.
+    fn stage_param_reads(&mut self, ops: &mut Vec<Value>, buf_var: u16, viewers: &HashSet<u16>) {
         let mut staged: Vec<Value> = Vec::new();
-        for op in &mut bl.operators {
+        for op in ops.iter_mut() {
             let Value::Call(d, args) = op else { continue };
             let name = self.data.def(*d).name();
             if !name.starts_with("OpSet")
@@ -5685,8 +5694,8 @@ impl Parser {
             staged.push(v_set(tmp, val));
         }
         if !staged.is_empty() {
-            staged.append(&mut bl.operators);
-            bl.operators = staged;
+            staged.append(ops);
+            *ops = staged;
         }
     }
 

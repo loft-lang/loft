@@ -2050,6 +2050,34 @@ impl Parser {
         Type::Boolean
     }
 
+    /// `@FR-Op-EnumNum`, `@C204` — `code <=> right` for two values of one plain enum: the
+    /// integer comparison of their variant numbers, written into `code`.  `None` when the
+    /// stdlib lacks either operator, and `code` is left as it was.
+    fn compare_variant_numbers(&mut self, code: &mut Value, right: &Value) -> Option<Type> {
+        let to_int = self.data.def_nr("OpConvIntFromEnum");
+        let int_cmp = self
+            .data
+            .find_op_method(u16::MAX, "compare", &crate::data::I32);
+        if to_int == u32::MAX || int_cmp == u32::MAX {
+            return None;
+        }
+        let int = self.data.def(int_cmp).attributes[0].typedef.clone();
+        let left = Value::Call(to_int, vec![code.clone()]);
+        let right = Value::Call(to_int, vec![right.clone()]);
+        let mut call = Value::Null;
+        let tp = self.call_nr(
+            &mut call,
+            int_cmp,
+            &[left, right],
+            &[int.clone(), int],
+            true,
+            &[],
+            None,
+        );
+        *code = call;
+        Some(tp)
+    }
+
     /// `@FR-Op-Order` (@PLN236 C9) — `a <=> b` is ONE call of the left operand's `operator
     /// compare`, answering its `Ordering`: the form of `compare`, which is not called by name
     /// (`@FR-Op-Name`).  A program type's member is found as `<` finds it (`operator_compare`,
@@ -2105,28 +2133,9 @@ impl Parser {
             && let (Type::Enum(l, false, _), Type::Enum(r, false, _)) =
                 (left_tp.base(), right_tp.base())
             && l == r
+            && let Some(tp) = self.compare_variant_numbers(code, &right)
         {
-            let to_int = self.data.def_nr("OpConvIntFromEnum");
-            let int_cmp = self
-                .data
-                .find_op_method(u16::MAX, "compare", &crate::data::I32);
-            if to_int != u32::MAX && int_cmp != u32::MAX {
-                let int = self.data.def(int_cmp).attributes[0].typedef.clone();
-                let left = Value::Call(to_int, vec![code.clone()]);
-                let right = Value::Call(to_int, vec![right]);
-                let mut call = Value::Null;
-                let tp = self.call_nr(
-                    &mut call,
-                    int_cmp,
-                    &[left, right],
-                    &[int.clone(), int],
-                    true,
-                    &[],
-                    None,
-                );
-                *code = call;
-                return if tp.is_unknown() { answer } else { tp };
-            }
+            return if tp.is_unknown() { answer } else { tp };
         }
         if cmp == u32::MAX {
             if !self.first_pass && !refused {

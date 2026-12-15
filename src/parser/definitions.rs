@@ -2598,27 +2598,35 @@ impl Parser {
             );
             return;
         }
-        // `@FR-Op-EnumNum`, `@C204` — a plain enum is ordered by its declaration, the order its
-        // `<`, a keyed collection and a walk already use, so a `compare` of its own would give it
-        // a second order: refused where it is written, naming the two ways to sort otherwise.
-        if fn_name == "compare"
-            && matches!(first.typedef.base(), Type::Enum(_, false, _))
-            && crate::keys::enum_declared_order_enabled()
-        {
-            let t = self.data.def(own).name().to_string();
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "`{t}` is ordered by its declaration, so it takes no `operator compare`: sort by \
-                 another order with `sort_by` and a key, or give that order to a struct that \
-                 holds a `{t}`"
-            );
+        if self.refuse_plain_enum_compare(fn_name, &first.typedef, own) {
             return;
         }
         if matches!(fn_name, "next" | "to_text") {
             return; // shape checked above
         }
         self.check_operator_shape(fn_name, symbol, visible.len(), result, own);
+    }
+
+    /// `@FR-Op-EnumNum`, `@C204` — a plain enum is ordered by its declaration, the order its
+    /// `<`, a keyed collection and a walk already use, so a `compare` of its own would give it
+    /// a second order: refused where it is written, naming the two ways to sort otherwise.
+    /// Answers whether it refused.
+    fn refuse_plain_enum_compare(&mut self, fn_name: &str, self_tp: &Type, own: u32) -> bool {
+        if fn_name != "compare"
+            || !matches!(self_tp.base(), Type::Enum(_, false, _))
+            || !crate::keys::enum_declared_order_enabled()
+        {
+            return false;
+        }
+        let t = self.data.def(own).name().to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{t}` is ordered by its declaration, so it takes no `operator compare`: sort by \
+             another order with `sort_by` and a key, or give that order to a struct that holds a \
+             `{t}`"
+        );
+        true
     }
 
     /// `@FR-Op-Shape` — the parameter count and result an arithmetic, unary or `compare`
