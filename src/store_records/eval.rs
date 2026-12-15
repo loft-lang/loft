@@ -1403,6 +1403,11 @@ impl Run<'_> {
         }
         let mut target: Option<u16> = None;
         let mut other = false;
+        /// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
+        fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
+            let Value::Var(v) = a else { return false };
+            vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+        }
         fn walk(
             node: &Value,
             link: u16,
@@ -1431,9 +1436,9 @@ impl Run<'_> {
                             && !crate::env_once!(
                                 std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
                             )
-                            && matches!(args.first().map(Value::unspan), Some(Value::Var(v))
-                                if vars.is_argument(*v)
-                                    && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))) =>
+                            && args
+                                .first()
+                                .is_some_and(|a| names_link_param(a.unspan(), vars)) =>
                     {
                         match args.first().map(Value::unspan) {
                             Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
