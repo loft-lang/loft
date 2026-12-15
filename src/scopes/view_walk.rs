@@ -1647,7 +1647,7 @@ impl ViewWalk<'_> {
         self.disturb_reshaped_all(stmt);
         if let Some(r) = self.reaim.as_mut() {
             for e in &followed {
-                r.follow_removal(stmt, *e);
+                r.follow_removal(std::ptr::from_ref(stmt), *e, false);
             }
         }
         for (view, shaken, out) in spared.into_iter().chain(before) {
@@ -2043,8 +2043,21 @@ impl ViewWalk<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        // @PLN236 C13 step 1 — a link an insert in its block is followed past keeps its state.
+        let followed = self.followable_insert_links(stmt);
+        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+            .iter()
+            .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+            .collect();
         self.disturb_grown_all(stmt);
-        for (view, shaken, out) in spared {
+        if let Some(r) = self.reaim.as_mut()
+            && let Some(at) = r.inserts.get(&std::ptr::from_ref(stmt)).map(|i| i.block)
+        {
+            for e in &followed {
+                r.follow_removal(at, *e, true);
+            }
+        }
+        for (view, shaken, out) in spared.into_iter().chain(before) {
             match shaken {
                 Some(d) => self.shaken.insert(view, d),
                 None => self.shaken.remove(&view),
@@ -2150,12 +2163,6 @@ impl ViewWalk<'_> {
     /// by `stmt`, to an element that owns no droppable.  The rewrite then moves the link's
     /// position beside the removal, or keeps its element (`link_reaim::rewrite_program`).
     fn followable_removal_links(&self, stmt: &Value) -> Vec<u16> {
-        let Some(r) = self.reaim.as_ref() else {
-            return Vec::new();
-        };
-        if self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
-            return Vec::new();
-        }
         let Some(container) = super::link_reaim::removal_container(stmt, self.data) else {
             return Vec::new();
         };
@@ -2165,6 +2172,48 @@ impl ViewWalk<'_> {
                 named.insert(*x);
             }
         });
+        self.followable_move_links(std::ptr::from_ref(stmt), &named, container, true)
+    }
+
+    /// @PLN236 C13 step 1 — the links an insert in `stmt` is followed past in the re-aim mode:
+    /// `stmt` is one insert by position into the vector a link names a whole element of, by the
+    /// same conditions as a removal's ([`Self::followable_move_links`]).  An insert takes no
+    /// element, so an element that owns a droppable follows it too.
+    /// The walk meets the claim, one statement of the `#insert` block; the block is the
+    /// statement in the bind's block, and the locals it reads are its whole body's.
+    fn followable_insert_links(&self, stmt: &Value) -> Vec<u16> {
+        let Some(container) = super::link_reaim::insert_claim_container(stmt, self.data) else {
+            return Vec::new();
+        };
+        let Some(at) = self
+            .reaim
+            .as_ref()
+            .and_then(|r| r.inserts.get(&std::ptr::from_ref(stmt)))
+        else {
+            return Vec::new();
+        };
+        let named: HashSet<u16> = at.reads.iter().copied().collect();
+        self.followable_move_links(at.block, &named, container, false)
+    }
+
+    /// The links a move of the elements of `container` by the statement at `stmt` is followed
+    /// past: bound in the same block with no copied local, not ended by any event yet and not
+    /// among `named` (the locals the statement reads), to a whole element of `container`.  `keeps`: the move can take the link's own
+    /// element, and a kept copy of an element that owns a droppable would hold a second lease
+    /// of what the move releases (`@FR-H-View-Drop`), so such a link is not followed.
+    fn followable_move_links(
+        &self,
+        stmt: *const Value,
+        named: &HashSet<u16>,
+        container: &Value,
+        keeps: bool,
+    ) -> Vec<u16> {
+        let Some(r) = self.reaim.as_ref() else {
+            return Vec::new();
+        };
+        if self.loop_edge != 0 || !r.placeable.contains(&stmt) {
+            return Vec::new();
+        }
         let mut out: Vec<u16> = r
             .binds
             .iter()
@@ -2172,11 +2221,9 @@ impl ViewWalk<'_> {
                 !named.contains(*e)
                     && !self.shaken.contains_key(*e)
                     && bind.saved.is_empty()
-                    && r.same_block(bind, stmt)
-                    // A kept copy of an element that owns a droppable would hold a second
-                    // lease of what the removal releases (`@FR-H-View-Drop`): refused.
+                    && r.same_block_at(bind, stmt)
                     && matches!(self.function.tp(**e).base(),
-                        Type::Reference(d, _) if !self.data.owns_droppable(*d))
+                        Type::Reference(d, _) if !keeps || !self.data.owns_droppable(*d))
                     && super::link_reaim::element_container(&bind.rhs, self.data)
                         .is_some_and(|c| c.unspan() == container.unspan())
             })

@@ -7,6 +7,18 @@ lib/loft_testkit/tests/loft_testkit_test.loft	fault timeout	refused (fault timeo
 loft-suite/rules/binding/B-Ref-Lvalue/2149-a-struct-enum-place-takes-a-write-through-a-link.loft	refused an assignment to a nullable place: a field of TyEnum given TyEnum	refused (refused an assignment to a nullable place: a field of TyEnum given TyEnum)
 loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
+loft-suite/rules/binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused.loft	refused a link re-pointed at a place of another type: TyOptional	refused (refused a link re-pointed at a place of another type: TyOptional)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-follows-its-element-across-an-add-under-another-key.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	refused a call that is not of a function by its bare name: a local of type TyUnknown	refused (refused a call that is not of a function by its bare name: a local of type TyUnknown)
+loft-suite/rules/binding/B-Ref-Uniform/1673-a-tuple-link-is-read-and-written-whole-like-a-tuple.loft	refused an argument converted to its parameter: TyRefVar to TyTuple	refused (refused an argument converted to its parameter: TyRefVar to TyTuple)
+loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-collection-is-used-as-the-collection-is-at-every-kind.loft	refused an index into something other than a vector: TyRefVar	refused (refused an index into something other than a vector: TyRefVar)
+loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it.loft	refused a local that changes type: `r` is I?, the value __nullable<I>	pass
+loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-struct-enum-slot-reads-and-empties-it.loft	fault exit 1	pass
+loft-suite/rules/binding/B-Ref-Uniform/a-list-cursor-handed-on-through-any-caller-fills-the-place-it-names.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Uniform/a-reference-parameter-reaches-the-whole-surface.loft	refused a `sort` this port does not build in place	refused (refused a `sort` this port does not build in place)
 loft-suite/rules/binding/B-View/a-view-materialises-where-its-container-is-disturbed-whatever-spells-it.loft	unscoped scan::respelled_group_write: a materialised group-member vector view	refused (unscoped scan::respelled_group_write: a materialised group-member vector view)
 loft-suite/rules/binding/B-View/a-view-written-back-into-its-written-place-restores-nothing.loft	fault exit 1	refused (exit 1)

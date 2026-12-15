@@ -17,9 +17,11 @@
 //! The calls rewritten are exactly the ones the refusal reports as an element of a container
 //! the callee grows ([`super::reshape_refusals::GrowthHazard`]), and nothing else, so a form is
 //! made only where a call is retargeted to it.  A form's own body is a frame like any other:
-//! where the in-frame walk cannot follow the link across what the callee does (an insert, a
-//! removal, a new value of the container), the form is withdrawn after the re-aim and the call
-//! keeps its refusal ([`withdraw_refused`]).
+//! where the in-frame walk cannot follow the link across what the callee does (a removal, a new
+//! value of the container, an insert in a nested block or forwarded to another function), the
+//! form is withdrawn after the re-aim and the call keeps its refusal ([`withdraw_refused`]).
+//! An insert by position in the form's own block is followed there (C13 step 1), so the call
+//! runs.
 
 use super::disturbance::{DisturbedParams, RemovedParams};
 use super::reshape_refusals::{GrowthHazard, arg_target, def_reshape_hazards};
