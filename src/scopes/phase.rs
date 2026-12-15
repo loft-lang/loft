@@ -783,6 +783,7 @@ pub(super) fn run_scan_phase(
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
         &scopes.var_scope,
+        &scopes.moved_join_vars,
     );
     #[cfg(debug_assertions)]
     check_arg_ref_allocs(

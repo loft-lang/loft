@@ -660,6 +660,7 @@ pub(super) fn check_ref_leaks(
     fn_name: &str,
     ret_type: &Type,
     var_scope: &BTreeMap<u16, u16>,
+    moved_join_vars: &HashSet<u16>,
 ) {
     let releases = FrameReleases::of(ir, function, data, fn_name, ret_type);
     let FrameReleases {
@@ -673,6 +674,12 @@ pub(super) fn check_ref_leaks(
             continue; // variable belongs to outer scope — not our problem
         }
         if function.is_skip_free(v) {
+            continue;
+        }
+        // `@FR-H-Move` — a temp of an owned-join `??` a bind took: the scope pass resets it
+        // behind the bind, so it holds no store at any exit, and the exit sweep releases
+        // nothing for it (`get_free_vars` reads the same set).
+        if moved_join_vars.contains(&v) {
             continue;
         }
         if releases.explains(data, function, v) {
