@@ -228,7 +228,9 @@ puts a counted operand of every form into every operand position, on both backen
                 by its value (`0.0 == -0.0`; null equals null), a `text` by its
                 characters, a `struct` or `value struct` field by field in declaration
                 order with each field's own `==`, a struct-enum by its variant and then
-                its fields, a tuple element by element, a vector or array by length and
+                its fields, an `S?` held inline (a field, an element) as the `S?` it
+                spells (absent equals absent; never by its presence tag), a tuple element
+                by element, a vector or array by length and
                 then element by element in order, an ordered keyed collection pairwise
                 in its order, a `hash` by count and then each record against the one its
                 key finds in the other, and a `reference<T>` by the record it names.  A

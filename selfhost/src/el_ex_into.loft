@@ -2223,7 +2223,10 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   named = el_vars::work_ref(vars, x.tp);
   el_vars::set_skip_free(vars, named, "emit_nullable_slot_read");
   el_vars::mark_inline(vars, named, "emit_nullable_slot_read");
-  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], rt, "nullable_slot_read"), rt)
+  // The view borrows the store `named` holds: with no deps of its source to inherit, it names
+  // `named` (a consumer that keeps it borrows rather than frees).
+  nt = if len(el_types::deps(x.tp)) == 0 { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [named] } } } else { rt };
+  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], nt, "nullable_slot_read"), nt)
 }
 
 fn slot_call_def(e: el::El, n: ir::Node) -> integer {
