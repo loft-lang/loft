@@ -655,7 +655,10 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
 /// the placed build) and with `m` placed.  The rule each guards is named in its `main.loft`.
 /// @falsified-at: 8da8c8b71c — with the binary before the carried facts (loft-pf) every case
 /// differs: the placed build accepts `par-view`, `kept-closure` and `monomorph-fields`, refuses
-/// `integer-method`, and reports the others' refusals more or less often.
+/// `integer-method`, and reports the others' refusals more or less often (`const-place-return`
+/// excepted: it agrees there).
+/// @falsified-at: 927370b35b — by hand: `callee_return_places` not reading the carried
+/// `return_places` → `const-place-return` fails (the placed build refuses `replace` once more).
 #[cfg(feature = "mmap")]
 #[test]
 fn a_placed_callee_answers_its_callers_as_its_body_does() {
@@ -663,7 +666,8 @@ fn a_placed_callee_answers_its_callers_as_its_body_does() {
     let cases = root.join("doc/claude/plans/249-per-file-compile/probes/placed");
     let mut names: Vec<String> = fa::read_dir(&cases)
         .expect("the cases")
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .iter()
+        .filter_map(|e| e.file_name().map(str::to_string))
         .collect();
     names.sort();
     assert!(names.len() >= 9, "cases: {names:?}");
