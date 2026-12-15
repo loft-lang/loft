@@ -549,6 +549,11 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   its peak memory, its unit's size in bytes and the program it was built for, replacing the file's last row
   in one table beside the headers (`times.tsv`).  Nothing is printed: a script lists the
   slowest files from it.  A file served from the cache keeps the row its last build wrote.
+  Memory is the peak resident size of each process, its front end's and its C compile's
+  apart: the kernel reports it when the process is reaped (`wait4`'s `ru_maxrss` on Unix,
+  through the `libc` crate loft already depends on; the process's peak working set on
+  Windows), so measuring costs no sampling and no slower build.  The same number sets the
+  pool's width.
   The C half can be kept before the driver exists — today's split build already compiles one
   unit per file (`c_driver::compile_units`) — and is built first.
 - **Guard:** a compiler wrapper counts — one body edited: one front end and one C compile; a
