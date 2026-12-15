@@ -183,6 +183,21 @@ pub fn symbol_at(text: &str, name: &str, stdlib_dir: &str, line: u32, col: u32) 
         d = data.def_nr(&word);
     }
     if d == u32::MAX {
+        // A method or an operator is keyed by its receiver (`Type.name`, `@FR-Op-Name`), so its
+        // name alone reaches no key: the one this buffer DEFINES on the cursor's line.
+        d = (0..data.definitions())
+            .find(|&n| {
+                let def = data.def(n);
+                def.source == MAIN_SOURCE
+                    && def.position.line == line
+                    && crate::api_surface::classify(data, n).is_some_and(|(kind, cname)| {
+                        (kind == "method" || kind == "operator")
+                            && cname.rsplit('.').next() == Some(word.as_str())
+                    })
+            })
+            .unwrap_or(u32::MAX);
+    }
+    if d == u32::MAX {
         return None;
     }
     hover_of_def(data, d, text, name, stdlib_dir)
@@ -238,7 +253,7 @@ pub fn lookup_in(
     // the trailing segment so `lookup("len")` also surfaces `text.len` etc.
     for d in 0..data.definitions() {
         if let Some((kind, cname)) = crate::api_surface::classify(data, d)
-            && kind == "method"
+            && (kind == "method" || kind == "operator")
             && cname.rsplit('.').next() == Some(symbol)
         {
             take(d, &mut out, &mut seen);

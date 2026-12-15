@@ -6046,6 +6046,29 @@ impl Definition {
             .find(|g| matches!(g.kind, LinkedFieldKind::Tuple))
     }
 
+    /// The name a reader knows definition key `key` by, as a trace, a frame and a symbol
+    /// listing show it: a method's `Type.name` — an operator by its form (`@FR-Op-Name`), a
+    /// receiver by the type it names, without the marks a key adds to tell two types apart
+    /// (`T#7#g2` is `T`) — and any other key as [`Self::source_name_of_key`] decodes it.
+    #[must_use]
+    pub fn reader_name_of_key(key: &str) -> String {
+        let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
+            return Self::source_name_of_key(key);
+        };
+        let mut ty = String::with_capacity(k.spelling.len());
+        let mut marks = false;
+        for c in k.spelling.chars() {
+            if c == '#' {
+                marks = true;
+            } else if !(marks && c.is_ascii_alphanumeric()) {
+                marks = false;
+                ty.push(c);
+            }
+        }
+        let rest = k.rest.split('@').next().unwrap_or(k.rest);
+        format!("{ty}.{}", Data::form_of_key(rest))
+    }
+
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> String {
@@ -6082,12 +6105,13 @@ impl Definition {
     }
 
     /// The name a trace, a profile or a runtime report shows for this definition: a free
-    /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`),
-    /// any other key as it is.
+    /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
+    /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
+    /// `Money.plus`), any other key as it is.
     #[must_use]
     pub fn trace_name(&self) -> String {
-        if self.name.starts_with("n_") {
-            Self::source_name_of_key(&self.name)
+        if self.name.starts_with("n_") || self.name.starts_with("t_") {
+            Self::reader_name_of_key(&self.name)
         } else {
             self.name.clone()
         }

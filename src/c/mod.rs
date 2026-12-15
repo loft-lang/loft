@@ -6220,14 +6220,14 @@ pub(crate) fn walk_frame(body: &str) -> (&'static str, &'static str) {
 /// form a call of `d` can take keeps it — [`framed`]'s wrapper and each twin's (the work
 /// twin's `__wr`, the transient twin's `__tr…`): a twin that pushes none drops its function
 /// from the chain and recurses past the cap (`@FR-F-Rec`).  Its name as the interpreter
-/// spells it: a plain function by its source name, a method by its definition name
-/// (`t_4Tick_go`).
+/// spells it: a plain function by its source name, a method as `Type.name`
+/// (`Definition::trace_name`).
 pub(crate) fn frame_push(cx: &Cx, d: u32) -> String {
     let def = cx.data.def(d);
     let frame_name = if def.name().starts_with("n_") {
         def.original_name()
     } else {
-        def.name().to_string()
+        def.trace_name()
     };
     format!(
         "    loft_frame_push(cx, {}, {}, {});\n",
