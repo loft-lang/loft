@@ -684,7 +684,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         enum_arm = false;
         match expected {
           TyEnum { n: xen, is_ref: xref } => {
-            if xref && !(b.tp is TyOptional) && el_ex_deliver::variant_parent(e, b.tp) == xen {
+            if xref && !(b.tp is TyOptional) && el_types::variant_parent(e, b.tp) == xen {
               enum_arm = true;
               ent = el_types::with_deps(el_types::without_deps(expected), el_types::deps(b.tp));
               b = ex(match b.code { NdBlock { block: ebk } => if ebk[0].name == "Object" || ebk[0].name == "EnumUnitLit" { b.code } else { el_ex_if::block_typed(b.code, ent) }, _ => b.code }, ent);

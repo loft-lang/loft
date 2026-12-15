@@ -1050,10 +1050,16 @@ impl Parser {
         if !self.programs_own_left(types) {
             return String::new();
         }
-        let t = types[0].peel_link().source_name(&self.data);
-        let u = types
-            .get(1)
-            .map_or_else(|| t.clone(), |r| r.peel_link().source_name(&self.data));
+        // `@FR-Op-Left` — a variant takes its enum's operators and none of its own, so the
+        // definition a program writes names the enum (`Shape`, not `Circle`).
+        let spell = |p: &Self, tp: &Type| {
+            let tp = tp.peel_link();
+            p.variant_parent_enum(tp)
+                .unwrap_or_else(|| tp.clone())
+                .source_name(&p.data)
+        };
+        let t = spell(self, &types[0]);
+        let u = types.get(1).map_or_else(|| t.clone(), |r| spell(self, r));
         match (spelled, types.len()) {
             ("<" | "<=" | ">" | ">=", 2) => {
                 format!("; declare `operator compare(self: {t}, other: {u}) -> Ordering`")

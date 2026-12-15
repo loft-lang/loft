@@ -727,7 +727,7 @@ fn widen_tuple_variant_members(e: el::El, t: ir::TypeT) -> ir::TypeT {
     },
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { widen_tuple_variant_members(e, m) }] },
     _ => {
-      pe = el_ex_deliver::variant_parent(e, t);
+      pe = el_types::variant_parent(e, t);
       if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { t }
     }
   }
@@ -1135,7 +1135,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if rtd >= 0 {
       in_t = ir::TyTuple { elems: [for ra in el::def(e, rtd).attributes { el_types::without_deps(ra.typedef[0] ?? ir::TyVoid) }] };
     }
-    pe = el_ex_deliver::variant_parent(e, in_t);
+    pe = el_types::variant_parent(e, in_t);
     if pe >= 0 {
       in_t = ir::TyEnum { n: pe, is_ref: true, dep: [] };
     } else if in_t is TyTuple {
@@ -1272,7 +1272,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
     }
-    if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (in_sed >= 0 && (el_ex_deliver::variant_parent(e, x.tp) == in_sed || ((in_t is TyOptional) && el_types::struct_enum_def(x.tp) == in_sed))) {
+    if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (in_sed >= 0 && (el_types::variant_parent(e, x.tp) == in_sed || ((in_t is TyOptional) && el_types::struct_enum_def(x.tp) == in_sed))) {
       conv += [x];
       continue;
     }

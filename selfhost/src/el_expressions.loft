@@ -626,8 +626,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // answers types the body the same way (`-> QEnt?` is `ref(QEnt)?` though no arm is null); a
   // heap result otherwise keeps the type its return path gave the tail.
   // (A variant the tail answers is of the enum the result names: `-> Own?` over a `Borrowed`.)
-  nullable_over_tail = match result { TyOptional { inner } => (el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(b.tp)) || (el_ex_deliver::variant_parent(e, b.tp) >= 0 && el_ex_deliver::variant_parent(e, b.tp) == el_types::struct_enum_def(inner))) && !(b.tp is TyOptional), _ => false };
-  variant_over_tail = starts_with(ir::def_label(dd), "n___lambda_") && !(result is TyOptional) && len(el_types::deps(result)) == 0 && el_ex_deliver::variant_parent(e, b.tp) >= 0 && el_ex_deliver::variant_parent(e, b.tp) == el_types::struct_enum_def(result);
+  nullable_over_tail = match result { TyOptional { inner } => (el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(b.tp)) || (el_types::variant_parent(e, b.tp) >= 0 && el_types::variant_parent(e, b.tp) == el_types::struct_enum_def(inner))) && !(b.tp is TyOptional), _ => false };
+  variant_over_tail = starts_with(ir::def_label(dd), "n___lambda_") && !(result is TyOptional) && len(el_types::deps(result)) == 0 && el_types::variant_parent(e, b.tp) >= 0 && el_types::variant_parent(e, b.tp) == el_types::struct_enum_def(result);
   // (A tuple tail of another spelling than the declared one — an `if` its arms joined to a
   // narrower spelling, `(integer?, integer)` under `-> (u8?, u8)`, or a literal `(1, 2)` under
   // `-> (integer?, integer)` — types the body as the declared tuple: `block_result`.)
