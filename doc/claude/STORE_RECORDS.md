@@ -313,7 +313,9 @@ held whole reads what its holder names), and a re-mint gives fresh content a fre
 with no release function (a closure record that only borrows its captures) holds no lease, and a
 free the code generator does not emit releases nothing.  A copy the code generator makes out of a
 local takes its source's lease per STORE: a move while the source's store is freed bare, the
-second drop where a hook still runs on it.  Reported as `copied-lease`: that hook, and a copy
+second drop where a hook still runs on it.  A copy of a MEMBER (`OpCopyRecord(OpGetField(w, …),
+dst)`) leaves `w` whole, so it shares `w`'s lease: a hook on `w` after it is the second drop of the
+member.  Reported as `copied-lease`: that hook, and a copy
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
 ran the hook on (`@FR-H-DropOnce`); an `OpFreeRef` of such a store no path ran the hook on

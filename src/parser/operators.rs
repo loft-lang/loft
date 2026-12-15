@@ -93,14 +93,38 @@ impl Parser {
         if matches!(call_tp, Type::Optional(_)) {
             return None;
         }
-        if self.data.def(*fd).name().starts_with("Op")
-            || !matches!(call_tp.base(), Type::Reference(_, rd) if rd.is_empty())
-        {
+        // A FRESH record: one whose result borrows from no parameter.  A result delivered
+        // through the callee's hidden return buffer (a returned local, `a = S { … }; a`)
+        // names that buffer as its dep, and is as fresh as a literal tail's: the buffer is
+        // the caller's own store, minted for this call (`@FR-H-Elide`, one structure, one
+        // release).  Copying its member out instead released the member twice.
+        // `LOFT_NO_BUFFER_MEMBER_VIEW=1` admits the literal tail's empty deps only.
+        let buffer = if crate::keys::buffer_member_view_off() {
+            None
+        } else {
+            self.data
+                .def(*fd)
+                .hidden_return_buffer_attr()
+                .and_then(|a| u16::try_from(a).ok())
+        };
+        let fresh = matches!(call_tp.base(), Type::Reference(_, rd)
+            if rd.entries().all(|e| matches!(e, crate::data::DepEntry::Attr(a) if Some(a) == buffer)));
+        if self.data.def(*fd).name().starts_with("Op") || !fresh {
             return None;
         }
         let pd = *pd;
         let mut pargs = pargs.clone();
-        let holder = self.vars.work_refs(&call_tp, &mut self.lexer);
+        // The holder owns the fresh record, so it carries no deps: a result's deps name the
+        // CALLEE's attributes (its return buffer), which mean nothing in this frame and would
+        // read the holder as a borrow, released where the block ends.
+        let holder_tp = match call_tp.base() {
+            Type::Reference(rd, _) => Type::Reference(*rd, crate::data::Deps::none()),
+            other => other.clone(),
+        };
+        // A pass-2-only site, so the pass-2 sequence (`work_refs_p2`, loft#848); and its name is
+        // an owner's, not a buffer's, so the bind adopts the store the callee minted
+        // (`binds_the_callees_minted_store`) instead of copying it out and back.
+        let holder = self.vars.work_refs_p2(&holder_tp, &mut self.lexer);
         self.vars.mark_inline_ref(holder);
         let call = std::mem::replace(&mut pargs[0], Value::Var(holder));
         let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));

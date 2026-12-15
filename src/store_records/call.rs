@@ -605,6 +605,31 @@ impl Run<'_> {
         );
     }
 
+    /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or `None`
+    /// for any other source (a whole value, a tuple member), whose copy moves its lease.
+    fn member_copy_source(&self, src: &Value) -> Option<u16> {
+        let Value::Call(g, gargs) = src.unspan() else {
+            return None;
+        };
+        (*g == self.ops.get_field).then(|| Self::first_var(gargs, 0))?
+    }
+
+    /// Does a copy into `dst` make a second structure whose release runs the hook again: its
+    /// type owns a droppable, has a release function, and declares no `OpCopy` to give the copy
+    /// a lease of its own.  `LOFT_RECORDS_NO_LEASE=1` turns it off with the other lease checks.
+    fn copy_shares_a_lease(&self, dst: u16) -> bool {
+        let tp = self.data.def(self.d_nr).variables.tp(dst).clone();
+        let Some(def) = tp.heap_def_nr() else {
+            return false;
+        };
+        super::lease_on()
+            && self.data.any_drop_hook()
+            && self.data.type_owns_droppable_anywhere(&tp)
+            && self.data.drop_cascade_nr(def) != u32::MAX
+            && crate::lease::copy_cascade_nr(self.data, def) == u32::MAX
+            && crate::lease::copy_hook_nr(self.data, def) == u32::MAX
+    }
+
     /// `@FR-H-Drop`: a record whose type owns a droppable is released with its hook — the hook
     /// (or its cascade) runs, then the store goes.  An `OpFreeRef` of such a variable on a store
     /// no path here ran the hook on releases the resource's record without running it
@@ -721,7 +746,21 @@ impl Run<'_> {
             // The destination holds new content, with a lease of its own — or the lease a
             // code-generator copy already took, carried on (a displacement of that copy's
             // source still names it).
-            let carried = from.iter().find_map(|k| st.lease_copied.get(k).copied());
+            let mut carried = from.iter().find_map(|k| st.lease_copied.get(k).copied());
+            // A MEMBER copied out (`OpCopyRecord(OpGetField(w, …), dst)`) leaves its record whole:
+            // `w`'s cascade still releases the member, so a copy of a type that owns a droppable
+            // and declares no `OpCopy` takes `w`'s lease beside it, and a hook run on `w` after
+            // is the second drop of one value (`@FR-H-Lease`, the copy a read through a member
+            // of a call result once made).
+            if let Some(dst) = Self::first_var(args, 1)
+                && let Some(w) = self.member_copy_source(src)
+                && self.copy_shares_a_lease(dst)
+            {
+                for k in Self::stores_of(&Self::pts(&st, w)) {
+                    st.lease_copied.insert(k, dst);
+                }
+                carried = None;
+            }
             if let Some(dst) = Self::first_var(args, 1) {
                 for k in Self::stores_of(&Self::pts(&st, dst)) {
                     st.dropped.remove(&k);
