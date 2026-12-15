@@ -512,12 +512,29 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
     owned (`Parser::upgrade_fill_defs`);
   - the `inline` hint (`Cx::hot_helpers`), which follows the loops of every caller: in a
     per-file build every function another file can call seeds the walk;
-  - a callee's facts (`Facts::ask`: does it write a store, does it write in place): a callee
-    placed from a header was answered as a native op is, and in the whole build from its body.
-    Under per-file a `Facts` carries the asking function's file, and a callee outside it and
-    outside the standard library answers unknown in both builds (`Facts::out_of_sight`);
-  - open: `main_vector<Node>` minted twice for one layout (two definitions of `ir::Node`
-    with one key), and a `sqlite:` plan's static table, which holds type numbers.
+  - the upgrade routine wrappers, made and rooted with the fills; the fills are made in
+    every per-file build, since whether any file loads a store is no fact of the struct's;
+  - the per-field show helper (`loft_showf`) and the order the helpers are written in, by
+    name (`Cx::table_order`);
+  - two types of one layout, `main_vector<Node>` beside `main_vector<Node?>` and `dbref`
+    beside `dbref_borrow`: named apart by `TypeNames::ident`, the key plus what they differ
+    by (the key itself stays, as libraries look types up by it);
+  - **a callee's body facts.**  A caller's lowering reads facts of its callee's body: does it
+    write a store, in place (`Facts::ask`); does it answer its buffer on every exit
+    (`use_analysis::answers_its_buffer`, read by `rebind_buffer`); what its answer borrows
+    (`use_analysis::ownership_of`).  The whole build reads the body, a file built alone a
+    header.  First cured by answering unknown for another file's callee in both builds
+    (`Facts::out_of_sight`); that is a build-speed change that costs the program speed,
+    which a per-file build may not (owner: compiled code first).  The cure is the other way
+    round: **the header carries each body fact a caller reads**, as it carries a function's
+    written parameters (`@writes`, `Data::written_elsewhere`), each predicate reading the
+    header's answer where the body is elsewhere, and the per-file build's code equals the
+    whole build's.  The facts join `@api`'s stamp, so a caller rebuilds when one moves.
+    `Facts::out_of_sight` goes once its kinds are carried.  Found so far:
+    `rebind_buffer`'s hand-off (`re_bind`'s displaced free, from the oracle's verdict on
+    the call), reproduced in three files (`maker::cl` answering a `nodes::Node` literal,
+    called in `user`'s loop);
+  - open: a `sqlite:` plan's static table, which holds type numbers.
 - **B10d — the walk.**  Each file's unit from a front end over its source and the headers
   (a root that only uses the file, for a library), the link unit last (B9).
 
