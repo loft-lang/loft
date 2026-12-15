@@ -1,0 +1,12 @@
+diff --git a/src/parser/passes.rs b/src/parser/passes.rs
+index 51c274d09d..0f60a967a2 100644
+--- a/src/parser/passes.rs
++++ b/src/parser/passes.rs
+@@ -1188,7 +1188,6 @@ impl Parser {
+         self.declare_tagged_place_returns();
+         self.promote_forward_tuple_returns(&adopted);
+         self.promote_forward_ref_tuple_params(&adopted);
+-        self.promote_forward_value_params();
+         self.record_forward_ref_tuple_links();
+         // @PLN125 — the same class, one step earlier in the chain: a bound-method stub's
+         // hidden parameters are decided from the INTERFACE method's return type, which on
