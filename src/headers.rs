@@ -576,6 +576,11 @@ pub struct Header {
     /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
     /// lowering of the call reads it, and a declaration has no body to ask.
     pub returns: Vec<(u32, u8, u16)>,
+    /// Each loft function's parameter facts by kind (`data::PARAMS_REASSIGNS`, …):
+    /// `(place, kind, parameters)`, where it has any.
+    pub params: Vec<(u32, u8, Vec<u16>)>,
+    /// Each loft function that never mints the store it answers (`use_analysis::never_mints`).
+    pub never_mints: Vec<u32>,
     /// One of the file's own bodies calls a store loader (`parser::STORE_LOADS`): a program
     /// that places the file makes the upgrade drain that call is wrapped in, and the fill
     /// functions the drain calls (`Parser::synth_upgrade_drain`).
@@ -696,6 +701,13 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         bodied: bodied_of(data, &own),
         writes: written_params(data, &own),
         returns: return_classes(data, &own),
+        params: param_facts(data, &own),
+        never_mints: own
+            .iter()
+            .enumerate()
+            .filter(|&(_, &d)| data.has_loft_body(d) && crate::use_analysis::never_mints(data, d))
+            .map(|(i, _)| i as u32)
+            .collect(),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
         guard_free: guard_free_of(data, &own),
@@ -761,6 +773,12 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for &(i, k, b) in &header.returns {
         data.returns_elsewhere.insert(placed[i as usize], (k, b));
     }
+    for (i, kind, ps) in &header.params {
+        data.params_elsewhere
+            .insert((placed[*i as usize], *kind), ps.iter().copied().collect());
+    }
+    data.never_mints_elsewhere
+        .extend(header.never_mints.iter().map(|&i| placed[i as usize]));
     data.guard_free_elsewhere
         .extend(header.guard_free.iter().map(|&i| placed[i as usize]));
     for &(i, p, bits) in &header.closure_params {
@@ -831,6 +849,76 @@ fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
         .filter(|&(_, &d)| data.has_loft_body(d) && verdicts.is_guard_free(data, d))
         .map(|(i, _)| i as u32)
         .collect()
+}
+
+/// One loft function's parameter facts of every kind (`data::PARAMS_REASSIGNS`, …): the
+/// parameters each answers, in order.  What [`Header::params`] holds and the API stamp reads.
+fn params_of(data: &Data, d: u32) -> [Vec<u16>; 3] {
+    let flags = |v: Vec<bool>| -> Vec<u16> {
+        v.iter()
+            .enumerate()
+            .filter(|(_, w)| **w)
+            .map(|(p, _)| p as u16)
+            .collect()
+    };
+    let mut cache = HashMap::new();
+    let reassigns = flags(crate::parser::callee_param_reassigns(d, data, &mut cache));
+    let mut cache = HashMap::new();
+    let rebinds = flags(crate::parser::callee_param_rebinds_owned(
+        d, data, &mut cache,
+    ));
+    let mut cache = HashMap::new();
+    let whole = flags(crate::parser::callee_param_whole_writes(
+        d, data, &mut cache,
+    ));
+    [reassigns, rebinds, whole]
+}
+
+/// Every body fact a header carries for loft function `d`, as one text: what the API stamp
+/// folds in, so the stamp moves exactly when a fact a caller reads moves.  A fact added to the
+/// header is added here.
+fn body_facts(data: &Data, d: u32, guard_free: &mut crate::frame_calls::GuardFree) -> String {
+    let mut w: Vec<u16> = crate::use_analysis::callee_written_params(
+        data,
+        d,
+        &mut crate::fxhash::FxHashMap::default(),
+        &mut Vec::new(),
+    )
+    .into_iter()
+    .collect();
+    w.sort_unstable();
+    let returns = crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
+    let buffers = if data.def(d).hidden_return_buffer_attr().is_some() {
+        (
+            crate::live_buffer::answers_live_buffer(data, d, &mut Vec::new()),
+            crate::live_buffer::answers_live_buffer_or_null(data, d),
+        )
+    } else {
+        (false, false)
+    };
+    format!(
+        "writes {w:?} returns {returns:?} params {:?} never_mints {} guard_free {} buffers {buffers:?} closures {:?}",
+        params_of(data, d),
+        crate::use_analysis::never_mints(data, d),
+        guard_free.is_guard_free(data, d),
+        crate::scopes::closure_param_facts(data, d),
+    )
+}
+
+/// [`Header::params`]: by place among the file's declarations.
+fn param_facts(data: &Data, own: &[u32]) -> Vec<(u32, u8, Vec<u16>)> {
+    let mut out = Vec::new();
+    for (i, &d) in own.iter().enumerate() {
+        if !data.has_loft_body(d) {
+            continue;
+        }
+        for (kind, ps) in params_of(data, d).into_iter().enumerate() {
+            if !ps.is_empty() {
+                out.push((i as u32, kind as u8, ps));
+            }
+        }
+    }
+    out
 }
 
 /// [`Header::returns`]: by place among the file's declarations, each loft function's return
@@ -909,25 +997,17 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
         data.passes_on(d)
             || (def.parent < data.definitions() && def.parent != d && data.passes_on(def.parent))
     };
+    let mut guard_free = crate::frame_calls::GuardFree::default();
     let decls: Vec<(String, Definition)> = own_of(data, source)
         .into_iter()
         .filter(|&d| package || shown(d))
         .map(|d| {
-            // Whether the body is loft code, and which parameters it writes through, are
-            // read by a caller (`Data::has_loft_body`, `Header::writes`).
+            // Every fact of the body a caller reads moves the stamp: whether it is loft code
+            // (`Data::has_loft_body`) and each fact its header carries for it
+            // ([`body_facts`]), so a body edit that changes what a caller compiles to
+            // rebuilds the caller, and one that does not leaves it.
             let body = if data.has_loft_body(d) {
-                let mut w: Vec<u16> = crate::use_analysis::callee_written_params(
-                    data,
-                    d,
-                    &mut crate::fxhash::FxHashMap::default(),
-                    &mut Vec::new(),
-                )
-                .into_iter()
-                .collect();
-                w.sort_unstable();
-                let r =
-                    crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
-                format!(" bodied {w:?} returns {r:?}")
+                format!(" bodied {}", body_facts(data, d, &mut guard_free))
             } else {
                 String::new()
             };
@@ -1240,6 +1320,14 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, k, b) in &header.returns {
         let _ = writeln!(keys, "@returns {i} {k} {b}");
     }
+    for (i, kind, ps) in &header.params {
+        let list: Vec<String> = ps.iter().map(u16::to_string).collect();
+        let _ = writeln!(keys, "@params {i} {kind} {}", list.join(" "));
+    }
+    if !header.never_mints.is_empty() {
+        let list: Vec<String> = header.never_mints.iter().map(u32::to_string).collect();
+        let _ = writeln!(keys, "@never_mints {}", list.join(" "));
+    }
     for (i, bits) in &header.buffers {
         let _ = writeln!(keys, "@buffer {i} {bits}");
     }
@@ -1297,6 +1385,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         bodied: Vec::new(),
         writes: Vec::new(),
         returns: Vec::new(),
+        params: Vec::new(),
+        never_mints: Vec::new(),
         loads: false,
         shared: Vec::new(),
         guard_free: Vec::new(),
@@ -1351,6 +1441,17 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             }
         } else if let Some(list) = line.strip_prefix("@guard_free ") {
             header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(r) = line.strip_prefix("@params ") {
+            let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+            if let [i, kind, ref ps @ ..] = n[..] {
+                header.params.push((
+                    i,
+                    u8::try_from(kind).unwrap_or(u8::MAX),
+                    ps.iter().filter_map(|&p| u16::try_from(p).ok()).collect(),
+                ));
+            }
+        } else if let Some(list) = line.strip_prefix("@never_mints ") {
+            header.never_mints = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if let Some(r) = line.strip_prefix("@returns ") {
             let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
             if let [i, k, b] = n[..] {

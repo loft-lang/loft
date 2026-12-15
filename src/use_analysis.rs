@@ -4812,6 +4812,11 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     if crate::keys::static_source_free_off() {
         return false;
     }
+    // @PLN249 B10 — a function placed from its header answers what its body answered where it
+    // was compiled; its exits are not here to read.
+    if data.bodied_elsewhere.contains(&fn_nr) {
+        return data.never_mints_elsewhere.contains(&fn_nr);
+    }
     let Own::Borrowed { base } = return_ownership(data, fn_nr) else {
         return false;
     };
@@ -13183,6 +13188,18 @@ fn written_params_of(data: &Data) -> WrittenParams {
     let mut onward: HashMap<u32, Vec<(u32, usize, u16)>> = HashMap::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
+        // @PLN249 — a function placed from its header writes what the header says; it has no
+        // body here to hand anything on from.
+        if data.bodied_elsewhere.contains(&d) {
+            base.insert(
+                d,
+                data.written_elsewhere
+                    .get(&d)
+                    .map(|w| w.iter().copied().collect())
+                    .unwrap_or_default(),
+            );
+            continue;
+        }
         if *def.code() == Value::Null {
             continue;
         }

@@ -1593,7 +1593,7 @@ impl Scopes<'_> {
                 .any(|a| a.hidden && a.name == function.name(ov))
             && let Value::Call(fn_nr, args) = unspanned_value
             && data.def(*fn_nr).name.starts_with("n_")
-            && data.def(*fn_nr).code != Value::Null
+            && !data.is_native_callee(*fn_nr)
             && !data.def(*fn_nr).return_adopts_fresh_store()
         {
             for arg in args {

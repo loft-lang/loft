@@ -2421,6 +2421,7 @@ mod calls;
 mod closure_flow;
 mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
+pub(crate) use closures::callee_param_whole_writes;
 mod binder_assign;
 mod compare;
 mod compound_place;
@@ -4490,7 +4491,7 @@ pub(crate) fn find_written_vars(
             // wrapped sources (field access, `OpCreateStack(Var(_))` from
             // the hoisted-preamble path) still propagate the mutation to
             // their root var.
-            if *def.code() != Value::Null {
+            if !data.is_native_callee(*fn_nr) {
                 let callee_writes = callee_param_writes(*fn_nr, data, callee_cache);
                 for (i, arg) in args.iter().enumerate() {
                     if i < callee_writes.len() && callee_writes[i] {
@@ -4581,6 +4582,9 @@ pub(crate) fn callee_param_reassigns(
     }
     let def = data.def(fn_nr);
     let n = def.attributes().len();
+    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_REASSIGNS, n) {
+        return v;
+    }
     cache.insert(fn_nr, vec![false; n]);
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
@@ -4620,6 +4624,9 @@ pub(crate) fn callee_param_rebinds_owned(
     }
     let def = data.def(fn_nr);
     let n = def.attributes().len();
+    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_REBINDS_OWNED, n) {
+        return v;
+    }
     cache.insert(fn_nr, vec![false; n]);
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];

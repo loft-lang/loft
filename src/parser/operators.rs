@@ -534,7 +534,7 @@ impl Parser {
                         matches!(first.unspan(), Value::Set(s, rhs) if *s == var_nr
                             && (matches!(rhs.unspan(), Value::Call(d, _)
                                 if self.data.def(*d).name().starts_with("n_")
-                                    && *self.data.def(*d).code() != Value::Null
+                                    && !self.data.is_native_callee(*d)
                                     && !self.data.def(*d).returns_borrowed_view())
                                 || matches!(rhs.unspan(), Value::Block(bl) if bl.name == "iter_vec")))
                     });
@@ -8052,7 +8052,7 @@ impl Parser {
             if !reassigned {
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()
-                        && *data.def(*fn_nr).code() != Value::Null
+                        && !data.is_native_callee(*fn_nr)
                     {
                         let callee = crate::parser::closures::callee_param_whole_writes(
                             *fn_nr, data, &mut cache,

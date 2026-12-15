@@ -3222,8 +3222,12 @@ impl MemberWalk<'_> {
                 let attrs = def.attributes();
                 let first = super::op_writes_first_arg(def.name());
                 let second = matches!(def.name(), "OpCopyRecord" | "OpRemove");
-                let user = *def.code() != Value::Null;
-                let finished = self.done.contains(fn_nr) || (self.stdlib_done && def.is_stdlib());
+                // @PLN249 — a function placed from its header is a user function whose writes
+                // are known (its header's), as a finished one's are.
+                let placed = self.data.bodied_elsewhere.contains(fn_nr);
+                let user = *def.code() != Value::Null || placed;
+                let finished =
+                    self.done.contains(fn_nr) || placed || (self.stdlib_done && def.is_stdlib());
                 let callee_writes = if user && finished {
                     super::callee_param_writes(*fn_nr, self.data, cache)
                 } else if user {

@@ -6398,6 +6398,13 @@ pub fn made_key(name: &str, made: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// [`Data::params_elsewhere`]'s kinds: the parameters a function reassigns whole.
+pub const PARAMS_REASSIGNS: u8 = 0;
+/// … rebinds to a store it owns.
+pub const PARAMS_REBINDS_OWNED: u8 = 1;
+/// … writes whole (a reassignment, or a record copied into a `&` place).
+pub const PARAMS_WHOLE_WRITES: u8 = 2;
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6437,6 +6444,14 @@ pub struct Data {
     /// return class (`use_analysis::return_ownership`), from its header
     /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
     pub returns_elsewhere: HashMap<u32, (u8, u16)>,
+    /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
+    /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
+    /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
+    /// from its header (`headers::Header::params`); absent is none.
+    pub params_elsewhere: HashMap<(u32, u8), HashSet<u16>>,
+    /// @PLN249 B10 — the functions of [`Self::bodied_elsewhere`] that never mint the store
+    /// they answer (`use_analysis::never_mints`), from their header.
+    pub never_mints_elsewhere: HashSet<u32>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -7560,6 +7575,8 @@ impl Data {
             bodied_elsewhere: HashSet::new(),
             written_elsewhere: HashMap::new(),
             returns_elsewhere: HashMap::new(),
+            params_elsewhere: HashMap::new(),
+            never_mints_elsewhere: HashSet::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),
@@ -15522,6 +15539,21 @@ impl Data {
     #[must_use]
     pub fn loft_defined(&self, d: u32) -> bool {
         self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
+    }
+
+    /// A placed function's parameter fact of `kind` ([`PARAMS_REASSIGNS`], …) as a vector of
+    /// `n` flags, `None` when `d` is not placed.
+    #[must_use]
+    pub fn placed_params(&self, d: u32, kind: u8, n: usize) -> Option<Vec<bool>> {
+        if !self.bodied_elsewhere.contains(&d) {
+            return None;
+        }
+        let set = self.params_elsewhere.get(&(d, kind));
+        Some(
+            (0..n)
+                .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
+                .collect(),
+        )
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it

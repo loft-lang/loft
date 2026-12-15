@@ -1132,7 +1132,7 @@ impl Scopes<'_> {
             // return the untyped `reference` rather than a named struct.  The
             // `JsonValue` constructors are struct-ENUMs and keep their own arm above.
             if lift_owned_return
-                && def.code == Value::Null
+                && data.is_native_callee(*fn_nr)
                 && let Type::Reference(d_nr, dep) = returned
                 && dep.is_empty()
                 && data.def_type(*d_nr) == DefType::Struct
@@ -1220,7 +1220,7 @@ impl Scopes<'_> {
             // Native struct-enum constructors: no body (code == Null), return type
             // is a struct-enum with empty dep (allocates a new store, doesn't borrow).
             // Accessors carry dep=[0] after parser dep-inference and are skipped here.
-            if def.code == Value::Null
+            if data.is_native_callee(*fn_nr)
                 && let Type::Enum(d_nr, true, dep) = returned
                 && dep.is_empty()
             {
