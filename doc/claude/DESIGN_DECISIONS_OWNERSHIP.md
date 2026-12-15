@@ -872,7 +872,7 @@ probes `p3-field-links/remove/` and `step/`.
 **Catalogue:** C16 of [plans/236-feature-crossings](plans/236-feature-crossings/README.md) ·
 @F21 (references)
 
-## C193 — An element handed with its container follows it across the callee's growth
+## C193 — An element handed with its container follows it across the callee's growth or removal
 
 **Decision.** A call that hands a callee an element and the container it lives in — `spawn(v[1],
 v)`, `add(c.teams[1].parts[1], c)` — where the callee only appends to that container, calls the
