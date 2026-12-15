@@ -1641,7 +1641,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       out += [param_why];
       continue;
     }
-    // `@FR-G-Sat` with `(Const-Value)` — a member's `const` is part of its signature: an
+    // `@FR-G-Sat` with `@FR-Const-Value` — a member's `const` is part of its signature: an
     // implementation taking it plain would let the generic body's `const` value be written.
     // Judged by the declaration (C124); a scalar or `text` is copied, an operator's operands
     // are read-only whatever they are declared.
