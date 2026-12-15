@@ -2180,7 +2180,8 @@ impl ViewWalk<'_> {
     /// same conditions as a removal's ([`Self::followable_move_links`]).  An insert takes no
     /// element, so an element that owns a droppable follows it too.
     /// The walk meets the claim, one statement of the `#insert` block; the block is the
-    /// statement in the bind's block, and the locals it reads are its whole body's.
+    /// statement in the bind's block or one under it, and the locals it reads are its whole
+    /// body's.
     fn followable_insert_links(&self, stmt: &Value) -> Vec<u16> {
         let Some(container) = super::link_reaim::insert_claim_container(stmt, self.data) else {
             return Vec::new();
@@ -2197,10 +2198,11 @@ impl ViewWalk<'_> {
     }
 
     /// The links a move of the elements of `container` by the statement at `stmt` is followed
-    /// past: bound in the same block with no copied local, not ended by any event yet and not
-    /// among `named` (the locals the statement reads), to a whole element of `container`.  `keeps`: the move can take the link's own
-    /// element, and a kept copy of an element that owns a droppable would hold a second lease
-    /// of what the move releases (`@FR-H-View-Drop`), so such a link is not followed.
+    /// past: bound in the same block or one under it with no copied local, not ended by any
+    /// event yet and not among `named` (the locals the statement reads), to a whole element of
+    /// `container`.  `keeps`: the move can take the link's own element, and a kept copy of an
+    /// element that owns a droppable would hold a second lease of what the move releases
+    /// (`@FR-H-View-Drop`), so such a link is not followed.
     fn followable_move_links(
         &self,
         stmt: *const Value,

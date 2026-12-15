@@ -800,11 +800,11 @@ under a live link stays refused, as `(B-Ref-Reshape)` says: a new value, an inde
 compiler does not evaluate again (a call, a field of a record), and a growth inside a callee
 its by-index form cannot follow; a refusal names the event that ended the link, not an append
 before it that was followed.  An INSERT by position is followed where it is a statement of its
-own in the bind's block, into the vector the link names a whole element of, and reads nothing
+own in the bind's block, or in an arm of an `if` or a block of its own under it, into the vector the link names a whole element of, and reads nothing
 of the link (C13 step 1): the position moves one up where the insert lay at or before it, an
 insert outside the vector moves nothing, and the link is bound again after the new element is
 written; in a callee's by-index form the same insert is followed, so the call runs (C193).  A REMOVAL by position is followed where it
-is a statement of its own in the bind's block, from the vector the link names a whole element
+is a statement of its own in the bind's block, or in an arm or a block under it, from the vector the link names a whole element
 of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
 down where the removal lay before it, and where the removal takes the link's own element that
 element is first copied into a keep the frame owns, which the link then names — it can be read
@@ -816,15 +816,17 @@ nothing of the link before it is filed.  An add under the link's own key replace
 (C14: the link keeps the replaced one) and a key no literal states proves nothing, so both stay
 refused.  Each keep is null from the
 function's entry and released at its end, whether a removal filled it or not.  A followed
-removal ends the bind, so a later event under the link is refused.  Nothing is tested at run time; the copy of
+removal ends the bind — after an `if`, where either arm followed one — so a later event under
+the link is refused; a move in a loop under the bind is not followed, since the loop can run it
+again after the bind ended.  Nothing is tested at run time; the copy of
 an index is a local the compiler writes.  **Why.** @PLN236's
 ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
 then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
 **Revisit when.** A growth inside a callee is followed by C193; a removal inside a callee waits
-on the variant registry (@PLN239 P4).  A removal in a nested block, or under a link to a field
-of an element, is refused today and is the next reach.  A link bound by a place return or
+on the variant registry (@PLN239 P4).  A removal under a link to a field of an element is
+refused today and is the next reach.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
@@ -890,8 +892,9 @@ is taken to grow or remove from every heap value it is handed, and the refusal n
 hand-over.  A call is rewritten only where the refusal reads it as a hazard,
 so a form exists only where a call names it; a form whose own body would still be refused is
 withdrawn and the call keeps its refusal.  An insert by position the callee makes as a
-statement of its own block is followed in the form as in any frame (@C191), so its call runs.
-Refused as before: an insert in a nested block or made by a function the callee calls, a
+statement of its own block, or of an arm under it, is followed in the form as in any frame
+(@C191), so its call runs.
+Refused as before: an insert in a loop or made by a function the callee calls, a
 removal, a container the callee gives a new value, a keyed add under a key no literal states, a lambda with
 captures, and a link the caller bound itself and hands on.  **Why.** @PLN236 C13 step 2 (the
 owner's direction P3-R2, *a link follows its element*): the use case — an entity that spawns
