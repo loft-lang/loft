@@ -34,10 +34,14 @@ record into the field again where `h = T { …, f: h }` or `o.g = T { …, f: o.
 literal rebinding an enum local or a return buffer on a work reference again, and so also
 turns off `(R-Demote)`'s variant clause: the next bisect step for an enum list or tree.
 
-Four switches turn off how a call's argument is named for the copy-or-adopt of its answer
-(`@FR-H-Free`, `@FR-H-FreeTwice`, scope pass, BOTH backends; the guards are
+Five switches turn off how a call's argument is named for the copy-or-adopt of its answer
+(`@FR-H-Free`, `@FR-H-FreeTwice`, `@FR-O-Proxy`, scope pass, BOTH backends; the guards are
 `heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built`,
-`heap/H-FreeTwice/2638-…` and `heap/H-RefHome/2916-…`).  **`LOFT_NO_LINK_ARG_LIFT=1`** leaves a
+`heap/H-FreeTwice/2638-…`, `heap/H-RefHome/2916-…` and `ownership/O-Proxy/2918-…`).
+**`LOFT_NO_ORACLE_BORROW_LIFT=1`** names an argument the bracket cannot name only where the
+callee's return DEPS show a borrow, not where the oracle alone reads one (`Join(base=?)`, a
+recursive join): the argument stays unnamed, the bracket's set reads incomplete, and the record
+the callee made leaks once per call.  **`LOFT_NO_LINK_ARG_LIFT=1`** leaves a
 stored `reference<T>` read (`f(g.b, …)`) unbound: the answer is compared with `g`'s store
 instead of the linked one, so a record of the linked store is adopted and freed twice, and where
 no compare is made the record the callee made leaks.  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into

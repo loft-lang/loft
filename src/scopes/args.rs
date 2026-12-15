@@ -1740,7 +1740,19 @@ impl Scopes<'_> {
         if matches!(callee.returned().base(), Type::Function(..)) {
             return None;
         }
-        if !callee.returns_borrowed_view() {
+        // Asked as the source-free asks it (`may_return_a_borrow`, `@FR-O-Proxy`): a callee whose
+        // dep proxy names only its buffer while the oracle reads a borrow it cannot name
+        // (`Join(base=?)`, a recursive join) still frees only when every argument is named, so an
+        // argument left unbound here cost the caller that free — one record per call (loft#2918).
+        // The oracle's reading counts only for an answer that holds a store: a scalar answer (a
+        // generic instanced at `integer`) has nothing to free and nothing to witness.  It is asked
+        // last, once an argument has passed every cheaper filter.
+        // `LOFT_NO_ORACLE_BORROW_LIFT=1` asks the dep proxy alone.
+        let proxy_borrows = callee.returns_borrowed_view();
+        if !proxy_borrows
+            && (crate::env_once!(std::env::var_os("LOFT_NO_ORACLE_BORROW_LIFT").is_some())
+                || !crate::data::is_dbref(callee.returned().base()))
+        {
             return None;
         }
         if matches!(arg.unspan(), Value::Var(_)) {
@@ -1772,7 +1784,11 @@ impl Scopes<'_> {
         if !crate::data::is_dbref(tp.base()) {
             return None;
         }
-        Some(tp.with_deps(&Deps::frame(lift_view_deps(arg, data)?)))
+        let deps = lift_view_deps(arg, data)?;
+        if !proxy_borrows && !crate::use_analysis::may_return_a_borrow(data, outer_call) {
+            return None;
+        }
+        Some(tp.with_deps(&Deps::frame(deps)))
     }
 
     /// loft#1029 — the work-ref an INLINE-built argument yields, when the callee's return
