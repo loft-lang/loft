@@ -186,6 +186,20 @@ pub(crate) fn answers_live_buffer_or_null(data: &Data, d: u32) -> bool {
     live_buffer_verdict(data, d, &mut Vec::new(), true).is_ok()
 }
 
+/// [`live_buffer_verdict`] of a function placed from its header, which answers from it
+/// (`headers::Header::buffers`); any other function with no body answers no.
+fn placed_verdict(data: &Data, d: u32, nullable: bool) -> Result<(), &'static str> {
+    let bit = if nullable {
+        crate::headers::BUFFER_LIVE_OR_NULL
+    } else {
+        crate::headers::BUFFER_LIVE
+    };
+    match data.buffers_elsewhere.get(&d) {
+        Some(bits) if bits & bit != 0 => Ok(()),
+        _ => Err("no body"),
+    }
+}
+
 /// The frees of `buf` under `if OpDistinctStore(buf, w)`, `w = OpRefAlias(buf)` bound once:
 /// the rebound-parameter release, which runs only once the buffer names another store — over
 /// a live buffer [`live_buffer_verdict`] rules that out, so these frees never run there.
@@ -244,16 +258,7 @@ fn live_buffer_verdict(
         return Err("no body");
     }
     if matches!(def.code(), Value::Null) {
-        // A function placed from its header answers from it (`headers::Header::buffers`).
-        let bit = if nullable {
-            crate::headers::BUFFER_LIVE_OR_NULL
-        } else {
-            crate::headers::BUFFER_LIVE
-        };
-        return match data.buffers_elsewhere.get(&d) {
-            Some(bits) if bits & bit != 0 => Ok(()),
-            _ => Err("no body"),
-        };
+        return placed_verdict(data, d, nullable);
     }
     let vars = def.variables();
     let Some(buf) = def

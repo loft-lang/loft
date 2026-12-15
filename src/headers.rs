@@ -679,12 +679,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         package: file_of(data, source).is_some_and(|f| data.file_shares_package(f)),
         width32: data.width32_source(source),
         api: api_stamp(data, &keys, source),
-        bodied: own
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| data.has_loft_body(d))
-            .map(|(i, _)| i as u32)
-            .collect(),
+        bodied: bodied_of(data, &own),
         writes: written_params(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
@@ -802,6 +797,15 @@ fn closure_params_of(data: &Data, own: &[u32]) -> Vec<(u32, u16, u8)> {
                 .into_iter()
                 .map(move |(p, bits)| (i as u32, p, bits))
         })
+        .collect()
+}
+
+/// [`Header::bodied`]: by place among the file's declarations, each function with a loft body.
+fn bodied_of(data: &Data, own: &[u32]) -> Vec<u32> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.has_loft_body(d))
+        .map(|(i, _)| i as u32)
         .collect()
 }
 

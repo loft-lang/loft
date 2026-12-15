@@ -9338,6 +9338,11 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
 /// that buffer's store is a fact of the callee's body, which its header carries.
 /// @falsified-at 7032af3861 with `Cx::type_number` answering the literal: the unit read
 /// `loft_database_typed(cx, &v0_b, 16, 106)` where the cut reads `107`.
+/// @falsified-at 0e026b4bb6 four ways: `Data::has_loft_body` reading a block only (the placed
+/// build refused `twice` as native); no wrapper made at placement (`run`'s buffer minted as type
+/// 65535); the header's buffer verdicts unread (a `loft_free_var_distinct` of `q` and of a lift
+/// the cut does not have); the rebind witness asking whether the callee has code (the buffer
+/// dropped from a rebind's kept stores).
 #[test]
 fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
     let loft = env!("CARGO_BIN_EXE_loft");
