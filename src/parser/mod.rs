@@ -1221,6 +1221,14 @@ pub struct Parser {
     pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
     /// The return site being delivered reads its value through such a call (`ret_site_reads`).
     pub(crate) ret_site_unsettled: bool,
+    /// `@FR-O-Borrow-Final` — how many constructs pass 1 could not lower because a type was not
+    /// declared yet: a call to a function declared below, a `match` over a subject whose type
+    /// is (`note_pass1_unresolved`).  A bind compares it before and after its value is read.
+    pub(crate) pass1_unresolved: u32,
+    /// `@FR-O-Borrow-Final` — the locals (function, variable) a pass-1 bind gave a value pass 1
+    /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
+    /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
+    pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -2663,6 +2671,8 @@ impl Parser {
             pass1_ended: crate::fxhash::FxHashSet::default(),
             unsettled_calls: 0,
             unsettled_sites: crate::fxhash::FxHashSet::default(),
+            pass1_unresolved: 0,
+            pass1_unresolved_binds: crate::fxhash::FxHashSet::default(),
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),

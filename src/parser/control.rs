@@ -14220,6 +14220,14 @@ impl Parser {
         // BACKING itself may still be renamed on pass 2 — its `OpDatabase` then mints into the
         // caller's buffer (`a-vector-delivered-into-its-own-buffer-is-not-copied`) — so only a
         // local that VIEWS one takes the `Bind` rung below, which copies it into the buffer.
+        // `@FR-O-Borrow-Final` — a local pass 1 bound to a value it could not lower (a `match`
+        // over a call declared below): pass 1's body shows no join and no rebind, so the rename
+        // would rest on a body pass 2 does not keep.  Pass 2 bound it from a branch whose arms
+        // answer stores of their own, the renamed local was re-pointed at them, and the
+        // caller's buffer answered a store the frame then released (loft#2912).  Not renamed
+        // on pass 1, pass 2 decides it on the body it lowers.
+        let unresolved_bind =
+            self.first_pass && self.pass1_unresolved_binds.contains(&(self.context, v));
         let renamed_too_late = !self.first_pass
             && !self.vars.is_argument(v)
             && self
@@ -14229,6 +14237,7 @@ impl Parser {
                 .iter()
                 .any(|&d| d < self.vars.count() && self.vars.label(d).starts_with("__vdb_"));
         let allow_rename = !(bound_already
+            || unresolved_bind
             || renamed_too_late
             || nullable_vector_local
             || wrong_shape_for_buffer

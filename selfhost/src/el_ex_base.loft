@@ -579,6 +579,16 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
     return;
   }
   a = attr_nr(el::def(e, d), "__retbuf");
+  // (`@FR-O-Borrow-Final`: a local pass 1 bound to a value it could not lower is not renamed
+  // on pass 1 — the buffer is copied into, `Bind`, and pass 2 decides on its own body.)
+  if el::unresolved_bind(e, v) {
+    el_trace::retpromo(e, vars, v, "Bind");
+    brt = el::def(e, d).returned[0];
+    if a >= 0 && !el_types::deps(brt).contains(a) {
+      e.b.data.definitions[d].returned = [el_types::with_deps(brt, el_types::deps(brt) + [a])];
+    }
+    return;
+  }
   el_trace::retpromo(e, vars, v, "Rename");
   e.b.data.definitions[d].attributes[a].name = el_vars::name_of(vars, v);
   e.b.data.definitions[d].attributes[a].name_made = el_vars::made(vars, v);

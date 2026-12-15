@@ -1171,6 +1171,20 @@ impl Run<'_> {
                 }
             }
         }
+        // …and a parameter's own record a reference in another parameter names: the caller
+        // reads it as a link between the two arguments (`Carries::links`).
+        if super::helper_links() {
+            for (to, &h) in self.params.iter().enumerate() {
+                for &q in s.linked.get(&h).into_iter().flatten() {
+                    if q != h
+                        && let Some(from) = self.params.iter().position(|&x| x == q)
+                        && let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to))
+                    {
+                        self.links_out.insert((from, to));
+                    }
+                }
+            }
+        }
         let holders: Vec<u16> = self.params.iter().copied().chain(answer).collect();
         for h in holders {
             for k in Self::stores_of(&s.points.get(&h).cloned().unwrap_or_default()) {

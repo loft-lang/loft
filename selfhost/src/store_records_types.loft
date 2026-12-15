@@ -750,6 +750,9 @@ pub struct State {
   // Per holder, the stores a reference written into its fields names but does not own
   // (`@FR-H-RefHome`).
   pub points: vector<VarPts>,
+  // Per holder, the parameters whose own record a reference written into it names
+  // (`State::linked`, loft#2859): the callee half of `Run.links`.
+  pub linked: vector<VarPts> = [],
   pub nonnull: vector<integer>,
   pub mints: vector<MintEntry>,
   pub copies: vector<integer>,
@@ -804,6 +807,9 @@ pub struct SiteRec {
   pub has_advances: boolean,
   pub advances: integer,
   pub closure_tp: integer,
+  // A generator call's frame: what the arguments its yields hand over named at the call
+  // (`Run.yields`), which each advance of the cursor answers (loft#2909).
+  pub yields: vector<Pt>,
 }
 
 pub struct Finding {
@@ -881,6 +887,16 @@ pub struct Run {
   // `@FR-L-CapOwn` — the functions whose answer holds, in a record's slot, a store the function
   // made: the caller's cascade of the answer releases it.
   pub holds: vector<boolean>,
+  // `@FR-G-Own` — per generator of fn values, the argument positions whose stores a yield hands
+  // the consumer (`yield p`): the closure record its CALLER built (loft#2909).
+  pub yields: vector<vector<integer>>,
+  // This generator's own such positions, gathered at its yields.
+  pub yields_out: vector<integer>,
+  // `@FR-H-RefHome` — per callee, the `(from, to)` argument positions (`from * 4096 + to`) where
+  // argument `to` leaves holding a reference to argument `from`'s own record (`Carries::links`,
+  // loft#2859); and this function's own, gathered at its exits.
+  pub links: vector<vector<integer>> = [],
+  pub links_out: vector<integer> = [],
   pub d_nr: integer,
   pub sub_size: vector<integer>,
   pub site_of: vector<integer>,
@@ -908,6 +924,10 @@ pub struct Run {
   // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
   // finding about one.
   pub copy_shared: vector<integer>,
+  // `@FR-G-Own` — the sites of the stores an advance answers because the generator yields what
+  // an argument brought in (`Run.yields`, loft#2909): the heap graphs do not follow a cursor into
+  // the arguments its frame holds, so they veto no finding about one.
+  pub yield_shared: vector<integer>,
   // `Run.points_found` — `@FR-H-RefHome`, the findings of a stored
   // reference read through its holder after its record ended (`use_points`): the heap graphs
   // follow no stored reference, so they veto none of them.  `LOFT_RECORDS_VETO_POINT_READS=1`

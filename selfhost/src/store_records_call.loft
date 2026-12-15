@@ -888,6 +888,10 @@ pub fn finish_put_ref(r: Run, args: vector<ir::Node>, s_in: State, value: Val) -
 
 // The holder a field write's place is rooted at — a field of it, or a struct enum's variant
 // inline in it: the variable whose store the record's home is (`@FR-H-RefHome`).
+pub fn holder_root_of(r: Run, place: ir::Node) -> integer? {
+  holder_root(r, place)
+}
+
 fn holder_root(r: Run, place: ir::Node?) -> integer? {
   if place == null {
     return null;
@@ -900,6 +904,10 @@ fn holder_root(r: Run, place: ir::Node?) -> integer? {
       }
       nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && !env_on("LOFT_RECORDS_NO_ELEMENT_HOLDER") && len(args) > 0 {
+        return holder_root(r, args[0]!);
+      }
+      // A `&` argument names the variable it links (`@FR-B-Ref-Uniform`).
+      if nm == "OpCreateStack" && helper_links() && len(args) > 0 {
         return holder_root(r, args[0]!);
       }
       null
@@ -1557,10 +1565,38 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         uncover_all(s, p_pts);
         ex_p = vpts_get(s.points, hroot!) ?? [];
         s.points = vpts_put(s.points, hroot!, pts_union(ex_p, p_pts));
+        // A parameter's own record written into the holder (`State::linked`).
+        if helper_links() {
+          lp: vector<Pt> = [for p in v2.pts if p.kind == PT_PARAM && p.param != hroot! { p }];
+          if len(lp) > 0 {
+            s.linked = vpts_put(s.linked, hroot!, pts_union(vpts_get(s.linked, hroot!) ?? [], lp));
+          }
+        }
       }
     }
   }
 
+  // A callee's link of one argument's own record into another (`fn made(w: Win) -> Mesh {
+  // w.mesh(9) }` links `w` into the buffer it answers): the holder argument names the store the
+  // linked argument holds (`Run.links`, `@FR-H-RefHome`, loft#2859).
+  if helper_links() && d >= 0 && d < len(r.links) {
+    for lk in r.links[d]! {
+      lfrom = lk / 4096;
+      lto = lk % 4096;
+      ldst = if lto < len(args) { holder_root(r, args[lto]!) } else { null };
+      if lfrom < len(vals) && ldst != null {
+        lv = vals[lfrom]!;
+        ls: vector<Pt> = [for p in lv.pts if p.kind == PT_STORE { p }];
+        lp: vector<Pt> = [for p in lv.pts if p.kind == PT_PARAM && p.param != ldst! { p }];
+        if len(ls) > 0 {
+          s.points = vpts_put(s.points, ldst!, pts_union(vpts_get(s.points, ldst!) ?? [], ls));
+        }
+        if len(lp) > 0 {
+          s.linked = vpts_put(s.linked, ldst!, pts_union(vpts_get(s.linked, ldst!) ?? [], lp));
+        }
+      }
+    }
+  }
   // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.
   if nm == "OpReplaceKeyed" && !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") {
     dv = first_var(args, 1);
@@ -1608,6 +1644,28 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
+  // `(G-Own)` — an advance of a generator that yields what an argument brought in (`yield p`)
+  // answers that argument's store: the closure record the caller built, which the consumer then
+  // releases while the caller still holds it (loft#2909).  Null once the cursor is exhausted.
+  if nm == "OpCoroutineNext" {
+    cv = first_var(args, 0);
+    if cv != null {
+      handed: vector<Pt> = [];
+      for k in stores_of(state_pts(s, cv!)) {
+        ks = skey_site(k);
+        if ks >= 0 && ks < len(r.sites) {
+          handed = pts_union(handed, r.sites[ks]!.yields);
+        }
+      }
+      if len(handed) > 0 {
+        for k in stores_of(handed) {
+          r.yield_shared = iset_add(r.yield_shared, skey_site(k));
+        }
+        return StepOut { st: s, val: Val { pts: pts_add(handed, pt_null()), corr: [] } };
+      }
+    }
+  }
+
   // An advance answers a record the consumer owns, or null once exhausted (`@FR-G-Own`).
   if nm == "OpCoroutineNext" && advances_a_record(r, args) && !env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
     site = add_site(r, call_nid, OR_CALL, d);
@@ -1620,6 +1678,29 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
     nk = fresh_store(s, site);
     return StepOut { st: s, val: Val { pts: pts_add([pt_store(nk)], pt_null()), corr: [nk] } };
+  }
+
+  // `@FR-G-Hold` — a generator call answers a handle that holds a frame of its own: the one hold
+  // the call hands over, which the handle's holder releases or hands on (loft#2748).  Its site
+  // keeps what the arguments its yields hand over named (`Run.yields`, loft#2909).
+  // `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads it as no store.
+  if is_generator(r, d) && !env_on("LOFT_RECORDS_NO_GENERATOR_FRAME") {
+    site = add_site(r, call_nid, OR_CALL, d);
+    yv: vector<Pt> = [];
+    if d >= 0 && d < len(r.yields) {
+      for i in r.yields[d]! {
+        if i >= 0 && i < len(vals) {
+          yv = pts_union(yv, vals[i]!.pts);
+        }
+      }
+    }
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.yields = yv;
+      r.sites[site] = sr;
+    }
+    nk = fresh_store(s, site);
+    return StepOut { st: s, val: Val { pts: [pt_store(nk)], corr: [nk] } };
   }
 
   bodied = len(def.code) > 0 && !(binds::unspan_node(def.code[0]!) is NdNull) && !nm.starts_with("Op");

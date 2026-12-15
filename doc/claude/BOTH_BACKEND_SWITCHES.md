@@ -452,7 +452,10 @@ lifts a `g#next` subject as a borrowed one (`@FR-G-Own`); **`LOFT_NO_NCC_BOUND_S
 nested first bind's `??` temps at the function's end (`@FR-H-Drop`); **`LOFT_NO_NCC_TUPLE_VIEW=1`**
 leaves a tuple subject's heap members owning; **`LOFT_NO_UNRESOLVED_PASS1_VIEW=1`** reads a pass-1
 bind through an unresolved receiver as an owner, so a literal rebuilds in a viewed store
-(`@FR-O-Borrow-Final`).
+(`@FR-O-Borrow-Final`); **`LOFT_NO_UNRESOLVED_BIND=1`** lets pass 1 rename the return buffer
+onto a local bound where it read a call to a function declared below, or a `match` over a value
+it could not type, so pass 2 binds the buffer to a store the caller then reads after its end
+(guards `loft-suite/rules/ownership/O-Borrow-Final/2912-…`).
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
 an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift makes arrives in
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->

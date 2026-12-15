@@ -1854,6 +1854,10 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
 }
 
 fn note_unsettled_call(e: el::El, vars: el_vars::Vars, c: integer, args: vector<ir::Node>, types: vector<ir::TypeT>, ret: ir::TypeT) {
+  // A call pass 1 could not type builds nothing pass 2 will (`note_pass1_unresolved`).
+  if c < 0 && el_types::is_unknown(ret) {
+    el::note_pass1_unresolved(e);
+  }
   if !e.first_pass || e.context < 0 || len(env_variable("LOFT_NO_UNSETTLED_COPY")) > 0 {
     return;
   }

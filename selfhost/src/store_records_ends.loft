@@ -81,6 +81,7 @@ pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
   }
   st.slot_src = next_ss;
   st.points = vpts_rem(st.points, v);
+  st.linked = vpts_rem(st.linked, v);
 
   single = len(val.pts) == 1;
   for sk in stores_of(val.pts) {
@@ -990,6 +991,25 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
         }
         if slot_map_get(s.slots, sk) != null {
           todo += [sk];
+        }
+      }
+    }
+  }
+  // …and a parameter's own record a reference in another parameter names: the caller reads it
+  // as a link between the two arguments (`Run.links`, loft#2859).
+  if helper_links() {
+    for h in r.params {
+      for q in vpts_get(s.linked, h) ?? [] {
+        if q.kind == PT_PARAM && q.param != h {
+          from = -1;
+          for pp in r.params {
+            if pp == q.param && from < 0 {
+              from = pp#index;
+            }
+          }
+          if from >= 0 {
+            r.links_out = iset_add(r.links_out, from * 4096 + h#index);
+          }
         }
       }
     }

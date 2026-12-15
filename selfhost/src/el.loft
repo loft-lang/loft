@@ -415,6 +415,10 @@ pub struct El {
   pub ret_site_unsettled: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
+  // `Parser::pass1_unresolved` / `pass1_unresolved_binds` (`@FR-O-Borrow-Final`, loft#2912):
+  // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
+  pub pass1_unresolved: integer = 0,
+  pub pass1_unresolved_binds: vector<text> = [],
   pub par_deferred: vector<DeferredPar>,
   pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
@@ -568,6 +572,30 @@ pub fn body_end(el: El, d: integer) {
   if el.first_pass && d >= 0 && !el.pass1_ended.contains(d) {
     el.pass1_ended += [d];
   }
+}
+
+// `@FR-O-Borrow-Final` — pass 1 met a construct it cannot lower because a type is not declared
+// yet (a call to a function declared below, a `match` over a subject typed by an enum declared
+// below): a bind of its value is one pass 2 alone lowers (`Parser::note_pass1_unresolved`).
+pub fn note_pass1_unresolved(el: El) {
+  if el.first_pass {
+    el.pass1_unresolved += 1;
+  }
+}
+
+// …and the bind of local `v` read one when the count moved past `mark`: pass 1 never renames
+// the return buffer onto it (`Parser::note_unresolved_bind`, loft#2912).
+pub fn note_unresolved_bind(el: El, v: integer, mark: integer) {
+  if el.first_pass && el.pass1_unresolved > mark && el.context >= 0 && len(env_variable("LOFT_NO_UNRESOLVED_BIND")) == 0 {
+    key = "{el.context}:{v}";
+    if !el.pass1_unresolved_binds.contains(key) {
+      el.pass1_unresolved_binds += [key];
+    }
+  }
+}
+
+pub fn unresolved_bind(el: El, v: integer) -> boolean {
+  el.first_pass && el.pass1_unresolved_binds.contains("{el.context}:{v}")
 }
 
 pub fn mark_site_unsettled(el: El, key: text, mark: integer) -> boolean {

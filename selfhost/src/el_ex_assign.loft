@@ -1039,6 +1039,20 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
 // `Parser::expression`: one expression node.  `e.at` names its first token while it is
 // elaborated — what a refusal or a route met inside it reports — and the enclosing node's again
 // after it.
+// A declaration with a value (`ms: vector<T> = …`) is a bind as `ms = …` is: where pass 1 read
+// a value it could not settle, the local is recorded (`el::note_unresolved_bind`, loft#2912).
+fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean) -> Ex {
+  mark = e.pass1_unresolved;
+  r = el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const);
+  if rhs != null {
+    dv = el_vars::var(vars, name);
+    if dv >= 0 {
+      el::note_unresolved_bind(e, dv, mark);
+    }
+  }
+  r
+}
+
 pub fn expression(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   outer = e.at;
   // The node's leftmost token where `node_start` knows the shape (a call's callee, a binary's
@@ -1093,7 +1107,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_bind::noted_bind(e, vars, ab, first: first)
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
-    SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else { el_ex_bind::noted_bind(e, vars, el_ex_place::declaration(e, vars, fixed || amp, name, tp, rhs, value_const: tfixed && !amp)) },
+    SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) },
     SCall { at, f, args } => el_ex_member::call_expression(e, vars, at, f, args),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
@@ -1494,7 +1508,14 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
     check_loop_source_write(e, vars, at, ir::NdVar { n: fb_known }, op, lsw_tp);
   }
+  unresolved_mark = e.pass1_unresolved;
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
+  if op == "=" {
+    ub = match e.p.nodes[target] { SName { name: ubn, member: ubm } => if ubm == "" { el_vars::var(vars, ubn) } else { -1 }, _ => -1 };
+    if ub >= 0 {
+      el::note_unresolved_bind(e, ub, unresolved_mark);
+    }
+  }
   // loft#1540 — a whole-variable bind that VIEWS a value-const value makes the variable
   // read-only too (`mark_const_view`), asked of the value the statement finally binds
   // (`bound_rhs`): a copy the bind lowered to (a whole vector, a bare variable) is no view.

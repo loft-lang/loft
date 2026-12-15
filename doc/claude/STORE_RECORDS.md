@@ -110,7 +110,12 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   the temps a lambda written at the yield built (`yield_handed_temps`), as a record's yield does
   (a call's answer hands over its closure record, not the stores of the locals it borrowed:
   `fn_yield_stores`), so a fn value whose record the frame keeps and releases is ended twice
-  (`LOFT_NO_YIELD_FN_REFUSE=1` lifts the refusal that prevents it).  Any other yield still makes
+  (`LOFT_NO_YIELD_FN_REFUSE=1` lifts the refusal that prevents it).  A generator that yields
+  its fn PARAMETER, or a local copied from it, hands the consumer the closure record its caller
+  built: the generator's summary names those argument positions (`Carries::yields`), its call
+  site records what the arguments named, and each advance answers it, so the consumer's release
+  of it is the second end of a record the caller still releases (`LOFT_RECORDS_NO_PARAM_YIELD=1`,
+  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` turn each part off).  Any other yield still makes
   the function imprecise (`LOFT_RECORDS_NO_SCALAR_YIELD=1`, `LOFT_RECORDS_NO_FN_YIELD=1`,
   `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
@@ -316,7 +321,15 @@ ran the hook on (`@FR-H-DropOnce`); an `OpFreeRef` of such a store no path ran t
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end
-(`LOFT_RECORDS_NO_ELEMENT_HOLDER=1` follows field reads only).  A refusal cell
+(`LOFT_RECORDS_NO_ELEMENT_HOLDER=1` follows field reads only).  A callee that writes a
+parameter's own record into another parameter — its return buffer (`fn made(w: Win) -> Mesh {
+w.mesh(9) }`) or a `&` parameter (`m.win = w`) — carries that link to its callers
+(`Carries::links`): at the call the holder argument names the store the linked argument holds,
+and a local bound to the call's answer, or to a block whose value it is, names it too.  A `&`
+argument (`OpCreateStack(m)`) is rooted at the variable it links.  A holder's own release — the
+bare free, a cascade with no `drop` hook of its type — reads none of the records its references
+name; a `drop` hook may, and is a read (`LOFT_RECORDS_NO_HELPER_LINK=1`,
+`LOFT_RECORDS_RELEASE_READS_POINTS=1` turn each part off).  A refusal cell
 (`@EXPECT_ERROR`) never reaches the program's close under `--tests`, so `own_sweep.py` cannot
 score it; the compile-only report (`LOFT_LIFETIME_CHECK` with `--emit-image`) does.
 A copy the code generator makes into a local lands in the store that local already names where
@@ -864,21 +877,6 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
-  - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-
-    record-linked-through-a-helper-lives-as-long-as-its-holder`, cure switch
-    `LOFT_NO_HELPER_LINKS=1` (the stored-reference summaries read a parameter's variable number
-    as its argument position, and follow no `&` parameter's link).  With it the cell fails as
-    its patch receipt says, and `own_sweep.py --cell` reads **MISS** (uaf): the records follow
-    a reference the frame writes into a holder (`a.next = b`), not one a callee writes into
-    its result or an argument.  Owed: that link in a callee's summary, read at the call, and
-    `@catches:` on the cell reading CAUGHT.
-  - *A closure handed to a generator that yields its parameter* (loft#2909) — cure switch
-    `LOFT_NO_YIELD_FN_REFUSE=1` (the refusal at the argument, `closure_flow`).  The cell
-    `G-Own/2909-a-fn-value-holding-a-kept-closure-is-not-yielded` reads CAUGHT through its
-    other shapes, but the parameter shape alone (`fn gen(p: fn() -> integer) -> iterator<…> {
-    yield p; }`, called with a capturing lambda) reads **MISS** (uaf): an advance answers a
-    fresh store, and no summary says that a generator's yield hands over what parameter *i*
-    names.  Owed: that summary, read at the advance as the caller's argument store handed on.
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the

@@ -96,6 +96,81 @@ pub fn is_void_release(r: Run, op: ir::Node) -> boolean {
   lower::is_free(r.b, op)
 }
 
+// The statement a value answers through its blocks: a block's last statement that is not a void
+// call or a release (`Run::block_value`).
+pub fn block_value(r: Run, val: ir::Node) -> ir::Node {
+  v = binds::unspan_node(val);
+  more = true;
+  #ends "each step enters a nested block, or stops"
+  while more {
+    more = false;
+    match v {
+      NdBlock { block: bv } => {
+        ops = bv[0].operators;
+        i = len(ops) - 1;
+        found = false;
+        #ends "i falls each step"
+        while i >= 0 && !found {
+          op = ops[i]!;
+          if !(is_void_call(r, op) || is_void_release(r, op)) {
+            v = binds::unspan_node(op);
+            found = true;
+            more = true;
+          }
+          i -= 1;
+        }
+      },
+      _ => {}
+    }
+  }
+  v
+}
+
+// The variables whose references a bind of `val` holds: `k = h`, and a call answering an argument
+// or the buffer it fills (`Run`'s `carried_from`).
+fn carried_from(r: Run, val: ir::Node) -> vector<integer> {
+  match val {
+    NdVar { n: src } => [src],
+    NdCall { def_nr: c, args: a } => {
+      if c < 0 || c >= len(r.has_summary) || !r.has_summary[c]! {
+        return [];
+      }
+      sm = r.summaries[c]!;
+      idx: vector<integer> = [];
+      if sm.kind == SUM_ARG || sm.kind == SUM_BUF || sm.kind == SUM_JOIN {
+        idx = [sm.a];
+      } else if sm.kind == SUM_BUF_ARG {
+        idx = [sm.a, sm.b];
+      } else if sm.kind == SUM_ARGS {
+        idx = [for i in 0..32 if (sm.a & (1 << i)) != 0 { i }];
+      }
+      out: vector<integer> = [];
+      for i in idx {
+        if i < len(a) {
+          h = store_records_call::holder_root_of(r, a[i]!);
+          if h != null {
+            out += [h!];
+          }
+        }
+      }
+      out
+    },
+    _ => []
+  }
+}
+
+// The references `src` holds are held by `dst` too (`Run::carry_points`).
+pub fn carry_points(s: State, src: integer, dst: integer) {
+  sp = vpts_get(s.points, src);
+  if sp != null {
+    s.points = vpts_put(s.points, dst, pts_union(vpts_get(s.points, dst) ?? [], sp!));
+  }
+  sl = vpts_get(s.linked, src);
+  if sl != null {
+    s.linked = vpts_put(s.linked, dst, pts_union(vpts_get(s.linked, dst) ?? [], sl!));
+  }
+}
+
 pub fn is_void_call(r: Run, op: ir::Node) -> boolean {
   match binds::unspan_node(op) {
     NdCall { def_nr, args: _ } => {
@@ -346,6 +421,32 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
     _ => {}
   }
   res
+}
+
+// `@FR-G-Own` — a yielded fn value naming what a parameter brought in (`yield p`) hands the
+// consumer the closure record the CALLER built: each advance answers it, and the consumer
+// releases it (`Run::yields_params`, loft#2909).  Only a generator of fn values: a yielded record
+// is copied for the consumer.  `LOFT_RECORDS_NO_PARAM_YIELD=1` records none.
+fn yields_params(r: Run, value: Val) {
+  if env_on("LOFT_RECORDS_NO_PARAM_YIELD") {
+    return;
+  }
+  fn_gen = match binds::base(r.b.data.definitions[r.d_nr]!.returned[0] ?? ir::TyVoid) {
+    TyIterator { step } => binds::base(step) is TyFunction,
+    _ => false,
+  };
+  if !fn_gen {
+    return;
+  }
+  for pt in value.pts {
+    if pt.kind == PT_PARAM {
+      for p in r.params {
+        if p == pt.param {
+          r.yields_out = iset_add(r.yields_out, p#index);
+        }
+      }
+    }
+  }
 }
 
 // Is the yielded value a call, its spans peeled?
@@ -1297,8 +1398,14 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
     }
     s = ev!.st;
     value = ev!.val;
+    // (A copy of a fn PARAMETER, `q = p`, names the closure record the caller built, as `p`
+    // does: a yield of `q` hands it over, loft#2909.)
+    fn_param: vector<Pt> = match binds::unspan_node(val) {
+      NdVar { n: fpv } => if fpv >= 0 && fpv < len(f.variables) && f.variables[fpv]!.argument { [for p in value.pts if p.kind == PT_PARAM || p.kind == PT_NULL { p }] } else { [] },
+      _ => []
+    };
     bound = if arm.arm == "first-fn" {
-      if len(stores_of(value.pts)) > 0 { value } else { val_null() }
+      if len(stores_of(value.pts)) > 0 { value } else if len([for p in fn_param if p.kind == PT_PARAM { 1 }]) > 0 && !env_on("LOFT_RECORDS_NO_FN_PARAM_COPY") { Val { pts: fn_param, corr: [] } } else { val_null() }
     } else if arm.arm == "first-text" || arm.arm == "first-refvar" || arm.arm == "F1"
         || arm.arm == "first-iter-null" || arm.arm == "F10" || arm.arm == "first-tuple-null" {
       val_null()
@@ -1645,6 +1752,8 @@ fn clone_run_for_shadow(r: Run) -> Run {
     summaries: r.summaries,
     has_summary: r.has_summary,
     holds: r.holds,
+    yields: r.yields,
+    yields_out: [for y in r.yields_out { y }],
     d_nr: r.d_nr,
     sub_size: r.sub_size,
     site_of: [for x in r.site_of { x }],
@@ -1659,7 +1768,8 @@ fn clone_run_for_shadow(r: Run) -> Run {
         ends: [for e in sr.ends { e }],
         has_advances: sr.has_advances,
         advances: sr.advances,
-        closure_tp: sr.closure_tp
+        closure_tp: sr.closure_tp,
+        yields: [for y in sr.yields { y }]
       }
     }],
     findings: [for f in r.findings { f }],
@@ -1761,7 +1871,8 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
           ends: [],
           has_advances: false,
           advances: 0,
-          closure_tp: -1
+          closure_tp: -1,
+          yields: []
         }];
       }
       sr_sub = sub.sites[site]!;
@@ -1774,7 +1885,8 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
         ends: [],
         has_advances: false,
         advances: 0,
-        closure_tp: sr_sub.closure_tp
+        closure_tp: sr_sub.closure_tp,
+        yields: []
       }];
       r.site_of[at] = site;
     }
@@ -2130,6 +2242,15 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         s.nonnull = iset_add(s.nonnull, x);
       }
       s.placed = [for pl in s.placed if pair_a(pl) != x { pl }];
+      // `@FR-H-RefHome` — `k = h`, or `k = id(h)` with a callee answering its argument (a block
+      // bound whole answers its value statement), holds the references `h` does (loft#2859).
+      if helper_links() {
+        for src in carried_from(r, block_value(r, val)) {
+          if src != x {
+            carry_points(s, src, x);
+          }
+        }
+      }
       match val_u {
         NdCall { def_nr: op, args: ca } => {
           op_nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
@@ -2466,6 +2587,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         if yield_is_call(y) && match ret_tp { TyIterator { step } => binds::base(step) is TyFunction, _ => false } {
           hval = fn_yield_stores(r, s, hval, handed);
         }
+        yields_params(r, hval);
         hand_on(s, hval);
         store_records_shapes::shapes_forget(r, s, handed);
         for w in handed {
