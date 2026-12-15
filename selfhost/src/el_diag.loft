@@ -2548,8 +2548,7 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   }
   pt = a.typedef[0] ?? ir::TyVoid;
   is_link = el_types::base(pt) is TyRefVar;
-  peeled = el_types::base(el_types::peel_link(pt));
-  is_heap = !is_link && (peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false }));
+  is_heap = !is_link && el_types::names_callers_value(pt);
   if !is_link && !is_heap {
     return;
   }
