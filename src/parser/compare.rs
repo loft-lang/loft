@@ -1029,6 +1029,16 @@ impl Parser {
         Type::Unknown(0)
     }
 
+    /// The source that declares `tp`'s type when that is a package other than the one being
+    /// parsed (a library's struct or enum); `None` for a type of this source.
+    fn foreign_operand_home(&self, tp: &Type) -> Option<u16> {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = tp.peel_link() else {
+            return None;
+        };
+        let home = self.data.def(self.data.method_family(*d)).source;
+        (home != self.data.source).then_some(home)
+    }
+
     /// The left operand is a type of the program's own — a struct or enum it declares, not a
     /// standard-library type nor a type variable's placeholder: the type a program can give an
     /// `operator` definition (`@FR-Op-Home`, `@FR-Op-Left`).
@@ -1065,6 +1075,24 @@ impl Parser {
         };
         let t = spell(self, &types[0]);
         let u = types.get(1).map_or_else(|| t.clone(), |r| spell(self, r));
+        // `@FR-Op-Home` — a type another package declares takes operators only there: the cure
+        // is never a definition this program writes.  A definition the package keeps private
+        // is named, as the reason the form does not answer here.
+        if let Some(home) = self.foreign_operand_home(&types[0]) {
+            let lib = self.data.source_label(home);
+            let form = match (spelled, types.len()) {
+                ("<" | "<=" | ">" | ">=", 2) => Some("compare"),
+                ("-", 1) => Some("negate"),
+                (s, 2) => Self::arith_form(s.strip_suffix('=').unwrap_or(s)),
+                _ => None,
+            };
+            if let Some(f) = form
+                && self.data.find_op_method(home, f, &types[0]) != u32::MAX
+            {
+                return format!("; `{lib}`'s `operator {f}` on `{t}` is not `pub`");
+            }
+            return format!("; only `{lib}`, which declares `{t}`, can define it");
+        }
         match (spelled, types.len()) {
             ("<" | "<=" | ">" | ">=", 2) => {
                 format!("; declare `operator compare(self: {t}, other: {u}) -> Ordering`")

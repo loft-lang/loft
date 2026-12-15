@@ -1951,7 +1951,7 @@ impl Parser {
     }
 
     /// The `operator` form an arithmetic symbol backs, for the forms built so far.
-    fn arith_form(op: &str) -> Option<&'static str> {
+    pub(super) fn arith_form(op: &str) -> Option<&'static str> {
         match op {
             "+" => Some("plus"),
             "-" => Some("minus"),
