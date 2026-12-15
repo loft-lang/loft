@@ -357,20 +357,12 @@ literal's vector field written as a parameter's same field extended (`S { f: p.f
 as the concatenation it was; by default it is written as `p.f` copied in and each part appended,
 the parts of plain values pushed, which a rebind admits as an append in place.
 
-**`LOFT_NO_LINKED_ARG_UNCOVERED=1`** (`@FR-H-RefHome`, `@FR-B-Ref-StoredRef`, default-ON, the
-ownership oracle, BOTH backends) reads an argument whose type holds a `reference<T>` field as a
-witness of every borrow of it again — with it off, such an argument leaves a call's witness set
-incomplete (`use_analysis::protectable_ref_args`) and a join based on it names no witness
-(`ownership_of_with`), so the copy of the answer keeps its source: a record reached through the
-link lies in a store no compare with the argument's own names.  It is the first bisect step for
-a use after free or a double free of a store a `reference<T>` field names, after a call
-answering a record through it (guard: the suite cell
-`rules/heap/H-RefHome/2915-a-record-answered-through-a-link-is-the-callers-own.loft`).
-
 **`LOFT_NO_LINKED_PLACE_COPY=1`** (`@FR-H-RefHome`, `@FR-F-Ret`, default-ON, parse time, BOTH
 backends) copies into the return buffer only a tail that reads a stored reference itself (`g.b`)
 — with it off, a place read through one (`g.b.defs[d]!`, an element or a field of the linked
 record, on any arm of a join) is copied into the buffer too (`Parser::reads_a_stored_reference`),
-so the caller adopts the answer and a join's minted arm is released with it.  It is the first
-bisect step for a leak of one record per call of a function answering through a link, or for a
-copy too many on that path.
+so a callee never answers a record whose home is the store a parameter's `reference<T>` field
+names, and the caller's compare of the answer with its arguments' own stores stays sound.  It is
+the first bisect step for a use after free of a store a `reference<T>` field names, after a call
+answering a record read through it, or for a copy too many on that path (guard: the suite cell
+`rules/heap/H-RefHome/2915-a-record-answered-through-a-link-is-the-callers-own.loft`).

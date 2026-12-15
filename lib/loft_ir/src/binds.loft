@@ -1224,9 +1224,6 @@ fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vec
       // (`fn first(p: (R, integer)) -> R { p.0 }`): a literal's members protect their roots,
       // any other tuple leaves the set incomplete, so the copy frees no source.
       if heap_leaves(carried) > 0 {
-        if own::holds_a_link(b, carried) {
-          r.covers_all = false;
-        }
         roots = tuple_member_roots(b, arg, carried);
         if roots == null {
           r.covers_all = false;
@@ -1253,10 +1250,6 @@ fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vec
     };
     if returns_record && scalar_vector {
       continue;
-    }
-    // An argument reaching a store through a `reference<T>` field witnesses no borrow of it.
-    if own::holds_a_link(b, carried) {
-      r.covers_all = false;
     }
     // A store the bracket can protect is a DbRef once its `τ?` is peeled: a `τ?` value is the
     // same DbRef (`@FR-L-Null`), so a nullable parameter is protected as its dense twin is.  A
