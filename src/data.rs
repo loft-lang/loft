@@ -9084,6 +9084,18 @@ impl Data {
     /// `operator lit`'s key, see [`Self::DROP_KEY`].
     pub const LIT_KEY: &'static str = "#lit";
 
+    /// `@FR-Op-Hook` — is `name`, a definition's key, one of the hooks the compiler calls on its
+    /// own (`operator drop`, `copy`, `lit`, `hole_<kind>`)?  Each acts on the value its `self`
+    /// names — the one ending, the new copy, the format target — so `self` is never a copy of
+    /// it (`@FR-F-ParamValue`).
+    #[must_use]
+    pub fn is_hook_key(name: &str) -> bool {
+        name.ends_with(Self::DROP_SUFFIX)
+            || name.ends_with(Self::COPY_SUFFIX)
+            || name.ends_with("_#lit")
+            || name.contains("_#hole_")
+    }
+
     /// The key of a format target's `operator hole_<kind>`.
     #[must_use]
     pub fn hole_key(kind: &str) -> String {

@@ -2635,6 +2635,13 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   lit >= 0 && el_ex_deliver::constant_literal(e, lit)
 }
 
+// `Data::is_hook_key` (`@FR-Op-Hook`): a hook the compiler calls on its own — `operator drop`,
+// `copy`, `lit`, `hole_<kind>` — acts on the value its `self` names, so `self` takes no by-value
+// copy (`@FR-F-ParamValue`).
+pub fn is_hook_key(name: text) -> boolean {
+  ends_with(name, "_#drop") || ends_with(name, "_#copy") || ends_with(name, "_#lit") || name.contains("_#hole_")
+}
+
 // `fn name(params) (-> type)? (; / block)`                    Parser::parse_function
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
@@ -3299,7 +3306,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if e.first_pass && (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") == "" {
       for ha in arguments {
         hv = el_vars::var(vars, ha.name);
-        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 {
+        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 || (ha.name == "self" && e.context >= 0 && is_hook_key(el::def(e, e.context).name)) {
           continue;
         }
         match ha.typedef {
@@ -4361,7 +4368,7 @@ fn promote_forward_value_params(e: el::El) {
       if p < 0 || !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || el_vars::tp(vars, p) is TyRefVar {
         continue;
       }
-      if !el_ex_base::is_value_param(e, stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 {
+      if !el_ex_base::is_value_param(e, stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 || (da.name == "self" && is_hook_key(el::def(e, d).name)) {
         continue;
       }
       _ = el_vars::promote_tuple_param(vars, p);

@@ -2925,6 +2925,8 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
 // port: expressions.rs fn is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
 // of this type the callee's own value record, a plain value struct, present or `V?` (`@FR-N-Shape`).
 // `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+// (A hook's `self` is no such parameter, `@FR-Op-Hook`: the shadow sites ask
+// `el_definitions::is_hook_key` first.)
 pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyReference { n } => n >= 0 && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",

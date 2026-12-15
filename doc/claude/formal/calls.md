@@ -209,6 +209,8 @@ and `|p| { … }`), whichever body declares it.
                    is a representation choice, admitted only where nothing the call runs can
                    write a store, the condition (F-ParamText) states for a text, and the callee
                    only reads the value: one it returns, stores or captures is its own (@C198).
+                   A hook's `self` is no such parameter: the hook acts on the value itself —
+                   the one ending, the new copy, the format target (operators.md Op-Hook).
   (F-ParamRef)     a `&`-typed parameter (binding.md) is the EXPLICIT write-back channel: a
                    whole-value `p = e` on a `&T` parameter DOES write through to the caller.
                    It is TRANSITIVE: passing a `&T` parameter on to another `&T` parameter
