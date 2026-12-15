@@ -176,7 +176,9 @@ fn via_peek(s: Sim, i: integer) -> integer {
 
 // the SOURCE is mutated through a callee while the local is live -> COPY
 // (caught only because the mutation analysis is interprocedural).
-fn poke(s: &Sim) { s.tiles[0] = 1; }
+// `poke` takes `s` by value: a record parameter's field write reaches the caller, and a by-value
+// `s` handed to a `&` parameter is refused (`@FR-B-Ref-Source`).
+fn poke(s: Sim) { s.tiles[0] = 1; }
 fn via_poke(s: Sim, i: integer) -> integer {
   u = s.tiles;
   poke(s);
@@ -1340,13 +1342,13 @@ fn p2_reassigned(n: integer) -> integer {    // n written → SKIP (stale-read g
     a = Bag { id: n, items: base };
     (a.items[2] ?? 0) + a.id                 // 30 + n*10
 }
-fn p3_argmut(n: integer) -> integer {        // n mutated at a callee's arg1 &-param → written → SKIP
+fn p3_argmut(n: &integer) -> integer {       // n mutated at a callee's arg1 &-param → written → SKIP
     base: vector<integer> = [1, 2, 3];
     add(100, n);
     a = Bag { id: n, items: base };
     (a.items[0] ?? 0) + a.id                 // 1 + (n+100)
 }
-fn main() { print("{p1_const(7)} {p2_reassigned(4)} {p3_argmut(5)}\n"); }
+fn main() { k = 5; print("{p1_const(7)} {p2_reassigned(4)} {p3_argmut(k)}\n"); }
 "#;
 
 // @speed 1.2

@@ -127,10 +127,13 @@ fn a_discharged_generic_return_delivers_through_the_caller_buffer() {
         !protos.is_empty(),
         "the emitted C must define the monomorph\nstderr:\n{stderr}"
     );
+    // A prototype names its parameters by place (`a<i>`, @PLN249 B8); the definition names the
+    // buffer after its variable.
     assert!(
-        protos
-            .iter()
-            .all(|l| l.contains("loft_text *") && l.contains("____acc_1")),
+        protos.iter().all(|l| l.contains("loft_text *"))
+            && protos
+                .iter()
+                .any(|l| l.trim_end().ends_with('{') && l.contains("____acc_1")),
         "the native monomorph must take the same buffer — a fix on one backend only is not \
          a fix, got:\n{protos:#?}"
     );

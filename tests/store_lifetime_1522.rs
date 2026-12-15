@@ -98,7 +98,9 @@ fn rebind_keeps_the_buffers_store_strict_native() {
 /// Since 473ea172d a second cure covers this shape (the first bind of a multiply-assigned local
 /// from a branch of whole variables is written out), so the control switches it off too
 /// (`LOFT_NO_MULTI_FIRST_WRITES_OUT=1`): with only that one off the guard passes, with both
-/// off it fails — the veto stays load-bearing.
+/// off it fails — the veto stays load-bearing.  A third covers it as well: the nullable local
+/// stashed for its null alone is handed as the call's buffer (`LOFT_NO_REBIND_NULLABLE_AS_BUFFER`),
+/// so the shape never reaches the veto unless that rewrite is off too.
 #[test]
 fn the_pairing_is_load_bearing() {
     for backend in ["--interpret", "--native"] {
@@ -107,6 +109,7 @@ fn the_pairing_is_load_bearing() {
             &[
                 ("LOFT_NO_BUFFER_VETO", "1"),
                 ("LOFT_NO_MULTI_FIRST_WRITES_OUT", "1"),
+                ("LOFT_NO_REBIND_NULLABLE_AS_BUFFER", "1"),
                 ("LOFT_STRICT_STORES", "1"),
             ],
         );
