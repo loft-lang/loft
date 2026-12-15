@@ -806,7 +806,19 @@ impl<'a> Cx<'a> {
     /// that share a name keep their number beside it, so no two C names collide.
     pub(crate) fn type_ident(&self, tp: u16) -> String {
         let all = self.type_idents.get_or_init(|| {
-            let names: Vec<String> = self.stores.types.iter().map(|t| c_ident(&t.name)).collect();
+            // @PLN249 B10b — a per-file build names a type by its key (`lib_ids::TypeNames`):
+            // the store's name of a type is qualified only when another file defines the same
+            // name, which a file's unit built apart cannot see.
+            let keys = self
+                .data
+                .per_file
+                .then(|| crate::lib_ids::TypeNames::new(self.data, self.stores));
+            let names: Vec<String> = (0..self.stores.types.len())
+                .map(|tp| match &keys {
+                    Some(k) => c_ident(&k.key(tp as u16)),
+                    None => c_ident(&self.stores.types[tp].name),
+                })
+                .collect();
             let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for n in &names {
                 *seen.entry(n.as_str()).or_default() += 1;

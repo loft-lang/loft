@@ -3,19 +3,21 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Is a library's unit, built alone, the unit the whole build cuts for it?  (@PLN249 B10a)
 
-    unit_alone.py LOFT PROGRAM WORK [--lib DIR]... [--only NAME]... [--show N]
+    unit_alone.py LOFT PROGRAM WORK [--lib DIR]... [--only LABEL]... [--show N] [--reuse]
 
 Builds PROGRAM whole as a per-file build (`LOFT_C_UNITS=1 LOFT_WRITE_HEADERS`), which writes
 every file's header and the split C.  Then, for each library the headers name, a root that
 only uses it (`use <label>;` and an empty `main`) is built with that library's header held
 back, so the library is parsed and everything it uses is placed.  Prints, per library, the
 length of its unit in both builds and how many lines differ; `--show N` prints the first N.
-Exit 1 when any unit differs.
+`--reuse` keeps a WORK the last run left (its whole build and headers).  Exit 1 when any
+unit differs.
 """
 import difflib
 import os
 import shutil
 import subprocess
+import tomllib
 import sys
 
 MARK = "/*@LOFT_UNIT "
@@ -52,9 +54,33 @@ def labels(hdr):
                 for line in f:
                     if line.startswith("@use "):
                         label, _, file = line[5:].rstrip("\n").partition("\t")
-                        # `headers::header_path`: the used file's header is its key's.
-                        out[os.path.abspath(file)] = (label, label.replace("::", ".") + ".hdr")
+                        out[os.path.abspath(file)] = (label, header_name(file, label))
     return out
+
+
+def header_name(file, label):
+    """`headers::header_path`: the header of `file` is named by its package key — the
+    package's name and the file's path inside the entry's directory — else by its label."""
+    d = os.path.dirname(os.path.abspath(file))
+    for _ in range(8):
+        manifest = os.path.join(d, "loft.toml")
+        if os.path.isfile(manifest):
+            with open(manifest, "rb") as f:
+                m = tomllib.load(f)
+            pkg = m.get("package", m)
+            name = pkg.get("name")
+            if not name:
+                break
+            entry = pkg.get("entry", f"src/{name}.loft")
+            base = os.path.join(d, os.path.dirname(entry))
+            rel = os.path.relpath(os.path.abspath(file), base)
+            if rel.startswith(".."):
+                break
+            tail = os.path.splitext(rel)[0].replace(os.sep, "::")
+            key = name if tail == name else f"{name}::{tail}"
+            return key.replace("::", ".") + ".hdr"
+        d = os.path.dirname(d)
+    return label.replace("::", ".") + ".hdr"
 
 
 def main():
@@ -63,7 +89,7 @@ def main():
         print(__doc__.strip())
         return 2
     loft, program, work = (os.path.abspath(a) for a in args[:3])
-    libs, only, show = [], [], 0
+    libs, only, show, reuse = [], [], 0, False
     rest = args[3:]
     while rest:
         flag = rest.pop(0)
@@ -73,11 +99,14 @@ def main():
             only.append(rest.pop(0))
         elif flag == "--show":
             show = int(rest.pop(0))
-    shutil.rmtree(work, ignore_errors=True)
+        elif flag == "--reuse":
+            reuse = True
     hdr = os.path.join(work, "hdr")
-    os.makedirs(hdr)
     whole = os.path.join(work, "whole.c")
-    emit(loft, libs, program, whole, {"LOFT_WRITE_HEADERS": hdr}, work)
+    if not (reuse and os.path.isfile(whole) and os.path.isdir(hdr)):
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(hdr)
+        emit(loft, libs, program, whole, {"LOFT_WRITE_HEADERS": hdr}, work)
     cut = units(whole)
     differ = 0
     for file, (label, header) in sorted(labels(hdr).items()):
@@ -94,7 +123,9 @@ def main():
         # writes (`source_name`), and the driver builds a file's unit for that program.
         root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}.loft")
         with open(root, "w", encoding="utf-8") as f:
-            f.write(f"use {label};\n\nfn main() {{\n}}\n")
+            # A program names a file of a library directory by its name alone; the label is
+            # the package's (`selfhost::report`).
+            f.write(f"use {label.split('::')[-1]};\n\nfn main() {{\n}}\n")
         alone = os.path.join(work, f"alone-{label.replace('::', '.')}.c")
         try:
             emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
