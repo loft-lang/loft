@@ -113,7 +113,14 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     saved_itm = vars.in_tuple_member;
     vars.in_tuple_member = !in_boxed_tail;
+    // (A member's declared enum is the expected type a bare variant member resolves in —
+    // `tuple_hint_type`, `@FR-T-Chk-Var`: `(Other, 1)` against `(Shape, integer)`.)
+    saved_mhint = vars.enum_hint;
+    if n#index < len(want_elems) {
+      vars.enum_hint = el_types::enum_context(e, want_elems[n#index]!);
+    }
     x = el_ex_assign::expression(e, vars, n);
+    vars.enum_hint = saved_mhint;
     raws += [if el_types::base(x.tp) is TyFunction || el_types::base(x.tp) is TyTuple { x.code } else { ir::NdNull }];
     vars.in_tuple_member = saved_itm;
     vars.expect_node = saved_expect_node;

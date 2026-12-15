@@ -462,7 +462,16 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         tail_mark = e.unsettled_calls;
         outer_walk_mark = vars.walk_write_mark;
         vars.walk_write_mark = false;
+        // `parse_block`'s `seed_leaving_value_hint` (`@FR-T-Chk-Var`): an enum result is the
+        // expected type of each statement the block reads, so a bare variant tail or `return`
+        // (`fn f() -> Light { Red }`, `if c { Red } else { Green }`) resolves against it; saved
+        // and restored, so sibling statements and arms under the same result each see it.
+        keep_block_hint = vars.enum_hint;
+        if el_types::enum_context(e, result) >= 0 {
+          vars.enum_hint = el_types::enum_context(e, result);
+        }
         x = el_ex_store::statement(e, vars, se ?? 0, orelse);
+        vars.enum_hint = keep_block_hint;
         walk_marked = vars.walk_write_mark;
         vars.walk_write_mark = outer_walk_mark;
         // The `if` after an armed step has been read: where its condition took the fit temp,

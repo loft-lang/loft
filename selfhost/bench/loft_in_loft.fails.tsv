@@ -47,7 +47,6 @@ loft-suite/rules/binding/B-Ref-Write/a-link-to-a-borrowed-place-releases-nothing
 loft-suite/rules/binding/B-Ref-Write/a-vector-link-follows-a-rebind-of-its-source.loft	refused a comprehension into a local that has a store	refused (refused a comprehension into a local that has a store)
 loft-suite/rules/binding/B-Ref-Write/a-whole-write-through-a-link-to-a-local-copies-a-record-read-from-any-place.loft	fault FAIL test_a_link_to_a_local_copies_from_every_place  —  assertion failed: links 1-4	fault test_a_link_to_a_local_copies_from_every_place: FAIL test_a_link_to_a_local_copies_from_every_place
 loft-suite/rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft	fault exit 1	pass
-loft-suite/rules/binding/B-RefType-Return/2710-enum-mixed-place-and-value-return-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft	refused a `&` return that does not name a place in one parameter	pass
 loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-place-that-may-be-missing-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft	fault exit 1	refused (exit 1)
@@ -424,7 +423,6 @@ tests/comparisons/enum-dispatch.loft	fault exit 1	refused (exit 1)
 tests/comparisons/generics.loft	fault exit 1	refused (exit 1)
 tests/comparisons/null.loft	fault exit 1	refused (exit 1)
 tests/comparisons/variables.loft	refused a `&` or `const` declaration, or one without a value	refused (refused a `&` or `const` declaration, or one without a value)
-tests/reference/enum-variants.loft	fault exit 1	refused (exit 1)
 tests/reference/format-braces-refused.loft	refused a format spec this port does not read: a width written as an expression	refused (refused a format spec this port does not read: a width written as an expression)
 tests/reference/interfaces-refused.loft	fault exit 1	refused (exit 1)
 tests/reference/interpolation-values.loft	refused a function returning a record from something other than a literal: block Formatted string	refused (refused a function returning a record from something other than a literal: block Formatted string)

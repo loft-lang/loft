@@ -1214,10 +1214,15 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
     }
   }
   found: vector<text> = [];
+  // `parse_object_field` reads each value at its field's type (`var_tp`, `@FR-T-Chk-Var`): a
+  // bare variant there resolves in the field's enum (`H { s: Other }`).
+  keep_fhint = vars.enum_hint;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, quoted: _, e: fe } => {
         a = attr_nr(def, fname);
+        fen = if a >= 0 { el_types::enum_context(e, def.attributes[a]!.typedef[0] ?? ir::TyVoid) } else { -1 };
+        vars.enum_hint = if fen >= 0 { fen } else { keep_fhint };
         if fe == null || a < 0 {
           // A field missing after an earlier refusal is that refusal's consequence (a field
           // whose type was refused is never declared): it is not a gap of its own.
@@ -1683,6 +1688,7 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
       _ => {}
     }
   }
+  vars.enum_hint = keep_fhint;
   dstart = len(list);
   if !e.first_pass {
     for a in def.attributes {

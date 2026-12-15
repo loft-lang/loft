@@ -346,6 +346,35 @@ pub fn type_def_of(e: el::El, t: ir::TypeT) -> integer {
 
 // A literal of a struct enum's variant with fields (`Circle { r: 2 }`), plainly named: the
 // variant's definition, or -1.
+// `parse_item`'s `in_t` as an enum context (`@FR-T-Chk-Var`): the enum of the declared element,
+// else of the destination's element, else of the items read so far — `[Dot, Other]` and
+// `[Stmt { v: 1 }, Other]` read `Other` at the first item's enum, where `[Other]` alone has none.
+fn item_enum(e: el::El, declared: ir::TypeT, held_elem: ir::TypeT, xs: vector<Ex>) -> integer {
+  if !el_types::is_unknown(declared) {
+    return el_types::enum_context(e, declared);
+  }
+  if !el_types::is_unknown(held_elem) {
+    return el_types::enum_context(e, held_elem);
+  }
+  for x in xs {
+    en = el_types::enum_context(e, x.tp);
+    if en < 0 {
+      // (A struct variant's literal is typed by its variant: its enum is the variant's parent.)
+      en = match el_types::base(x.tp) {
+        TyReference { n: vn } => if vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent >= 0 { el::def(e, vn).parent } else { -1 },
+        _ => -1
+      };
+    }
+    if en >= 0 {
+      return en;
+    }
+    if !el_types::is_unknown(x.tp) {
+      return -1;
+    }
+  }
+  -1
+}
+
 pub fn variant_literal_def(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SStructLit { name: _ } => {
@@ -371,6 +400,8 @@ pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: i
 // `holder`: the element temp of the vector literal this record is an item of, which the
 // field literal's own element temp borrows (`parent_tp.depend()`); -1 elsewhere.
 pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, holder: integer = -1) {
+  // (Each value is read at its field's type, `var_tp`: a bare variant resolves in its enum.)
+  keep_fhint = vars.enum_hint;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -379,6 +410,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         }
         a = if d >= 0 { attr_nr(el::def(e, d), fname) } else { -1 };
         at = if a >= 0 { el::def(e, d).attributes[a]!.typedef[0] } else { ir::TyVoid };
+        vars.enum_hint = if el_types::enum_context(e, at) >= 0 { el_types::enum_context(e, at) } else { keep_fhint };
         // (A nullable KEYED field's literal fills it as the dense twin's does: no vector of its own.)
         opt_keyed = at is TyOptional && el_types::is_collection(el_types::base(at)) && !(el_types::base(at) is TyVector);
         if (el_types::is_collection(at) || opt_keyed) && e.p.nodes[fe!] is SVecLit {
@@ -480,6 +512,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
       _ => {}
     }
   }
+  vars.enum_hint = keep_fhint;
 }
 
 // The one build behind the three literal forms: into a local (`vector_into`), in value position
@@ -860,17 +893,20 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // nothing there (`parse_var`'s `into` arm).
       keep_into = vars.item_into;
       vars.item_into = leftmost(e, it);
+      keep_rhint = vars.enum_hint;
+      vars.enum_hint = item_enum(e, declared, held_elem, xs);
       xs += [el_ex_assign::expression(e, vars, it)];
+      vars.enum_hint = keep_rhint;
       vars.item_into = keep_into;
     } else {
-      // (`@FR-T-Chk-Var`: an item checked at a plain enum element resolves a bare variant name
+      // (`@FR-T-Chk-Var`: an item checked at an enum element resolves a bare variant name
       // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`; read
       // through `base`, a `vector<B?>` element answers the same, loft#1416.)
       keep_hint = vars.enum_hint;
       keep_ln = vars.lambda_node;
       keep_lh = ex(ir::NdNull, vars.lambda_hint);
       item_want = if el_types::is_unknown(declared) { held_elem } else { declared };
-      vars.enum_hint = match el_types::base(declared) { TyEnum { n: hn, is_ref } => if is_ref { -1 } else { hn }, _ => -1 };
+      vars.enum_hint = item_enum(e, declared, held_elem, xs);
       // (An item of a `vector<fn(…)>` is a lambda's inference context, as a call argument is:
       // the element type names the signature, loft#1067.)
       if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {

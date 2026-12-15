@@ -1,0 +1,84 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-T-Chk-Var with @C157 — a bare variant two enums own is checked against the enum its
+// context expects (`Γ ⊢ V ⇐ Enum E`), wherever that context comes from: the parameter of a
+// call (a function declared above or below, a method, a function value), the declared result
+// (a block tail, a `return`, an `if` arm in either order), a field, a parameter default, a
+// vector's declared element or its first item.  Rust pushes each on its `expected` channel; the
+// loft-in-loft port saw only a typed local and an `==`, and refused the rest as "ambiguous"
+// (plan 246 W60's regression).  Two program enums own `Red`; the standard library's
+// `FileResult` and the program's `Shape` both own `Other`.  The refused half, with no context:
+// q17-a-variant-two-enums-own-is-refused-bare.loft.
+enum Hue { Red, Green }
+enum Light { Amber, Red }
+enum Shape { Dot, Box { side: integer }, Other }
+struct Lamp { l: Light, h: Hue }
+
+fn hl(l: Light) -> integer { if l == Light.Red { 2 } else { 1 } }
+fn hh(h: Hue) -> integer { if h == Hue.Red { 3 } else { 4 } }
+fn sh(s: Shape) -> integer { match s { Dot => 5, Box { side } => side, Other => 7 } }
+fn lamp_on(self: Lamp, l: Light) -> integer { hl(l) + hl(self.l) }
+
+fn tail_light() -> Light { Red }
+fn arm_hue(c: boolean) -> Hue { if c { Red } else { Green } }
+fn early_light(c: boolean) -> Light {
+  if c {
+    return Red;
+  }
+  Amber
+}
+fn tail_shape() -> Shape { Other }
+fn dflt(l: Light = Red) -> integer { hl(l) }
+
+#test
+fn test_an_argument_takes_its_parameters_enum() {
+  assert(hl(Red) == 2 && hh(Red) == 3, "above: {hl(Red)} {hh(Red)}");
+  assert(below(Red) == 2, "below: {below(Red)}");
+  assert(sh(Other) == 7 && !(sh(Other) == 5), "the stdlib's FileResult owns Other too");
+  lamp = Lamp { l: Amber, h: Green };
+  assert(lamp.lamp_on(Red) == 3, "method: {lamp.lamp_on(Red)}");
+  f = fn(l: Light) -> integer { hl(l) };
+  assert(f(Red) == 2, "function value: {f(Red)}");
+}
+
+#test
+fn test_a_result_takes_the_declared_enum() {
+  assert(hl(tail_light()) == 2, "tail");
+  assert(hh(arm_hue(true)) == 3 && hh(arm_hue(false)) == 4, "if arms");
+  assert(hl(early_light(true)) == 2 && hl(early_light(false)) == 1, "return");
+  assert(sh(tail_shape()) == 7, "tail over the stdlib's name");
+  c = true;
+  s = if c { Red } else { Green };
+  assert(hh(s) == 3, "the other arm picks: {hh(s)}");
+  x = 1;
+  m = match x { 1 => Red, _ => Amber };
+  assert(hl(m) == 2, "the other match arm picks: {hl(m)}");
+}
+
+#test
+fn test_a_write_takes_its_targets_enum() {
+  l: Light = Amber;
+  l = Red;
+  assert(hl(l) == 2, "a typed local rebound: {hl(l)}");
+  lamp = Lamp { l: Amber, h: Green };
+  lamp.h = Red;
+  assert(hh(lamp.h) == 3, "a field written: {hh(lamp.h)}");
+  t: (Shape, integer) = (Other, 1);
+  assert(sh(t.0) == 7, "a tuple member: {sh(t.0)}");
+}
+
+#test
+fn test_a_field_a_default_and_an_item_take_their_enum() {
+  lamp = Lamp { l: Red, h: Red };
+  assert(hl(lamp.l) == 2 && hh(lamp.h) == 3, "fields");
+  assert(dflt() == 2, "default");
+  v = [Amber, Red];
+  assert(hl(v[1]) == 2, "first item");
+  w: vector<Hue> = [Red, Green];
+  assert(hh(w[0]) == 3, "declared element");
+  shapes = [Box { side: 9 }, Other];
+  assert(sh(shapes[1]) == 7 && sh(shapes[0]) == 9, "a struct variant first");
+}
+
+fn below(l: Light) -> integer { hl(l) }
