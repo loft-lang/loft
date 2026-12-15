@@ -2158,7 +2158,7 @@ impl ViewWalk<'_> {
     }
 
     /// @PLN236 C13 step 5 — the links a removal in `stmt` is followed past in the re-aim mode:
-    /// `stmt` is one removal by position from the vector a link names a whole element of, by
+    /// `stmt` is one removal by position from the vector a link names an element (or a field of one) of, by
     /// a bind in the same block with no copied local, not ended by any event yet and not named
     /// by `stmt`, to an element that owns no droppable.  The rewrite then moves the link's
     /// position beside the removal, or keeps its element (`link_reaim::rewrite_program`).
@@ -2176,7 +2176,7 @@ impl ViewWalk<'_> {
     }
 
     /// @PLN236 C13 step 1 — the links an insert in `stmt` is followed past in the re-aim mode:
-    /// `stmt` is one insert by position into the vector a link names a whole element of, by the
+    /// `stmt` is one insert by position into the vector a link names an element (or a field of one) of, by the
     /// same conditions as a removal's ([`Self::followable_move_links`]).  An insert takes no
     /// element, so an element that owns a droppable follows it too.
     /// The walk meets the claim, one statement of the `#insert` block; the block is the
@@ -2199,10 +2199,11 @@ impl ViewWalk<'_> {
 
     /// The links a move of the elements of `container` by the statement at `stmt` is followed
     /// past: bound in the same block or one under it with no copied local, not ended by any
-    /// event yet and not among `named` (the locals the statement reads), to a whole element of
-    /// `container`.  `keeps`: the move can take the link's own element, and a kept copy of an
-    /// element that owns a droppable would hold a second lease of what the move releases
-    /// (`@FR-H-View-Drop`), so such a link is not followed.
+    /// event yet and not among `named` (the locals the statement reads), to an element of
+    /// `container` or a record field of one.  `keeps`: the move can take the link's own
+    /// element, and a kept copy of what the link names that owns a droppable would hold a
+    /// second lease of what the move releases (`@FR-H-View-Drop`), so such a link is not
+    /// followed.
     fn followable_move_links(
         &self,
         stmt: *const Value,

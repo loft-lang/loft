@@ -804,10 +804,10 @@ own in the bind's block, or in an arm of an `if` or a block of its own under it,
 of the link (C13 step 1): the position moves one up where the insert lay at or before it, an
 insert outside the vector moves nothing, and the link is bound again after the new element is
 written; in a callee's by-index form the same insert is followed, so the call runs (C193).  A REMOVAL by position is followed where it
-is a statement of its own in the bind's block, or in an arm or a block under it, from the vector the link names a whole element
-of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
+is a statement of its own in the bind's block, or in an arm or a block under it, from the vector the link names an element
+of, or a record field of one (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
 down where the removal lay before it, and where the removal takes the link's own element that
-element is first copied into a keep the frame owns, which the link then names — it can be read
+element (for a field link, the field's record) is first copied into a keep the frame owns, which the link then names — it can be read
 and changed, and the changes land nowhere (C14, the owner's G2).  A link bound by a LITERAL
 KEY (`e = &b.by["two"]`, a `hash`, `sorted` or `index`) follows an add the same way: the key
 still names its element after the add is filed, so the compiler binds the link again after the
@@ -825,8 +825,8 @@ then update the current one through its link (`element-link/c1a`, `c8a`) — was
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
 **Revisit when.** A growth inside a callee is followed by C193; a removal inside a callee waits
-on the variant registry (@PLN239 P4).  A removal under a link to a field of an element is
-refused today and is the next reach.  A link bound by a place return or
+on the variant registry (@PLN239 P4).  A removal under a link to a vector field of an
+element has no record to keep and stays refused.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
