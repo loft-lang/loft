@@ -1,0 +1,12 @@
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -3331,7 +3331,8 @@
+     /// operator's own values already, so a write to one changes nothing the caller holds and
+     /// stays admitted.
+     fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
+-        if !is_operator
++        if true
++            || !is_operator
+             || !crate::data::Data::operator_form_answers_value(written)
+             || a.label().starts_with("__")
+             || crate::keys::const_operands_off()
