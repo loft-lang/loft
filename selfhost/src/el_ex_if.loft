@@ -1343,4 +1343,4 @@ pub fn text_arm_into(c: integer, arm: ir::Node) -> ir::Node? {
   }
 }
 
-// ── loops (src/parser/collections `parse_for`, `iterator`; objects `parse_in_range_body`) ──
+// ── loops (src/parser/collections.rs `parse_for`, `iterator`; objects.rs `parse_in_range_body`) ──

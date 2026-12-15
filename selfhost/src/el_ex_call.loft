@@ -3,8 +3,8 @@
 // @I58 — Parser (two-pass recursive descent to IR): the second pass's generic instances, calls
 // and operators.
 //
-// Expression elaboration, part: generic instances, calls and operators (calls,
-// operators, compare).  A format string's holes, specs and appends are `el_ex_format`.
+// Expression elaboration, part: generic instances, calls and operators (calls.rs,
+// operators.rs, compare.rs).  A format string's holes, specs and appends are `el_ex_format`.
 use el_ex_base::*;
 use el_vp_census;
 use ir;
@@ -445,7 +445,7 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
 // the body and the passes this port carries; false, refused by name, where the body holds what
 // a later pass would rewrite.
 #long "inherited"
-// rewrite_generic_type_defaults' `CallRef` and `Set` arms, with generics
+// port: monomorph.rs rewrite_generic_type_defaults' `CallRef` and `Set` arms, with generics.rs
 // settle_boxed_callback_calls (`@FR-F-Ret`, `@FR-B-View`).  A call through a callback the
 // instance boxed (`boxed`) answers the `__tuple<…>` record; the template's code reads the stack
 // tuple, so the call is unboxed — except a call a statement discards and one that is the
@@ -930,7 +930,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     e.b.data.definitions[d].code = [code];
   }
   // `fill_monomorph_body`'s return finalisation runs BEFORE `derive_monomorph_return_deps` and
-  // `instantiate_nested_generics` (generics:1066-1086, 1742-1752), so nested / mutual callers
+  // `instantiate_nested_generics` (generics.rs:1066-1086, 1742-1752), so nested / mutual callers
   // see this instance's promoted ABI.
   if !el::def(e, d).returned_ref {
     promote_monomorph_text_return(e, d);
@@ -977,7 +977,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   // `instantiate_nested_generics`: retarget template calls in the body, trim retired hidden
   // return buffers on shrunk concrete overrides (`retarget_trim`), and repair any calls whose
-  // target grew a hidden `&text` buffer (`patch_tret_call`, monomorph:860-871).
+  // target grew a hidden `&text` buffer (`patch_tret_call`, monomorph.rs:860-871).
   f2 = el::def(e, d).variables;
   code = el::def(e, d).code[0] ?? ir::NdNull;
   nested = nested_targets(e, code, f2, h, bound, all_hs: all_hs, all_bounds: all_bounds);
@@ -2083,7 +2083,7 @@ pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> 
   }
 }
 
-// promote_monomorph_text_return
+// port: control.rs promote_monomorph_text_return
 // A text instance's answer delivered through a hidden `&text` buffer, decided per instance once
 // its types are known (a template takes none of `block_result`'s promotion; @PLN85 category A).  A tail this frame
 // owns or forwards — `tret_bind_ok`, a built local, a forwarded argument's borrow — or an early
@@ -2152,7 +2152,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   }
 }
 
-// promote_monomorph_vector_return — the copy of each vector PARAMETER the
+// port: control.rs promote_monomorph_vector_return — the copy of each vector PARAMETER the
 // body hands back (`yields_var`) into one `___ret_copy_N` of the instance's own,
 // `OpReplaceVector(copy, p, <the append's element row>)` where it is answered, and of each other
 // vector local answered there; the tail blocks typed as the owned vector.  The borrowed-parameter
@@ -2198,7 +2198,7 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer) {
   e.b.data.definitions[d].variables = el_vars::stored(vars);
 }
 
-// locals_returned_from_another_store — `@FR-H-Read`: a vector local the body
+// port: control.rs locals_returned_from_another_store — `@FR-H-Read`: a vector local the body
 // answers whose binds put it in more than one store, or in a store its deps do not name
 // (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the loop ran no
 // round), is handed up as a copy, every store it held freed as any local's is.
@@ -2228,7 +2228,7 @@ fn same_set(a: vector<integer>, b: vector<integer>) -> boolean {
   len(a) == len(b) && len([for x in a if !b.contains(x) { 1 }]) == 0
 }
 
-// bound_stores — the `s` of each `x = OpGetField(s, …)`, the shape a whole
+// port: control.rs bound_stores — the `s` of each `x = OpGetField(s, …)`, the shape a whole
 // write of a vector local lowers to.  (A bind of any other shape, a call's answer, is not
 // counted: an empty answer means "not known here" and leaves the return alone.)
 fn bound_stores(e: el::El, n: ir::Node, x: integer, out: &vector<integer>) {
@@ -2357,7 +2357,7 @@ fn returned_hit(vars: el_vars::Vars, y: integer, x: integer, params: vector<inte
   y != copy && !params.contains(y) && y < len(vars.vars) && !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector
 }
 
-// early_text_return_orphans
+// port: control.rs early_text_return_orphans
 // Does an early `return` inside `op` hand back text this frame owns, or a forwarded argument's
 // borrow, or a text `if` / `match`?
 pub fn early_text_return_orphans(e: el::El, vars: el_vars::Vars, op: ir::Node, block: vector<ir::Node>) -> boolean {
@@ -2396,7 +2396,7 @@ pub fn monomorph_if_acc_ok(ret: ir::TypeT, l: vector<ir::Node>, block_result: ir
   el_types::base(ret) is TyText && (ret is TyOptional || !(block_result is TyOptional)) && len(l) > 0 && el_expressions::if_tail_yields_text(l[-1]!)
 }
 
-// text_work_buffers
+// port: data.rs text_work_buffers
 // The hidden `&text` buffers a definition takes.
 pub fn text_work_buffers(d: ir::Definition) -> integer {
   c = 0;
@@ -2776,7 +2776,7 @@ fn subst_default_params(n: ir::Node, given: vector<ir::Node>) -> ir::Node {
 // `Parser::call_nr` through `process_call_args`, for a definition whose parameters each take
 // their argument as it is (`convert`'s equal case) and whose result is a scalar: the call and
 // its declared result.  Defaults, hidden buffers, conversions and heap results are refused.
-// Type::is_amp_rebindable_heap — a `&` to a heap kind the write-back re-points:
+// port: data.rs Type::is_amp_rebindable_heap — a `&` to a heap kind the write-back re-points:
 // a record, a struct enum, a vector or a keyed collection.
 pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   match t {
@@ -2795,7 +2795,7 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   }
 }
 
-// callee_param_rebinds_owned with closures collect_param_rebinds_owned —
+// port: parser/mod.rs callee_param_rebinds_owned with closures.rs collect_param_rebinds_owned —
 // which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
 // hands to a callee that does.  The caller needs the answer at the call site: the write-back
 // lands in its binding, and the callee cannot see which store it owns (loft#1287).  `seen`
@@ -2812,7 +2812,7 @@ pub fn param_rebinds_owned(e: el::El, f: integer, seen: vector<integer>) -> vect
   out
 }
 
-// `param_attr` (src/parser/closures): the VISIBLE parameter — its attribute index — that
+// `param_attr` (src/parser/closures.rs): the VISIBLE parameter — its attribute index — that
 // variable `v` of `f` is, or -1 for a local or a hidden parameter (a renamed return buffer, a
 // text work buffer).  A parameter's variable is numbered by its attribute index
 // only while every attribute exists before the body's first local: a hidden one added later (a
@@ -3271,7 +3271,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     if pt is TyRefVar && !(a.hidden) {
       // @PLN236 value-or-place census: a binder handed to a `&` parameter.
       el_vp_census::link_argument(e, vars, el_ir::unspan(arg), a.name);
-      // (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
+      // port: call_args.rs (`@FR-B-RefType-Return`, `@FR-Const-Value`): a `-> const &T` place
       // cannot be handed to a mutable `&T` parameter.
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
         el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
@@ -3368,7 +3368,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [wa!];
       continue;
     }
-    // unboxes_stored_tuple -> unbox_tuple_from_dbref
+    // port: convert.rs unboxes_stored_tuple -> unbox_tuple_from_dbref
     ubtd = match at { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
     if ubtd >= 0 && pt is TyTuple {
       dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
@@ -3393,7 +3393,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
     } else if !e.first_pass && ((plain_kind(at) && plain_kind(pt)) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator))) {
-      // `validate_convert` (call_args): a plain scalar or text its parameter does not take is
+      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  (Any other pair stays refused:
       // there the port may lack a conversion Rust has.)
@@ -3719,7 +3719,7 @@ fn fn_type_source(e: el::El, t: ir::TypeT) -> text {
 }
 
 // `convert`'s cases that need no conversion op: the same type, or a vector of any element into
-// a parameter declared as a bare `vector` (an unknown element, convert's vector arm).
+// a parameter declared as a bare `vector` (an unknown element, convert.rs's vector arm).
 pub fn takes(e: el::El, param: ir::TypeT, arg: ir::TypeT) -> boolean {
   if el_types::is_equal(e, param, arg) {
     return true;
@@ -4675,7 +4675,7 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `Parser::rewrite_generic_vector_binds` (control:9491): `@FR-B-Copy` for a type-variable local
+// `Parser::rewrite_generic_vector_binds` (control.rs:9491): `@FR-B-Copy` for a type-variable local
 // `v` bound from `u` (`v = u`) when instantiated at a vector or keyed collection.
 fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn: ir::Function, h: integer, node: ir::Node, declared: vector<integer>) -> ir::Node {
   match node {

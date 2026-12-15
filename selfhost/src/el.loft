@@ -536,11 +536,6 @@ pub struct El {
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
   pub referenced_locals: vector<integer>,
-  // `referenced_members` / `referenced_members_seen` (`@FR-H-RefHome`): a tuple local's member a
-  // stored reference names, `"{context}:{t}:{k}"` — met on either pass, and met on the second
-  // pass so far (`el_ex_into::note_member_home`).
-  pub referenced_members: vector<text> = [],
-  pub referenced_members_seen: vector<text> = [],
   // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
   // what `isolate_replaced_walk_sources` rewrites once every body exists.
   pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
@@ -578,7 +573,6 @@ pub struct El {
   pub cursor_lambda_sites: vector<integer> = [],
   pub refused_type_templates: vector<integer> = [],
   pub ambiguous_imports: vector<AmbigImport> = [],
-  pub ambiguity_reported: vector<text> = [],
   pub skip_next_vis: boolean = false,
   pub dollar_record: integer = -1,
   pub base_def_count: integer = 0,

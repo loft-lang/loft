@@ -183,6 +183,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
         given = -1;
       }
     }
+    // A generic worker is instantiated as an ordinary call's is (loft#1033).
     if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC {
       all_w_tps = [elem] + extra_tps;
       ret = predict_worker_ret(e, d, all_w_tps);
@@ -209,24 +210,23 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
         el::diag_error(e, w_at, "par worker '{w_label}': its first argument is the loop element '{w.src_id}' — the dispatcher passes each element itself, so anything else written there is not evaluated.  Write '{w_label}({w.src_id}, …)' and read what you need inside the worker.");
         worker_invalid = true;
       }
+      is_gen_w = el::def(e, d).def_type == el::DT_GENERIC;
       if len(vis) > 0 {
         p0_name = el::def(e, d).attributes[vis[0]!]!.name;
         p0_tp = el::def(e, d).attributes[vis[0]!]!.typedef[0] ?? ir::TyVoid;
         if el_types::base(p0_tp) is TyRefVar {
           el::diag_error(e, w_at, "par worker '{w_label}': parameter '{p0_name}' is a '&' write-back parameter ({el_diag::diag_type_name(e, p0_tp)}); a par worker's inputs are read-only");
           worker_invalid = true;
+        } else if !is_method && !is_gen_w && !el_types::is_unknown(elem) && !worker_takes_element(e, p0_tp, elem) {
+          // `@FR-C-Det` (`Parser::parse_parallel_worker_fn`): the par form is observably the
+          // sequential `for a in src { b := worker(a) }`, which refuses a worker whose first
+          // parameter does not take the element — unchecked, the worker read the element record's
+          // first bytes as its integer.  A tuple element reaches its worker in the boxed spelling
+          // (`__tuple<…>`, `@FR-T-Record`) on either side; `is_equal` before the conversions an
+          // ordinary argument gets (`can_convert`).
+          el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{p0_name}' receives the loop element, but expected {el_convert::source_type_name(e, p0_tp)}, got {el_convert::source_type_name(e, elem)}");
+          return void;
         }
-      }
-      is_gen_w = el::def(e, d).def_type == el::DT_GENERIC;
-      // `@FR-C-Det` (`Parser::parse_parallel_worker_fn`): the par form is observably the
-      // sequential `for a in src { b := worker(a) }`, which refuses a worker whose first
-      // parameter does not take the element — unchecked, the worker read the element record's
-      // first bytes as its integer.  A tuple element reaches its worker in the boxed spelling
-      // (`__tuple<…>`, `@FR-T-Record`) on either side; `is_equal` before the conversions an
-      // ordinary argument gets (`can_convert`).
-      if !is_method && !is_gen_w && !el_types::is_unknown(elem) && !worker_takes_element(e, p0_tp, elem) {
-        el::diag_error(e, -1, "par worker '{el::def(e, d).name[2..]}': its first parameter '{el::def(e, d).attributes[vis[0]!]!.name}' receives the loop element, but expected {el_convert::source_type_name(e, p0_tp)}, got {el_convert::source_type_name(e, elem)}");
-        return void;
       }
       for k in 1..len(vis) {
         j = k - 1;

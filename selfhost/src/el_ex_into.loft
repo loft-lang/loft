@@ -88,7 +88,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             ud0 = uvd_h;
           }
         }
-        // parse_object_update (dest = Some(v))
+        // port: objects.rs parse_object_update (dest = Some(v))
         if vars.bind_declares {
           ud = ud0;
           if !el_ex_object::literal_def(e, ud) {
@@ -1059,7 +1059,7 @@ fn vector_of(e: el::El, t: ir::TypeT, elem: integer) -> boolean {
   }
 }
 
-// referenced_vector_local / referenced_record_local — record `(context, v)`
+// port: members.rs fn referenced_vector_local / referenced_record_local — record `(context, v)`
 // when a stored reference is set to an element of a local collection or to a named record local.
 pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   u = el_ir::unspan(val);
@@ -1286,52 +1286,6 @@ pub fn note_stored_ref_value(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   note_referenced_local(e, vars, val);
   note_member_home(e, vars, val);
   refuse_reference_into_a_tuple_element(e, vars, val);
-}
-
-// `@FR-H-RefHome` (`Parser::note_member_home`): a stored reference set to a tuple local's member
-// (`R { r: t.0! }`, `h.r = t.0!`) names the member's record, so a whole write of the member is
-// refused where the reference may still name it (`el_ex_assign`'s tuple member write, @PLN236
-// P3-D28).  The value is the member read, or a block that binds it and answers the binding.
-pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
-  v = el_ir::unspan(val);
-  sx = -1;
-  st = -1;
-  sk = -1;
-  match v {
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      for op in ops {
-        match el_ir::unspan(op) {
-          NdSet { var: x, inner } => match el_ir::unspan(inner) {
-            NdTupleGet { var: t, idx: k } => { sx = x; st = t; sk = k; },
-            _ => {}
-          },
-          _ => {}
-        }
-      }
-      if len(ops) > 0 {
-        v = el_ir::unspan(ops[len(ops) - 1]!);
-      }
-    },
-    _ => {}
-  }
-  mt = -1;
-  mk = -1;
-  match v {
-    NdTupleGet { var: t, idx: k } => { mt = t; mk = k; },
-    NdVar { n: x } => if x >= 0 && x == sx { mt = st; mk = sk; },
-    _ => {}
-  }
-  if mt < 0 || mt >= len(vars.vars) || vars.vars[mt].argument {
-    return;
-  }
-  key = "{e.context}:{mt}:{mk}";
-  if !e.referenced_members.contains(key) {
-    e.referenced_members += [key];
-  }
-  if !e.first_pass && !e.referenced_members_seen.contains(key) {
-    e.referenced_members_seen += [key];
-  }
 }
 
 fn field_enum_hint(e: el::El, at: ir::TypeT) -> integer {
@@ -1799,7 +1753,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             continue;
           }
           // `@FR-L-Escape`: a fn local that ever held a closure has no record of the field's
-          // own to give it (closures `fn_ref_field_set`, the `Var` arm).
+          // own to give it (closures.rs `fn_ref_field_set`, the `Var` arm).
           held = match el_ir::unspan(x.code) { NdVar { n: hv } => el_ex_object::fn_local_captures(vars, hv, 0), _ => false };
           if held {
             el::diag_error(e, -1, "a closure held in a variable cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
@@ -2223,7 +2177,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
   ops
 }
 
-// `Parser::vector_clear_lowering` (`fields`): non-null when clearing `place` resets group views
+// `Parser::vector_clear_lowering` (`fields.rs`): non-null when clearing `place` resets group views
 // or releases linked records, else null so plain `t_6vector_clear` stands.
 pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
   if e.first_pass {
@@ -2797,7 +2751,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
       return el::cl(e, "OpSetChildRec", [field, x.code, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 }) }]);
     }
     // A child read from another slot (`t.right = t.left`) or any other record value (`o.g` read
-    // through its tag) is set as it is read: the copy is the set's own (`members:691-705`).
+    // through its tag) is set as it is read: the copy is the set's own (`members.rs:691-705`).
     if same && (calls(e, xc, "OpRefFromChildRec") || from_tag) {
       return el::cl(e, "OpSetChildRec", [field, x.code, k]);
     }
@@ -2955,7 +2909,7 @@ fn child_chain_of(e: el::El, vars: el_vars::Vars, field: ir::Node, val: ir::Node
       break;
     }
     base = match cur { NdCall { args } => if len(args) == 3 && el_ir::unspan(args[1]!) is NdInt { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
-    // child_chain_of — a field link that keeps `field` itself.
+    // port: members.rs child_chain_of — a field link that keeps `field` itself.
     bv = match base { NdVar { n: vn } => vn, _ => -1 };
     if bv >= 0 {
       hit = slot_keeps_field(vars, bv, ufield);
@@ -3400,7 +3354,7 @@ fn rehome_variant_default(n: ir::Node, own: integer, fresh: integer) -> ir::Node
   }
 }
 
-// judge_update_base (`@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`)
+// port: objects.rs judge_update_base (`@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`)
 pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at: integer) -> ir::TypeT? {
   if td_nr < 0 {
     return null;
@@ -3531,7 +3485,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
 }
 
 // An update's named fields written into the record at `r` (after `OpCopyRecord(base, r, kt)`), in
-// the literal's order: supports const-field diagnosis and every field type (`objects:8835-9037`).
+// the literal's order: supports const-field diagnosis and every field type (`objects.rs:8835-9037`).
 #long "inherited"
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
   prev_uw_eh = vars.enum_hint;

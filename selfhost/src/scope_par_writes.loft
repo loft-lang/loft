@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — whether a `par` worker writes state its parent
-// owns, directly or through the functions it calls (`@FR-C-Shared`, `@FR-C-Impure`, @C93).
+// owns, directly or through the functions it calls (`@FR-C-Shared`, `@FR-C-Impure`, @C93,
+// @C116, @PLN102, @PLN219).
 
 use ir;
 use own;

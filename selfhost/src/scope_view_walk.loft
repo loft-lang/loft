@@ -2300,7 +2300,7 @@ fn is_place_link(f: ir::Function, v: integer) -> boolean {
 }
 
 // Every write through a store-kind text link is parsed
-// as the field's setter, so a `Set` of one is always its bind.
+// as the field's setter, so a `Set` of one is always its bind (@PLN167).
 pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir::Node) -> boolean {
   scope_fn::link_set_repoints(b, f, var, value)
 }

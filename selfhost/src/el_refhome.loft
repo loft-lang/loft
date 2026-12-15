@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-H-RefHome`, `@FR-H-Removed` (src/scopes/stored_refs `stored_reference_homes`,
+// `@FR-H-RefHome`, `@FR-H-Removed` (src/scopes/stored_refs.rs `stored_reference_homes`,
 // loft#2612, loft#2621, loft#2859): a record a stored reference names lives as long as its
 // holder — hoisting deeper-block homes to the holder's enclosing block, checking re-minted holder
 // copies and loop/outliving escapes, and clearing or refusing home-local nulls.
 //
-// `own_fresh_binds` (src/parser/expressions): a vector local that borrows at one bind and is
+// `own_fresh_binds` (src/parser/expressions.rs): a vector local that borrows at one bind and is
 // bound to a call's fresh vector result at another takes an owner for that result.  It reads the
 // callee's declared result as the pass meets it, so a loft callee declared further down — whose
 // result borrow its own body has not declared yet — is wrapped while one declared above is not.
@@ -363,6 +363,7 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) {
     }
   }
   if len(w.hoists) > 0 {
+    // Sort by `block` ascending so outermost holder wins per owner (`match_fields.rs:1987`).
     ordered: vector<RefHoist> = [];
     for h in w.hoists {
       pos = len(ordered);
@@ -875,7 +876,11 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
             walk_copy(e, w, inner, ir::NdVar { n: sv });
           }
         },
-        _ => {}
+        _ => {
+          if len(answered_args(e, inner)) > 0 {
+            walk_copy(e, w, inner, ir::NdVar { n: sv });
+          }
+        }
       }
       return;
     },
@@ -898,9 +903,12 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
         walk_write(e, w, args[0]!, args[1]!, args[2]!, site);
       } else if nm == "OpCopyRecord" && len(args) == 3 {
         walk_copy(e, w, args[0]!, args[1]!);
+      } else if (nm == "OpAppendVector" || nm == "OpReplaceVector") && len(args) == 3 {
+        walk_copy(e, w, args[1]!, args[0]!);
+      } else if nm == "OpReplaceKeyed" && len(args) == 3 {
+        walk_copy(e, w, args[0]!, args[1]!);
       } else if !starts_with(nm, "Op") {
-        walk_call_writes(e, w, def_nr, args);
-        walk_call(e, w, def_nr, args);
+        // The return buffer's value begins at the call, before what the call writes into it.
         f = el::def(e, w.d_nr).variables;
         for a in args {
           match el_ir::unspan(a) {
@@ -912,6 +920,8 @@ fn walk_ref_node(e: el::El, w: RefWalk, code: ir::Node) {
             _ => {}
           }
         }
+        walk_call_writes(e, w, def_nr, args);
+        walk_call(e, w, def_nr, args);
       }
       return;
     },
@@ -954,8 +964,14 @@ fn holder_block_life(w: RefWalk, f: ir::Function, h: integer) -> vector<integer>
   }
   best: vector<integer>? = null;
   for v in vars {
-    if w.has_first[v]! {
-      fp = w.first_set[v]!;
+    fp0: vector<integer>? = null;
+    if starts_with(own::var_label(f, v), "__ref") {
+      fp0 = home_life(w, f, v);
+    } else if w.has_first[v]! {
+      fp0 = w.first_set[v]!;
+    }
+    if fp0 != null {
+      fp = fp0!;
       if best == null || len(fp) < len(best!) {
         best = fp;
       }
@@ -1023,6 +1039,8 @@ fn collection_content_kt(e: el::El, kt: integer) -> integer {
     PtOrdered { content } => content,
     PtHash { content } => content,
     PtIndex { content } => content,
+    PtRadix { content } => content,
+    PtTrie { content } => content,
     _ => -1
   }
 }
@@ -1600,7 +1618,7 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
     return;
   }
   hs = holds_of(w, f, s);
-  whole = el_ir::unspan(src) is NdVar;
+  whole = (el_ir::unspan(src) is NdVar) && place_record_kt(e, f, src) >= 0;
   dst_fp = fixed_place(e, f, dst);
   if len(dst_fp) == 2 && !ref_hidden(f, dst_fp[0]!) {
     dkt = place_record_kt(e, f, dst);
@@ -1637,8 +1655,7 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
       log_stray(w, [ah.home]);
     }
   }
-  ch_s: vector<integer> = [];
-  if len(adj) == 0 || ref_chain(f, s, ch_s) < 0 {
+  if len(adj) == 0 {
     return;
   }
   ch_d: vector<integer> = [];
@@ -1651,7 +1668,8 @@ fn walk_copy(e: el::El, w: RefWalk, src: ir::Node, dst: ir::Node) {
   w.cur_lit = false;
   w.cur_call_idx = -1;
   w.cur_call_kt = -1;
-  cx = CarryCtx { h: d, caller: caller, p: lp ?? [], via: " (copied from `{written_var_name(f, s)}`)", direct: el_ir::unspan(dst) is NdVar };
+  via = if ref_hidden(f, s) { "" } else { " (copied from `{written_var_name(f, s)}`)" };
+  cx = CarryCtx { h: d, caller: caller, p: lp ?? [], via: via, direct: el_ir::unspan(dst) is NdVar };
   walk_carry(e, w, cx, adj);
 }
 
@@ -1679,6 +1697,16 @@ fn walk_call_writes(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Nod
     vals: vector<integer> = [WROTE_OTHER];
     for ma in args {
       j = ma#index;
+      if j != i && carries_into(e, callee, j, i, 0) {
+        hm_c = value_home(e, f, ma);
+        if hm_c >= 0 {
+          for ch0 in holds_of(w, f, hm_c) {
+            if ch0.param < 0 {
+              vals += [ch0.home];
+            }
+          }
+        }
+      }
       if j != i && links_into_info(e, callee, j, i, 0) != null {
         hm = value_home(e, f, ma);
         if hm >= 0 {
@@ -1696,7 +1724,11 @@ fn walk_call(e: el::El, w: RefWalk, callee: integer, args: vector<ir::Node>) {
   if cd.def_type != el::DT_FUNCTION || len(args) < 2 {
     return;
   }
+  before_h = len(w.refusals);
   walk_call_holders(e, w, callee, args);
+  if len(w.refusals) > before_h {
+    return;
+  }
   buf = match el_ir::unspan(args[-1]!) { NdVar { n: bv } => bv, _ => -1 };
   if buf < 0 || buf >= len(f.variables) || !starts_with(own::var_label(f, buf), "__ref_") {
     return;
@@ -1781,7 +1813,7 @@ fn walk_carry(e: el::El, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
   remember_holds(w, f, cx.h, kept);
 }
 
-// 0 = refuse, 1 = hoist, 2 = place, 3 = evacuate.
+// 0 = refuse, 1 = hoist, 2 = place (`@FR-R-Place`), 3 = evacuate (`@FR-O-Proxy`).
 fn resolve_hold(e: el::El, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: text) -> integer {
   f = el::def(e, w.d_nr).variables;
   site = w.cur_site;
@@ -2086,7 +2118,7 @@ fn walk_call_holders(e: el::El, w: RefWalk, callee: integer, args: vector<ir::No
         continue;
       }
       hd = hd0!;
-      hd.root = linfo!.root && (el_ir::unspan(ma) is NdVar);
+      hd.root = linfo!.root;
       w.cur_site = -1;
       w.cur_lit = false;
       w.cur_call_idx = -1;
@@ -2488,7 +2520,7 @@ fn store_binds(e: el::El, vars: ir::Function, n: ir::Node, v: integer) -> intege
   c
 }
 
-// H7, `Parser::rotate_loop_retbufs` (src/parser/expressions; its doc comment is the spec): a
+// H7, `Parser::rotate_loop_retbufs` (src/parser/expressions.rs; its doc comment is the spec): a
 // function returning a heap value clears the caller's return buffer on entry, and a loop runs
 // one call site again — after one round the target IS the site's `__ref_N`, so the next call
 // would clear its own argument.  Such a site takes a second buffer and the two are rotated after

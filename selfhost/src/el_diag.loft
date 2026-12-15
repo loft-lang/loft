@@ -2867,7 +2867,7 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
   false
 }
 
-// port: definitions.rs reject_duplicate_index (`@FR-Col-Group`, `@FR-L-Null`, loft#1428).
+// Reject duplicate index declarations (`@FR-Col-Group`, `@FR-L-Null`, loft#1428).
 pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir::TypeT, at: integer) {
   match el_types::base(a_type) {
     TyIndex { n: elem, keys } => {
