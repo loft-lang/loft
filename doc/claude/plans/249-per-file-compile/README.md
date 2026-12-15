@@ -29,6 +29,11 @@ compile):
 | performance lanes | no | `-O3` | stops |
 | shipped (`--ship`) | no | `-O3`, lean | stops |
 
+**The switch (owner, 2026-12-15): it becomes the default once everything works.**  The push
+that passes the gate also makes it the default of these two builds, the lil tool builds
+(`selfhost/bench/scratch.py::cached_tool`) included, with `LOFT_C_UNITS` and the header
+switches left as the way to turn it off.
+
 The production row is new: today `--production` builds in the semantics tier at `-O1`
 (`c_driver::Tier::Check`).  It keeps its frames, so a fault it logs names its call chain, and
 gets its own `Tier`, chosen with B10d's driver; its flags are in each unit's cache key.  The
