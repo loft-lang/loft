@@ -40,6 +40,9 @@ def emit(loft, libs, program, out, env, cwd):
     cmd += ["--native-emit", out, program]
     e = {**os.environ, "LOFT_NO_CACHE": "1", "LOFT_C_UNITS": "1", **env}
     r = subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True)
+    # Kept beside the C: what a `LOFT_LOG` asked for (an IR dump of one function) is read there.
+    with open(out + ".err", "w", encoding="utf-8") as f:
+        f.write(r.stderr)
     if r.returncode != 0:
         sys.exit(f"{' '.join(cmd)} failed:\n{r.stderr[-3000:]}")
     return r.stderr
