@@ -12720,8 +12720,23 @@ impl Parser {
             Value::If(_, t, f) => {
                 self.reads_a_stored_reference(t, bound) || self.reads_a_stored_reference(f, bound)
             }
-            Value::Call(d, _) => *d == self.data.def_nr("OpGetDbRef"),
-            Value::Var(v) => bound.contains(v),
+            // A place INSIDE the linked record reads that store as well (`g.b.defs[d]!`, the
+            // element of a vector the link names): the same record whose home is the caller's
+            // (`@FR-H-RefHome`), one projection further.  `LOFT_NO_LINKED_PLACE_COPY=1` copies
+            // only the link's own read.
+            Value::Call(d, args) => {
+                *d == self.data.def_nr("OpGetDbRef")
+                    || (crate::use_analysis::names_a_place(&self.data, *d)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_LINKED_PLACE_COPY").is_some()
+                        )
+                        && args
+                            .first()
+                            .is_some_and(|base| self.reads_a_stored_reference(base, bound)))
+            }
+            // The other spelling of a projection: a tuple member of a variable bound to such a
+            // read.
+            Value::TupleGet(v, _) | Value::Var(v) => bound.contains(v),
             _ => false,
         }
     }
