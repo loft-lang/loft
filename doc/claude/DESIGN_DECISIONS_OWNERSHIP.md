@@ -894,8 +894,11 @@ so a form exists only where a call names it; a form whose own body would still b
 withdrawn and the call keeps its refusal.  An insert by position the callee makes as a
 statement of its own block, or of an arm under it, is followed in the form as in any frame
 (@C191), so its call runs.
-Refused as before: an insert in a loop or made by a function the callee calls, a
-removal, a container the callee gives a new value, a keyed add under a key no literal states, a lambda with
+A call handed an element and the container the callee REMOVES from takes the form too (C13
+step 5): the removal is then a move in the form's own frame, followed as in any (@C191), and
+where it takes the element itself the callee's link names the kept copy (C14).
+Refused as before: a move in a loop or made by a function the callee calls, a
+move after a followed removal, a container the callee gives a new value, a keyed add under a key no literal states, a lambda with
 captures, and a link the caller bound itself and hands on.  **Why.** @PLN236 C13 step 2 (the
 owner's direction P3-R2, *a link follows its element*): the use case — an entity that spawns
 another and then updates itself (`element-link/c2a`) — was refused in every round, and growth

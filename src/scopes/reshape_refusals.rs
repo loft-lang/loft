@@ -595,7 +595,7 @@ pub(super) fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) 
 /// @C193, @PLN236 C13 step 2 — a call refused because a callee GROWS the container one argument
 /// names while another argument names an element of it: the call node, the element
 /// argument's position and the container's.  `by_index` hands such a call the callee's
-/// by-index form.
+/// by-index form where the callee grows or removes from the container (`grown`, `reshaped`).
 pub(super) struct GrowthHazard {
     pub call: *const Value,
     /// The definition the call reaches: its own callee, or the one function a function
@@ -604,6 +604,8 @@ pub(super) struct GrowthHazard {
     pub elem: usize,
     pub container: usize,
     pub grown: bool,
+    /// @PLN236 C13 step 5 — the callee removes from the container (`ViewCause::Reshaped`).
+    pub reshaped: bool,
 }
 
 pub(super) fn def_reshape_refusals(
@@ -1161,6 +1163,7 @@ pub(super) fn def_reshape_hazards(
                         elem: j,
                         container: k,
                         grown: cause == ViewCause::Grown,
+                        reshaped: cause == ViewCause::Reshaped,
                     });
                 }
                 // The callee as the call names it, and its parameters as the reason names them.

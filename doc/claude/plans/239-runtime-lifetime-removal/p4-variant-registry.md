@@ -127,5 +127,9 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`, also the
    suite cell `an-element-handed-with-its-container-follows-it-across-the-callees-growth`.
 4. **With C13 steps 4 and 5:** *by index, followed* — the index by `&`, the keep place, the
-   fix-up at the callee's removals
+   fix-up at the callee's removals.  The part for a `&` parameter is built on the mode *by
+   index*: a call handed an element and the container the callee removes from takes the
+   form, whose own frame follows the removal (@C191), the keep a local of the form (guard:
+   `an-element-handed-with-its-container-follows-it-across-the-callees-removal`).  Open: the
+   walk's position by `&` across such a call (`follow/u3`)
    ([236 § A removal followed at compile time](../236-feature-crossings/p3-element-links.md#a-removal-followed-at-compile-time-2026-12-06)).
