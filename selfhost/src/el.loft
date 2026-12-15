@@ -253,6 +253,72 @@ pub struct AmbigImport {
   pub rival: integer
 }
 
+pub struct SlotLinkFact {
+  pub ctx: integer,
+  pub name: text,
+  pub field: boolean,
+  pub other: boolean,
+  pub inline: boolean,
+  pub whole: boolean,
+  pub passed: boolean
+}
+
+pub struct HeadMark {
+  pub ctx: integer,
+  pub name: text
+}
+
+pub struct HeadHanded {
+  pub ctx: integer,
+  pub name: text,
+  pub callee_d: integer,
+  pub callee_name: text,
+  pub param_idx: integer
+}
+
+pub struct HeadLink {
+  pub ctx: integer,
+  pub link: text,
+  pub target: text
+}
+
+pub struct ForwardBind {
+  pub ctx: integer,
+  pub name: text,
+  pub kind: integer,
+  pub target: text,
+  pub nullable: boolean
+}
+
+pub struct UnresolvedLinkBind {
+  pub ctx: integer,
+  pub link: text,
+  pub root: text,
+  pub path: vector<text>
+}
+
+pub struct MintedHead {
+  pub ctx: integer,
+  pub name: text,
+  pub cell_d: integer,
+  pub payload_d: integer,
+  pub is_enum: boolean,
+  pub dense: boolean
+}
+
+pub struct DenseHeadLink {
+  pub ctx: integer,
+  pub link: integer,
+  pub head_name: text
+}
+
+pub struct CursorBreakEdge {
+  pub caller: integer,
+  pub param: text,
+  pub callee_name: text,
+  pub param_idx: integer
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -508,7 +574,20 @@ pub struct El {
   pub ambiguity_reported: vector<text> = [],
   pub skip_next_vis: boolean = false,
   pub dollar_record: integer = -1,
-  pub base_def_count: integer = 0
+  pub base_def_count: integer = 0,
+  pub slot_link_facts: vector<SlotLinkFact> = [],
+  pub slot_whole_before: vector<integer> = [],
+  pub head_marks: vector<HeadMark> = [],
+  pub head_handed: vector<HeadHanded> = [],
+  pub head_copied: vector<HeadMark> = [],
+  pub head_refused_links: vector<HeadMark> = [],
+  pub head_links: vector<HeadLink> = [],
+  pub late_link_binds: vector<HeadLink> = [],
+  pub forward_binds: vector<ForwardBind> = [],
+  pub unresolved_link_binds: vector<UnresolvedLinkBind> = [],
+  pub minted_heads: vector<MintedHead> = [],
+  pub dense_head_links: vector<DenseHeadLink> = [],
+  pub cursor_param_edges: vector<CursorBreakEdge> = []
 }
 
 pub struct DeferredPar {

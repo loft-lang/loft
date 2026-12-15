@@ -2528,7 +2528,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   }
   if !literal {
     xc = el_ir::unspan(x.code);
-    xd = match el_types::base(x.tp) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+    xd = match el_types::base(el_types::peel_link(x.tp)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
     same = xd >= 0 && (xd == sd || (el::def(e, xd).def_type == el::DT_ENUM_VALUE && el::def(e, xd).parent == sd));
     // A literal written into a PLACE whose out-of-line field reads that place (`o.g = N { v: 5,
     // next: o.g }`, `h.items[0] = Node { v: 2, next: h.items[0] }`): the old record is snapshot

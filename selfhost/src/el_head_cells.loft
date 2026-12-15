@@ -1,0 +1,1327 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — head-cell promotion (`src/parser/head_cells`, `@C183`, `@FR-B-OutOfLine`,
+// `@FR-B-Ref-Uniform`), forward-link settlement (`src/parser/forward_links`, `@C168`,
+// `@FR-F-Order`), pass-1 `SlotLinks` (`src/parser/mod:194-265`), and cross-function cursor
+// `#break` (`src/parser/collections:2871-3023`, `passes:1368-1413`,
+// `definitions:5093-5127`, `call_args:1115-1214`, `@FR-I-Break`).
+
+use ir;
+use own;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use el_dispatch;
+use el_ex_base;
+use el_ex_object;
+use binds;
+
+pub fn record_deferred_lambda_fields(e: el::El) {
+  if len(e.deferred_lambda_fields) == 0 {
+    return;
+  }
+  kept: vector<el::DeferredLambdaField> = [];
+  for df in e.deferred_lambda_fields {
+    if df.stub < 0 || df.stub >= len(e.b.data.definitions) {
+      continue;
+    }
+    if el::def(e, df.stub).def_type == el::DT_UNKNOWN {
+      kept += [df];
+      continue;
+    }
+    if el::def(e, df.stub).def_type != el::DT_STRUCT {
+      continue;
+    }
+    fa = el_ex_base::attr_nr(el::def(e, df.stub), df.field);
+    if fa < 0 || !(el_types::base(el::def(e, df.stub).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction) {
+      continue;
+    }
+    prev = el::def(e, df.stub).attributes[fa]!.assigned_lambda_d_nr;
+    if prev < 0 || prev == el::NONE {
+      e.b.data.definitions[df.stub].attributes[fa].assigned_lambda_d_nr = df.lambda;
+    } else if prev != df.lambda {
+      el_ex_object::unite_closure_records(e, prev, df.lambda);
+    }
+  }
+  e.deferred_lambda_fields = kept;
+}
+
+pub const FK_CALL = 1;
+pub const FK_STRUCT = 2;
+pub const FK_ANNOT = 3;
+
+pub fn head_cells_enabled() -> boolean {
+  (env_variable("LOFT_NO_HEAD_CELL") ?? "") == ""
+}
+
+// head_target (`@FR-B-OutOfLine`)
+pub fn head_target(e: el::El, tp: ir::TypeT) -> integer {
+  inner = el_types::base(tp);
+  t = match inner {
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).def_type == el::DT_STRUCT { n } else { -1 },
+    TyEnum { n, is_ref } => if is_ref && n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).def_type == el::DT_ENUM { n } else { -1 },
+    TyUnknown { n } => if n > 0 && n < len(e.b.data.definitions) && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM) { n } else { -1 },
+    _ => -1
+  };
+  if t >= 0 && !starts_with(el::def(e, t).name, "__") && el_schema::on_size_cycle(e, t) { t } else { -1 }
+}
+
+// node_def
+fn node_def(e: el::El, tp: ir::TypeT) -> integer {
+  inner = el_types::base(el_types::peel_link(tp));
+  d = match inner {
+    TyReference { n } => n,
+    TyUnknown { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if d > 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent > 0 {
+    d = el::def(e, d).parent;
+  }
+  if d > 0 && d < len(e.b.data.definitions) && (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM) { d } else { -1 }
+}
+
+// names_undeclared_type
+pub fn names_undeclared_type(e: el::El, tp: ir::TypeT) -> boolean {
+  inner = el_types::base(el_types::peel_link(tp));
+  d = match inner {
+    TyReference { n } => n,
+    TyUnknown { n } => n,
+    _ => 0
+  };
+  d > 0 && d < len(e.b.data.definitions) && el::def(e, d).def_type == el::DT_UNKNOWN
+}
+
+pub fn head_cell_idx(vars: el_vars::Vars, v: integer) -> integer {
+  for hv in vars.head_vars {
+    if hv == v {
+      return hv#index;
+    }
+  }
+  -1
+}
+
+pub fn var_head_cell(vars: el_vars::Vars, v: integer) -> integer {
+  ix = head_cell_idx(vars, v);
+  if ix >= 0 { vars.head_cells[ix]! } else { 0 }
+}
+
+pub fn var_head_payload(vars: el_vars::Vars, v: integer) -> integer {
+  ix = head_cell_idx(vars, v);
+  if ix >= 0 { vars.head_payloads[ix]! } else { -1 }
+}
+
+pub fn var_head_is_enum(vars: el_vars::Vars, v: integer) -> boolean {
+  ix = head_cell_idx(vars, v);
+  if ix >= 0 { vars.head_enums[ix]! } else { false }
+}
+
+pub fn var_head_dense(vars: el_vars::Vars, v: integer) -> boolean {
+  ix = head_cell_idx(vars, v);
+  if ix >= 0 { vars.head_denses[ix]! } else { false }
+}
+
+// head_candidate
+pub fn head_candidate(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if !head_cells_enabled() || e.context < 0 || v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
+    return false;
+  }
+  tp = el_vars::tp(vars, v);
+  if var_head_cell(vars, v) > 0 || head_target(e, tp) >= 0 {
+    return true;
+  }
+  e.first_pass && (names_undeclared_type(e, tp) || match el_types::base(tp) { TyUnknown { n } => n == 0, _ => false })
+}
+
+fn ensure_slot_fact(e: el::El, ctx: integer, name: text, var: integer = -1) -> integer {
+  for sf in e.slot_link_facts {
+    if sf.ctx == ctx && sf.name == name {
+      return sf#index;
+    }
+  }
+  wb = var >= 0 && e.slot_whole_before.contains(ctx * 65536 + var);
+  e.slot_link_facts += [el::SlotLinkFact { ctx: ctx, name: name, field: false, other: false, inline: false, whole: wb, passed: false }];
+  len(e.slot_link_facts) - 1
+}
+
+pub fn find_slot_fact(e: el::El, ctx: integer, name: text) -> integer {
+  for sf in e.slot_link_facts {
+    if sf.ctx == ctx && sf.name == name {
+      return sf#index;
+    }
+  }
+  -1
+}
+
+pub fn slot_link_is_active(e: el::El, ctx: integer, name: text) -> boolean {
+  ix = find_slot_fact(e, ctx, name);
+  if ix < 0 {
+    return false;
+  }
+  sf = e.slot_link_facts[ix]!;
+  sf.field && !sf.other && (sf.whole || sf.passed)
+}
+
+pub fn slot_link_has_other(e: el::El, ctx: integer, name: text) -> boolean {
+  ix = find_slot_fact(e, ctx, name);
+  ix >= 0 && e.slot_link_facts[ix]!.other
+}
+
+pub fn note_slot_whole_write(e: el::El, name: text, var: integer = -1) {
+  if !e.first_pass || e.context < 0 || name == "" {
+    return;
+  }
+  if var < 0 {
+    ix0 = ensure_slot_fact(e, e.context, name);
+    e.slot_link_facts[ix0].whole = true;
+    return;
+  }
+  ix = find_slot_fact(e, e.context, name);
+  if ix >= 0 {
+    e.slot_link_facts[ix].whole = true;
+  } else if !e.slot_whole_before.contains(e.context * 65536 + var) {
+    e.slot_whole_before += [e.context * 65536 + var];
+  }
+}
+
+pub fn note_slot_passed(e: el::El, name: text, var: integer = -1) {
+  if !e.first_pass || e.context < 0 || name == "" {
+    return;
+  }
+  ix = ensure_slot_fact(e, e.context, name, var: var);
+  e.slot_link_facts[ix].passed = true;
+}
+
+fn has_head_mark(marks: vector<el::HeadMark>, ctx: integer, name: text) -> boolean {
+  for hm in marks {
+    if hm.ctx == ctx && hm.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+// note_linked_local
+pub fn note_linked_local(e: el::El, vars: el_vars::Vars, v: integer) {
+  if e.first_pass && head_candidate(e, vars, v) {
+    nm = el_vars::name_of(vars, v);
+    if nm != "" && !has_head_mark(e.head_marks, e.context, nm) {
+      e.head_marks += [el::HeadMark { ctx: e.context, name: nm }];
+    }
+  }
+}
+
+// note_handed_local
+pub fn note_handed_local(e: el::El, vars: el_vars::Vars, v: integer, callee_d: integer, callee_name: text, param_idx: integer) {
+  if !e.first_pass || e.context < 0 || v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
+    return;
+  }
+  nm = el_vars::name_of(vars, v);
+  if nm == "" {
+    return;
+  }
+  if head_candidate(e, vars, v) {
+    if !has_head_mark(e.head_marks, e.context, nm) {
+      e.head_marks += [el::HeadMark { ctx: e.context, name: nm }];
+    }
+    e.head_handed += [el::HeadHanded { ctx: e.context, name: nm, callee_d: callee_d, callee_name: callee_name, param_idx: param_idx }];
+  } else if callee_d < 0 && callee_name != "" {
+    e.head_handed += [el::HeadHanded { ctx: e.context, name: nm, callee_d: -1, callee_name: callee_name, param_idx: param_idx }];
+  }
+}
+
+pub fn note_copied_local(e: el::El, name: text) {
+  if e.first_pass && e.context >= 0 && name != "" && !has_head_mark(e.head_copied, e.context, name) {
+    e.head_copied += [el::HeadMark { ctx: e.context, name: name }];
+  }
+}
+
+pub fn note_captured_local(e: el::El, name: text) {
+  if e.first_pass && e.context >= 0 && name != "" && !has_head_mark(e.head_copied, e.context, name) {
+    e.head_copied += [el::HeadMark { ctx: e.context, name: name }];
+  }
+}
+
+pub fn note_forward_bind(e: el::El, name: text, kind: integer, target: text, nullable: boolean) {
+  if !e.first_pass || e.context < 0 || name == "" || target == "" {
+    return;
+  }
+  e.forward_binds += [el::ForwardBind { ctx: e.context, name: name, kind: kind, target: target, nullable: nullable }];
+}
+
+fn extract_member_chain(e: el::El, vars: el_vars::Vars, syn_node: integer, path_rev: &vector<text>) -> integer {
+  cur = syn_node;
+  for _ in 0..16 {
+    if cur < 0 || cur >= len(e.p.nodes) {
+      return -1;
+    }
+    match e.p.nodes[cur]! {
+      SParen { e: pe } => {
+        if pe == null { return -1; }
+        cur = pe!;
+      },
+      SMember { e: me, name: fnm, call } => {
+        if call || me == null { return -1; }
+        path_rev += [fnm];
+        cur = me!;
+      },
+      SName { name: nm, member: mb } => {
+        if mb != "" {
+          path_rev += [mb];
+        }
+        return el_vars::var(vars, nm);
+      },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+fn tagged_element_place(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || el::def(e, def_nr).name != "OpGetVector" || len(args) == 0 {
+        return false;
+      }
+      vv = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+      if vv < 0 || vv >= len(vars.vars) {
+        return false;
+      }
+      match el_types::base(el_vars::tp(vars, vv)) {
+        TyVector { inner: elm } => {
+          nullable = elm is TyOptional;
+          ib = el_types::base(elm);
+          d = match ib {
+            TyReference { n: t } => t,
+            TyEnum { n: t, is_ref } => if is_ref && starts_with(el::def(e, t).name, "__nullable<") {
+              pay = -1;
+              for vd in e.b.data.definitions {
+                if vd.parent == t && vd.def_type == el::DT_ENUM_VALUE && len(vd.attributes) >= 2 {
+                  pay = match el_types::base(vd.attributes[1]!.typedef[0] ?? ir::TyVoid) { TyReference { n: pn } => pn, _ => -1 };
+                }
+              }
+              pay
+            } else { -1 },
+            _ => -1
+          };
+          (nullable || (ib is TyEnum)) && d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && el_schema::on_size_cycle(e, d)
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn is_ool_place_return_call(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(e.b.data.definitions) {
+        return false;
+      }
+      nm = el::def(e, d).name;
+      if nm == "OpRefFromChildRec" {
+        return true;
+      }
+      df = el::def(e, d);
+      if !df.returned_ref {
+        return false;
+      }
+      for a in df.attributes {
+        if !a.hidden && (el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) {
+          return false;
+        }
+      }
+      ret = df.returned[0] ?? ir::TyVoid;
+      (ret is TyOptional) && match el_types::base(ret) {
+        TyReference => true,
+        TyEnum { is_ref } => is_ref,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// note_slot_link (`@FR-B-Ref-Write`, `@C183`, `@C168`)
+pub fn note_amp_bind_pass1(e: el::El, vars: el_vars::Vars, link_v: integer, operand_syn: integer, operand_code: ir::Node, operand_tp: ir::TypeT) {
+  if !e.first_pass || e.context < 0 || link_v < 0 || link_v >= len(vars.vars) || vars.vars[link_v]!.argument {
+    return;
+  }
+  link_nm = el_vars::name_of(vars, link_v);
+  if link_nm == "" {
+    return;
+  }
+  cur = operand_syn;
+  for _ in 0..8 {
+    match e.p.nodes[cur]! {
+      SParen { e: pe } => if pe != null { cur = pe!; } else { break; },
+      _ => { break; }
+    }
+  }
+  src_v = match e.p.nodes[cur]! {
+    SName { name: sn, member: sm } => if sm == "" { el_vars::var(vars, sn) } else { -1 },
+    _ => -1
+  };
+  if src_v >= 0 && head_candidate(e, vars, src_v) {
+    _ = ensure_slot_fact(e, e.context, link_nm, var: link_v);
+    src_nm = el_vars::name_of(vars, src_v);
+    note_linked_local(e, vars, src_v);
+    e.head_links += [el::HeadLink { ctx: e.context, link: link_nm, target: src_nm }];
+    ltp = el_types::base(el_vars::tp(vars, link_v));
+    stp = el_types::base(el_vars::tp(vars, src_v));
+    if (ltp is TyUnknown) && (stp is TyUnknown || names_undeclared_type(e, el_vars::tp(vars, src_v))) {
+      e.late_link_binds += [el::HeadLink { ctx: e.context, link: link_nm, target: src_nm }];
+    }
+    return;
+  }
+  rev_path: vector<text> = [];
+  chain_root = extract_member_chain(e, vars, cur, rev_path);
+  if chain_root >= 0 && len(rev_path) > 0 && (el_types::is_unknown(operand_tp) || names_undeclared_type(e, el_vars::tp(vars, chain_root)) || match el_types::base(el_vars::tp(vars, chain_root)) { TyUnknown => true, _ => false }) {
+    _ = ensure_slot_fact(e, e.context, link_nm, var: link_v);
+    fwd_path: vector<text> = [];
+    pi = len(rev_path) - 1;
+    while pi >= 0 {
+      fwd_path += [rev_path[pi]!];
+      pi -= 1;
+    }
+    e.unresolved_link_binds += [el::UnresolvedLinkBind { ctx: e.context, link: link_nm, root: el_vars::name_of(vars, chain_root), path: fwd_path }];
+    return;
+  }
+  is_field = is_ool_place_return_call(e, operand_code) || tagged_element_place(e, vars, operand_code);
+  is_inline = !is_field && src_v < 0;
+  ix = ensure_slot_fact(e, e.context, link_nm, var: link_v);
+  if is_field {
+    e.slot_link_facts[ix].field = true;
+  } else {
+    e.slot_link_facts[ix].other = true;
+    if is_inline {
+      e.slot_link_facts[ix].inline = true;
+    }
+  }
+}
+
+fn find_def_var(def: ir::Definition, name: text) -> integer {
+  for vr in def.variables.variables {
+    if vr.name == name {
+      return vr#index;
+    }
+  }
+  -1
+}
+
+// late_local_type
+fn late_local_type(e: el::El, ctx: integer, name: text) -> ir::TypeT {
+  if ctx < 0 || ctx >= len(e.b.data.definitions) {
+    return ir::TyUnknown { n: 0 };
+  }
+  def = el::def(e, ctx);
+  v = find_def_var(def, name);
+  own_tp = if v >= 0 { def.variables.variables[v]!.type_def[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } };
+  own_unknown = match el_types::base(own_tp) { TyUnknown { n } => n == 0, _ => false };
+  if !own_unknown {
+    return own_tp;
+  }
+  for fb in e.forward_binds {
+    if fb.ctx != ctx || fb.name != name {
+      continue;
+    }
+    if fb.kind == FK_CALL {
+      cd = el::def_nr(e, "n_{fb.target}");
+      if cd >= 0 && el::def(e, cd).def_type == el::DT_FUNCTION {
+        rt = el::def(e, cd).returned[0] ?? ir::TyUnknown { n: 0 };
+        if !(el_types::base(rt) is TyUnknown) {
+          return el_types::without_deps(rt);
+        }
+      }
+    } else if fb.kind == FK_STRUCT {
+      sd = el::def_nr(e, fb.target);
+      if sd >= 0 && el::def(e, sd).def_type == el::DT_STRUCT {
+        return ir::TyReference { n: sd, dep: [] };
+      }
+      if sd >= 0 && el::def(e, sd).def_type == el::DT_ENUM_VALUE && el::def(e, sd).parent >= 0 {
+        pd = el::def(e, sd).parent;
+        return ir::TyEnum { n: pd, is_ref: true, dep: [] };
+      }
+    } else if fb.kind == FK_ANNOT {
+      ad = el::def_nr(e, fb.target);
+      if ad >= 0 && el::def(e, ad).def_type == el::DT_STRUCT {
+        bt = ir::TyReference { n: ad, dep: [] };
+        return if fb.nullable { ir::TyOptional { inner: bt } } else { bt };
+      }
+      if ad >= 0 && el::def(e, ad).def_type == el::DT_ENUM {
+        bt2 = ir::TyEnum { n: ad, is_ref: true, dep: [] };
+        return if fb.nullable { ir::TyOptional { inner: bt2 } } else { bt2 };
+      }
+    }
+  }
+  own_tp
+}
+
+// settle_late_links
+fn settle_late_links(e: el::El) {
+  for lb in e.late_link_binds {
+    if lb.ctx < 0 || lb.ctx >= len(e.b.data.definitions) {
+      continue;
+    }
+    tp = late_local_type(e, lb.ctx, lb.target);
+    if !(el_types::base(tp) is TyReference) && !(match el_types::base(tp) { TyEnum { is_ref } => is_ref, _ => false }) {
+      continue;
+    }
+    def = el::def(e, lb.ctx);
+    lv = find_def_var(def, lb.link);
+    sv = find_def_var(def, lb.target);
+    if lv < 0 || sv < 0 {
+      continue;
+    }
+    cur_base = el_types::base(def.variables.variables[lv]!.type_def[0] ?? ir::TyUnknown { n: 0 });
+    is_unk_or_null = (cur_base is TyNull) || match cur_base { TyUnknown { n } => n == 0, _ => false };
+    if is_unk_or_null {
+      e.b.data.definitions[lb.ctx].variables.variables[lv].type_def = [ir::TyRefVar { inner: el_types::with_deps(tp, [sv]) }];
+    }
+  }
+  e.late_link_binds = [];
+}
+
+struct LinkNodeRow {
+  ctx: integer,
+  link: text,
+  node_d: integer
+}
+
+fn lookup_link_node(rows: vector<LinkNodeRow>, ctx: integer, link: text) -> integer {
+  for r in rows {
+    if r.ctx == ctx && r.link == link {
+      return r.node_d;
+    }
+  }
+  -1
+}
+
+fn put_link_node(rows: &vector<LinkNodeRow>, ctx: integer, link: text, d: integer) {
+  if d < 0 || lookup_link_node(rows, ctx, link) >= 0 {
+    return;
+  }
+  rows += [LinkNodeRow { ctx: ctx, link: link, node_d: d }];
+}
+
+// settle_unresolved_binds
+fn settle_unresolved_binds(e: el::El) {
+  settle_late_links(e);
+  node_of_link: vector<LinkNodeRow> = [];
+  for hl in e.head_links {
+    nd = node_def(e, late_local_type(e, hl.ctx, hl.target));
+    if nd >= 0 {
+      put_link_node(node_of_link, hl.ctx, hl.link, nd);
+    }
+  }
+  pending = [for ub in e.unresolved_link_binds { ub }];
+  e.unresolved_link_binds = [];
+  for _ in 0..16 {
+    if len(pending) == 0 {
+      break;
+    }
+    still: vector<el::UnresolvedLinkBind> = [];
+    progressed = false;
+    for ub in pending {
+      start_d = node_def(e, late_local_type(e, ub.ctx, ub.root));
+      if start_d < 0 && ub.root == ub.link {
+        start_d = lookup_link_node(node_of_link, ub.ctx, ub.link);
+      }
+      if start_d < 0 {
+        still += [ub];
+        continue;
+      }
+      progressed = true;
+      d = start_d;
+      is_field = false;
+      for step_nm in ub.path {
+        ai = -1;
+        for att in el::def(e, d).attributes {
+          if att.name == step_nm {
+            ai = att#index;
+          }
+        }
+        if ai < 0 && el::def(e, d).def_type == el::DT_ENUM {
+          for vd in e.b.data.definitions {
+            if vd.def_type == el::DT_ENUM_VALUE && vd.parent == d {
+              for vatt in vd.attributes {
+                if vatt.name == step_nm {
+                  d = vd#index;
+                  ai = vatt#index;
+                  break;
+                }
+              }
+              if ai >= 0 {
+                break;
+              }
+            }
+          }
+        }
+        if ai < 0 {
+          is_field = false;
+          break;
+        }
+        atp = el::def(e, d).attributes[ai]!.typedef[0] ?? ir::TyVoid;
+        if step_nm#index + 1 == len(ub.path) {
+          is_field = el_schema::out_of_line(e, d, ai);
+          nd2 = node_def(e, atp);
+          if nd2 >= 0 {
+            put_link_node(node_of_link, ub.ctx, ub.link, nd2);
+          }
+          break;
+        }
+        nd_mid = node_def(e, atp);
+        if nd_mid < 0 {
+          break;
+        }
+        d = nd_mid;
+      }
+      ix = ensure_slot_fact(e, ub.ctx, ub.link);
+      if is_field {
+        e.slot_link_facts[ix].field = true;
+      } else {
+        e.slot_link_facts[ix].other = true;
+        e.slot_link_facts[ix].inline = true;
+      }
+    }
+    pending = still;
+    if !progressed {
+      break;
+    }
+  }
+  for ub2 in pending {
+    ix2 = ensure_slot_fact(e, ub2.ctx, ub2.link);
+    e.slot_link_facts[ix2].other = true;
+    e.slot_link_facts[ix2].inline = true;
+  }
+}
+
+fn resolve_handed_marks(e: el::El) -> vector<el::HeadMark> {
+  qualifying: vector<el::HeadMark> = [];
+  for hh in e.head_handed {
+    cd = hh.callee_d;
+    if cd < 0 && hh.callee_name != "" {
+      cd = el::def_nr(e, "n_{hh.callee_name}");
+    }
+    is_ref_param = false;
+    if cd == -2 {
+      is_ref_param = true;
+    } else if cd >= 0 && cd < len(e.b.data.definitions) && hh.param_idx >= 0 && hh.param_idx < len(el::def(e, cd).attributes) {
+      ptp = el::def(e, cd).attributes[hh.param_idx]!.typedef[0] ?? ir::TyVoid;
+      is_ref_param = el_types::base(ptp) is TyRefVar;
+    }
+    if is_ref_param {
+      if !has_head_mark(qualifying, hh.ctx, hh.name) {
+        qualifying += [el::HeadMark { ctx: hh.ctx, name: hh.name }];
+      }
+      if !has_head_mark(e.head_marks, hh.ctx, hh.name) {
+        e.head_marks += [el::HeadMark { ctx: hh.ctx, name: hh.name }];
+      }
+      ix = find_slot_fact(e, hh.ctx, hh.name);
+      if ix >= 0 {
+        e.slot_link_facts[ix].passed = true;
+      }
+    }
+  }
+  e.head_handed = [];
+  qualifying
+}
+
+// mint_head_cells (`@C183`)
+pub fn mint_head_cells(e: el::El) {
+  if !head_cells_enabled() {
+    return;
+  }
+  handed_ok = resolve_handed_marks(e);
+  settle_unresolved_binds(e);
+  links = [for hl in e.head_links { hl }];
+  e.head_links = [];
+  vetoed: vector<el::HeadMark> = [];
+  for hl in links {
+    ix = find_slot_fact(e, hl.ctx, hl.link);
+    if ix >= 0 && e.slot_link_facts[ix]!.other && !has_head_mark(vetoed, hl.ctx, hl.target) {
+      vetoed += [el::HeadMark { ctx: hl.ctx, name: hl.target }];
+    }
+  }
+  marks = [for hm in e.head_marks { hm }];
+  e.head_marks = [];
+  for hm in marks {
+    is_lnk = false;
+    sfi = find_slot_fact(e, hm.ctx, hm.name);
+    if sfi >= 0 && (e.slot_link_facts[sfi]!.field || e.slot_link_facts[sfi]!.other) {
+      is_lnk = true;
+    }
+    for hl2 in links {
+      if hl2.ctx == hm.ctx && hl2.link == hm.name {
+        is_lnk = true;
+      }
+    }
+    if has_head_mark(vetoed, hm.ctx, hm.name) || is_lnk || has_head_mark(e.head_copied, hm.ctx, hm.name) {
+      continue;
+    }
+    if hm.ctx < 0 || hm.ctx >= len(e.b.data.definitions) {
+      continue;
+    }
+    fdef = el::def(e, hm.ctx);
+    v = find_def_var(fdef, hm.name);
+    if v < 0 || fdef.variables.variables[v]!.argument {
+      continue;
+    }
+    already_minted = false;
+    for mh0 in e.minted_heads {
+      if mh0.ctx == hm.ctx && mh0.name == hm.name {
+        already_minted = true;
+      }
+    }
+    if already_minted {
+      continue;
+    }
+    tp = late_local_type(e, hm.ctx, hm.name);
+    t = head_target(e, tp);
+    if t < 0 {
+      continue;
+    }
+    stepped = false;
+    for hl3 in links {
+      if hl3.ctx == hm.ctx && hl3.target == hm.name {
+        lix = find_slot_fact(e, hm.ctx, hl3.link);
+        if lix >= 0 && e.slot_link_facts[lix]!.field {
+          stepped = true;
+        }
+      }
+    }
+    is_enum = el::def(e, t).def_type == el::DT_ENUM;
+    handed = !is_enum && has_head_mark(handed_ok, hm.ctx, hm.name);
+    if !stepped && !handed {
+      continue;
+    }
+    dense = !(tp is TyOptional);
+    cell_nm = "__head<{el::def(e, t).name}>";
+    cell = el::made_nr(e, cell_nm);
+    if cell < 0 {
+      cell = el::add_made_def(e, cell_nm, el::def(e, t).position, el::DT_STRUCT);
+      e.b.data.definitions[cell].returned = [ir::TyReference { n: cell, dep: [] }];
+      fld_base = if is_enum { ir::TyEnum { n: t, is_ref: true, dep: [] } } else { ir::TyReference { n: t, dep: [] } };
+      att = el::attribute("f", ir::TyOptional { inner: fld_base });
+      att.nullable = true;
+      e.b.data.definitions[cell].attributes += [att];
+    }
+    e.minted_heads += [el::MintedHead { ctx: hm.ctx, name: hm.name, cell_d: cell, payload_d: t, is_enum: is_enum, dense: dense }];
+  }
+  e.head_copied = [];
+  e.forward_binds = [];
+  e.slot_whole_before = [];
+  for hl4 in links {
+    promoted = false;
+    for mh in e.minted_heads {
+      if mh.ctx == hl4.ctx && mh.name == hl4.target {
+        promoted = true;
+      }
+    }
+    lix4 = find_slot_fact(e, hl4.ctx, hl4.link);
+    if lix4 >= 0 {
+      if promoted {
+        e.slot_link_facts[lix4].field = true;
+      } else {
+        e.slot_link_facts[lix4].other = true;
+      }
+    }
+  }
+}
+
+// head_cell_preamble
+pub fn load_fn_head_cells(e: el::El, vars: el_vars::Vars) {
+  if e.first_pass || e.context < 0 {
+    return;
+  }
+  for mh in e.minted_heads {
+    if mh.ctx == e.context {
+      v = el_vars::var(vars, mh.name);
+      if v >= 0 {
+        cell_tp = ir::TyReference { n: mh.cell_d, dep: [] };
+        el_vars::set_type(vars, v, cell_tp);
+        el_vars::set_defined(vars, v);
+        vars.head_vars += [v];
+        vars.head_cells += [mh.cell_d];
+        vars.head_payloads += [mh.payload_d];
+        vars.head_enums += [mh.is_enum];
+        vars.head_denses += [mh.dense];
+      }
+    }
+  }
+}
+
+pub fn apply_head_cell_preamble(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  if e.first_pass || len(vars.head_vars) == 0 {
+    return code;
+  }
+  pre: vector<ir::Node> = [];
+  for hv in vars.head_vars {
+    cell = vars.head_cells[hv#index]!;
+    kt = el::def(e, cell).known_type;
+    pre += [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: kt }])];
+  }
+  match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = pre + bl.operators;
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
+  }
+}
+
+// head_cell_read
+pub fn head_cell_read_code(e: el::El, vars: el_vars::Vars, v: integer) -> ir::Node {
+  pay = var_head_payload(vars, v);
+  kt = if pay >= 0 { el::def(e, pay).known_type } else { 65535 };
+  el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: kt }])])
+}
+
+pub fn head_cell_read_tp(vars: el_vars::Vars, v: integer) -> ir::TypeT {
+  pay = var_head_payload(vars, v);
+  is_en = var_head_is_enum(vars, v);
+  base_tp = if is_en { ir::TyEnum { n: pay, is_ref: true, dep: [v] } } else { ir::TyReference { n: pay, dep: [v] } };
+  present = vars.unnarrow_head != v && (var_head_dense(vars, v) || vars.present.contains(v));
+  if present { base_tp } else { ir::TyOptional { inner: base_tp } }
+}
+
+// head_cell_slot_var
+pub fn head_cell_slot_var(e: el::El, vars: el_vars::Vars, node: ir::Node) -> integer {
+  s = el_ir::unspan(node);
+  match s {
+    NdVar { n } => return n,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && el::def(e, def_nr).name == "OpRefFromChildRec" && len(args) > 0 {
+        s = el_ir::unspan(args[0]!);
+      }
+    },
+    _ => {}
+  }
+  match s {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && el::def(e, def_nr).name == "OpGetField" && len(args) >= 2 && el_ir::unspan(args[1]!) == ir::NdInt { n: 0 } {
+        hv = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        if hv >= 0 && var_head_cell(vars, hv) > 0 {
+          return hv;
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// refuse_mixed_head_link
+pub fn refuse_mixed_head_link(e: el::El, vars: el_vars::Vars, link: integer, src: integer, at: integer) {
+  if e.first_pass || e.context < 0 || src < 0 || src >= len(vars.vars) || vars.vars[src]!.argument || var_head_cell(vars, src) > 0 || head_target(e, el_vars::tp(vars, src)) < 0 {
+    return;
+  }
+  lnm = el_vars::written_name_of(vars, link);
+  if has_head_mark(e.head_refused_links, e.context, lnm) {
+    return;
+  }
+  ix = find_slot_fact(e, e.context, el_vars::name_of(vars, link));
+  if ix < 0 || !(e.slot_link_facts[ix]!.field && e.slot_link_facts[ix]!.other) {
+    return;
+  }
+  e.head_refused_links += [el::HeadMark { ctx: e.context, name: lnm }];
+  snm = el_vars::written_name_of(vars, src);
+  el::diag_error(e, at, "'{lnm}' links the variable '{snm}' here and a field at another `&` bind, and '{snm}' cannot be held as a field because it is copied whole or captured — keep the list in a record's field (`h = Head {{ first: {snm} }}; {lnm} = &h.first`), or link only fields");
+}
+
+// :5165-5190 mixed slot-link whole-write diagnostics
+pub fn report_mixed_slot_whole_write(e: el::El, vars: el_vars::Vars, v: integer, at: integer) -> boolean {
+  if e.first_pass || e.context < 0 || v < 0 || v >= len(vars.vars) {
+    return false;
+  }
+  ix = find_slot_fact(e, e.context, el_vars::name_of(vars, v));
+  if ix < 0 {
+    return false;
+  }
+  sf = e.slot_link_facts[ix]!;
+  if !(sf.field && sf.other && sf.whole) {
+    return false;
+  }
+  lnm = el_vars::written_name_of(vars, v);
+  if sf.inline {
+    el::diag_error(e, at, "'{lnm}' is linked to a record stored in line at one `&` bind and to a field holding its record apart at another, so writing it whole has no one place to land — declare the first field nullable (`τ?`), which holds its record apart too, or keep the parent and write its field (`p.left = …`)");
+    return true;
+  }
+  if !has_head_mark(e.head_refused_links, e.context, lnm) {
+    el::diag_error(e, at, "'{lnm}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
+    return true;
+  }
+  false
+}
+
+// note_dense_head_link & refuse_null_into_dense_head
+pub fn note_dense_head_link(e: el::El, vars: el_vars::Vars, link: integer, operand_syn: integer) {
+  if e.first_pass || e.context < 0 || link < 0 {
+    return;
+  }
+  cur = operand_syn;
+  for _ in 0..8 {
+    match e.p.nodes[cur]! {
+      SParen { e: pe } => if pe != null { cur = pe!; } else { break; },
+      _ => { break; }
+    }
+  }
+  hv = match e.p.nodes[cur]! {
+    SName { name: sn, member: sm } => if sm == "" { el_vars::var(vars, sn) } else { -1 },
+    _ => -1
+  };
+  kept: vector<el::DenseHeadLink> = [for d in e.dense_head_links if !(d.ctx == e.context && d.link == link) { d }];
+  if hv >= 0 && var_head_cell(vars, hv) > 0 && var_head_dense(vars, hv) {
+    kept += [el::DenseHeadLink { ctx: e.context, link: link, head_name: el_vars::name_of(vars, hv) }];
+  }
+  e.dense_head_links = kept;
+}
+
+pub fn refuse_null_into_dense_link(e: el::El, vars: el_vars::Vars, link: integer, at: integer) -> boolean {
+  if e.first_pass || e.context < 0 || link < 0 || link >= len(vars.vars) {
+    return false;
+  }
+  for dl in e.dense_head_links {
+    if dl.ctx == e.context && dl.link == link {
+      hv = el_vars::var(vars, dl.head_name);
+      pay = if hv >= 0 { var_head_payload(vars, hv) } else { -1 };
+      if pay >= 0 {
+        node_tp = if var_head_is_enum(vars, hv) { ir::TyEnum { n: pay, is_ref: true, dep: [] } } else { ir::TyReference { n: pay, dep: [] } };
+        from_nm = el_convert::source_type_name(e, ir::TyRefVar { inner: node_tp });
+        lnm = el_vars::written_name_of(vars, link);
+        el::diag_error(e, at, "Variable '{lnm}' cannot change type from {from_nm} to null; use a new variable name or cast with 'as'");
+        return true;
+      }
+    }
+  }
+  ltp = el_vars::tp(vars, link);
+  match ltp {
+    TyRefVar { inner } => {
+      if !(inner is TyOptional) && ((el_types::base(inner) is TyReference) || (el_types::base(inner) is TyEnum)) {
+        from_nm2 = el_convert::source_type_name(e, ir::TyRefVar { inner: el_types::without_deps(inner) });
+        lnm2 = el_vars::written_name_of(vars, link);
+        el::diag_error(e, at, "Variable '{lnm2}' cannot change type from {from_nm2} to null; use a new variable name or cast with 'as'");
+        return true;
+      }
+    },
+    _ => {}
+  }
+  false
+}
+
+pub fn assign_amp_place_rhs(e: el::El, vars: el_vars::Vars, rhs_syn: integer) -> boolean {
+  ao = match e.p.nodes[rhs_syn] { SUnary { op, e: o } => if op == "&" { o ?? -1 } else { -1 }, _ => -1 };
+  if ao < 0 {
+    return false;
+  }
+  if !(e.p.nodes[ao] is SName) {
+    return true;
+  }
+  if e.first_pass {
+    return false;
+  }
+  acur = ao;
+  for _ in 0..8 {
+    match e.p.nodes[acur] {
+      SParen { e: ape } => if ape != null { acur = ape!; } else { break; },
+      _ => { break; }
+    }
+  }
+  src = match e.p.nodes[acur] {
+    SName { name: asn, member: asm } => if asm == "" { el_vars::var(vars, asn) } else { -1 },
+    _ => -1
+  };
+  src >= 0 && var_head_cell(vars, src) > 0
+}
+
+// Pre-check before `assignment_inner`'s link / slot arms; returns `true` when it already emitted a
+// refusal diagnostic and `assignment_inner` should return `NdNull`.
+pub fn assign_slot_precheck(e: el::El, vars: el_vars::Vars, v: integer, declaring: boolean, amp_rhs: boolean, rhs_syn: integer, at: integer) -> boolean {
+  if v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
+    return false;
+  }
+  written = el_vars::written_name_of(vars, v);
+  ao = match e.p.nodes[rhs_syn] { SUnary { e: o } => o ?? -1, _ => -1 };
+  if e.first_pass {
+    if !amp_rhs {
+      note_slot_whole_write(e, el_vars::name_of(vars, v), var: v);
+      match e.p.nodes[rhs_syn] {
+        SName { name: rcn, member: rcm } => if rcm == "" && rcn != written {
+          note_copied_local(e, rcn);
+        },
+        _ => {}
+      }
+    }
+    return false;
+  }
+  if amp_rhs && ao >= 0 {
+    note_dense_head_link(e, vars, v, ao);
+    acur = ao;
+    for _ in 0..8 {
+      match e.p.nodes[acur] {
+        SParen { e: ape } => if ape != null { acur = ape!; } else { break; },
+        _ => { break; }
+      }
+    }
+    src = match e.p.nodes[acur] {
+      SName { name: asn, member: asm } => if asm == "" { el_vars::var(vars, asn) } else { -1 },
+      _ => -1
+    };
+    if src >= 0 {
+      refuse_mixed_head_link(e, vars, v, src, at);
+      if var_head_cell(vars, src) > 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar) {
+        el_vars::set_type(vars, v, ir::TyUnknown { n: 0 });
+      }
+    }
+    return false;
+  }
+  if !amp_rhs && !declaring {
+    if (e.p.nodes[rhs_syn] is SNull) && refuse_null_into_dense_link(e, vars, v, at) {
+      return true;
+    }
+    if !vars.slot_of.contains(v) && report_mixed_slot_whole_write(e, vars, v, at) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn note_assign_struct_lit_pass1(e: el::El, vars: el_vars::Vars, v: integer, written: text, declaring: boolean, rhs_syn: integer) {
+  if e.first_pass && declaring && v >= 0 && v < len(vars.vars) && !vars.vars[v]!.argument {
+    match e.p.nodes[rhs_syn] {
+      SStructLit { name: sl_nm, member: sl_mb } => {
+        sd = el::def_nr(e, sl_nm);
+        if sl_mb == "" && (sd < 0 || el::def(e, sd).def_type == el::DT_UNKNOWN) {
+          note_forward_bind(e, written, FK_STRUCT, sl_nm, false);
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+pub fn note_assign_rhs_pass1(e: el::El, vars: el_vars::Vars, v: integer, declaring: boolean, amp_rhs: boolean, rhs_syn: integer, x: el_ex_base::Ex) {
+  if !e.first_pass || v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
+    return;
+  }
+  if amp_rhs {
+    ao = match e.p.nodes[rhs_syn] { SUnary { e: o } => o ?? -1, _ => -1 };
+    if ao >= 0 {
+      note_amp_bind_pass1(e, vars, v, ao, x.code, x.tp);
+    }
+  } else if declaring && el_types::is_unknown(x.tp) {
+    urhs = rhs_syn;
+    for _ in 0..8 {
+      match e.p.nodes[urhs] {
+        SParen { e: pe } => if pe != null { urhs = pe!; } else { break; },
+        _ => { break; }
+      }
+    }
+    match e.p.nodes[urhs] {
+      SCall { f: fcf } => if fcf != null {
+        match e.p.nodes[fcf!] {
+          SName { name: fcn, member: fcm } => if fcm == "" && fcn != "" {
+            note_forward_bind(e, el_vars::written_name_of(vars, v), FK_CALL, fcn, false);
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// ── `@FR-I-Break`: Cross-function cursor `#break` ────────────────────────────────────────────
+
+// declare_break_flags (`@FR-I-Break`)
+pub fn declare_break_flags(e: el::El, vars: el_vars::Vars) {
+  if e.context < 0 || e.context >= len(e.b.data.definitions) {
+    return;
+  }
+  params: vector<text> = [];
+  for a in el::def(e, e.context).attributes {
+    if !a.hidden && el_types::declares_break(a.typedef[0] ?? ir::TyVoid) {
+      params += [a.name];
+    }
+  }
+  flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
+  for p in params {
+    flag_name = "__brk_{p}";
+    has_attr = false;
+    for a2 in el::def(e, e.context).attributes {
+      if own::attr_label(a2) == flag_name {
+        has_attr = true;
+      }
+    }
+    if !has_attr {
+      na = el::attribute(flag_name, flag_tp);
+      na.hidden = true;
+      na.name_made = true;
+      e.b.data.definitions[e.context].attributes += [na];
+    } else if el_vars::var(vars, flag_name, el_vars::Made) >= 0 {
+      continue;
+    }
+    fv = el_vars::add_variable(vars, flag_name, flag_tp, el_vars::Made);
+    el_vars::become_argument(vars, fv);
+    el_vars::in_use(vars, fv, true);
+  }
+}
+
+// break_declaration
+pub fn break_declaration(e: el::El, vars: el_vars::Vars, v: integer) -> text {
+  name = el_vars::written_name_of(vars, v);
+  vt = el_vars::tp(vars, v);
+  match el_types::base(el_types::peel_link(vt)) {
+    TyIterator { step, inner, keeps } => {
+      btp = ir::TyIterator { step: step, inner: inner, keeps: keeps | 4 };
+      ", so its parameter says so: `{name}: {el_convert::source_type_name(e, btp)}`"
+    },
+    _ => ", and `{el_convert::source_type_name(e, vt)}`, a type with `operator next`, cannot say so in a parameter yet — keep the function inside its package, or answer a value the caller's loop tests"
+  }
+}
+
+pub fn loop_level_of_cursor(vars: el_vars::Vars, cv: integer) -> integer {
+  k = len(vars.active_values) - 1;
+  #decreases k + 1
+  while k >= 0 {
+    if el_ir::unspan(vars.active_values[k]!) == ir::NdVar { n: cv } {
+      inner_whiles = len([for wm in vars.while_marks if wm > k { 1 }]);
+      return len(vars.active_loops) - 1 - k + inner_whiles;
+    }
+    k -= 1;
+  }
+  -1
+}
+
+fn default_return_answer(e: el::El) -> ir::Node {
+  if e.context < 0 || e.context >= len(e.b.data.definitions) {
+    return ir::NdNull;
+  }
+  ret = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
+  if ret is TyVoid {
+    return ir::NdNull;
+  }
+  nl = el_convert::null_of(e, ret);
+  nl ?? ir::NdNull
+}
+
+// cursor_break (`@FR-I-Break`)
+pub fn cursor_break(e: el::El, vars: el_vars::Vars, name: text, cv: integer, at: integer) -> ir::Node {
+  lv = loop_level_of_cursor(vars, cv);
+  if lv >= 0 {
+    return ir::NdBreak { n: lv };
+  }
+  if cv < 0 || cv >= len(vars.vars) || !vars.vars[cv]!.argument {
+    if !e.first_pass {
+      el::diag_error(e, at, "`{name}#break` leaves the loop that walks `{name}`, and no loop of this function walks it — write `for x in {name} {{ … }}`, or hand `{name}` to the function that breaks");
+    }
+    return ir::NdNull;
+  }
+  flag_name = "__brk_{name}";
+  declared = el_vars::var(vars, flag_name, el_vars::Made) >= 0 && el_types::declares_break(el_vars::tp(vars, cv));
+  if !declared && el::def(e, e.context).pub_visible {
+    if !e.first_pass {
+      cure = break_declaration(e, vars, cv);
+      el::diag_error(e, at, "`{name}#break` in a `pub` function ends its caller's loop{cure}");
+    }
+    return ir::NdNull;
+  }
+  if !declared && starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
+    if !e.first_pass {
+      el::diag_error(e, at, "`{name}#break` in a lambda ends its caller's loop, and a function value's type cannot say so yet — write a named `fn`, or answer a value the loop tests");
+    }
+    return ir::NdNull;
+  }
+  flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
+  flag = el_vars::var(vars, flag_name, el_vars::Made);
+  if flag < 0 && e.first_pass {
+    na = el::attribute(flag_name, flag_tp);
+    na.hidden = true;
+    na.name_made = true;
+    e.b.data.definitions[e.context].attributes += [na];
+    flag = el_vars::add_variable(vars, flag_name, flag_tp, el_vars::Made);
+    el_vars::become_argument(vars, flag);
+    el_vars::in_use(vars, flag, true);
+  }
+  if flag < 0 {
+    return ir::NdNull;
+  }
+  el_vars::in_use(vars, flag, true);
+  ans = default_return_answer(e);
+  ir::NdInsert { items: [el_ir::v_set(flag, ir::NdBoolean { b: true }), ir::NdReturn { inner: ans }] }
+}
+
+// note_cursor_hand_on
+pub fn note_cursor_hand_on(e: el::El, vars: el_vars::Vars, callee_name: text, args: vector<ir::Node>) {
+  if !e.first_pass || e.context < 0 || callee_name == "" {
+    return;
+  }
+  for arg in args {
+    v = match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 };
+    if v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument && loop_level_of_cursor(vars, v) < 0 {
+      pnm = el_vars::name_of(vars, v);
+      if pnm != "" {
+        e.cursor_param_edges += [el::CursorBreakEdge { caller: e.context, param: pnm, callee_name: callee_name, param_idx: arg#index }];
+      }
+    }
+  }
+}
+
+fn def_has_brk_attr(def: ir::Definition, param: text) -> boolean {
+  want = "__brk_{param}";
+  for a in def.attributes {
+    if own::attr_label(a) == want {
+      return true;
+    }
+  }
+  false
+}
+
+// close_cursor_breaks (`@FR-I-Break`)
+pub fn close_cursor_breaks(e: el::El) {
+  edges = [for ed in e.cursor_param_edges { ed }];
+  e.cursor_param_edges = [];
+  if len(edges) == 0 {
+    return;
+  }
+  flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
+  for _ in 0..32 {
+    grown = false;
+    for ed in edges {
+      callee = el::def_nr(e, ed.callee_name);
+      if callee < 0 || ed.param_idx < 0 || ed.param_idx >= len(el::def(e, callee).attributes) {
+        continue;
+      }
+      cparam = el::def(e, callee).attributes[ed.param_idx]!.name;
+      if !def_has_brk_attr(el::def(e, callee), cparam) || def_has_brk_attr(el::def(e, ed.caller), ed.param) {
+        continue;
+      }
+      cdef = el::def(e, ed.caller);
+      if cdef.pub_visible || starts_with(ir::def_label(cdef), "n___lambda_") {
+        continue;
+      }
+      flag_name = "__brk_{ed.param}";
+      na = el::attribute(flag_name, flag_tp);
+      na.hidden = true;
+      na.name_made = true;
+      e.b.data.definitions[ed.caller].attributes += [na];
+      fvars = el_vars::load(el::def(e, ed.caller).variables);
+      fv = el_vars::add_variable(fvars, flag_name, flag_tp, el_vars::Made);
+      el_vars::become_argument(fvars, fv);
+      el_vars::in_use(fvars, fv, true);
+      e.b.data.definitions[ed.caller].variables = el_vars::stored(fvars);
+      grown = true;
+    }
+    if !grown {
+      break;
+    }
+  }
+}
+
+// refuse_breaking_fn_value
+pub fn refuse_breaking_fn_value(e: el::El, d_nr: integer, at: integer) {
+  if e.first_pass || d_nr < 0 || d_nr >= len(e.b.data.definitions) {
+    return;
+  }
+  def = el::def(e, d_nr);
+  for a in def.attributes {
+    lbl = own::attr_label(a);
+    if starts_with(lbl, "__brk_") {
+      pnm = lbl[6..lbl.size()];
+      pidx = -1;
+      for pa in def.attributes {
+        if !pa.hidden && pa.name == pnm {
+          pidx = pa#index;
+        }
+      }
+      if pidx < 0 || !el_types::declares_break(def.attributes[pidx]!.typedef[0] ?? ir::TyVoid) {
+        fname = el_dispatch::original_name(def.name);
+        el::diag_error(e, at, "`{fname}` can end the loop that walks its `{pnm}` (`{pnm}#break`), and a function value's type says so only when the parameter does: write its type `iterator<T[#break]>`, or call `{fname}` by name inside that loop");
+        return;
+      }
+    }
+  }
+}
+
+// break_flag_arg
+pub fn break_flag_arg(e: el::El, vars: el_vars::Vars, has_arg: boolean, arg: ir::Node, fname: text, param: text, at: integer) -> ir::Node {
+  cv = if has_arg { match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 } } else { -1 };
+  lv = if cv >= 0 { loop_level_of_cursor(vars, cv) } else { -1 };
+  if lv < 0 && cv >= 0 {
+    own_flag = el_vars::var(vars, "__brk_{el_vars::name_of(vars, cv)}", el_vars::Made);
+    if own_flag >= 0 {
+      el_vars::in_use(vars, own_flag, true);
+      vars.break_check_flags += [own_flag];
+      vars.break_check_levels += [65535];
+      return ir::NdVar { n: own_flag };
+    }
+  }
+  handed_by_pub = cv >= 0 && cv < len(vars.vars) && vars.vars[cv]!.argument && el::def(e, e.context).pub_visible;
+  if lv < 0 && !e.first_pass && handed_by_pub {
+    here = el_dispatch::original_name(el::def(e, e.context).name);
+    cure = break_declaration(e, vars, cv);
+    el::diag_error(e, at, "`{fname}` can end the loop that walks `{param}` (`{param}#break`), and handing it a parameter makes the `pub` function `{here}` end its caller's loop{cure}");
+  } else if lv < 0 && !e.first_pass {
+    written = if cv >= 0 && cv < len(vars.vars) { el_vars::written_name_of(vars, cv) } else { "c" };
+    el::diag_error(e, at, "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), and no loop around this call walks `{written}` — call it inside `for x in {written} {{ … }}`, handing that loop's cursor");
+  }
+  flag = el_vars::create_unique(vars, "__brk", ir::TyBoolean);
+  el_vars::set_defined(vars, flag);
+  if lv >= 0 {
+    vars.break_check_flags += [flag];
+    vars.break_check_levels += [lv];
+  }
+  el::cl(e, "OpCreateStack", [ir::NdVar { n: flag }])
+}
+
+// wrap_break_checks
+pub fn wrap_break_checks(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, mark: integer) -> ir::Node {
+  if len(vars.break_check_flags) <= mark {
+    return code;
+  }
+  flags = vars.break_check_flags[mark..len(vars.break_check_flags)];
+  levels = vars.break_check_levels[mark..len(vars.break_check_levels)];
+  vars.break_check_flags = vars.break_check_flags[..mark];
+  vars.break_check_levels = vars.break_check_levels[..mark];
+  bt = el_types::base(tp);
+  keep = !(bt is TyVoid) && !(bt is TyNever);
+  tmp = -1;
+  if keep {
+    tmp = el_vars::create_unique(vars, "__brk_call", tp);
+    el_vars::set_defined(vars, tmp);
+  }
+  if e.first_pass {
+    return code;
+  }
+  ops: vector<ir::Node> = [];
+  for fl in flags {
+    if levels[fl#index]! != 65535 {
+      ops += [el_ir::v_set(fl, ir::NdBoolean { b: false })];
+    }
+  }
+  if tmp >= 0 {
+    ops += [el_ir::v_set(tmp, code)];
+  } else {
+    ops += [code];
+  }
+  for fl2 in flags {
+    lv2 = levels[fl2#index]!;
+    leave = if lv2 == 65535 {
+      ir::NdReturn { inner: default_return_answer(e) }
+    } else {
+      ir::NdBreak { n: lv2 }
+    };
+    ops += [el_ir::v_if(ir::NdVar { n: fl2 }, leave, ir::NdNull)];
+  }
+  if tmp >= 0 {
+    ops += [ir::NdVar { n: tmp }];
+  }
+  el_ir::v_block(ops, tp, "cursor break check")
+}

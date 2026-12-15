@@ -34,6 +34,7 @@ use el_ex_call;
 use el_ex_format;
 use el_ex_null;
 use el_ex_if;
+use el_head_cells;
 use el_ex_return;
 use el_ex_match;
 use el_ex_cast;
@@ -1766,6 +1767,20 @@ fn append_place(e: el::El, vars: el_vars::Vars, n: integer) -> AppendPlace {
 
 // `child_rec_place`: the field a `&` read of an out-of-line child names — the `OpGetField` inside
 // `OpRefFromChildRec(OpGetField(_, _, kt))`, with a known type `kt` that is not 0 — or null.
+fn write_head_cell_local(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer, at: integer) -> Ex {
+  hpay = el_head_cells::var_head_payload(vars, v);
+  hpkt = el::def(e, hpay).known_type;
+  if el_head_cells::var_head_dense(vars, v) && (e.p.nodes[rhs] is SNull) {
+    hd_tp = if el_head_cells::var_head_is_enum(vars, v) { ir::TyEnum { n: hpay, is_ref: true, dep: [] } } else { ir::TyReference { n: hpay, dep: [] } };
+    el::diag_error(e, at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_convert::source_type_name(e, hd_tp)} to null; use a new variable name or cast with 'as'");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  hfslot = el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: hpkt }]);
+  hw = el_ex_into::out_of_line_set(e, vars, hfslot, hpkt, hpay, rhs);
+  vars.present = [for hpx in vars.present if hpx != v { hpx }];
+  ex(hw ?? ir::NdNull, ir::TyVoid)
+}
+
 fn repoint_place(e: el::El, code: ir::Node) -> ir::Node? {
   match el_ir::unspan(code) {
     NdCall { def_nr, args } => {
@@ -1775,12 +1790,16 @@ fn repoint_place(e: el::El, code: ir::Node) -> ir::Node? {
       f = el_ir::unspan(args[0]!);
       match f {
         NdCall { def_nr: g, args: ga } => {
-          if el::def(e, g).name != "OpGetField" {
-            return null;
+          if el::def(e, g).name == "OpGetField" {
+            kt = match el_ir::unspan(ga[2] ?? ir::NdNull) { NdInt { n } => n, _ => 0 };
+            return if kt == 0 { null } else { args[0]! };
           }
-          kt = match el_ir::unspan(ga[2] ?? ir::NdNull) { NdInt { n } => n, _ => 0 };
-          if kt == 0 { null } else { args[0]! }
+          if g >= 0 && el::def(e, g).returned_ref {
+            return args[0]!;
+          }
+          null
         },
+        NdCallRef => args[0]!,
         _ => null
       }
     },
@@ -2033,34 +2052,6 @@ pub fn assign_existing_var(e: el::El, vars: el_vars::Vars, v: integer, target: i
 // `@FR-B-Ref-Repoint`: a local linked to a field at one `&` bind and to a variable at another
 // has no one place a whole write can land; each of the three kinds is recorded on the second
 // pass by `lkey`, and the third of them refuses the local.
-fn note_slot_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integer, lkey: integer, op: text, rhs: integer?, amp_rhs: boolean, declaring: boolean, ended_bind: integer, amp_live: boolean, slot_live: boolean) {
-  if ended_bind != v && !vars.vars[v].argument && op == "=" {
-    if amp_rhs {
-      is_fld_amp = match e.p.nodes[rhs!] {
-        SUnary { e: au } => au != null && (e.p.nodes[au!] is SMember),
-        _ => false
-      };
-      if is_fld_amp {
-        if !e.first_pass && !e.slot_link_field.contains(lkey) {
-          e.slot_link_field += [lkey];
-          if e.slot_link_other.contains(lkey) && e.slot_link_whole.contains(lkey) {
-            el::diag_error(e, at, "'{el_vars::written_name_of(vars, v)}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
-          }
-        }
-      } else if !e.first_pass && !e.slot_link_other.contains(lkey) {
-        e.slot_link_other += [lkey];
-        if e.slot_link_field.contains(lkey) && e.slot_link_whole.contains(lkey) {
-          el::diag_error(e, at, "'{el_vars::written_name_of(vars, v)}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
-        }
-      }
-    } else if !declaring && (amp_live || slot_live || (el_vars::tp(vars, v) is TyRefVar)) && !e.first_pass && !e.slot_link_whole.contains(lkey) {
-      e.slot_link_whole += [lkey];
-      if e.slot_link_field.contains(lkey) && e.slot_link_other.contains(lkey) {
-        el::diag_error(e, at, "'{el_vars::written_name_of(vars, v)}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
-      }
-    }
-  }
-}
 // A whole write through a link to a parameter whose type is a template's variable: the write
 // is held in a `tvparamset` block with the parameter and the value, so the instance picks how
 // it lands (`LOFT_NO_PARAM_WRITE_INTO` writes the plain `Set`).
@@ -2705,9 +2696,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // a whole-value write through it copies into the place (`copy_ref`, loft#1376), where a
   // plain view would rebind — not carried yet, so refused by name.  A new `&` re-points it.
   amp_rhs = match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false };
-  amp_place_rhs = amp_rhs && match e.p.nodes[rhs!] { SUnary { e: o } => o != null && !(e.p.nodes[o!] is SName), _ => false };
+  if !e.first_pass && op == "=" && !amp_rhs && el_head_cells::var_head_cell(vars, v) > 0 {
+    return write_head_cell_local(e, vars, v, rhs!, at);
+  }
+  amp_place_rhs = el_head_cells::assign_amp_place_rhs(e, vars, rhs!);
   if amp_rhs && op == "=" {
     _ = refuse_bind_of_binder(e, vars, rhs!);
+  }
+  if op == "=" && ended_bind != v && el_head_cells::assign_slot_precheck(e, vars, v, declaring, amp_rhs, rhs!, at) {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   if ended_bind != v && amp_place_rhs && !vars.amp_places.contains(v) {
     vars.amp_places += [v];
@@ -2723,7 +2720,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   lkey = e.context * 65536 + v;
   amp_live = ended_bind != v && vars.amp_places.contains(v);
   slot_live = ended_bind != v && vars.slot_of.contains(v);
-  note_slot_link_kind(e, vars, at, v, lkey, op, rhs, amp_rhs, declaring, ended_bind, amp_live, slot_live);
   // `repoint_slot_param` (`@FR-B-Ref-Repoint`, `@FR-F-ParamRef`): `slot = &slot.f` on a `&S`
   // PARAMETER whose `S` is held out of line re-points the parameter to the FIELD — the field's
   // address in a cell of this frame (`OpSlotTag`), the parameter pointing at the cell
@@ -2755,7 +2751,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if !amp_rhs && amp_live && e.first_pass && op == "=" && !e.slot_links.contains(lkey) && !vars.vars[v].argument {
     e.slot_links += [lkey];
   }
-  if amp_rhs && !(el_vars::tp(vars, v) is TyRefVar) && ended_bind != v && !e.first_pass && op == "=" && e.slot_links.contains(lkey) {
+  if amp_rhs && !(el_vars::tp(vars, v) is TyRefVar) && ended_bind != v && !e.first_pass && op == "=" && !vars.vars[v].argument && !el_head_cells::slot_link_has_other(e, e.context, el_vars::name_of(vars, v)) && (e.slot_links.contains(lkey) || el_head_cells::slot_link_is_active(e, e.context, el_vars::name_of(vars, v))) {
     bx = expression(e, vars, rhs!);
     inner_get = match el_ir::unspan(bx.code) { NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpRefFromChildRec" && len(ba) == 1 { ba[0]! } else { ir::NdNull }, _ => ir::NdNull };
     // A link bound again (`cur = &cur.next` in a walk) writes the slot it has.
@@ -2790,7 +2786,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       }
     }
     // `cur = null` clears the child in its slot (`OpSetChildRec` of the null sentinel).
-    srd = match el_types::base(el_vars::tp(vars, if wsv >= 0 { wsv } else { v })) { TyReference { n: sn } => sn, _ => -1 };
+    srd = match el_types::base(el_vars::tp(vars, if wsv >= 0 { wsv } else { v })) {
+      TyReference { n: sn } => sn,
+      TyEnum { n: sn, is_ref } => if is_ref { sn } else { -1 },
+      _ => -1
+    };
     if wsv >= 0 && srd >= 0 {
       // port: expressions.rs slot_link_whole_write (`out_of_line_set` + `OpRefFromChildRec`)
       wset = el_ex_into::out_of_line_set(e, vars, ir::NdVar { n: wsv }, el::def(e, srd).known_type, srd, rhs!);
@@ -2856,6 +2856,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   re_point = match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false };
   if link && re_point && ended_bind != v {
     x = expression(e, vars, rhs!);
+    el_head_cells::note_assign_rhs_pass1(e, vars, v, false, true, rhs!, x);
     cur = match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => ir::TyVoid };
     to = match x.tp { TyRefVar { inner } => inner, _ => ir::TyVoid };
     // (A link to a record re-pointed at the record's out-of-line CHILD — `cur = &cur.next`, the
@@ -3203,6 +3204,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
   if e.p.nodes[rhs!] is SStructLit {
+    el_head_cells::note_assign_struct_lit_pass1(e, vars, v, written, declaring, rhs!);
     // Built in place in the local (`parse_object`): the statement is the build itself, with
     // no `Set` around it.
     vars.bind_declares = declaring;
@@ -3280,6 +3282,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
+  if op == "=" && ended_bind != v {
+    el_head_cells::note_assign_rhs_pass1(e, vars, v, declaring, amp_rhs, rhs!, x);
+  }
   // `@FR-O-Borrow-Final`: a pass-1 bind of an untyped non-call read may be a view; record it so
   // `viewed_in_pass_one` declines in-place literal rebuilds on pass 2.
   note_pass1_untyped_bind(e, vars, op, v, x);

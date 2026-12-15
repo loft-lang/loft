@@ -19,6 +19,7 @@ use diagnostics;
 use scope_nested_refs;
 use scope_reshape_refusals;
 use scope_handoff;
+use post_scope_dead_stores;
 
 struct VarMove {
   name: text,
@@ -1901,6 +1902,9 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
     return;
   }
   superseded_fold_diagnostics(e, b);
+  if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
+    post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
+  }
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

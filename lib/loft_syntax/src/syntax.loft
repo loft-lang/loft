@@ -2003,6 +2003,7 @@ fn member_step(p: Syntax) -> integer? {
     [Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
     // `h.g#next`, `v[i]#next` (`@FR-I-Cursor`, C23-R9): the step of a cursor kept in a place.
     [Hash, "next"] => add(p, SPostfix { at: at, op: "#next", e: null }),
+    [Hash, KwBreak] => add(p, SPostfix { at: at, op: "#break", e: null }),
     _ => null
   }
 }

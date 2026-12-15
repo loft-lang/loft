@@ -21,6 +21,8 @@ use el_ex_place;
 use el_ex_vector;
 use el_ex_loop;
 use el_ex_walk;
+use el_ex_store;
+use el_head_cells;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -367,6 +369,7 @@ fn is_link_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
   vars.amp_places.contains(v)
     || vars.slot_of.contains(v)
     || e.slot_links.contains(e.context * 65536 + v)
+    || el_head_cells::find_slot_fact(e, e.context, el_vars::name_of(vars, v)) >= 0
     || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)
 }
 
@@ -374,6 +377,9 @@ fn is_link_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
 pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: integer, at: integer) -> Ex? {
   if !is_link_var(e, vars, v) {
     return null;
+  }
+  if e.first_pass && !vars.vars[v].argument {
+    el_head_cells::note_slot_whole_write(e, name);
   }
   d = out_of_line_struct(e, el_vars::tp(vars, v));
   fa = list_link_field(e, d);

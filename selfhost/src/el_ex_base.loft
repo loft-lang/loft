@@ -915,7 +915,20 @@ pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
       pref_d = "{if ret_const_d { \"const \" } else { \"\" }}{if ret_ref_d { \"&\" } else { \"\" }}";
       if result is TyVoid { "fn({ps_d})" } else { "fn({ps_d}) -> {pref_d}{display_type_name(e, res_d)}" }
     },
-    TyIterator { step } => "iterator<{display_type_name(e, step)}>",
+    TyIterator { step, keeps } => {
+      ks_d: vector<text> = [];
+      if (keeps & 1) != 0 { ks_d += ["#count"]; }
+      if (keeps & 16) != 0 { ks_d += ["#index"]; }
+      if (keeps & 2) != 0 { ks_d += ["#last"]; }
+      if (keeps & 4) != 0 { ks_d += ["#break"]; }
+      if (keeps & 8) != 0 { ks_d += ["#remove"]; }
+      if len(ks_d) == 0 {
+        "iterator<{display_type_name(e, step)}>"
+      } else {
+        ks_txt = join(ks_d, ", ");
+        "iterator<{display_type_name(e, step)}[{ks_txt}]>"
+      }
+    },
     TyRewritten { inner } => display_type_name(e, inner),
     TyRadix { n } => "spatial<{el::def(e, n).name}>",
     TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",

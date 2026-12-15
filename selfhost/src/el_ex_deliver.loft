@@ -609,7 +609,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         NdVar { n: on } => {
           onm = el_vars::name_of(vars, on);
           fresh_ocall = el_retpromo::syn_bound_from_fresh_call(e, vars.body, onm) || el_retpromo::bound_from_fresh_call(e, vars, code, on);
-          if !vars.vars[on].argument && !starts_with(el_vars::label(vars, on), "_") && el_vars::tp(vars, on) is TyVector && !bound_to_branch(code, on) && !vars.sunk_vectors.contains(on) && !branch_bound_syntax(e, vars.body, onm) && !el_ex_copy::views_a_local(vars, on) && !fresh_ocall && !el_ex_copy::appends_call_in_loop(e, vars.body, onm, false) && el_ex_copy::child_allocs(e, vars, code, on) < 2 {
+          on_views_arg = el_ex_copy::views_an_argument(vars, on) && !marked_vector_borrow(vars, on);
+          if !vars.vars[on].argument && !starts_with(el_vars::label(vars, on), "_") && el_vars::tp(vars, on) is TyVector && !bound_to_branch(code, on) && !vars.sunk_vectors.contains(on) && !branch_bound_syntax(e, vars.body, onm) && !el_ex_copy::views_a_local(vars, on) && !on_views_arg && !fresh_ocall && !el_ex_copy::appends_call_in_loop(e, vars.body, onm, false) && el_ex_copy::child_allocs(e, vars, code, on) < 2 {
             rename_onto(e, vars, rb, on);
           }
         },
@@ -937,7 +938,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           // (…and one bound from a call answering a fresh vector with no buffer to take — a
           // native `arguments()`, `j.keys()` — `var_bound_from_fresh_call`.)
           fresh_call = el_vars::tp(vars, n) is TyVector && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, n)) || el_retpromo::bound_from_fresh_call(e, vars, code, n));
-          if !vars.vars[n].argument && (bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || el_ex_copy::views_an_argument(vars, n) || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
+          views_arg = el_ex_copy::views_an_argument(vars, n) && !marked_vector_borrow(vars, n);
+          if !vars.vars[n].argument && (bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
             // `Bind`: the local is copied into the buffer at the tail, which the result borrows.
             el_trace::retpromo(e, vars, n, "Bind");
             if !el_types::deps(ret).contains(ba) {

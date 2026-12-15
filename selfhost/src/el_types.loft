@@ -175,7 +175,7 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
     },
     // Argument by argument and the result (including `-> &` place-return bit), whatever the value carries or holds `const`.
     TyFunction { args: fa, result: ra, consts: ca } => match b {
-      TyFunction { args: fb, result: rb, consts: cb } => ((ca >> 32) & 1) == ((cb >> 32) & 1) && len(fa) == len(fb) && all_equal(e, fa, fb) && is_equal(e, ra, rb),
+      TyFunction { args: fb, result: rb, consts: cb } => ((ca >> 32) & 1) == ((cb >> 32) & 1) && len(fa) == len(fb) && fn_args_equal(e, fa, fb) && is_equal(e, ra, rb),
       _ => false
     },
     TyIterator { step: sa, inner: ia } => match b {
@@ -187,7 +187,7 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
-// port: `ConstParams::stands_for` (loft#1540) — may a function of type `have` stand where
+// May a function of type `have` stand where
 // the slot's function type `want` is expected?  Every parameter `want` promises `const` is
 // `const` in `have` (bits 0..31 of `consts`), the `&` return agrees (bit 32), and a `const`
 // return stands only where `want` has one (bit 33).  `is_equal` compares the shapes alone, so a
@@ -199,6 +199,23 @@ pub fn fn_stands_for(have: ir::TypeT, want: ir::TypeT) -> boolean {
   pm = (1 << 32) - 1;
   missing = (wc & pm) & (pm - (hc & pm));
   missing == 0 && ((hc >> 32) & 1) == ((wc >> 32) & 1) && (((hc >> 33) & 1) == 0 || ((wc >> 33) & 1) == 1)
+}
+
+pub fn declares_break(t: ir::TypeT) -> boolean {
+  match base(peel_link(t)) {
+    TyIterator { keeps } => (keeps & 4) != 0,
+    _ => false
+  }
+}
+
+fn fn_args_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
+  for x in a {
+    y = b[x#index] ?? ir::TyVoid;
+    if !is_equal(e, x, y) || declares_break(x) != declares_break(y) {
+      return false;
+    }
+  }
+  true
 }
 
 fn all_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {

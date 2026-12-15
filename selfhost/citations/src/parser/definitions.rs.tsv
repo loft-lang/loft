@@ -4,6 +4,7 @@ port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_drop.loft
+port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_keys.loft
 port	selfhost/src/el_op_def.loft
 port	selfhost/src/el_types.loft

@@ -34,6 +34,7 @@ use el_ex_null;
 use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
+use el_head_cells;
 use el_ex_vector;
 use el_cell;
 use el_ex_assign;
@@ -987,6 +988,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
   fd = el::look_written(e, source, "n_{name}");
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
+    el_head_cells::refuse_breaking_fn_value(e, fd, e.at);
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }
   if source >= 0 && qual_lib != "" {
@@ -1213,6 +1215,9 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     return ex(ir::NdVar { n: v }, ir::TyNever);
   }
   el_vars::in_use(vars, v, true);  // A read of a heap local borrows the local (`depending`); a text keeps its own deps.  A link
+  if !e.first_pass && el_head_cells::var_head_cell(vars, v) > 0 {
+    return ex(el_head_cells::head_cell_read_code(e, vars, v), el_head_cells::head_cell_read_tp(vars, v));
+  }
   // to a scalar (`link = &a`) reads as the scalar it names (`@FR-B-Ref-Uniform`); a text link
   // into a store as the text there (`OpGetText(OpVarRef(t), 0)`), borrowing the link.
   t = el_vars::tp(vars, v);

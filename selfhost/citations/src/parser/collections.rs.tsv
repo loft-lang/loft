@@ -7,9 +7,10 @@ port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_operator.loft
-port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_walk.loft
+port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
 registered	loft#1692	A nullable narrow element is read with its declared nullability in the port's shared element read.	selfhost/src/el_ex_base.loft

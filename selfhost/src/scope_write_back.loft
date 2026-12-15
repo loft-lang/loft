@@ -1,0 +1,759 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — port of `src/scopes/view_walk/write_back` (`@FR-R-WriteBack`, `@FR-B-Copy`):
+// a plain bind the function writes through, and then writes back whole into its own place,
+// keeps the view it was before the copy rule where no read can tell the two apart.
+
+use ir;
+use own;
+use scope_fn;
+use scope_args;
+
+pub struct PendingBack {
+  pub view: integer,
+  pub container: integer,
+  pub key: text,
+  pub shape: text,
+  pub place_vars: vector<integer>,
+  pub frame: integer,
+  pub loop_level: integer,
+  pub all_fields: boolean,
+  pub fields: vector<integer>,
+  pub aliases: vector<integer>,
+  pub elements: vector<integer>
+}
+
+pub struct WrittenBack {
+  pub view: integer,
+  pub container: integer
+}
+
+pub struct CondemnedBack {
+  pub view: integer,
+  pub container: integer
+}
+
+pub struct WBState {
+  pub pending: vector<PendingBack>,
+  pub written_back: vector<WrittenBack>,
+  pub backs_here: vector<integer>,
+  pub leading: integer,
+  pub in_set_tail: boolean
+}
+
+pub struct WBEnv {
+  pub f: ir::Function,
+  pub nframes: integer,
+  pub loop_level: integer,
+  pub open_v: vector<integer>,
+  pub open_c: vector<integer>,
+  pub view_depth: vector<integer>,
+  pub call_roots: vector<integer>
+}
+
+struct PlaceKey {
+  ok: boolean,
+  key: text,
+  shape: text,
+  vars: vector<integer>
+}
+
+pub fn empty_wb() -> WBState {
+  WBState { pending: [], written_back: [], backs_here: [], leading: 0, in_set_tail: false }
+}
+
+fn collect_vars_in(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_vars_in(c, out);
+  }
+}
+
+fn expr_spelling(b: ir::Bundle, n: ir::Node) -> text {
+  u = scope_fn::unspan(n);
+  match u {
+    NdNull => "null",
+    NdInt { n: v } => "i{v}",
+    NdLong { n: v } => "l{v ?? 0}",
+    NdFloat { f: v } => "f{v}",
+    NdSingle { f: v } => "s{v}",
+    NdBoolean { b: v } => "b{v}",
+    NdText { s } => "t<{s}>",
+    NdVar { n: v } => "v{v}",
+    NdCall { def_nr, args } => {
+      parts = [for a in args { expr_spelling(b, a) }];
+      joined = parts.join(",");
+      "{scope_args::def_name(b, def_nr)}({joined})"
+    },
+    NdIf { cond, t, f } => "if({expr_spelling(b, cond)},{expr_spelling(b, t)},{expr_spelling(b, f)})",
+    NdBlock { block } => {
+      bparts = [for o in block[0]!.operators { expr_spelling(b, o) }];
+      bjoined = bparts.join(";");
+      "blk({block[0]!.name}:{bjoined})"
+    },
+    NdInsert { items } => {
+      iparts = [for o in items { expr_spelling(b, o) }];
+      ijoined = iparts.join(";");
+      "ins({ijoined})"
+    },
+    NdSet { var, inner } => "set({var},{expr_spelling(b, inner)})",
+    NdTupleGet { var, idx } => "tg({var},{idx})",
+    _ => "?"
+  }
+}
+
+// place_key
+fn place_key(b: ir::Bundle, n: ir::Node) -> PlaceKey {
+  none = PlaceKey { ok: false, key: "", shape: "", vars: [] };
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: x } => PlaceKey { ok: true, key: "v{x}", shape: "v{x}", vars: [x] },
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3 {
+        sub = place_key(b, args[0]!);
+        if !sub.ok {
+          return none;
+        }
+        vs = sub.vars;
+        collect_vars_in(args[2]!, vs);
+        PlaceKey {
+          ok: true,
+          key: "{sub.key}[{expr_spelling(b, args[2]!)}]",
+          shape: "{sub.shape}[*]",
+          vars: vs
+        }
+      } else if nm == "OpGetField" && len(args) >= 2 {
+        off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
+        if off < 0 {
+          return none;
+        }
+        sub2 = place_key(b, args[0]!);
+        if !sub2.ok {
+          return none;
+        }
+        PlaceKey {
+          ok: true,
+          key: "{sub2.key}.{off}",
+          shape: "{sub2.shape}.{off}",
+          vars: sub2.vars
+        }
+      } else {
+        none
+      }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncc" || bl.name == "ncr" {
+        for op in bl.operators {
+          match scope_fn::unspan(op) {
+            NdSet { inner: val } => {
+              pk = place_key(b, val);
+              if pk.ok {
+                return pk;
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      none
+    },
+    _ => none
+  }
+}
+
+fn find_pending(wb: WBState, v: integer) -> integer {
+  for p in wb.pending {
+    if p.view == v {
+      return p#index;
+    }
+  }
+  -1
+}
+
+fn remove_pending_at(wb: WBState, idx: integer) {
+  wb.pending = [for p in wb.pending if p#index != idx { p }];
+}
+
+fn remove_written_back(wb: WBState, v: integer) {
+  wb.written_back = [for w in wb.written_back if w.view != v { w }];
+}
+
+// start_write_back
+pub fn start_write_back(wb: WBState, b: ir::Bundle, v: integer, container: integer, rhs: ir::Node, frame: integer, loop_level: integer) -> boolean {
+  if (env_variable("LOFT_NO_WRITE_BACK_VIEW") ?? "") != "" {
+    return false;
+  }
+  pk = place_key(b, rhs);
+  if !pk.ok {
+    return false;
+  }
+  pvars = pk.vars;
+  if !pvars.contains(container) {
+    pvars += [container];
+  }
+  ix = find_pending(wb, v);
+  if ix >= 0 {
+    remove_pending_at(wb, ix);
+  }
+  wb.pending += [PendingBack {
+    view: v,
+    container: container,
+    key: pk.key,
+    shape: pk.shape,
+    place_vars: pvars,
+    frame: frame,
+    loop_level: loop_level,
+    all_fields: false,
+    fields: [],
+    aliases: [container],
+    elements: []
+  }];
+  true
+}
+
+pub fn rebind_back(wb: WBState, v: integer) -> vector<CondemnedBack> {
+  out: vector<CondemnedBack> = [];
+  ix = find_pending(wb, v);
+  if ix >= 0 {
+    c = wb.pending[ix]!.container;
+    remove_pending_at(wb, ix);
+    out += [CondemnedBack { view: v, container: c }];
+  }
+  remove_written_back(wb, v);
+  out
+}
+
+pub fn close_backs(wb: WBState, frame: integer) -> vector<CondemnedBack> {
+  out: vector<CondemnedBack> = [];
+  kept: vector<PendingBack> = [];
+  for p in wb.pending {
+    if p.frame >= frame {
+      out += [CondemnedBack { view: p.view, container: p.container }];
+    } else {
+      kept += [p];
+    }
+  }
+  wb.pending = kept;
+  out
+}
+
+pub fn end_backs(wb: WBState) -> vector<CondemnedBack> {
+  out: vector<CondemnedBack> = [for p in wb.pending { CondemnedBack { view: p.view, container: p.container } }];
+  wb.pending = [];
+  out
+}
+
+fn collect_tails(n: ir::Node, out: &vector<ir::Node>) {
+  stack: vector<ir::Node> = [n];
+  #ends "each step pops one node; only NdIf pushes two strictly smaller child AST nodes, and Blocks/Inserts push at most one child"
+  while len(stack) > 0 {
+    cur = scope_fn::unspan(stack[-1]!);
+    stack = stack[..-1];
+    match cur {
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) > 0 {
+          stack += [ops[-1]!];
+        }
+      },
+      NdInsert { items } => {
+        if len(items) > 0 {
+          stack += [items[-1]!];
+        }
+      },
+      NdIf { t, f } => {
+        stack += [f, t];
+      },
+      _ => { out += [cur]; }
+    }
+  }
+}
+
+// note_tail_binds
+pub fn note_tail_binds(wb: WBState, b: ir::Bundle, target: integer, rhs: ir::Node) -> boolean {
+  if len(wb.pending) == 0 {
+    return false;
+  }
+  tails: vector<ir::Node> = [];
+  collect_tails(rhs, tails);
+  any_hit = false;
+  for tail in tails {
+    match scope_fn::unspan(tail) {
+      NdCall { def_nr, args } => {
+        if own::is_projection_op(b, def_nr) && len(args) > 0 {
+          base = match scope_fn::unspan(args[0]!) { NdVar { n: bv } => bv, _ => -1 };
+          if base >= 0 {
+            for p in wb.pending {
+              pi = p#index;
+              if p.aliases.contains(base) {
+                any_hit = true;
+                if !p.elements.contains(target) {
+                  wb.pending[pi].elements += [target];
+                }
+              }
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  any_hit
+}
+
+fn op_writes_first(nm: text) -> boolean {
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpAppendCopy"
+    || nm == "OpAppendVector" || nm == "OpClearVector" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
+    || nm == "OpHashRemove" || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReplaceVector"
+    || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpMoveChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField"
+    || nm == "OpPreAllocVector" || nm == "OpFinishRecord" || nm == "OpHashAdd" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
+}
+
+fn collect_write_roots(b: ir::Bundle, n: ir::Node, roots: &vector<integer>) {
+  cur = n;
+  for _ in 0..64 {
+    u = scope_fn::unspan(cur);
+    match u {
+      NdVar { n: v } => {
+        if !roots.contains(v) {
+          roots += [v];
+        }
+        return;
+      },
+      NdCall { def_nr, args } => {
+        nm = scope_args::def_name(b, def_nr);
+        if (own::is_projection_op(b, def_nr) || nm.starts_with("OpGet") || nm == "OpRefFromChildRec" || nm == "OpVarRef" || nm == "OpCreateStack") && len(args) > 0 {
+          cur = args[0]!;
+        } else {
+          return;
+        }
+      },
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) > 0 {
+          cur = ops[-1]!;
+        } else {
+          return;
+        }
+      },
+      _ => { return; }
+    }
+  }
+}
+
+struct WriteEffect {
+  any: boolean,
+  all: boolean,
+  offs: vector<integer>
+}
+
+fn walk_writes_through(b: ir::Bundle, n: ir::Node, v: integer, call_roots: vector<integer>, eff: WriteEffect) {
+  match n {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      if nm.starts_with("OpSet") && len(args) >= 2 {
+        bv = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
+        off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
+        if bv == v && off >= 0 {
+          eff.any = true;
+          if !eff.offs.contains(off) {
+            eff.offs += [off];
+          }
+          for k in 2..len(args) {
+            walk_writes_through(b, args[k]!, v, call_roots, eff);
+          }
+          return;
+        }
+      }
+      if nm.starts_with("Op") {
+        roots: vector<integer> = [];
+        if op_writes_first(nm) && len(args) > 0 {
+          collect_write_roots(b, args[0]!, roots);
+        }
+        if (nm == "OpCopyRecord" || nm == "OpRemove") && len(args) > 1 {
+          collect_write_roots(b, args[1]!, roots);
+        }
+        if roots.contains(v) {
+          eff.any = true;
+          eff.all = true;
+        }
+      } else if call_roots.contains(v) {
+        eff.any = true;
+        eff.all = true;
+      }
+    },
+    NdCallRef => {
+      if call_roots.contains(v) {
+        eff.any = true;
+        eff.all = true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk_writes_through(b, c, v, call_roots, eff);
+  }
+}
+
+fn writes_through(b: ir::Bundle, stmt: ir::Node, v: integer, call_roots: vector<integer>) -> WriteEffect {
+  eff = WriteEffect { any: false, all: false, offs: [] };
+  walk_writes_through(b, stmt, v, call_roots, eff);
+  eff
+}
+
+struct Exits {
+  returns: boolean,
+  loops: boolean,
+  targets: vector<integer>
+}
+
+fn walk_exits(n: ir::Node, level: integer, ex: Exits) {
+  match n {
+    NdReturn => { ex.returns = true; },
+    NdLoop => { ex.loops = true; },
+    NdBreak { n: k } => { ex.targets += [level - k]; },
+    NdContinue { n: k } => { ex.targets += [level - k]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk_exits(c, level, ex);
+  }
+}
+
+fn collect_assigned_and_whole(n: ir::Node, assigned: &vector<integer>, whole_t: &vector<integer>, whole_a: &vector<integer>) {
+  match n {
+    NdSet { var: x, inner } => {
+      if !assigned.contains(x) {
+        assigned += [x];
+      }
+      match scope_fn::unspan(inner) {
+        NdVar { n: a } => {
+          whole_t += [x];
+          whole_a += [a];
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_assigned_and_whole(c, assigned, whole_t, whole_a);
+  }
+}
+
+fn of_container(env: WBEnv, wv: integer, p: PendingBack) -> boolean {
+  if p.aliases.contains(wv) || p.elements.contains(wv) {
+    return true;
+  }
+  for ov in env.open_v {
+    if ov == wv && p.aliases.contains(env.open_c[ov#index]!) {
+      return true;
+    }
+  }
+  false
+}
+
+fn same_record(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  ab = scope_fn::base(a);
+  bb = scope_fn::base(b);
+  match ab {
+    TyReference { n: nx } => match bb {
+      TyReference { n: ny } => nx == ny,
+      _ => false
+    },
+    _ => ab == bb
+  }
+}
+
+fn element_like(b: ir::Bundle, env: WBEnv, base: ir::Node, v: integer, p: PendingBack) -> boolean {
+  u = scope_fn::unspan(base);
+  match u {
+    NdVar { n: wv } => {
+      if p.elements.contains(wv) {
+        return same_record(scope_fn::tp(env.f, wv), scope_fn::tp(env.f, v));
+      }
+      wv != v
+        && !p.aliases.contains(wv)
+        && of_container(env, wv, p)
+        && same_record(scope_fn::tp(env.f, wv), scope_fn::tp(env.f, v))
+        && (env.view_depth[wv] ?? -1) == (env.view_depth[v] ?? -1)
+    },
+    _ => {
+      pk = place_key(b, u);
+      pk.ok && pk.shape == p.shape
+    }
+  }
+}
+
+fn collect_mentions_dfs(env: WBEnv, n: ir::Node, v: integer, p: PendingBack, seq: &integer, mentions: &vector<integer>) {
+  my_id = seq;
+  seq += 1;
+  match n {
+    NdVar { n: x } => {
+      if x != v && of_container(env, x, p) {
+        mentions += [my_id];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_mentions_dfs(env, c, v, p, seq, mentions);
+  }
+}
+
+fn account_subtree_dfs(n: ir::Node, seq: &integer, accounted: &vector<integer>) {
+  my_id = seq;
+  seq += 1;
+  if n is NdVar {
+    if !accounted.contains(my_id) {
+      accounted += [my_id];
+    }
+  }
+  for c in scope_fn::children(n) {
+    account_subtree_dfs(c, seq, accounted);
+  }
+}
+
+fn skip_subtree_dfs(n: ir::Node, seq: &integer) {
+  seq += 1;
+  for c in scope_fn::children(n) {
+    skip_subtree_dfs(c, seq);
+  }
+}
+
+struct ReadWalk {
+  view: integer,
+  pending: PendingBack,
+  is_tail_root: boolean,
+  reads: vector<integer>,
+  accounted: vector<integer>
+}
+
+fn walk_container_reads_dfs(b: ir::Bundle, env: WBEnv, n: ir::Node, depth: integer, seq: &integer, rw: ReadWalk) {
+  v = rw.view;
+  p = rw.pending;
+  seq += 1;
+  match n {
+    NdCall { def_nr, args } => {
+      nm = scope_args::def_name(b, def_nr);
+      is_proj = own::is_projection_op(b, def_nr);
+      if nm.starts_with("OpGet") && !is_proj && len(args) >= 2 {
+        off = match scope_fn::unspan(args[1]!) { NdInt { n: k } => k, _ => -1 };
+        if off >= 0 && element_like(b, env, args[0]!, v, p) {
+          if !rw.reads.contains(off) {
+            rw.reads += [off];
+          }
+          sub_seq = seq;
+          account_subtree_dfs(args[0]!, sub_seq, rw.accounted);
+        }
+      } else if is_proj && rw.is_tail_root && depth == 0 && len(args) > 0 {
+        sub_seq2 = seq;
+        account_subtree_dfs(args[0]!, sub_seq2, rw.accounted);
+      } else if (nm == "OpLengthVector" || nm == "t_6vector_len") && len(args) == 1 {
+        cv = match scope_fn::unspan(args[0]!) { NdVar { n: c } => c, _ => -1 };
+        if cv >= 0 && p.aliases.contains(cv) {
+          sub_seq3 = seq;
+          account_subtree_dfs(args[0]!, sub_seq3, rw.accounted);
+        }
+      }
+    },
+    NdSet { var: x, inner: val } => {
+      if x != v {
+        vu = scope_fn::unspan(val);
+        match vu {
+          NdCall { def_nr, args } => {
+            if own::is_projection_op(b, def_nr) && len(args) > 0 {
+              cv = match scope_fn::unspan(args[0]!) { NdVar { n: c } => c, _ => -1 };
+              if cv >= 0 && p.aliases.contains(cv) {
+                val_seq = seq;
+                cur_v = val;
+                for _ in 0..8 {
+                  match cur_v {
+                    NdSpan { inner: si } => { val_seq += 1; cur_v = si; },
+                    _ => { break; }
+                  }
+                }
+                val_seq += 1;
+                account_subtree_dfs(args[0]!, val_seq, rw.accounted);
+              }
+            }
+          },
+          NdVar { n: cv2 } => {
+            if p.aliases.contains(cv2) {
+              sub_seq4 = seq;
+              account_subtree_dfs(val, sub_seq4, rw.accounted);
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk_container_reads_dfs(b, env, c, depth + 1, seq, rw);
+  }
+}
+
+struct ContainerReads {
+  ok: boolean,
+  offs: vector<integer>
+}
+
+fn container_reads(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, v: integer, p: PendingBack) -> ContainerReads {
+  mentions: vector<integer> = [];
+  seq0 = 0;
+  collect_mentions_dfs(env, stmt, v, p, seq0, mentions);
+  if len(mentions) == 0 {
+    return ContainerReads { ok: true, offs: [] };
+  }
+  ustmt = scope_fn::unspan(stmt);
+  span_depth = 0;
+  cur_s = stmt;
+  for _ in 0..8 {
+    match cur_s {
+      NdSpan { inner: si } => { span_depth += 1; cur_s = si; },
+      _ => { break; }
+    }
+  }
+  rw = ReadWalk { view: v, pending: p, is_tail_root: wb.in_set_tail, reads: [], accounted: [] };
+  seq1 = span_depth;
+  walk_container_reads_dfs(b, env, ustmt, 0, seq1, rw);
+  for m in mentions {
+    if !rw.accounted.contains(m) {
+      return ContainerReads { ok: false, offs: [] };
+    }
+  }
+  ContainerReads { ok: true, offs: rw.reads }
+}
+
+fn step_one_pending(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node, ex: Exits, assigned: vector<integer>, v: integer) -> CondemnedBack? {
+  ix = find_pending(wb, v);
+  if ix < 0 {
+    return null;
+  }
+  p = wb.pending[ix]!;
+  left_loop = false;
+  for t in ex.targets {
+    if t <= p.loop_level {
+      left_loop = true;
+    }
+  }
+  if ex.returns || (ex.loops && len(ex.targets) > 0) || left_loop {
+    remove_pending_at(wb, ix);
+    return CondemnedBack { view: v, container: p.container };
+  }
+  for pv in p.place_vars {
+    if assigned.contains(pv) {
+      remove_pending_at(wb, ix);
+      return CondemnedBack { view: v, container: p.container };
+    }
+  }
+  we = writes_through(b, stmt, v, env.call_roots);
+  if we.any {
+    if we.all || wb.pending[ix]!.all_fields {
+      wb.pending[ix].all_fields = true;
+      wb.pending[ix].fields = [];
+    } else {
+      for off in we.offs {
+        if !wb.pending[ix]!.fields.contains(off) {
+          wb.pending[ix].fields += [off];
+        }
+      }
+    }
+  }
+  p_now = wb.pending[ix]!;
+  if !p_now.all_fields && len(p_now.fields) == 0 {
+    return null;
+  }
+  cr = container_reads(wb, b, env, stmt, v, p_now);
+  clash = false;
+  if !cr.ok {
+    clash = true;
+  } else if p_now.all_fields {
+    clash = len(cr.offs) > 0;
+  } else {
+    for ro in cr.offs {
+      if p_now.fields.contains(ro) {
+        clash = true;
+      }
+    }
+  }
+  if clash {
+    remove_pending_at(wb, ix);
+    return CondemnedBack { view: v, container: p_now.container };
+  }
+  null
+}
+
+// step_backs
+pub fn step_backs(wb: WBState, b: ir::Bundle, env: WBEnv, stmt: ir::Node) -> vector<CondemnedBack> {
+  out: vector<CondemnedBack> = [];
+  wb.backs_here = [];
+  if wb.leading > 0 || (len(wb.pending) == 0 && len(wb.written_back) == 0) {
+    return out;
+  }
+  u = scope_fn::unspan(stmt);
+  match u {
+    NdCall { def_nr, args } => {
+      if scope_args::def_name(b, def_nr) == "OpCopyRecord" && len(args) == 3 {
+        k = match scope_fn::unspan(args[0]!) { NdVar { n: kv } => kv, _ => -1 };
+        ix = if k >= 0 { find_pending(wb, k) } else { -1 };
+        if ix >= 0 && wb.pending[ix]!.frame == env.nframes {
+          pk = place_key(b, args[1]!);
+          if pk.ok && pk.key == wb.pending[ix]!.key {
+            cont = wb.pending[ix]!.container;
+            remove_pending_at(wb, ix);
+            remove_written_back(wb, k);
+            wb.written_back += [WrittenBack { view: k, container: cont }];
+            wb.backs_here += [k];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  if len(wb.written_back) > 0 {
+    kept_wb: vector<WrittenBack> = [];
+    for witem in wb.written_back {
+      if !wb.backs_here.contains(witem.view) && writes_through(b, stmt, witem.view, env.call_roots).any {
+        out += [CondemnedBack { view: witem.view, container: witem.container }];
+      } else {
+        kept_wb += [witem];
+      }
+    }
+    wb.written_back = kept_wb;
+  }
+  if len(wb.pending) == 0 {
+    return out;
+  }
+  ex = Exits { returns: false, loops: false, targets: [] };
+  walk_exits(stmt, env.loop_level, ex);
+  assigned: vector<integer> = [];
+  whole_t: vector<integer> = [];
+  whole_a: vector<integer> = [];
+  collect_assigned_and_whole(stmt, assigned, whole_t, whole_a);
+  for p in wb.pending {
+    pi = p#index;
+    for wt in whole_t {
+      wa = whole_a[wt#index]!;
+      if wb.pending[pi]!.aliases.contains(wa) && !wb.pending[pi]!.aliases.contains(wt) {
+        wb.pending[pi].aliases += [wt];
+      }
+    }
+  }
+  views: vector<integer> = [for p in wb.pending { p.view }];
+  for v in views {
+    cb = step_one_pending(wb, b, env, stmt, ex, assigned, v);
+    if cb != null {
+      out += [cb!];
+    }
+  }
+  out
+}
