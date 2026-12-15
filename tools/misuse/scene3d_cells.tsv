@@ -1,0 +1,28 @@
+cell	function	rung	answer	report	why
+ctl_placed	placed	ok	100 0 800 480	-	the right call: a screen 800 by 480 in the middle of a window 1000 wide
+placed_wide_high_swapped	placed	5	0 356 480 288	-	the window's width and height the wrong way round answer the place in a window 480 by 1000, computed as given
+ctl_screen_point	screen_point	ok	400 240	-	the right call: the window's middle is the screen's
+screen_point_window_point_swapped	screen_point	5	1900 960	-	the window's size and the point the wrong way round answer a point beside the screen, as a pointer beside it does (documented)
+ctl_add_picture	add_picture	ok	0	-	the right call: the first picture
+add_picture_too_few_texels	add_picture	4	-1	-	documented: -1 is no picture
+ctl_add_image	add_image	ok	1 ; texture_put 4 at 16,0 4x2 first ff00ff00	-	the right call: 8 texels 4 to a row
+add_image_ragged_rows	add_image	5	2 ; texture_put 4 at 32,0 4x2 first ff00ff00	-	10 texels 4 to a row: a picture of two rows is made and the last two texels are left out
+ctl_set_tile	set_tile	ok	1 ; buffer 11 floats 84	-	the right call: a face of four corners is six vertices of 14 floats
+set_tile_picture_not_there	set_tile	5	1 ; buffer 12 floats 0	-	a face of a picture the scene does not hold is left out: the tile is kept with no vertex, as a tile given no faces is
+set_tile_face_of_two_corners	set_tile	5	2 ; buffer 13 floats 84	-	a face of two corners between two right ones ends the tile there: the face after it is left out too, and one face is kept as for a tile of one
+ctl_set_light	set_light	ok	texture_put 5 at 3,4 2x1 first ff800000	-	the right call: two cells, the first lit 0.5
+set_light_too_few_values	set_light	5	nothing	-	two lights for a box of four cells: nothing is written and the cells keep the light they had
+set_light_layer_past_the_map	set_light	5	texture_put 5 at 3,260 1x1 first ff800000	-	documented: the map wraps, so layer 9 writes the cell of layer 1, row 4 + 256
+ctl_draw	draw	ok	begin 0 clear ff94bfe6 / bind 2 / uniforms floats 528 first 0.120 last 0.000 / sample 0 texture 4 / sample 1 texture 5 / sample 2 texture 6 / sample 3 texture 7 / vertices 11 / draw from 0 count 6 copies 0 / vertices 13 / draw from 0 count 6 copies 0 / end ; no refusal	-	the right call: a pass of its own, the two tiles that hold faces
+ctl_set_actors	set_actors	ok	11 13 8	-	the right call: the actor's card is drawn after the tiles
+set_actors_ten_numbers	set_actors	5	11 13	-	an actor of ten numbers for eleven is no actor: the frame is drawn without a card, as with no actors
+ctl_set_overlay	set_overlay	ok	texture 14 2x4 colour / texture_nearest 14 on / texture_put 14 at 0,0 2x4 first ff00ff00 / buffer_update 9 floats 24 ; drew 11 13 9	-	the right call: the overlay is drawn last
+set_overlay_width_height_swapped	set_overlay	5	texture 15 4x2 colour / texture_nearest 15 on / texture_put 15 at 0,0 4x2 first ff00ff00 / buffer_update 9 floats 24 ; drew 11 13 9	-	width and height the wrong way round: the same values are shown 4 wide and 2 high
+set_overlay_scale_zero	set_overlay	5	nothing ; drew 11 13	-	a scale of 0 takes the overlay that was shown away, as too few values are documented to do
+draw_inside_a_pass	draw	5	bind uniforms sample sample sample sample vertices draw vertices draw end ; begin: the pass before it has not ended	-	the scene is drawn into the pass the caller had open and ends it; `refusals()` names the begin alone
+draw_into_target_of_another_kind	draw_into	4	begin 17 clear ff94bfe6 / end ; bind: the pipeline was built for another kind of target than this pass draws into +9	-	a scene made for the window drawn into a texture: the pass is cleared and every call in it refused; `refusals()` names them, stderr and the log do not
+resize_zero	resize	5	begin bind uniforms sample sample sample sample vertices draw vertices draw end ; no refusal	-	a screen 0 by 0 is drawn as any: the tiles reach the backend with a camera matrix of 96 / 0, which is not finite
+ctl_free_camera	free_camera	ok	uniforms floats 528 first 0.986 last 0.000 ; no refusal	-	the right call: 1 / tan 30 / (800 / 480) times the camera's right, 3 / sqrt 10
+free_camera_field_zero	free_camera	5	begin bind uniforms sample sample sample sample vertices draw vertices draw end ; no refusal	-	a field of view of 0 degrees is drawn as any: the tiles reach the backend with a matrix that is not finite
+ctl_set_torch_reach	set_torch_reach	ok	true 1	-	the right call
+set_torch_reach_box_too_wide	set_torch_reach	4	false 1	-	documented: false says the reach is not kept (a box is 15 cells at most)

@@ -152,7 +152,10 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
 
 // `call_gives_away_its_store` (with `is_struct_returning_call`): on the second pass, a call of
 // a loft function that has a body and answers no view of its arguments — or a record literal's
-// block — hands its record's store over.
+// block — hands its record's store over.  The conservative answer, for a site that emits no
+// @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
+// `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
+// freeing what the caller still owns — the trade formal/ownership.md records.
 pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
   if e.first_pass {
     return false;
@@ -175,7 +178,10 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
 
 // `record_fields_placeable`: every field of record `rd` is one a literal may write straight into
 // a fresh element — a constant, a function, a scalar, a text, or an inline record whose fields
-// are (to a depth of 8) the same.
+// are (to a depth of 8) the same, each asked through its base (`@FR-N-Shape`).  A vector field
+// keeps the copy: built in the element it lands in a quantised block, and a persisted file is
+// dense only because everything in it arrived by copy (`tests/scripts/store_rebuild_b1.loft`,
+// @PLN123 B1/B3 the guards).
 pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
   if depth > 8 {
     return false;
@@ -192,7 +198,7 @@ pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
 
 // `element_call_takes_record_buffer`: a loft function answering a non-null record of struct `rd`
 // in a fresh store (`return_adopts_fresh_store`: no borrow) through its last, hidden parameter of
-// that struct.
+// that struct.  A nullable return keeps the copy, read off its marker (`@FR-N-Shape`).
 pub fn takes_record_buffer(e: el::El, d: integer, rd: integer) -> boolean {
   def = el::def(e, d);
   if !starts_with(def.name, "n_") || len(def.attributes) == 0 || def.returned[0] is TyOptional {
@@ -326,7 +332,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // freed, and that is linked.  A text place (the callee's store-text twin), a narrow one, a
     // tuple member and a value that is no place stay refused by name.
     place = el_ir::unspan(arg);
-    // `Parser::slot_cell_argument` (`@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): an out-of-line FIELD
+    // `Parser::slot_cell_argument` (@PLN219, `@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): an out-of-line FIELD
     // (`OpRefFromChildRec(OpGetField(host, pos, kt))`, `take_min(t.right)`) handed to a `&S` /
     // `&S?` whose `S` is held out of line gets a cell of this frame naming the field
     // (`OpSlotTag`), so the callee's whole write is the field write.  The cell is a second-pass
@@ -366,7 +372,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // (A call answering a place, `replace_enemy(first(s))` with `fn first(s: State) -> &Enemy`,
     // is held and linked as a field is: its answer is the record in the caller's store.)
     ref_call = match place { NdCall { def_nr: rcd } => rcd >= 0 && rcd < len(e.b.data.definitions) && el::def(e, rcd).returned_ref, _ => false };
-    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || ref_call;
+    // (A record element of a vector whose type a collection keys is read `OpVectorRef`, the
+    // linked-record spelling of the same place.)
+    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || ref_call;
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };
     // (`scalar_place_ref` / `tuple_member_type` of a TUPLE member, `@FR-B-Ref-Lvalue` /
@@ -377,7 +385,8 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     tuple_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(at));
     if tuple_same && (!narrow || by_val_tuple) && (el_convert::plain_scalar(el_types::base(inner)) || (by_val_tuple && el_types::base(inner) is TyText)) && place is NdTupleGet {
       match place {
-        NdTupleGet { var: btv0, idx: bti0 } => {
+        NdTupleGet { var: btv_in, idx: bti0 } => {
+          btv0 = btv_in;
           if e.first_pass && vars.vars[btv0].argument && match el_types::base(el_vars::tp(vars, btv0)) { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {
             btv0 = el_vars::promote_tuple_param(vars, btv0);
           }
@@ -417,12 +426,13 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
         // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
-        // one does not (P5-D2).
+        // one does not (P5-D2).  Its `skip_free` is set on the second pass only, where a pooled
+        // name cannot be another pass's owned temp (COMPILER.md, the counter-coupling hazard).
         el_vars::set_place_argument_link(vars, wv);
       }
       return ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] };
     }
-    // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)`: the element is
+    // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)` — `@FR-T-Ref-Src`: the element is
     // its `__tuple<…>` record in the vector's store, held in a second-pass work ref borrowing the
     // vector and linked, as a record element is.)
     tel = match el_types::base(at) { TyTuple { elems: tes } => tes, _ => [] };
@@ -514,12 +524,6 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     },
     _ => {}
   }
-  // A vector local is linked as any local is; a keyed collection's link (its appends and
-  // lookups through `&`) is not carried yet.
-  if el_types::is_collection(vt) && !(el_types::base(vt) is TyVector) && !(el_types::base(vt) is TyHash) && !(el_types::base(vt) is TySorted) && !(el_types::base(vt) is TyIndex) {
-    el::refuse(e, "a keyed collection local handed to a `&` parameter");
-    return null;
-  }
   // @C118 (`null_local_slot`): a nullable collection LOCAL handed by `&` is given its slot
   // first, marked ABSENT, so an append through the link lands in it — a vector with no backing
   // yet by a guarded mint (`vector_db_init`, `OpRefIsNull`), the backing an inline ref.  A local
@@ -589,6 +593,81 @@ fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: intege
     },
     _ => {}
   }
+}
+
+// port: control.rs `parse_call` (`@FR-T-Ref-Rep`) — a tuple LOCAL handed to a callee
+// the first pass may not see yet: whether its parameter is a record-backed `&(…)` is judged
+// between the passes (`record_forward_ref_tuple_links`).
+pub fn note_pending_tuple_args(e: el::El, vars: el_vars::Vars, name: text, list: vector<ir::Node>) {
+  if !e.first_pass {
+    return;
+  }
+  for la in list {
+    match el_ir::unspan(la) {
+      NdVar { n: lv } => {
+        if !vars.vars[lv].argument && el_types::base(el_vars::tp(vars, lv)) is TyTuple {
+          e.pending_tuple_args += [el::PendingTupleArg { d: e.context, callee: "n_{name}", index: la#index, local: el_vars::name_of(vars, lv) }];
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// port: passes.rs `record_forward_ref_tuple_links` (`@FR-T-Ref-Rep`, loft#1883) — a tuple LOCAL
+// handed to a record-backed `&(…)` parameter is built as the `__tuple<…>` record, and the bind
+// that builds it comes before the call.  The first pass records the local at the call
+// (`ref_tuple_links`) only when the callee's signature is already known; for a callee declared
+// below its caller, each tuple-local argument was kept (`pending_tuple_args`) and is judged here,
+// where every signature is known.
+pub fn record_forward_ref_tuple_links(e: el::El) {
+  pending = e.pending_tuple_args;
+  e.pending_tuple_args = [];
+  for p in pending {
+    d = el::def_nr(e, p.callee);
+    if d < 0 || p.index >= len(el::def(e, d).attributes) {
+      continue;
+    }
+    pt = el::def(e, d).attributes[p.index]!.typedef[0] ?? ir::TyVoid;
+    inner = match el_types::base(pt) { TyRefVar { inner: pi } => el_types::base(pi), _ => ir::TyVoid };
+    record_elems: vector<ir::TypeT> = [];
+    record_param = false;
+    match inner {
+      TyReference { n: t } => {
+        if starts_with(el::def(e, t).name, "__tuple<") {
+          record_param = true;
+        } else if el_types::is_type_var_placeholder(e, t) {
+          record_elems = local_record_tuple_elems(e, p.d, p.local);
+          record_param = len(record_elems) > 0;
+        }
+      },
+      TyTuple { elems: pe } => {
+        record_param = ref_tuple_record_ok(pe);
+      },
+      _ => {}
+    }
+    if len(record_elems) > 0 {
+      _ = el_types::tuple_def(e, record_elems, el::def(e, p.d).position);
+    }
+    if record_param && len([for rl in e.ref_tuple_links if rl.d == p.d && rl.name == p.local { 1 }]) == 0 {
+      e.ref_tuple_links += [el::StepOver { d: p.d, name: p.local, site: -1 }];
+    }
+  }
+}
+
+// port: passes.rs `local_record_tuple_elems` — the members of local `local` of definition
+// `context` where it is a tuple the record can lay out; empty otherwise.
+fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<ir::TypeT> {
+  for lv in el::def(e, context).variables.variables {
+    if lv.name == local {
+      match el_types::base(lv.type_def[0] ?? ir::TyVoid) {
+        TyTuple { elems: le } => if ref_tuple_record_ok(le) { return le; },
+        _ => {}
+      }
+      return [];
+    }
+  }
+  []
 }
 
 fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
@@ -786,11 +865,6 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
         el::cl(e, "OpClearVector", [ir::NdVar { n: lhs }]),
         el::cl(e, "OpAppendVector", [ir::NdVar { n: lhs }, ir::NdVar { n: tmp }, ir::NdInt { n: rec_tp }])
       ] };
-      // `@FR-F-ParamRebind` — a parameter's whole write, told from a clear as its concrete twin's is.
-      if vars.vars[lhs].argument {
-        _ = vector_rows(e, elm, 0, true);
-        return el_ir::v_block([write], ir::TyVoid, "amp_vector_replace");
-      }
       return write;
     },
     _ => {}
@@ -1000,6 +1074,7 @@ pub fn link_slot_kt(e: el::El, returned: ir::TypeT, ret_ref: boolean, ret_const:
 pub fn declare_tagged_place_returns(e: el::El) {
   d = 0;
   nd = len(e.b.data.definitions);
+  #decreases nd - d
   while d < nd {
     def = el::def(e, d);
     if def.def_type == el::DT_FUNCTION {
@@ -1164,7 +1239,8 @@ pub fn lower_refvar_return_leaves(e: el::El, vars: el_vars::Vars, expr: ir::Node
       }
       expr
     },
-    NdTupleGet { var: tv, idx: ti } => {
+    NdTupleGet { var: tv_in, idx: ti } => {
+      tv = tv_in;
       vt = el_types::base(el_vars::tp(vars, tv));
       if vt is TyTuple || match vt { TyRefVar { inner: tvi } => el_types::base(tvi) is TyTuple, _ => false } {
         if e.first_pass && vars.vars[tv].argument && match vt { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {
@@ -1422,6 +1498,9 @@ fn create_stack_var_of(e: el::El, val: ir::Node) -> integer {
   }
 }
 
+// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — bind a `-> &S` out-of-line slot-place call into a
+// caller-frame slot pair, `_plink_N` and `pslot`, so reads and writes address the returned child
+// slot without dangling into the callee's frame.
 pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call_in: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
   call = call_in;
   sd = binds::out_of_line_def(e.b, ret_tp);
@@ -1552,6 +1631,9 @@ pub fn wrap_predicted_place_call(e: el::El, vars: el_vars::Vars, d: integer, cod
   wrap_refvar_place_call(e, vars, code, ret_tp, store_text, [])
 }
 
+// A call through a function value whose answer is a writable place: a link-slot return hands
+// back the link word, stepped here to the record it names (`@C182`); a place in an out-of-line
+// slot is read through `_plink_N` / `_pslot_N`.
 pub fn wrap_place_call_ref(e: el::El, vars: el_vars::Vars, fv: integer, call: ir::Node, ret_tp: ir::TypeT, pts: vector<ir::TypeT>, consts: integer, actual: vector<ir::Node>) -> Ex {
   ret_ref = ((consts >> 32) & 1) != 0;
   ret_const = ((consts >> 33) & 1) != 0;
@@ -1617,6 +1699,7 @@ fn lower_place_calls_in(e: el::El, node: ir::Node, f: ir::Function, in_place_slo
     NdBlock { block } => {
       bl = block[0];
       tail_idx = len(bl.operators) - 1;
+      #decreases tail_idx
       while tail_idx >= 0 && (el_ir::unspan(bl.operators[tail_idx]!) is NdLine) {
         tail_idx -= 1;
       }
@@ -1632,6 +1715,7 @@ fn lower_place_calls_in(e: el::El, node: ir::Node, f: ir::Function, in_place_slo
     },
     NdInsert { items } => {
       tail_idx = len(items) - 1;
+      #decreases tail_idx
       while tail_idx >= 0 && (el_ir::unspan(items[tail_idx]!) is NdLine) {
         tail_idx -= 1;
       }
@@ -1774,4 +1858,125 @@ pub fn lower_monomorph_place_calls(e: el::El, d: integer) {
     e.b.data.definitions[d].variables = el_vars::stored(vars);
   }
   e.b.data.definitions[d].code = [code];
+}
+
+fn env_rhs_of(env: vector<ir::Node>, v: integer) -> ir::Node? {
+  i = len(env) - 1;
+  #decreases i + 1
+  while i >= 0 {
+    match el_ir::unspan(env[i]!) {
+      NdSet { var: sv, inner: srhs } => if sv == v { return srhs; },
+      _ => {}
+    }
+    i -= 1;
+  }
+  null
+}
+
+fn is_tagged_nullable_slot_node(e: el::El, n: ir::Node, env: vector<ir::Node>, depth: integer) -> boolean {
+  if depth > 8 {
+    return false;
+  }
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => {
+      er = env_rhs_of(env, v);
+      if er != null {
+        return is_tagged_nullable_slot_node(e, er!, env, depth + 1);
+      }
+      false
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetField" && len(args) == 3 {
+        kt = match el_ir::unspan(args[2]!) { NdInt { n: k } => k, _ => -1 };
+        if kt >= 0 {
+          for dd in e.b.data.definitions {
+            if dd.def_type == el::DT_ENUM && dd.known_type == kt && starts_with(dd.name, "__nullable<") {
+              return true;
+            }
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `@FR-B-RefType-Return` (`src/parser/place_values.rs:108`): refuse `-> &T?` writable place exits
+// from index/key lookups, dense fields, or `&T?` value-cell parameters.
+pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, env: vector<ir::Node>) -> boolean {
+  if e.first_pass || e.context < 0 || env_variable("LOFT_NO_SLOT_EXIT_CHECK") != null {
+    return false;
+  }
+  def = el::def(e, e.context);
+  ret = def.returned[0] ?? ir::TyVoid;
+  slot = el_ex_base::is_nullable_wrapper(e, ret);
+  ret_base = el_types::base(ret);
+  is_rec_or_enum = (ret_base is TyReference) || (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
+  if !def.returned_ref || def.returned_const || (!slot && !(ret is TyOptional)) || (!slot && !is_rec_or_enum) {
+    return false;
+  }
+  cur = el_ir::unspan(leaf);
+  d_guard = 0;
+  #decreases 9 - d_guard
+  while d_guard < 8 {
+    d_guard += 1;
+    cv = match cur { NdVar { n: cv0 } => cv0, _ => -1 };
+    if cv >= 0 && cv < len(vars.vars) && el_vars::is_compiler_generated(vars, cv) && !vars.vars[cv].argument {
+      er = env_rhs_of(env, cv);
+      if er != null {
+        cur = el_ir::unspan(er!);
+        continue;
+      }
+    }
+    break;
+  }
+  what = "";
+  why = "";
+  if slot {
+    match cur {
+      NdVar { n: pv } => if pv >= 0 && pv < len(vars.vars) && vars.vars[pv].argument && (el_types::base(el_vars::tp(vars, pv)) is TyRefVar) {
+        what = "its `&` parameter";
+        why = ", but a `&` parameter holds the caller's value rather than its slot, so a write through the place returned could not reach it; return the field or element itself (`h.inner`), with its holder as the parameter";
+      },
+      _ => {}
+    }
+  }
+  if what == "" {
+    match cur {
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpGetVector" || nm == "OpVectorRef" {
+          what = "an element by index";
+          why = ", and this place holds a value that may be missing: declare `-> &{{tau}}` to write it (a miss reads null and a write to it is lost), or `-> const &{{tau}}?` to read it";
+        } else if nm == "OpGetRecord" || nm == "OpGetHash" || nm == "OpGetSorted" || nm == "OpGetIndex" || nm == "OpGetRadix" {
+          what = "a lookup by key";
+          why = ", and this place holds a value that may be missing: declare `-> &{{tau}}` to write it (a miss reads null and a write to it is lost), or `-> const &{{tau}}?` to read it";
+        } else if nm == "OpGetField" && len(args) == 3 {
+          is_enum_slot = !(slot) && (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
+          if !is_enum_slot && !is_tagged_nullable_slot_node(e, cur, env, 0) && !is_tagged_nullable_slot_node(e, args[0]!, env, 0) {
+            what = "a field";
+            why = ", and this field holds a value that is never null: declare `-> &{{tau}}` to write it, or `-> const &{{tau}}?` to read it";
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  if what == "" {
+    return false;
+  }
+  tau = if slot {
+    pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(ret));
+    if pay >= 0 { el::def(e, pay).name } else { display_type_name(e, ret_base) }
+  } else {
+    display_type_name(e, ret_base)
+  };
+  why_sub = why.replace("{tau}", tau);
+  fn_name = el_dispatch::original_name(def.name);
+  sp = match leaf { NdSpan { pos } => pos, _ => def.position };
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
+  true
 }

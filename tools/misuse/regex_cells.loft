@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The regex library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `regex_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use regex;
+
+fn main() {
+  line = "order 4711 shipped";
+  println("ctl_search|{line.search("[0-9]+")}");
+  println("ctl_search_no_match|{line.search("z+")}");
+  println("search_bad_pattern|{line.search("([0-9]+")}");
+  println("search_subject_pattern_swapped|{"[0-9]+".search(line)}");
+  println("search_empty_pattern|{line.search("")}");
+  println("ctl_replace_on|{line.replace_on("[0-9]+", "#")}");
+  println("replace_on_pattern_replacement_swapped|{line.replace_on("#", "[0-9]+")}");
+  println("replace_on_bad_pattern|{line.replace_on("([0-9]+", "#")}");
+}

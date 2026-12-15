@@ -131,6 +131,7 @@ pub fn hair_brush(bw: integer, bh: integer, seed: integer, gap: float) -> vector
   hb_img = [for _i in 0..bw * bh { 0 }];
   hb_x = 0;
   hb_ci = 0;
+  #decreases bw - hb_x
   while hb_x < bw {
     hb_cw = 1 + ((2.99 * (seed_hash(seed, hb_ci, 7) + 1.0) * 0.5) as integer);
     hb_val = 0.72 + 0.28 * (seed_hash(seed, hb_ci, 8) + 1.0) * 0.5;
@@ -599,6 +600,7 @@ fn main() {
   mn_n = 5;
   mn_args = arguments();
   mn_i = 0;
+  #decreases len(mn_args) - mn_i
   while mn_i < len(mn_args) {
     if mn_args[mn_i]? == "--n" && mn_i + 1 < len(mn_args) {
       mn_n = (mn_args[mn_i + 1]? as integer?)?;

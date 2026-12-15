@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-L-Ref — a `reference<E>` over a STRUCT enum is a record pointer, and a value of that
+// enum is a record, so the value meets the slot as the pointer to its own record — the
+// relation a struct value has with `reference<S>`.  The parameter is matched on as the enum.
+//
+// Plan 246 W4: the self-hosted front end refused the argument ("an argument converted to its
+// parameter: TyEnum to TyReference") and the match on the parameter ("a match on this type").
+//
+// CHANNEL: the asserts.
+
+enum Sh { Circ { r: integer }, Sq { s: integer } }
+
+fn area(p: reference<Sh>) -> integer {
+  match p {
+    Circ { r } => r,
+    Sq { s } => s * s
+  }
+}
+
+#test
+fn test_a_struct_enum_value_is_handed_to_its_reference() {
+  c: Sh = Sq { s: 3 };
+  d: Sh = Circ { r: 4 };
+  assert(area(c) == 9 && area(d) == 4, "area={area(c)} {area(d)}");
+}

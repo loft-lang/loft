@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B6 — the other half of the `c1`/`c2` cycle.
+use c1;
+
+pub struct C2 { pub v: integer, pub w: text }
+pub enum C2Kind { Low, High { n: integer } }
+
+pub fn c2_v(c: C2?) -> integer { if c == null { 0 } else { c.v } }
+pub fn c2_back(c: c1::C1) -> integer { c.a }

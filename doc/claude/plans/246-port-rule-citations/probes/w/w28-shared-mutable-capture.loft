@@ -1,0 +1,13 @@
+// @FR-L-CapWrite — a captured scalar the closure reassigns is shared in the write direction;
+// sharing one such variable between TWO closures is refused (GOALS.md § Stability trumps
+// features, #314), at the second capturing closure.
+// @falsified-at: none — plan 246 W28: the port answered garbage (I `n=4294967297`, C `n=4294967296`).
+// @EXPECT_ERROR: variable `n` is mutated through a closure and captured by 2 closures
+fn main() {
+  n = 0;
+  inc = fn() { n += 1; };
+  get = fn() -> integer { n };
+  inc();
+  inc();
+  println("n={get()}");
+}

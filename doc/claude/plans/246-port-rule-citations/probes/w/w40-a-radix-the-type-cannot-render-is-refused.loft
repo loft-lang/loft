@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Spec-Radix — a radix is a spec part only the renderer that has an arm for it can
+// execute: an integer takes `b`, `o`, `d`, `x`, `X`; every other scalar type has a single
+// rendering.  `{s:x}` on a text and `{n:e}` on an integer are refused where the value's type is
+// known.
+//
+// Plan 246 W40: the self-hosted front end rendered `{s:x}` as the text and let `{n:e}` reach
+// the runtime ("unknown radix", exit 250).
+//
+// CHANNEL: the expected errors.
+
+// @EXPECT_ERROR: `x` has no effect on text
+#test
+fn test_a_hex_radix_on_text_is_refused() {
+  s = "ab";
+  assert("[{s:x}]" == "[ab]", "unreachable");
+}
+
+// @EXPECT_ERROR: `e` is not an integer format — use `x`, `X`, `b`, `o` or `d`
+#test
+fn test_a_scientific_radix_on_an_integer_is_refused() {
+  n = 5;
+  assert("[{n:e}]" == "[5]", "unreachable");
+}

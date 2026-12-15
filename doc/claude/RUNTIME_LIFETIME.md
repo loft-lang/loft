@@ -65,7 +65,7 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 | M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
 | M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
 | M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
-| M8 | Call-bracket free protection, a per-store count | — none: no store carries the count and no free reads it; each case is answered by the compiler (the copy's store compare, @C188, the `B-Ref-Reshape` refusal).  The row keeps the floor at the two no-op natives the self-host port's native numbering still names | `protect_store_frees` / `unprotect_store_frees` (`default/01_code.loft`, `src/native.rs`) |
+| M8 | Call-bracket free protection, a per-store count | — none: no store carries the count and no free reads it; each case is answered by the compiler (the `B-Ref-Source` refusal of a plain parameter's hand-off, the `B-Ref-Reshape` refusal).  The row keeps the floor at the two no-op natives the self-host port's native numbering still names | `protect_store_frees` / `unprotect_store_frees` (`default/01_code.loft`, `src/native.rs`) |
 | M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
 | M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
@@ -81,6 +81,46 @@ pick whether or where a store is released turns it into a decider.
 |---|---|---|---|
 | M14 | A hash table's entry ownership, set at run time | the release point is the compiler's; the bit picks only the ROUTE — an arena slot freed in place, or the entry's own record deleted (`@FR-Col-Inline`) | `loft_h_release_removed`, `loft_hash_owns_entries` (`src/c/loft_hash.h`), `hash::owns_entries` (`src/hash.rs`), `Stores::hash_owns_entries` (`src/database/search.rs`) |
 | M15 | A removed record's `referenced` mark | it releases nothing: it is how `(H-Removed)` is met — a link to a removed record reads null, and which record a removal ends is data, so the mark is set where a link is stored and read where a record is removed | `Store::note_referenced` and its field (`src/store.rs`), `loft_st_note_referenced` (`src/c/loft_store.h`) |
+
+### Rows a static rule already answers in part
+
+**M2, a vector local fed only by its own producers** (`@FR-O-Owner`).  A vector local whose
+elements have a drop cascade is released by NAME at a rebind (`producer_owned_vectors`, then
+`Scopes::producer_owned_rebind`) when every value it holds comes from a producer of its own: a
+call buffer its binds hand their callee, or a literal backing.  Exactly one producer then names
+the value at a time and every other holds the sentinel, so nothing asks at run time which one
+held it.  A local qualifies only when it is a plain local (no argument, capture or compiler
+temporary), every bind is a call handed one of its buffers, a literal backing or the null
+pre-init, its deps name only its producers, and no other statement hands its buffers to a
+call — a buffer shared with another bind could hold that bind's value, which a release by name
+would take.  Every other vector local keeps the run-time release (`Scopes::vector_call_rebind`),
+which asks store identity: right for these shapes too, only slower and opaque.
+
+### What M11 answers, which its replacement must keep
+
+When a frame entered through a function value returns a store (`release_fnref_bufs`):
+
+- **The call site's return buffers are freed, except the one handed back.**  `fn_call_ref`
+  allocates them; the kept one is matched by STORE, not by the whole `DbRef`, because a callee
+  may answer a record or a position inside the buffer.  The buffer variable is compiler-made
+  and appears only in return-delivery code, so nothing outside the callee can hold the rest.
+- **A store minted during the call moves up one frame.**  Its allocation serial is above the
+  snapshot taken when the call began; the callee does not free what it returns, and the caller
+  may be a forwarding function whose return type says nothing about it.
+- **A store that predates the call is a borrowed return.**  It is a capture or an argument of a
+  frame further up, and no caller may free it as the callee's fresh temporary.  The frame does
+  not act on it: it sets `fnref_borrowed_return`, which the caller's next bind consumes,
+  because the free to refuse is the caller's.  Every other return clears the field, so no
+  stale marker outlives the value it describes and clears the free-source bit of an unrelated
+  copy.
+- **…except the call site's own buffers.**  They are recorded before the snapshot, so their
+  serials read like a capture's, yet the caller owns them outright and its `OpCopyRecord`
+  releases them.  Read as captures, each call's buffer would survive to the caller's own
+  return: the allocation and free counts stay equal and only the number of live stores grows,
+  until the store table runs out — a shape no leak gate reports.
+- **Entries of a frame that unwound another way** (a coroutine truncation) are dropped, not
+  freed: the value they name is not that frame's to judge any more, and a leak is the recoverable
+  direction.
 
 How each row goes, by root cause and phase:
 [plans/239-runtime-lifetime-removal](plans/239-runtime-lifetime-removal/README.md) (@PLN239).

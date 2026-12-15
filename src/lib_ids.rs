@@ -29,6 +29,9 @@ pub struct TypeNames<'a> {
     stores: &'a Stores,
     /// The definition that declares each named type (a struct, an enum, a data-enum variant).
     declared: HashMap<u16, u32>,
+    /// Each source's name in a key, where it is not the program's label for it
+    /// ([`TypeNames::with_labels`]).
+    labels: Option<HashMap<u16, String>>,
 }
 
 impl<'a> TypeNames<'a> {
@@ -75,7 +78,27 @@ impl<'a> TypeNames<'a> {
             data,
             stores,
             declared,
+            labels: None,
         }
+    }
+
+    /// [`TypeNames::new`] naming each source by `labels` instead of the program's label: a
+    /// header names a file the same way whatever path a program took to it
+    /// (`headers::FileKeys`).
+    #[must_use]
+    pub fn with_labels(data: &'a Data, stores: &'a Stores, labels: HashMap<u16, String>) -> Self {
+        TypeNames {
+            labels: Some(labels),
+            ..TypeNames::new(data, stores)
+        }
+    }
+
+    /// Source `source`'s name in a key.
+    fn label(&self, source: u16) -> String {
+        self.labels
+            .as_ref()
+            .and_then(|l| l.get(&source).cloned())
+            .unwrap_or_else(|| self.data.source_label(source))
     }
 
     /// The key of type `tp`.
@@ -99,12 +122,13 @@ impl<'a> TypeNames<'a> {
         }
         if let Some(&d) = self.declared.get(&tp) {
             let def = self.data.def(d);
-            let _ = write!(
-                out,
-                "{}::{}",
-                self.data.source_label(def.source),
-                def.name()
-            );
+            let _ = write!(out, "{}::", self.label(def.source));
+            // A data-enum variant is named inside its enum: two enums of one file may each
+            // have a variant `Dot`, and each variant is a type of its own.
+            if def.def_type() == DefType::EnumValue && def.parent < self.data.definitions() {
+                let _ = write!(out, "{}::", self.data.def(def.parent).name());
+            }
+            out.push_str(def.name());
             return;
         }
         let Some(row) = self.stores.types.get(usize::from(tp)) else {

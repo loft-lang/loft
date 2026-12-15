@@ -36,10 +36,10 @@ pub enum LexItem {
     /// same number.
     Float(f64, bool),
     Single(f32),
-    /// @PLN204 — an integer literal with the `l` suffix (`123l`): 64-bit even in a file under
+    /// An integer literal with the `l` suffix (`123l`): 64-bit even in a file under
     /// the 32-bit regime, where a plain literal is an `i32`.
     Wide(u64),
-    /// @PLN204 — a decimal literal with the `d` suffix (`2.5d`): a 64-bit `float` even in a
+    /// A decimal literal with the `d` suffix (`2.5d`): a 64-bit `float` even in a
     /// file under the 32-bit regime, where a plain decimal literal is a `single`.
     Double(f64),
     /// Can be both a keyword and one or more position tokens.  Its text is the lexicon's
@@ -594,7 +594,7 @@ pub struct Lexer {
     /// what `}` must resume. One entry per open hole rather than a flag,
     /// because a hole can be opened from inside a string literal that is itself
     /// inside a hole (`"{"{y}"}"`). A flag can answer "resume which?" at depth
-    /// one and can only be wrong deeper, silently: loft#767 emitted the inner
+    /// one and can only be wrong deeper, silently: a flag emitted the inner
     /// string's own `{y}` verbatim and the program printed a plausible wrong
     /// value.
     open_strings: Vec<StrKind>,
@@ -705,7 +705,7 @@ static KEYWORDS: &[&str] = &[
 ];
 
 /// True when `word` is one of loft's reserved keywords (the `KEYWORDS` table above).
-/// Used by the @PLN13 script detector to tell a real loose statement that begins with
+/// Used by the script detector to tell a real loose statement that begins with
 /// a keyword (`if x { … }`, `for i in …`, `return x`) from a MALFORMED definition whose
 /// keyword was mistyped (`funcion main()`), which must not be treated as a script.
 /// loft's reserved keywords — the completion provider offers them alongside
@@ -745,7 +745,7 @@ pub struct LexConfig {
     /// a JSON validator).  Off for all normal loft / config lexing, so loft source
     /// string semantics are unchanged.
     pub json_strings: bool,
-    /// @PLN204 — when true (loft source), `123l` and `2.5d` are the 64-bit literals the
+    /// When true (loft source), `123l` and `2.5d` are the 64-bit literals the
     /// 32-bit regime needs.  Off for JSON and configs, whose numbers take no suffix: there a
     /// letter after a number stays the next token, so `1.5d` in JSON is refused at the `d`,
     /// as every reader of it (the C runtime's included) refuses it.
@@ -1191,7 +1191,7 @@ impl Lexer {
                         // so `Formatting` mode never pairs two into an operator: `{s:=>5}` is
                         // fill `=` then `>`, not the arm arrow, and `{s:->5}`, `{s:>>5}`,
                         // `{s:<>5}`, `{s:^^5}` likewise.  Paired, the fill or the alignment
-                        // was lost with nothing said (loft#2428).  A width is read in `Code`.
+                        // was lost with nothing said.  A width is read in `Code`.
                         let may_pair = self.mode != Mode::Formatting
                             && (!c.is_ascii() || self.tok2[c as usize]);
                         let token = if let Some(&d) = self.iter.peek() {
@@ -1575,7 +1575,7 @@ impl Lexer {
         self.diagnostics.rewind(mark);
     }
 
-    /// loft#1260 — tell this lexer's diagnostics who the compilation's lints are addressed
+    /// Tell this lexer's diagnostics who the compilation's lints are addressed
     /// to.  See [`Diagnostics::reaches_author`].
     pub fn set_lint_scope_for(&mut self, entry: &str) {
         self.diagnostics.set_lint_scope_for(entry);
@@ -1588,7 +1588,7 @@ impl Lexer {
     /// Resume the string whose `{` opened the format expression a `}` just
     /// closed. One home for that decision: it is asked from two places, and
     /// answering it differently in either is how a nested string stopped being
-    /// resumed at all (loft#767).
+    /// resumed at all.
     ///
     /// An empty stack means the `}` closed a hole nothing recorded — a plain
     /// string is the pre-existing behaviour and the safe answer.
@@ -1610,7 +1610,7 @@ impl Lexer {
     /// `parse_string` starts; that loop then sets `Mode::Code` to read its own
     /// expression, and by the time the parser reaches the nested literal the
     /// mode records where the LEXER is, not what this string is. Reading it
-    /// anyway is what made `"{"{y}"}"` come out as `{y}` (loft#767).
+    /// anyway is what made `"{"{y}"}"` come out as `{y}`.
     #[must_use]
     pub fn nested_hole_open(&self) -> bool {
         matches!(
@@ -1765,7 +1765,7 @@ impl Lexer {
         if let Some(&c) = self.iter.peek() {
             match c {
                 // `` \` `` is a backtick: the one way a backtick literal can hold one, so a
-                // block of text that quotes code can be one literal (@PLN179 finding 014).
+                // block of text that quotes code can be one literal (`@FR-F-Escape`).
                 '"' | '\'' | '\\' | '`' => res.push(c),
                 // @PLN109 JSON: `\/` is a JSON escape for `/`; loft rejects it.
                 '/' if self.json_strings => res.push('/'),
@@ -2011,7 +2011,7 @@ impl Lexer {
                     // Say it here, where the `{` is, and carry on as though the author
                     // had written `{{` — which is the fix offered.  Opening a hole that
                     // cannot close hands the rest of the line to the wrong scanner, and
-                    // that is what turned one mistake into six diagnostics (loft#989).
+                    // that is what turned one mistake into six diagnostics.
                     self.unclosed_hole();
                     res.push('{');
                     continue;
@@ -2066,7 +2066,7 @@ impl Lexer {
     /// keep describing THAT string and a following `"` or `` ` `` must still open
     /// a nested literal rather than close something. Resetting to `Code`
     /// unconditionally is what made a backtick unusable inside an interpolation
-    /// at all — even `` "{`abc`}" ``, with no hole of its own (loft#767).
+    /// at all — even `` "{`abc`}" ``, with no hole of its own.
     fn close_backtick(&mut self, res: String, pos: Position, nested: bool, resumed: bool) {
         self.backtick_strip.pop();
         if nested {
@@ -2107,10 +2107,10 @@ impl Lexer {
             } else if c == '\n' {
                 break;
             } else if c == '{' && self.interpolate_strings {
-                // A nested string interpolates like any other. Without this its
+                // A nested string interpolates like any other (`@FR-F-Interp`). Without this its
                 // `{…}` was copied out as text, so `"{"{y}"}"` printed `{y}` —
                 // no error, no warning, a plausible wrong VALUE that survived
-                // being consumed (loft#767).
+                // being consumed.
                 self.next_char();
                 if let Some('{') = self.iter.peek() {
                     res.push(c);
@@ -2764,7 +2764,7 @@ impl Lexer {
             // while the two are still adjacent, and consumed — left to the parser it was a
             // separate identifier and the reader was told a `;` was missing.
             // Not inside a format hole: a spec such as `{n:08x}` reads a width then a letter.
-            // @PLN204 — `l` is the one suffix an integer literal takes: 64-bit in a file under
+            // `l` is the one suffix an integer literal takes: 64-bit in a file under
             // the 32-bit regime, where a plain literal is an `i32`.  No format spec is `l`
             // (`d b o x X e j`), so it is read inside a `{…}` hole too.
             if self.wide_suffix(r, pos) {
@@ -2803,7 +2803,7 @@ impl Lexer {
         }
     }
 
-    /// @PLN204 — `l` after an integer literal (decimal, `0x`, `0b`, `0o`) makes it 64-bit in a
+    /// `l` after an integer literal (decimal, `0x`, `0b`, `0o`) makes it 64-bit in a
     /// file under the 32-bit regime, where a plain literal is an `i32`: `4294967295l`,
     /// `0xFF000000l`.  Not when the `l` begins a longer word.  Answers whether it was there,
     /// the literal then put as `LexItem::Wide`.
@@ -3056,7 +3056,7 @@ impl Lexer {
     /// shape: one home for four scanners, one code, one mechanical fix.  Until it
     /// existed the two halves of the same mistake got very different answers — `}` a
     /// coded error naming `}}`, `{` a bare "Formatter error" raised four diagnostics
-    /// later by a parser that could not know a `{` started it (loft#989).
+    /// later by a parser that could not know a `{` started it.
     /// An empty `{}` where a format string expects a hole: `@FR-F-Interp` says a hole holds an
     /// expression, and an empty one is almost always a literal pair of braces.  The scanner
     /// stands on the `}` (consumed after the call), one column past the `{`.
@@ -3112,7 +3112,7 @@ impl Lexer {
     ///
     /// Answers `true` — stay silent — for the one thing it does not model, a `//`
     /// comment.  The direction is the point.  A wrong `false` would refuse a legal
-    /// program; a wrong `true` only leaves the pre-loft#989 behaviour in place.
+    /// program; a wrong `true` only leaves the hole for the parser to report.
     fn hole_closes_on_this_line(&self) -> bool {
         /// What the scan is inside.  A hole nested in a string literal pushes `Code`
         /// again, which is why this is a stack and not a flag.
@@ -3657,7 +3657,7 @@ impl Lexer {
         }
     }
 
-    /// @PLN204 — an `l`-suffixed integer literal (`123l`), skipped if found.
+    /// An `l`-suffixed integer literal (`123l`), skipped if found.
     pub fn has_wide(&mut self) -> Option<u64> {
         if let LexItem::Wide(n) = self.peek.has {
             self.cont();
@@ -3667,7 +3667,7 @@ impl Lexer {
         }
     }
 
-    /// @PLN204 — a `d`-suffixed decimal literal (`2.5d`), skipped if found.
+    /// A `d`-suffixed decimal literal (`2.5d`), skipped if found.
     pub fn has_double(&mut self) -> Option<f64> {
         if let LexItem::Double(n) = self.peek.has {
             self.cont();

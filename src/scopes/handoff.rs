@@ -112,7 +112,7 @@ pub(super) fn promoted_ret_buffer(data: &Data, d_nr: u32, function: &Function, v
 /// variant widening into its parent enum), and the record's type must actually have a cascade —
 /// a type that `owns_droppable` says yes about with no cascade gets the answer of a type owning
 /// nothing.
-fn copy_carries_drop(function: &Function, data: &Data, v: u16, src_tp: &Type) -> bool {
+pub(super) fn copy_carries_drop(function: &Function, data: &Data, v: u16, src_tp: &Type) -> bool {
     let Some(d) = function.tp(v).base().heap_def_nr() else {
         return false;
     };
@@ -565,7 +565,7 @@ pub(super) fn assigns_a_self_stopping_copy(
 /// assigns it: one statement records as many hand-offs as it has arms and performs one.
 /// Recorded against the SOURCE, the arm that did not run left its source with nothing to
 /// release it and the resource was never released at all — silently, on both backends, and
-/// once per iteration inside a loop (loft#1514).
+/// once per iteration inside a loop.
 ///
 /// So a per-path hand-off keeps the release with the source, which is live on every path, and
 /// stops the DESTINATION instead. That is the same trade this makes for a copy off a
@@ -597,7 +597,7 @@ fn handoff_target(
 ///   container, and @PLN139 makes that a MOVE: the container's copy is the owner now, and
 ///   the container's death releases it through the cascade. Without this the resource is
 ///   released twice — once by the source at its own scope end (early, while the container
-///   still holds it, which is the use-after-free @PLN138 met) and once by the cascade.
+///   still holds it, a use-after-free) and once by the cascade.
 ///
 /// Only the DROP is suppressed. The two cases differ in what happens to the store — the
 /// first has already been freed, the second keeps its own copy — so the free is left to the
@@ -692,7 +692,7 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
     // A lambda's reserved `__retbuf` is such a buffer too — its return buffer is never renamed
     // onto the returned local — and a source that is a whole-value VIEW of one compiler work-ref
     // (`x = c` of a capture, built in `__ref_N` with `x` viewing it) hands off from that work-ref,
-    // which is the variable its release is emitted on.  Returning it is a move (`(H-Move)`), so
+    // which is the variable its release is emitted on.  Returning it is a move (`@FR-H-Move`), so
     // the release goes with the value into the buffer instead of running at the lambda's end
     // (@PLN163: a leased capture copy returned from a lambda was released twice).
     if let Some(src) = drop_bearing_source(&args[0], function)
@@ -700,9 +700,8 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
         && (function.label(*dst).starts_with("__ref")
             || function.label(*dst) == "__retbuf"
             // A local PROMOTED onto the return buffer is that buffer under its own name, so
-            // a copy into it moves the release the same way (loft#1934: `return b` of a
-            // `-> S?` whose other local took the buffer copied `b` into it and still ran
-            // `b`'s drop).
+            // a copy into it moves the release the same way (`return b` of a `-> S?` whose
+            // other local took the buffer copies `b` into it, and `b` runs no drop).
             || promoted_ret_buffer(data, data.fn_def_nr(function), function, *dst))
     {
         let src = match function.tp(src).depend().as_slice() {
@@ -729,7 +728,7 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
 /// is an element being appended — each is released by the container's cascade.  One home for the
 /// collector ([`copy_record_handoff`]) and the lift site (`Scopes::scan_args`), which meets the
 /// same copy after its source call became a `__lift_N`: asked at two sites, the lift once missed
-/// the appended element and the temp dropped the resource the element now holds (loft#1934).
+/// the appended element and the temp dropped the resource the element now holds.
 pub(super) fn copy_record_moves_source(args: &[Value], function: &Function, data: &Data) -> bool {
     matches!(args.get(2).map(Value::unspan), Some(Value::Int(tp)) if tp & 0x8000 != 0)
         || args.get(1).is_some_and(|d| {
@@ -893,7 +892,7 @@ pub(crate) fn appends_to_element(dest: &Value, function: &Function, data: &Data)
 /// scope-exit drop and released the payload a second time.
 ///
 /// A tuple MEMBER read names a slot too, and it is the third spelling of a copy source rather
-/// than a fourth kind of thing: `layout.md (L-Tuple)` makes a tuple a synthetic struct, and a
+/// than a fourth kind of thing: `@FR-L-Tuple` makes a tuple a synthetic struct, and a
 /// heap member's stack word is the handle of a work-ref the tuple's own type names
 /// (`(ref(S)["__ref_1"], integer)`). So `u = t` — lowered onto the per-member copy since
 /// loft#1361 — copies `t`'s member record into `u`'s, and the source it displaces is that

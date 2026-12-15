@@ -62,8 +62,11 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
             // The deciding walk only reads `data`, so the caller's body cannot change under
             // it: its definitions are walked once here instead of once per call site that
             // asks `ownership_of` (`decide_copy`), which made the pass quadratic in the
-            // statements of one function.
+            // statements of one function.  No body changes under it either, so each callee's
+            // return class is derived once for the walk (`ownership_memo_scope`) rather than
+            // once per call site asking `bracketed_ref_args` or `ownership_of`.
             let _defs = crate::use_analysis::defs_memo_scope(data, caller);
+            let _own = crate::use_analysis::ownership_memo_scope(data);
             let function = &data.def(caller).variables;
             let kept = loop_kept(data, caller);
             let cx = SiteCx {
@@ -71,6 +74,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
                 caller,
                 function,
                 loop_kept: &kept,
+                mixed: std::cell::OnceCell::new(),
             };
             sites(&cx, data.def(caller).code(), &mut decisions);
         }
@@ -120,6 +124,8 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
 /// The block a bound move places after its statement: the local it handed the callee lets
 /// its store go with a null, which releases nothing.  The store records read it as the store
 /// handed on, as they read the escape move's (`capture_takeover::ESCAPE_MOVE`).
+/// The refusal of a local whose binds mix ownership ([`SiteCx::mixes_ownership`]).
+const MIXED: &str = "a bind of the local views other storage (@FR-O-Witness)";
 pub(crate) const LET_GO: &str = "bound move let-go";
 
 /// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
@@ -204,6 +210,26 @@ struct SiteCx<'a> {
     function: &'a Function,
     /// The records a loop of the caller may keep across its passes ([`loop_kept`]).
     loop_kept: &'a HashSet<u16>,
+    /// The caller's locals whose binds mix ownership, read once, by the first site that asks
+    /// ([`SiteCx::mixes_ownership`]).
+    mixed: std::cell::OnceCell<HashSet<u16>>,
+}
+
+impl SiteCx<'_> {
+    /// `@FR-O-Witness` — some bind of `v` hands it a store of its own and another a view of
+    /// other storage, so its store is not always the frame's to hand over: a callee that took
+    /// it would free a view (another place's record), or a store the local's witness releases
+    /// again.  The move is declined; the shared body's after-call test is right for both.
+    fn mixes_ownership(&self, v: u16) -> bool {
+        !crate::keys::witness_move_decline_off()
+            && self
+                .mixed
+                .get_or_init(|| {
+                    let code = self.data.def(self.caller).code();
+                    crate::scopes::witnessed_mix_locals(code, self.function, self.data, self.caller)
+                })
+                .contains(&v)
+    }
 }
 
 fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
@@ -226,7 +252,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         let stored_back = matches!(val.unspan(), Value::Call(_, args)
             if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
         let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
-            decide(data, caller, function, *v, val)
+            decide(cx, *v, val)
                 .map(|(callee, mask)| Moved {
                     callee,
                     mask,
@@ -428,13 +454,8 @@ fn is_fn_ref(tp: &Type) -> bool {
 /// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
 const REBIND_SITE: &str = "@FR-R-Rebind's site: the local's record can be the buffer";
 
-fn decide(
-    data: &Data,
-    caller: u32,
-    function: &Function,
-    v: u16,
-    val: &Value,
-) -> Result<(u32, u64), &'static str> {
+fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     let Value::Call(f, args) = val.unspan() else {
         return Err("not a call");
     };
@@ -470,12 +491,15 @@ fn decide(
         return Err(REBIND_SITE);
     }
     // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
-    // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
+    // built) is P5's (`@FR-L-CapKeep`): the move is taken only where `v` is the closure's one name.
     if fn_ref && fnref_shared(function, v) {
         return Err("another name of the frame may hold the closure");
     }
     if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(v) {
+        return Err(MIXED);
     }
     // A fn-ref local handed to such a callee is left as a record local is, once it owns its
     // closure.
@@ -582,7 +606,7 @@ fn handed_at(
 /// so the callee may free it or hand it up as the answer; the caller then lets `t` go and binds
 /// the answer as a store it owns, with no run-time test of whether the answer is `t`'s
 /// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
-/// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
+/// would run before the caller's later statements (`@FR-H-Drop`: at `t`'s block end); a view of
 /// `t` held by another local; and the store-back's own refusals.
 fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &'static str> {
     let (data, caller, function) = (cx.data, cx.caller, cx.function);
@@ -611,6 +635,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     };
     if !owns_store(function, t, false) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(t) {
+        return Err(MIXED);
     }
     // `@FR-R-LoopRecord` keeps a record a loop declares afresh on every pass, minted once and
     // refilled: the moved parameter would own it from the call on and free it, so every pass
@@ -962,7 +989,7 @@ impl CopyOps {
     /// caller's buffer and mints one per call (`w = null; OpDatabase(w)`); with S6b's copy
     /// on, the literal's guarded mint (`if present null else OpDatabase(w)`) reuses a buffer the
     /// caller made live, so the caller's identity guard has one answer
-    /// (`opt::buffer_guards::answers_live_buffer`).  A live buffer arrives cleared
+    /// (`live_buffer::answers_live_buffer`).  A live buffer arrives cleared
     /// (`@FR-H-ClearRelease`), as a literal written into it expects.
     fn mint(&self, w: u16, kt: &Value) -> Vec<Value> {
         let db = Value::Call(self.db, vec![Value::Var(w), kt.clone()]);
@@ -1383,11 +1410,11 @@ fn answers_param_whole_in(
     }) {
         return Err("the return may answer another parameter");
     }
-    // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
-    // never freed (an entry witness guards the release), which in a body owning that store
-    // keeps it forever.  A callee that writes the parameter's slot stays shared.
+    // A parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee whose body still
+    // writes the parameter's slot (`writes_slot_here`, a lowering of the compiler's) stays
+    // shared.
     // A call through a fn-ref counts as a write of every slot (a closure may write what it
-    // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
+    // captured, `@FR-L-CapWrite`); a parameter no closure of the callee captured is not reached
     // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
     let uncaptured = fn_ref && !def.variables.is_captured(p);
     if def.code.any_node(&mut |n| {

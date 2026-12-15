@@ -1,0 +1,56 @@
+diff --git b/lib/loft_opt/src/opt_lease.loft a/lib/loft_opt/src/opt_lease.loft
+index 7c6ea7067c..7c2f284722 100644
+--- b/lib/loft_opt/src/opt_lease.loft
++++ a/lib/loft_opt/src/opt_lease.loft
+@@ -361,19 +361,6 @@ fn before_part(p: Pass, node: ir::Node, after: boolean) -> boolean {
+   r
+ }
+ 
+-// Is the site `p.target` names inside `node`?
+-fn holds_target(p: Pass, node: ir::Node) -> boolean {
+-  if dc_id(node) == p.target {
+-    return true;
+-  }
+-  for c in el_ir::children(loop_shape::unspan(node)) {
+-    if holds_target(p, c) {
+-      return true;
+-    }
+-  }
+-  false
+-}
+-
+ // `Pass::before`: liveness before `node`, given liveness after it.
+ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
+   if p.target > 0 && dc_id(node) == p.target {
+@@ -381,10 +368,6 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
+   }
+   n = loop_shape::unspan(node);
+   if is_scaffold(p, n) {
+-    // A scaffold reads nothing: a site inside it has the liveness after it.
+-    if p.target > 0 && env_variable("LOFT_NO_SCAFFOLD_SITE") == null && holds_target(p, node) {
+-      p.found = if after { 2 } else { 1 };
+-    }
+     return after;
+   }
+   match n {
+diff --git b/src/lease.rs a/src/lease.rs
+index 3c7b101ace..22635cefee 100644
+--- b/src/lease.rs
++++ a/src/lease.rs
+@@ -855,16 +855,6 @@ impl Pass<'_> {
+             self.found = after.map_or(AtSite::Dead, AtSite::Live);
+         }
+         if self.is_scaffold(node) {
+-            // A scaffold reads nothing, so the liveness at a site inside it is the liveness
+-            // after it.  Left unvisited, such a site (a guarded release in an exit sequence)
+-            // read as unreached, which a caller takes as "read": the C writer then took a
+-            // deferred copy there that nothing released.  `LOFT_NO_SCAFFOLD_SITE=1` leaves it
+-            // unreached.
+-            if !crate::env_once!(std::env::var_os("LOFT_NO_SCAFFOLD_SITE").is_some())
+-                && node.any_node(&mut |n| std::ptr::eq(n, self.target))
+-            {
+-                self.found = after.map_or(AtSite::Dead, AtSite::Live);
+-            }
+             return after;
+         }
+         match node {

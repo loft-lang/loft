@@ -5,7 +5,7 @@
 // @PLN91 strand 12 — the texts of the function writer: `text_operator`, `format_long`, the
 // text arms of `scalar_operator`, `slot_operator`, `char_operator` and `misc_operator`,
 // `text_reads`, `view_choice`, `text_tail_view`, `format_into_dest`, `borrowed_bind`,
-// `held_texts`, `expand_epilogues` and `park_work_texts` of `src/c/body.rs`.
+// `held_texts`, `expand_epilogues` and `park_work_texts`.
 //
 // Not carried yet, each refused by name: a text read out of a store (`OpGetText`), a `&text`
 // parameter and the work buffer a call fills (`@FR-R-BufferReturn`), a tested borrow, a lazy
@@ -84,8 +84,9 @@ fn reads_any(node: ir::Node, v: integer, others: vector<integer>) -> boolean {
   hit[0]!
 }
 
-// `format_into_dest`: `dest += "{…}"` whose formatted value is a block `{ w = ""; writes…; w }`
-// — the writes go straight into `dest`, the work text never filled.  Answers whether it wrote
+// `format_into_dest`: `@FR-R-FormatAppend` at emission — `dest += "{…}"` whose formatted value
+// is a block `{ w = ""; writes…; w }`: the writes go straight into `dest`, the work text never
+// filled.  Answers whether it wrote
 // the statement.
 fn format_into_dest(x: Cx, w: W, dest: ir::Node, val: ir::Node, ind: integer) -> boolean {
   if (env_variable("LOFT_NO_FORMAT_INTO") ?? "0") != "0" {
@@ -675,7 +676,8 @@ fn held_texts(w: W) -> vector<text> {
   texts
 }
 
-// The `LOFT_HOLD` line of a function that holds texts, "" for one that holds none.
+// The `LOFT_HOLD` line of a function that holds texts, "" for one that holds none: a halt in a
+// unit that runs tests releases them through it (loft#2198).
 pub fn hold_line(w: W) -> text {
   slots: vector<text> = [];
   for t in held_texts(w) {
@@ -765,7 +767,6 @@ pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> tex
       rel = out[pos..out.size()].find(marker) ?? break;
       hit = pos + rel;
       ls = hit;
-      #ends "inherited"
       while ls > 0 && is_ident_byte(out.byte_at(ls - 1)) {
         ls -= 1;
       }

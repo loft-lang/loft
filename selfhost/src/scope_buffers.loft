@@ -4,7 +4,8 @@
 //
 // @PLN91 — the part of `src/scopes/buffers.rs` a record binding asks: the calls at the value
 // positions of a branch, the call a diverging `??` block delivers, and `reuse_record_buffers`.
-// `lazy_buffer_mints` acts on vector buffers, whose bindings refuse.
+// `lazy_buffer_mints` acts on vector buffers, whose bindings refuse.  Part of the scope and
+// lifetime tracker (@I60).
 
 use ir;
 use own;
@@ -14,7 +15,8 @@ use scope_scan;
 use scope_args;
 use ir_pass_tree;
 
-// port: buffers.rs fn tail_calls — the calls at the VALUE positions of a branch.
+// The calls at the VALUE positions of a branch, whose buffers
+// the binding adopts (`@FR-O-Buffer`).
 pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   u = scope_fn::unspan(v);
   match u {
@@ -32,7 +34,8 @@ pub fn tail_calls(v: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// port: buffers.rs fn coalesce_tail_calls — `{ t = call(…); if !t { return }; t }`.
+// `{ t = call(…); if !t { return }; t }`, the call a
+// diverging `??` block delivers, adopted as a branch's tail call is (loft#2219).
 pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
   ops: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
@@ -58,8 +61,16 @@ pub fn coalesce_tail_calls(v: ir::Node) -> vector<ir::Node> {
 
 // port: buffers.rs fn reuse_record_buffers — `@FR-R-Reuse`: a call's hidden RECORD buffer an
 // inner-scoped local adopts (`witness_buffer`) is minted once per activation and refilled,
-// minted lazily in front of its uses (`@FR-O-LazyBuffer`).  `code` is the body with its head
-// inits; answers the rewritten body.
+// minted lazily in front of its uses (`@FR-O-LazyBuffer`; every exit's free tolerates the
+// sentinel a path that never made the call leaves, `@FR-H-FreeNull`).  `code` is the body with
+// its head inits; answers the rewritten body.  The witness it reads is `@FR-O-Buffer`, and it
+// declines: a buffer with a dep, a view that gets no store of its own (`@FR-O-Proxy`); one whose
+// call answers an optional record with a hook, as a placeholder never built would run it at
+// exit (`@FR-H-Drop`); a result local reassigned (counted per split copy, loft#1954) unless its
+// rebind keeps what it displaces; one handed to a `&` parameter whose write-back can rebind it
+// (`@FR-B-Ref-Write`); and a witnessed one, whose witness releases by identity, never against
+// the buffer (`@FR-O-Witness`).  A buffer refilled releases what the previous call left in it
+// first (`@FR-H-ClearRelease`).
 #long "inherited"
 pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   ops: vector<ir::Node> = [];
@@ -298,141 +309,8 @@ fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out
   }
 }
 
-// port: phase.rs fn amp_rebind_params — loft#2702
-pub fn amp_rebind_params(b: ir::Bundle, create_stack: integer, code: ir::Node, f: ir::Function, d_nr: integer) -> vector<integer> {
-  cache: vector<ParamReassigns> = [];
-  own_ops = own::ops_of(b);
-  out: vector<integer> = [];
-  amp_rebind_params_walk(b, own_ops, create_stack, code, f, d_nr, cache, out);
-  out.sort();
-  out
-}
-
-fn is_hidden_param_var(b: ir::Bundle, f: ir::Function, d_nr: integer, v: integer) -> boolean {
-  def = b.data.definitions[d_nr];
-  if def == null {
-    return false;
-  }
-  for a in def!.attributes {
-    if a.hidden && scope_fn::var(f, a.name) == v {
-      return true;
-    }
-  }
-  false
-}
-
-fn amp_rebind_params_walk(b: ir::Bundle, own_ops: own::Ops, create_stack: integer, n: ir::Node, f: ir::Function, d_nr: integer, cache: vector<ParamReassigns>, out: vector<integer>) {
-  u = scope_fn::unspan(n);
-  match u {
-    NdCall { def_nr: callee, args } => {
-      attrs = b.data.definitions[callee]!.attributes;
-      for a in args {
-        i = a#index;
-        match scope_fn::unspan(a) {
-          NdCall { def_nr: cs, args: cargs } => if cs == create_stack && len(cargs) > 0 {
-            match scope_fn::unspan(cargs[0]!) {
-              NdVar { n: v } => if !scope_fn::has(out, v)
-                && scope_fn::is_argument(f, v)
-                && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar)
-                && !scope_fn::is_compiler_generated(f, v)
-                && scope_fn::rebind_orig(f, v) < 0
-                && !is_hidden_param_var(b, f, d_nr, v)
-                && i < len(attrs)
-                && is_amp_rebindable_heap(attrs[i]!.typedef[0] ?? ir::TyVoid) {
-                rb = callee_param_rebinds_owned(b, own_ops, callee, cache);
-                if rb[i] ?? false {
-                  out += [v];
-                }
-              },
-              _ => {}
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in scope_fn::children(u) {
-    amp_rebind_params_walk(b, own_ops, create_stack, c, f, d_nr, cache, out);
-  }
-}
-
-fn param_attr_of(b: ir::Bundle, fn_nr: integer, v: integer, n_params: integer) -> integer {
-  df = b.data.definitions[fn_nr]!;
-  vs = df.variables.variables;
-  if v < 0 || v >= len(vs) || !vs[v]!.argument {
-    return -1;
-  }
-  nm = vs[v]!.name;
-  for at in df.attributes {
-    if at#index < n_params && at.name == nm {
-      return if at.hidden { -1 } else { at#index };
-    }
-  }
-  -1
-}
-
-fn callee_param_rebinds_owned(b: ir::Bundle, own_ops: own::Ops, fn_nr: integer, cache: vector<ParamReassigns>) -> vector<boolean> {
-  for e in cache {
-    if e.fn_nr == fn_nr {
-      return [for f in e.flags { f }];
-    }
-  }
-  def = b.data.definitions[fn_nr]!;
-  n = len(def.attributes);
-  empty: vector<boolean> = [for _ in 0..n { false }];
-  idx = len(cache);
-  cache += [ParamReassigns { fn_nr: fn_nr, flags: empty }];
-  if len(def.code) == 0 || def.code[0]! is NdNull || n == 0 {
-    return [for _ in 0..n { false }];
-  }
-  out: vector<boolean> = [for _ in 0..n { false }];
-  collect_param_rebinds_owned(b, own_ops, def.code[0]!, fn_nr, n, out, cache);
-  prev = cache[idx]!.flags;
-  merged: vector<boolean> = [for k in 0..n { prev[k]! || out[k]! }];
-  cache[idx].flags = merged;
-  [for f in merged { f }]
-}
-
-fn collect_param_rebinds_owned(b: ir::Bundle, own_ops: own::Ops, code: ir::Node, fn_nr: integer, n_params: integer, out: vector<boolean>, cache: vector<ParamReassigns>) {
-  u = scope_fn::unspan(code);
-  match u {
-    NdSet { var: v, inner } => {
-      a = param_attr_of(b, fn_nr, v, n_params);
-      if a >= 0 && !(scope_fn::unspan(inner) is NdNull) && (own::ownership_of(b, own_ops, fn_nr, inner) is Owned) {
-        out[a] = true;
-      }
-    },
-    NdCall { def_nr: callee, args } => {
-      cd = b.data.definitions[callee]!;
-      if len(cd.code) > 0 && !(cd.code[0]! is NdNull) {
-        inner = callee_param_rebinds_owned(b, own_ops, callee, cache);
-        for arg in args {
-          i = arg#index;
-          if i < len(inner) && inner[i]! {
-            match scope_fn::unspan(arg) {
-              NdVar { n: v } => {
-                a = param_attr_of(b, fn_nr, v, n_params);
-                if a >= 0 {
-                  out[a] = true;
-                }
-              },
-              _ => {}
-            }
-          }
-        }
-      }
-    },
-    _ => {}
-  }
-  for child in scope_fn::children(u) {
-    collect_param_rebinds_owned(b, own_ops, child, fn_nr, n_params, out, cache);
-  }
-}
-
 // port: buffers.rs fn free_ops
-fn free_ops(b: ir::Bundle) -> vector<integer> {
+pub fn free_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefOrHandUp", "OpFreeRefTag", "OpStoreTag", "OpDistinctStore"] {
     d = scope_fn::def_nr(b, nm);
@@ -454,7 +332,8 @@ fn null_init_at(ops: vector<ir::Node>, av: integer) -> integer {
   -1
 }
 
-// port: buffers.rs fn releases_what_it_held
+// Does a refilled buffer of type `t` hold anything to
+// release?  Read on the base type: a nullable buffer has the record's shape (`@FR-N-Shape`).
 fn releases_what_it_held(b: ir::Bundle, t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyReference { n } => {
@@ -470,7 +349,8 @@ fn releases_what_it_held(b: ir::Bundle, t: ir::TypeT) -> boolean {
   }
 }
 
-// port: data.rs fn is_scalar
+// A scalar lives inline in its slot and owns no store (formal/types.md's scalar/heap split);
+// a `τ?` scalar answers as `τ`, stored in `τ`'s own width with an in-band sentinel (@C90).
 fn is_scalar(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyInteger => true,

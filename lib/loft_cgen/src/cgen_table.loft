@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/c/body/table_handle.rs` (`@FR-R-TableHandle`): a hash of linked
+// @PLN91 strand 12 — `@FR-R-TableHandle` in the C: a hash of linked
 // records under one integer key that a function reaches twice, or in a loop, is reached
 // through a handle that remembers its table.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

@@ -337,6 +337,9 @@ pub(crate) const VAR_CONST_VIEW: u32 = 81;
 /// C23-R7 — the compiler made the variable (`Function::made`): a variable read back keeps the
 /// kind its parse gave, which [`Function::label`] reads.
 pub(crate) const VAR_MADE: u32 = 82;
+/// `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the loft
+/// port's scope pass reads it.
+pub(crate) const VAR_JOIN_MOVED: u32 = 83;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1844,6 +1847,7 @@ mod tests {
         assert_eq!(pos(ids.variable, "pattern_capture"), VAR_PATTERN_CAPTURE);
         assert_eq!(pos(ids.variable, "const_view"), VAR_CONST_VIEW);
         assert_eq!(pos(ids.variable, "made"), VAR_MADE);
+        assert_eq!(pos(ids.variable, "join_moved"), VAR_JOIN_MOVED);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

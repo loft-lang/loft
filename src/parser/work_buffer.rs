@@ -9,7 +9,7 @@
 //! a copy of it, which is how `for x in v` reads it — is an operand of a vector operator that
 //! reads or writes the vector IN PLACE, `v` becomes a hidden `vector<τ>` parameter marked a
 //! work buffer: every call site supplies it as the per-site work-ref a return buffer already
-//! takes (`add_defaults`' vector arm; minted once per activation by `(O-LazyBuffer)`, freed
+//! takes (`add_defaults`' vector arm; minted once per activation by `@FR-O-LazyBuffer`, freed
 //! at the caller's exit), and the callee CLEARS it where the declaration stood.  A callee
 //! handed the null sentinel takes the rebound-parameter road at that same site — the shape
 //! the parser emits for `if c { v = [] } else { v.clear() }` on a by-value vector parameter:
@@ -77,59 +77,76 @@ impl Parser {
             }
             calls = Some(graph);
         }
+        self.seed_placed_work_buffers();
         if self.work_buffer_promoted.is_empty() {
             return;
         }
-        self.patch_work_buffer_callers();
         // The transitive clause: a caller's work-ref handed only to work-buffer parameters is
         // itself a non-escaping vector local, so it is promoted onward and the buffer climbs
-        // to the outermost frame that loops.  Each round promotes the refs the last one's
-        // patching minted.  A caller on a cycle with its callee is what could keep this
-        // going — every promotion there gains the callee a parameter and the caller a fresh
-        // ref for it — so that is declined; the round cap bounds anything the cycle test
-        // misses, and stopping after any patch leaves every buffer minted by its caller.
+        // to the outermost frame that loops.  A caller on a cycle with its callee is what
+        // could keep this going — every promotion there gains the callee a parameter and the
+        // caller a fresh ref for it — so that is declined.
         //
-        // The first round reads every definition: a ref an earlier entry's patch minted in
-        // this data is a candidate too.  A later round reads only the definitions the last
-        // patch changed.  Only a patch mints a work-ref, and whether one is admitted
-        // (`admit_work_ref`) reads its own definition's code and variables, the callee's
-        // attribute at the argument's position and the static call graph: none of these
-        // changes for a definition no patch touched, so it would answer as it did the round
-        // before.  Each round goes in definition order.
+        // Callees first, one strongly connected group of the call graph at a time: a caller
+        // is patched once every callee outside its group is final, so it takes each callee's
+        // buffers in one patch, in the order its body names them, as it does a callee placed
+        // from a header.  So what a function's buffers are and how they are numbered does
+        // not depend on the order the build reached the files in (`@PLN249`).  A group is
+        // patched and promoted again while a round promotes something: a member's new buffer
+        // reaches a fellow member's call only on the next patch.  The round cap bounds
+        // anything the cycle test misses, and every round ends on a patch, so every buffer is
+        // minted by its caller.
         const MAX_ROUNDS: usize = 16;
         let calls = calls.unwrap_or_else(|| static_calls(&self.data));
-        let mut patched: HashSet<u32> = (0..n_defs).collect();
-        for round in 0..MAX_ROUNDS {
-            let mut worklist: Vec<u32> = patched.into_iter().collect();
-            worklist.sort_unstable();
-            let mut next = HashSet::new();
-            for &d in &worklist {
-                crate::data::checkpoint_def("parse/work-buffers/onward", &self.data, d);
-                if self.work_buffer_def_decline(d, &addr_taken).is_some() {
-                    continue;
+        let trace = crate::keys::trace_work_buffer();
+        for group in callee_first_groups(&calls, n_defs) {
+            for round in 0..MAX_ROUNDS {
+                self.patch_callers_in(&group);
+                let mut promoted = false;
+                for &d in &group {
+                    crate::data::checkpoint_def("parse/work-buffers/onward", &self.data, d);
+                    if self.work_buffer_def_decline(d, &addr_taken).is_some() {
+                        continue;
+                    }
+                    if self.promote_work_refs_in(d, &calls) > 0 {
+                        self.work_buffer_promoted.insert(d);
+                        promoted = true;
+                    }
                 }
-                if self.promote_work_refs_in(d, &calls) > 0 {
-                    next.insert(d);
+                if !promoted {
+                    break;
+                }
+                if round + 1 == MAX_ROUNDS {
+                    self.patch_callers_in(&group);
+                    if trace {
+                        eprintln!(
+                            "[work-buffer] fn={} the transitive clause stopped at its cap of {MAX_ROUNDS} rounds",
+                            self.data.def(group[0]).name()
+                        );
+                    }
                 }
             }
-            if crate::keys::trace_work_buffer() {
+        }
+    }
+
+    /// @PLN249 B5 — every function that declares a work buffer is one whose calls Phase B
+    /// patches: `add_defaults` leaves a callee's trailing work buffers to Phase B, whatever
+    /// declared them.  Phase A's and the result clause's are in the set already; a function
+    /// placed from its header (`headers::place`) had its own before any caller was parsed.
+    fn seed_placed_work_buffers(&mut self) {
+        let placed: Vec<u32> = (0..self.data.definitions())
+            .filter(|d| !self.work_buffer_promoted.contains(d))
+            .filter(|&d| self.data.def(d).attributes().iter().any(|a| a.work_buffer))
+            .collect();
+        if crate::keys::trace_work_buffer() {
+            for &d in &placed {
                 eprintln!(
-                    "[work-buffer] transitive round {round}: {} definition(s) read, {} promoted onward",
-                    worklist.len(),
-                    next.len()
+                    "[work-buffer] fn={} placed with its work buffers",
+                    self.data.def(d).name()
                 );
             }
-            if next.is_empty() {
-                return;
-            }
-            self.work_buffer_promoted.extend(next);
-            patched = self.patch_work_buffer_callers();
         }
-        if crate::keys::trace_work_buffer() {
-            eprintln!(
-                "[work-buffer] the transitive clause stopped at its cap of {MAX_ROUNDS} rounds"
-            );
-        }
+        self.work_buffer_promoted.extend(placed);
     }
 
     /// The transitive clause for one definition: the number of its work-refs promoted.
@@ -256,6 +273,17 @@ impl Parser {
                 if !callee.attributes().get(i).is_some_and(|at| at.work_buffer) {
                     why.get_or_insert("handed to other than a work-buffer parameter");
                 } else if reaches(calls, *c, d) {
+                    if crate::keys::trace_work_buffer() {
+                        eprintln!(
+                            "[work-buffer] fn={} cycle through {}",
+                            self.data.def(d).name(),
+                            call_path(calls, *c, d)
+                                .iter()
+                                .map(|&p| self.data.def(p).name())
+                                .collect::<Vec<_>>()
+                                .join(" → ")
+                        );
+                    }
                     why.get_or_insert("its callee is on a cycle with this function");
                 } else {
                     handed += 1;
@@ -297,7 +325,7 @@ impl Parser {
         }
         // A hook is called by the drop and copy sites the scope pass places after this, with
         // the record alone (`Data::drop_hook_nr`, `lease::copy_hook_nr`): no caller there takes a
-        // buffer, so a hidden parameter would be one argument short (loft#2320).
+        // buffer, so a hidden parameter would be one argument short (`@FR-R-WorkBuffer`).
         if self.data.is_drop_function(d) || def.name().ends_with(crate::data::Data::COPY_SUFFIX) {
             return Some("a drop or copy hook");
         }
@@ -540,17 +568,16 @@ impl Parser {
     /// declares — `add_defaults`' vector arm mints the per-site work-ref, exactly as it does
     /// for a return buffer — and each buffer minted here gets the top-level null-init the
     /// parser's preamble would have given it.
-    /// Answers the definitions it patched.
-    fn patch_work_buffer_callers(&mut self) -> HashSet<u32> {
+    /// Patches the definitions `callers` names, in that order.
+    fn patch_callers_in(&mut self, callers: &[u32]) {
         let promoted = self.work_buffer_promoted.clone();
-        let mut patched = HashSet::new();
         // The pool persists across rounds: a later round's new call sites in a frame take the
         // buffers its earlier rounds minted (or forwarded, once promoted onward).
         let mut pool = std::mem::take(&mut self.work_buffer_pool_kept);
         if !crate::keys::work_buffer_pool_enabled() {
             pool.clear();
         }
-        for c in 0..self.data.definitions.len() as u32 {
+        for &c in callers {
             crate::data::checkpoint_def("parse/work-buffers/patch-callers", &self.data, c);
             let calls_promoted = self.data.def(c).code.any_node(&mut |v| {
                 matches!(v, Value::Call(d, args) if promoted.contains(d) && args.len() < self.data.attributes(*d))
@@ -558,7 +585,6 @@ impl Parser {
             if !calls_promoted {
                 continue;
             }
-            patched.insert(c);
             let saved_ctx = self.context;
             std::mem::swap(
                 &mut self.vars,
@@ -574,7 +600,9 @@ impl Parser {
             if crate::keys::work_buffer_pool_enabled() {
                 self.work_buffer_pool = Some(std::mem::take(&mut pool));
             }
+            self.filling_work_buffers = true;
             self.patch_tret_call(&mut code, &promoted);
+            self.filling_work_buffers = false;
             if let Some(p) = self.work_buffer_pool.take() {
                 pool = p;
             }
@@ -594,7 +622,6 @@ impl Parser {
             self.context = saved_ctx;
         }
         self.work_buffer_pool_kept = pool;
-        patched
     }
 }
 
@@ -680,16 +707,59 @@ pub(super) fn static_calls(data: &Data) -> CallGraph {
     CallGraph { starts, callees }
 }
 
-/// Can `from` reach `to` through direct calls (`from == to` included)?
+/// Can `from` reach `to` through direct calls (`from == to` included)?  Asked once per call
+/// handing a work buffer on, so the walk marks definitions in a vector indexed by number
+/// rather than a hashed set: a call graph holds every definition of the program.
+/// The definitions `0..n` in groups, callees first: each group is a strongly connected part
+/// of the call graph (a single definition that does not call itself is a group of one), and
+/// every definition a group calls outside itself is in an earlier group.
+pub(super) fn callee_first_groups(calls: &CallGraph, n: u32) -> Vec<Vec<u32>> {
+    crate::frame_calls::sccs_of_all(n, &|d| calls.of(d).to_vec())
+}
+
+/// The calls [`reaches`] follows from `from` to `to`, both ends included; empty when it does
+/// not reach.  For the trace that names why a buffer stays a local (`LOFT_TRACE_WORK_BUFFER`).
+pub(super) fn call_path(calls: &CallGraph, from: u32, to: u32) -> Vec<u32> {
+    let mut parent: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let mut stack = vec![from];
+    parent.insert(from, from);
+    while let Some(d) = stack.pop() {
+        if d == to {
+            let mut path = vec![d];
+            let mut at = d;
+            while at != from {
+                at = parent[&at];
+                path.push(at);
+            }
+            path.reverse();
+            return path;
+        }
+        for &c in calls.of(d) {
+            if let std::collections::hash_map::Entry::Vacant(e) = parent.entry(c) {
+                e.insert(d);
+                stack.push(c);
+            }
+        }
+    }
+    Vec::new()
+}
+
 pub(super) fn reaches(calls: &CallGraph, from: u32, to: u32) -> bool {
-    let mut seen = HashSet::from([from]);
+    // A number past the graph (a definition made after it was built) calls nothing.
+    let mut seen = vec![false; calls.len().max(from as usize + 1)];
+    seen[from as usize] = true;
     let mut stack = vec![from];
     while let Some(d) = stack.pop() {
         if d == to {
             return true;
         }
         for &c in calls.of(d) {
-            if seen.insert(c) {
+            let at = c as usize;
+            if at >= seen.len() {
+                seen.resize(at + 1, false);
+            }
+            if !seen[at] {
+                seen[at] = true;
                 stack.push(c);
             }
         }
@@ -1053,9 +1123,9 @@ impl Walk<'_> {
 
     /// A loft-bodied callee may take a tracked vector at parameter `i` BY VALUE when its
     /// answer cannot hold it.  A by-value heap parameter is a view for the call's duration
-    /// (F-ParamHeap) that no store of the callee's retains by identity — a field store or a
-    /// bind copies (B-Copy), a link cannot be stored, and a rebind (F-ParamRebind) is the
-    /// callee's own store, released at its exit against the entry witness — so the store
+    /// (`@FR-F-ParamHeap`) that no store of the callee's retains by identity — a field store
+    /// or a bind copies (`@FR-B-Copy`), a link cannot be stored, and the parameter is never
+    /// rebound (`@FR-F-ParamNoAssign`) — so the store
     /// leaves the callee only through its ANSWER: `heap_return_delivery` is the one home of
     /// "does this function's result view an argument" (a `View` names a parameter's store),
     /// a field of a returned record may view a parameter on its own (O-ViewField), which the
@@ -1065,10 +1135,7 @@ impl Walk<'_> {
     /// is judged by the operator lists alone.
     fn loft_callee_admits(&self, d: u32, i: usize) -> bool {
         let def = self.data.def(d);
-        if def.def_type() != DefType::Function
-            || !def.rust().is_empty()
-            || !matches!(def.code().unspan(), Value::Block(_))
-        {
+        if !self.data.has_loft_body(d) {
             return false;
         }
         let Some(a) = def.attributes().get(i) else {

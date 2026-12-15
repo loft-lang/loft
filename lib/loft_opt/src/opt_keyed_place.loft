@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/keyed_place.rs`: `@FR-R-InPlaceLiteral`'s KEYED clause,
+// @PLN91 strand 12 — `@FR-R-InPlaceLiteral`'s KEYED clause,
 // `h[k] = R { … }` written into the record the collection claims for it.
 //
 // The plain form builds the literal in a store of its own and `OpSetKeyed` copies it in; here

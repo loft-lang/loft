@@ -271,6 +271,9 @@ impl Parser {
         // file may hold its declarations "in any order", so this must stay re-typeable —
         // the same first-pass escape `call_op` takes for an unresolved operand.
         let subject_unresolved = self.first_pass && subject_type.is_unknown();
+        if subject_unresolved {
+            self.note_pass1_unresolved();
+        }
 
         // @PLN35 PC1 — a CURSOR subject (a struct with a `vector<T>` source field + an integer
         // `pos` field) PREFIX-consumes: route to the vector-match over its source with cursor mode
@@ -557,6 +560,7 @@ impl Parser {
 
             // accept `Library::Variant` or `EnumName::Variant` qualified patterns.
             // The `::` resolves the right-hand identifier in the named scope.
+            let qualified = self.lexer.peek_token("::");
             let Some(pattern_name) = self.pattern_path_tail(&first_ident) else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
@@ -673,14 +677,58 @@ impl Parser {
             // for plain struct match, the pattern name must match the struct type.
             // There is no discriminant — the arm always matches.
             if is_plain_struct {
-                if variant_def_nr != e_nr && !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "'{}' does not match struct type {}",
-                        pattern_name,
-                        self.data.def(e_nr).name()
-                    );
+                // `@FR-P-Point` × `@FR-F-Surface` — `lib::S { … }` names the struct the
+                // qualifier's library declares, as `lib::S { … }` does when it builds one; a bare
+                // `S` that only a bare `use lib;` provides is refused with that cure, as a written
+                // type is.
+                let named = if qualified {
+                    let source = self.data.get_source(&first_ident);
+                    if source == u16::MAX && !self.first_pass {
+                        diagnostic!(self.lexer, Level::Error, "Unknown library '{first_ident}'");
+                    }
+                    if source != u16::MAX
+                        && source != self.data.source
+                        && !self.first_pass
+                        && let Some(msg) = self.data.qualified_refusal(
+                            source,
+                            &first_ident,
+                            &pattern_name,
+                            &self.lexer.pos().file,
+                        )
+                    {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    }
+                    if source == u16::MAX {
+                        e_nr
+                    } else {
+                        self.data.source_nr(source, &pattern_name)
+                    }
+                } else {
+                    variant_def_nr
+                };
+                if named != e_nr && !self.first_pass {
+                    let cure = if named == u32::MAX && !qualified {
+                        self.data
+                            .import_cure("Undefined type", &pattern_name, self.data.source)
+                    } else {
+                        None
+                    };
+                    if let Some(msg) = cure {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    } else {
+                        let written = if qualified {
+                            format!("{first_ident}::{pattern_name}")
+                        } else {
+                            pattern_name.clone()
+                        };
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{}' does not match struct type {}",
+                            written,
+                            self.data.def(e_nr).name()
+                        );
+                    }
                 }
                 let (struct_arms, exhaustive) = self.parse_match_struct_arm(
                     e_nr,
@@ -1527,10 +1575,19 @@ impl Parser {
             let fact = std::mem::take(&mut self.operand_fact);
             self.match_arm_facts.push(fact); // @PLN187
         }
-        if (bare_null && matches!(arm_code.unspan(), Value::Null))
-            || (block_arm && self.block_tail_null_literal)
-        {
+        let written_null = (bare_null && matches!(arm_code.unspan(), Value::Null))
+            || (block_arm && self.block_tail_null_literal);
+        if written_null {
             self.null_literal_arms += 1;
+        }
+        // `@FR-N-Join` on pass 1 — an arm that ends in a bare `Value::Null` the source did not
+        // write is the placeholder of an expression pass 1 cannot build yet, whatever type it
+        // was given: a method call on a struct of a module parsed later is typed by its name
+        // and leaves no IR.  Marked here, the one body every arm kind parses through, it is no
+        // `null` arm to the join, so `match s { A => b.v.contains(g), _ => false }` stays
+        // `boolean`, as the `if` twin does (`first_pass_null_arm`, loft#2305).
+        if self.first_pass && !written_null && arm_body_is_null(arm_code) {
+            mark_forward_call(arm_code);
         }
         self.vars.restore_write_state(&arm_write_state);
         self.end_pattern_arm();

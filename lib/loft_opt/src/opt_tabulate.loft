@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/tabulate.rs`: `@FR-R-Tabulate`, a branchy classifier of a byte
+// @I68 — the C generator's tabulated classifiers.
+// @PLN91 strand 12 — `@FR-R-Tabulate`, a branchy classifier of a byte
 // answered from a table.  A function of one integer answering an integer, whose body this
 // evaluator can run, is evaluated for every argument in `0..256`; an argument whose evaluation
 // would overflow, answer null or reach a node the evaluator does not model declines the whole
@@ -163,7 +164,8 @@ fn eval(defs: vector<ir::Definition>, v: ir::Node, env: Env) -> Out? {
 }
 
 // `table`: the table of function `d` — its answer for every argument in `0..DOMAIN` — or an
-// empty vector when `d` is not such a classifier or one evaluation declines.
+// empty vector when `d` is not such a classifier or one evaluation declines: no fault moves
+// from a call to compile time (@C120).
 pub fn table(b: ir::Bundle, d: integer) -> vector<integer> {
   if (env_variable("LOFT_NO_TABULATE") ?? "0") != "0" || d < 0 || d >= len(b.data.definitions) {
     return [];

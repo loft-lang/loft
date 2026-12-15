@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/self_replace.rs` transcribed (`@FR-R-SelfReplace`): a vector delivered into the
+// @PLN91 — `@FR-R-SelfReplace`: a vector delivered into the
 // buffer it already is, dropped.  A view `x = OpGetField(b, 0, …)` of the body's own statement
 // list, neither it nor its buffer assigned, re-pointed or freed after the bind, makes every later
 // `OpReplaceVector(b, x, …)` a no-op: it becomes an empty `Insert`.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -73,7 +74,7 @@ fn drop_replace(n: ir::Node, replace: integer, bv: integer, x: integer, c: Count
   ir_pass_tree::with_children(n, [for k in kids { drop_replace(k, replace, bv, x, c) }])
 }
 
-// port: self_replace.rs fn drop_in — the self-replaces of one body's statement list dropped.
+// The self-replaces of one body's statement list dropped.
 fn drop_in(b: ir::Bundle, ops: vector<ir::Node>, replace: integer, field: integer, c: Count) {
   views_k: vector<integer> = [];
   views_x: vector<integer> = [];
@@ -106,7 +107,7 @@ fn drop_in(b: ir::Bundle, ops: vector<ir::Node>, replace: integer, field: intege
   }
 }
 
-// port: self_replace.rs fn rewrite_program — every proven self-replace of the program dropped.
+// Every proven self-replace of the program dropped.
 pub fn rewrite_program(b: ir::Bundle) {
   if (env_variable("LOFT_NO_SELF_REPLACE") ?? "0") != "0" {
     return;

@@ -325,7 +325,7 @@ impl Prover<'_> {
     }
 }
 
-/// C13 step 4 (`(I-Item)`, `(I-Index)`) — a move the parser FOLLOWED: a removal inside its
+/// C13 step 4 (`@FR-I-Item`, `@FR-I-Index`) — a move the parser FOLLOWED: a removal inside its
 /// `walk follow remove` block, an insert whose next statement is its `walk follow insert`
 /// fix-up.  The parser re-aimed the walk's loop variables beside it (and kept the element a
 /// removal of it takes, C14), so it moves nothing they name.  Recognised by the builder's block

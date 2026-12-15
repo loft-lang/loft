@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 / @PLN86 — `[sandbox]` policy parser and compile-time capability admission walk
-// (`src/sandbox.rs`, `src/parser/sandbox.rs`), enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
+// for `loft.toml` and the compiler, enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
 // `@FR-Cap-Trusted`, `@FR-Cap-Own`, `@FR-Cap-Read`, `@FR-Cap-Write`, `@FR-Cap-Set`, and
 // `@FR-Cap-Safe`.
+// Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
 use syntax;
@@ -157,7 +158,7 @@ fn ensure_profile(cfg: SandboxConfig, name: text) -> integer {
   len(cfg.profiles) - 1
 }
 
-// `src/sandbox.rs::parse_sandbox_config`: parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
+// Parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
 pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg = empty_sandbox_config();
   section = "";
@@ -206,7 +207,7 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg
 }
 
-// `src/test_runner.rs::sandbox_policy_for`: climb up to 4 parent directories for an active `[sandbox]`.
+// Climb up to 4 parent directories for an active `[sandbox]`.
 pub fn sandbox_policy_for(f: text, project_override: text) -> SandboxConfig {
   if project_override != "" {
     toml = "{project_override}/loft.toml";
@@ -485,6 +486,7 @@ fn display_def_name(nm: text) -> text {
   if nm.starts_with("t_") {
     i = 2;
     digits = "";
+    #decreases nm.size() - i
     while i < nm.size() && nm.byte_at(i) >= 48 && nm.byte_at(i) <= 57 {
       digits += "{nm[i..i + 1]}";
       i += 1;
@@ -682,6 +684,7 @@ fn check_sandboxed_syn_body(
   }
   work: vector<integer> = [body_idx!];
   wi = 0;
+  #ends "a walk of the body's syntax tree: each node is queued once, by its parent, and wi advances one per round"
   while wi < len(work) {
     cur_idx = work[wi]!;
     wi += 1;
@@ -724,7 +727,7 @@ fn check_sandboxed_syn_body(
     match p.nodes[d_item]! {
       SFor { binds: fbs, source } => {
         if len(fbs) == 1 {
-          src_sn = expr_struct_name(p, source, param_names, param_struct, local_struct);
+          src_sn = expr_struct_name(b, p, source, param_names, param_struct, local_struct);
           if src_sn != "" {
             local_struct += [SandboxDesig { selector: fbs[0]!, profile: src_sn }];
           }
@@ -733,10 +736,12 @@ fn check_sandboxed_syn_body(
       _ => {}
     }
   }
+  built_locals = collect_built_locals(p, work, param_names);
 
   // Walk syntax nodes of the body for `par`/`parallel`, fn-refs, locked param overrides, reads & writes.
   work2: vector<integer> = [body_idx!];
   w2 = 0;
+  #ends "a walk of the body's syntax tree: each node is queued once, by its parent, and w2 advances one per round"
   while w2 < len(work2) {
     cur_idx = work2[w2]!;
     w2 += 1;
@@ -749,7 +754,7 @@ fn check_sandboxed_syn_body(
         if par != null && !(has_prof && profile_allows(prof, "thread#update")) {
           errors += ["{pos_str}: sandboxed `{dfn.fn_name}` reaches `for … par(…)`, which needs capability `thread#update` — not granted."];
         }
-        check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, source, param_names, param_struct, local_struct, errors);
+        check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, source, param_names, param_struct, local_struct, built_locals, errors);
       }
       SParallel => {
         if !(has_prof && profile_allows(prof, "thread#update")) {
@@ -773,6 +778,8 @@ fn check_sandboxed_syn_body(
               arg_nd = p.nodes[args[lk.param_idx]!]!;
               arg_e: integer? = match arg_nd { SArg { e: ae } => ae, _ => args[lk.param_idx]! };
               overridden = true;
+              // The default when the expression written folds to it: a local or a parameter is not,
+              // whatever it holds, as a narrowing's proof is not (`@FR-N-Arith`).
               if lk.has_default_int {
                 av = eval_const_syn_int(p, arg_e, cap_info.const_ints);
                 if av != null && av! == lk.default_int { overridden = false; }
@@ -795,14 +802,14 @@ fn check_sandboxed_syn_body(
           if cname == "json" && len(args) > 0 {
             ae0: integer? = match p.nodes[args[0]!]! { SArg { e: ae } => ae, _ => args[0]! };
             if ae0 != null {
-              check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, ae0!, param_names, param_struct, local_struct, errors);
+              check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, ae0!, param_names, param_struct, local_struct, built_locals, errors);
             }
           }
         }
       }
       SMember { e: recv, name: mname, call } => {
-        if !call && recv != null {
-          sname = expr_struct_name(p, recv!, param_names, param_struct, local_struct);
+        if !call && recv != null && !syn_is_built_literal(p, recv!, built_locals) && !built_locals.contains(root_ident_of(p, recv)) {
+          sname = expr_struct_name(b, p, recv!, param_names, param_struct, local_struct);
           for tok in field_links_for(cap_info, sname, mname, "#read") {
             if !(has_prof && profile_allows(prof, tok)) {
               errors += ["{pos_str}: sandboxed `{dfn.fn_name}` reads a host field that needs capability `{tok}` — not granted."];
@@ -812,21 +819,21 @@ fn check_sandboxed_syn_body(
       }
       SHole { e: he } => {
         if he != null {
-          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, he!, param_names, param_struct, local_struct, errors);
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, he!, param_names, param_struct, local_struct, built_locals, errors);
         }
       }
       SBin { op, l, r } => {
         if op == "==" || op == "!=" {
-          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, l, param_names, param_struct, local_struct, errors);
-          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, r, param_names, param_struct, local_struct, errors);
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, l, param_names, param_struct, local_struct, built_locals, errors);
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, r, param_names, param_struct, local_struct, built_locals, errors);
         }
       }
       SMatch { subject } => {
-        check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, subject, param_names, param_struct, local_struct, errors);
+        check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, subject, param_names, param_struct, local_struct, built_locals, errors);
       }
       SStructLit { base } => {
         if base != null {
-          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, base!, param_names, param_struct, local_struct, errors);
+          check_expr_private_reads(b, cap_info, has_prof, prof, dfn, pos_str, p, base!, param_names, param_struct, local_struct, built_locals, errors);
         }
       }
       SAssign { op, target } => {
@@ -835,7 +842,7 @@ fn check_sandboxed_syn_body(
             if !mcall {
               root_var = root_ident_of(p, recv);
               if root_var == "" || !owned_locals.contains(root_var) {
-                sname = if recv != null { expr_struct_name(p, recv!, param_names, param_struct, local_struct) } else { "" };
+                sname = if recv != null { expr_struct_name(b, p, recv!, param_names, param_struct, local_struct) } else { "" };
                 app_links = field_links_for(cap_info, sname, fname, "#append");
                 upd_links = field_links_for(cap_info, sname, fname, "#update");
                 if op == "+=" && len(app_links) > 0 {
@@ -875,6 +882,7 @@ fn check_sandboxed_syn_body(
 
 fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {
   cur = idx;
+  #ends "cur descends to a child syntax node each round; the syntax tree is finite and any other node returns"
   while cur != null {
     ci = cur!;
     if ci < 0 || ci >= len(p.nodes) {
@@ -890,14 +898,40 @@ fn root_ident_of(p: syntax::Syntax, idx: integer?) -> text {
   ""
 }
 
-fn expr_struct_name(p: syntax::Syntax, idx: integer, param_names: vector<text>, param_struct: vector<text>, local_struct: vector<SandboxDesig>) -> text {
+fn expr_struct_name(b: ir::Bundle, p: syntax::Syntax, idx: integer, param_names: vector<text>, param_struct: vector<text>, local_struct: vector<SandboxDesig>) -> text {
   nd = p.nodes[idx]!;
+  match nd {
+    SMember { e: me, name: mname, call: mcall } => {
+      if mcall || me == null {
+        return "";
+      }
+      psn = expr_struct_name(b, p, me!, param_names, param_struct, local_struct);
+      if psn == "" {
+        return "";
+      }
+      for df in b.data.definitions {
+        if df.def_type == el::DT_STRUCT && (df.name == psn || df.name.ends_with("::{psn}")) {
+          for fa in df.attributes {
+            if fa.name == mname {
+              f_snames: vector<text> = [];
+              if len(fa.typedef) > 0 {
+                type_struct_names(b, fa.typedef[0]!, f_snames);
+              }
+              return if len(f_snames) > 0 { f_snames[0]! } else { "" };
+            }
+          }
+        }
+      }
+      return "";
+    },
+    _ => {}
+  }
   if nd is SStructLit { name } {
     return name;
   }
   if nd is SVecLit { items } {
     if len(items) > 0 {
-      s0 = expr_struct_name(p, items[0]!, param_names, param_struct, local_struct);
+      s0 = expr_struct_name(b, p, items[0]!, param_names, param_struct, local_struct);
       return s0;
     }
   }
@@ -917,6 +951,97 @@ fn expr_struct_name(p: syntax::Syntax, idx: integer, param_names: vector<text>, 
   ""
 }
 
+fn syn_is_built_literal(p: syntax::Syntax, idx: integer, built_locals: vector<text>) -> boolean {
+  if idx < 0 || idx >= len(p.nodes) {
+    return false;
+  }
+  nd = p.nodes[idx]!;
+  if nd is SParen { e } {
+    return e != null && syn_is_built_literal(p, e!, built_locals);
+  }
+  if nd is SName { name, member } {
+    return member == "" && built_locals.contains(name);
+  }
+  if nd is SStructLit { base } {
+    return base == null || syn_is_built_literal(p, base!, built_locals);
+  }
+  if nd is SVecLit { items } {
+    for it in items {
+      if !syn_is_built_literal(p, it, built_locals) {
+        return false;
+      }
+    }
+    return true;
+  }
+  false
+}
+
+fn collect_built_locals(p: syntax::Syntax, work: vector<integer>, param_names: vector<text>) -> vector<text> {
+  cands: vector<text> = [];
+  rejected: vector<text> = [];
+  for wi in work {
+    nd = p.nodes[wi]!;
+    match nd {
+      SLet { name: ln, amp } => {
+        if !amp && !param_names.contains(ln) && !cands.contains(ln) {
+          cands += [ln];
+        }
+      },
+      SAssign { op, target } => {
+        match p.nodes[target]! {
+          SName { name: ln, member: lm } => if lm == "" && !param_names.contains(ln) {
+            if op != "=" {
+              if !rejected.contains(ln) { rejected += [ln]; }
+            } else if !cands.contains(ln) {
+              cands += [ln];
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  active: vector<text> = [for c in cands if !rejected.contains(c) { c }];
+  changed = true;
+  #ends "each round removes at least one name from the finite `active` candidate list"
+  while changed {
+    changed = false;
+    next_act: vector<text> = [];
+    for nm in active {
+      all_built = true;
+      for wi in work {
+        nd = p.nodes[wi]!;
+        match nd {
+          SLet { name: ln, e: rhs } => if ln == nm {
+            if rhs == null || !syn_is_built_literal(p, rhs!, active) {
+              all_built = false;
+            }
+          },
+          SAssign { op, target, e: rhs } => if op == "=" {
+            match p.nodes[target]! {
+              SName { name: ln, member: lm } => if lm == "" && ln == nm {
+                if rhs == null || !syn_is_built_literal(p, rhs!, active) {
+                  all_built = false;
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      if all_built {
+        next_act += [nm];
+      } else {
+        changed = true;
+      }
+    }
+    active = next_act;
+  }
+  active
+}
+
 fn check_expr_private_reads(
   b: ir::Bundle,
   cap_info: SyntaxCapInfo,
@@ -929,9 +1054,13 @@ fn check_expr_private_reads(
   param_names: vector<text>,
   param_struct: vector<text>,
   local_struct: vector<SandboxDesig>,
+  built_locals: vector<text>,
   errors: &vector<text>
 ) {
-  sname = expr_struct_name(p, expr_idx, param_names, param_struct, local_struct);
+  if syn_is_built_literal(p, expr_idx, built_locals) || built_locals.contains(root_ident_of(p, expr_idx)) {
+    return;
+  }
+  sname = expr_struct_name(b, p, expr_idx, param_names, param_struct, local_struct);
   if sname == "" {
     return;
   }
@@ -1046,13 +1175,29 @@ fn check_reached_symbol(
 ) {
   _ = cfg;
   sym = b.data.definitions[sym_nr]!;
-  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || sym.name.starts_with("n_parallel_") {
+  // (`@FR-F-Std`, C23-R2: only the stdlib's own `parallel_…` builtin is the `par` construct the
+  // syntax walk below gates; a program's `parallel_peek` is an ordinary helper, walked as any.)
+  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || (sym.name.starts_with("n_parallel_") && sym.source == el::STD_SOURCE) {
     return;
   }
   sym_name = display_def_name(sym.name);
   lib = def_lib_name(e, b, sym_nr);
   from_lib = def_lib_name(e, b, dfn.def_nr);
   if has_prof && profile_allows_lib(prof, lib) && lib != from_lib {
+    return;
+  }
+  // @PLN24 (`CapViolation::CBinding`) — a `#c` binding enters C with no marshalling layer, so it
+  // is gated on the profile's `native_ffi`, never on its `#cap` tag: a capability says what data
+  // the script may touch, not that machine code may run in the process.  (An allow-listed
+  // library still admits it, above: the host vetted the library as a unit.)
+  if sym.c_sig != "" {
+    if has_prof && prof.native_ffi {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
     return;
   }
   cap = cap_of_def(b, sym_nr, cap_info);
@@ -1126,6 +1271,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     visited: vector<integer> = [dfn.def_nr];
     queue: vector<integer> = [dfn.def_nr];
     qi = 0;
+    #ends "qi advances one per round, and a def enters queue at most once (visited guards the push)"
     while qi < len(queue) {
       cur_d = queue[qi]!;
       qi += 1;

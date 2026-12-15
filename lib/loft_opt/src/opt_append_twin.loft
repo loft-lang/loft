@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/append_twin.rs`: `@FR-R-AppendTwin`, `X += f(args)` built in X.
+// @I68 — the C generator's append twins.
+// @PLN91 strand 12 — `@FR-R-AppendTwin`, `X += f(args)` built in X.
 //
 // The append twin `f__ap(args, X)` is f's body with X as the buffer and none of its clears: the
 // body's appends land after X's own elements, and the copy is gone.  Sound exactly when the body
@@ -46,7 +47,7 @@ pub fn views(f: ir::Function, x: integer) -> vector<boolean> {
   }
   set[x] = true;
   grew = true;
-  #ends "inherited"
+  #ends "a fixpoint: set[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for v in 0..len(f.variables) {
@@ -248,7 +249,8 @@ fn call(b: ir::Bundle, s: Scan, m: Memo, d: integer, args: vector<ir::Node>) -> 
   if name == "OpSetInt4" && first_is_b {
     return !s.written && len(args) > 2 && is_int(args[1]!, 0) && is_int(args[2]!, 0);
   }
-  // Appends into the buffer: the values may not read it.
+  // Appends into the buffer: the values may not read it.  `OpSliceVector` is the
+  // `@FR-R-ByteCopy` append of a span of another vector, its source a value too.
   if (name == "OpAppendVector" || name == "OpAppendTextBytes" || name == "OpPreAllocVector" || name == "OpSliceVector" || name.starts_with("OpPush")) && first_is_view {
     s.written = true;
     return operands(b, s, m, args, 1);
@@ -389,6 +391,8 @@ pub fn call_site(b: ir::Bundle, stmt: ir::Node, d: integer, m: Memo) -> Site {
   }
   f = b.data.definitions[d]!.variables;
   own_buf = buffer(b, d);
+  // A work buffer the caller lends (`@FR-R-WorkBuffer`) is this frame's alone, so no other
+  // argument can be a view of it.
   if f.variables[root]!.argument && (own_buf < 0 || !(views(f, own_buf)[root] ?? false)) && !opt_hoist::work_buffer_arg(b.data.definitions[d]!, root) {
     return decline(b, d, callee, "the destination is a parameter");
   }

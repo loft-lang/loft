@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Apart`, instance 4, as `src/lower/apart_records.rs` plans it: a record
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — `@FR-R-Apart`, instance 4: a record
 // of RECORD VECTORS built in a frame and handed to the functions that copy it into a collection,
 // held as one byte buffer per field in the element's own layout.  The store meets it once, at the
 // boundary: the copy of an append group.
@@ -373,6 +374,8 @@ fn node(b: ir::Bundle, p: Plan, w: RWalk, x: ir::Node) {
   }
 }
 
+// A bind of a tracked local: anything but its null init declines it, so a record a call fills
+// (the kept buffer of a function-value call) is never an owner held apart (`@FR-R-Apart`).
 fn set(b: ir::Bundle, p: Plan, w: RWalk, sv: integer, rhs: ir::Node) {
   if tracked(w, sv) {
     if !(loop_shape::unspan(rhs) is NdNull) || w.param {

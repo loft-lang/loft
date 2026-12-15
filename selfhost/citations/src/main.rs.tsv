@@ -1,3 +1,119 @@
-uncarried	126
+uncarried	0
+port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 registered	@C200	the exit codes of the command line, which the port does not replace; its test runner keeps the same table	selfhost/src/lil_test_run.loft
+registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@C101	`loft new` refuses a reserved package name; the port has no `loft new`.
+registered	@C102	The native toolchain line of `--version` and the fall-back to interpreting without a C compiler belong to the command line, which the port's driver does not replace.
+registered	@C164	The files an `--html` page carries; the port builds no page.
+registered	@C167	A shipped build reads its advisory feed at parse time and is cached against it; the port has no shipped build.
+registered	@C170	The refusal of the retired rustc writer's flags and the interpreter's live control channel are the command line's, which the port's driver does not replace.
+registered	@C3	The threaded `--html` build and its `--threads` flags; the port builds no page.
+registered	@C71	The standard library's C unit adopted for an interpreted run is the command line's set-up, which the port's driver does not replace.
+registered	@C96	`loft maintain-registry`, a maintainer's command the port does not replace.
+registered	@F48	The loft command line itself, which the port's driver does not replace.
+registered	@F53	The `--native` flag of the command line, which the port's driver does not replace.
+registered	@F54	The `--html` and `--native-wasm` flags of the command line; the port builds no page.
+registered	@F55	`loft install` and the package commands, which the port does not replace.
+registered	@FR-L-Upgrade-Source	`loft publish` records where a release's computed fields come from; the port has no publish command.
+registered	@FR-R-CSplit	The `--ship` flag that turns the split off is the command line's; the port's C writer keeps the rule.	lib/loft_cgen/src/cgen_split.loft
+registered	@FR-R-InlineLeaf	The live tier and `--html --debug` that decide its lambda clause are the command line's; the port keeps the rule in its inliner.	selfhost/src/ir_leaf_inline.loft
+registered	@P321	Cited inside the page script the `--html` build writes (a string, not a Rust comment); the port builds no page.
+registered	@PLN100	`loft check` and `loft build` in a project, commands the port does not replace.
+registered	@PLN105	The deliver reader embedded in an `--html` page; the port builds no page.
+registered	@PLN106	The `--native-android` build, which the port does not replace.
+registered	@PLN11	The program image cache, its warm load and its equivalence check are the command line's, which the port's driver does not replace.
+registered	@PLN117	The `--threads` flag and the browser thread pool of an `--html` page; the port builds no page.
+registered	@PLN12	The REPL's flags on the command line, which the port does not replace.
+registered	@PLN120	The resolution context `loft introspect` prints, which the port does not replace.
+registered	@PLN130	The copy notices drained after the scope pass and the strict-stores switch are the command line's, and the copy manifest is host tooling the port does not replace.
+registered	@PLN131	`loft fix` and the FIX lines printed under a diagnostic, which the port does not replace.
+registered	@PLN140	The profiling reports printed at the end of a run, which the port's driver does not replace.
+registered	@PLN146	The fonts and embedded files an `--html` page carries; the port builds no page.
+registered	@PLN154	The stack-shadow limit notice of a native run, which the port's driver does not replace.
+registered	@PLN159	The native artifact cache key, which the port's driver does not replace.
+registered	@PLN16	`loft debug`, which the port does not replace.
+registered	@PLN164	The copy notice of the command line's lint step asks the scope pass's answer; the copy manifest is host tooling the port does not replace.
+registered	@PLN166	The source-keyed native cache and the inputs that key it, which the port's driver does not replace.
+registered	@PLN179	The hand-over of the definition table and the end of a run, measured for a warm start of the command line, which the port's driver does not replace.
+registered	@PLN18	The engine-host live dispatch and background rebuild, which the port does not replace.
+registered	@PLN180	A build that ships the live tier is open world; the port has no live tier.
+registered	@PLN181	The standard library's C unit adopted for an interpreted run is the command line's set-up, which the port's driver does not replace.
+registered	@PLN196	`loft layout` and the release's layout record, commands the port does not replace.
+registered	@PLN199	The library artifact build and its partition report, which the port does not replace.
+registered	@PLN201	A shipped build is never a ledger run; the port has no shipped build.
+registered	@PLN203	The C build of `--native` and of the browser unit, driven by the command line, which the port's driver does not replace.
+registered	@PLN205	Writing the C from the program image, a command-line mode the port's driver does not replace.
+registered	@PLN206	A library compiled to its hosted C unit, built by the command line, which the port does not replace.
+registered	@PLN21	The native library build of a package, which the port does not replace.
+registered	@PLN217	The note a 32-bit build prints and the Tanmatsu app's width, which the port's driver does not replace.
+registered	@PLN225	`loft generate` refusing to write Rust stubs, a command the port does not replace.
+registered	@PLN229	The source name a native binary carries, set by the command line, which the port's driver does not replace.
+registered	@PLN237	The stores written beside the scoped image for the comparison with the port; the port reads that image, it does not write it.
+registered	@PLN84	The WebSocket frame-yield of an `--html` page; the port builds no page.
+registered	@PLN86	The `[sandbox]` policy and its admission walk are kept in the port's sandbox; `sandbox-check` and the warm-load bypass are the command line's.	selfhost/src/sandbox.loft
+registered	@PLN90	The copy report printed by the command line, which the port's driver does not replace.
+registered	@PLN91	The image flags that hand the Rust compiler's images to the loft-in-loft comparison; the port reads those images, it does not write them.
+registered	@PLN97	`loft layout` and the layout bridges of an `--html` page, which the port does not replace.
+registered	@PLN98	The `--lean` and `--debug` live-tier flags, which the port's driver does not replace.
+registered	COPY_DIAGNOSTICS.md	The copy report printed by the command line, which the port's driver does not replace.
+registered	LIBRARY_DEPENDENCIES.md	The package compatibility check, which the port does not replace.
+registered	NATIVE.md	The shipped build and the native-to-interpreter fall-back, which the port's driver does not replace.
+registered	PACKAGES_C_BINDING.md	The `loft new` C-binding template, which the port does not replace.
+registered	PKG_REGISTRY.md	`loft package`, which the port does not replace.
+registered	README.md	A file `loft new` writes and the design file of the compatibility check, commands the port does not replace.
+registered	WASM_STORE_LOAD_URL.md	Cited inside the page script the `--html` build writes (a string, not a Rust comment); the port builds no page.
+registered	loft#1012	The exit codes of `loft verify-self`, which the port does not replace.
+registered	loft#1056	The rendering of a runtime error at the end of a run, which the port's driver does not replace.
+registered	loft#1059	The wasm trap report of an `--html` page; the port builds no page.
+registered	loft#1088	The network summary printed at the end of a run, which the port's driver does not replace.
+registered	loft#1136	`loft publish` and the package's declared dependencies, which the port does not replace.
+registered	loft#1137	A package command's manifest reading, which the port does not replace.
+registered	loft#1171	The profiler notice of a native run, which the port's driver does not replace.
+registered	loft#1238	The native artifacts built up front and the wasm-opt step, which the port's driver does not replace.
+registered	loft#1497	`loft verify-self` reading the stdlib the loader reads, which the port does not replace.
+registered	loft#1499	Finding the stdlib in an unpacked release bundle, which the port's driver does not replace.
+registered	loft#1684	The program cache key, which the port's driver does not replace.
+registered	loft#1751	`loft install` and the lock it writes, which the port does not replace.
+registered	loft#1801	Running a binary with no `default/` beside it, which the port's driver does not replace.
+registered	loft#1830	Cited inside the page script the `--html` build writes (a string, not a Rust comment); the port builds no page.
+registered	loft#1835	`--check` with warnings denied, which the port's driver does not replace.
+registered	loft#1858	The cached image and the warnings it replays, which the port's driver does not replace.
+registered	loft#2070	The driver-death watcher on macOS, which the port's driver does not replace.
+registered	loft#2598	The two floors a package declares, held by `loft compat`, which the port does not replace.
+registered	loft#2599	The registry releases `loft compat` lists, which the port does not replace.
+registered	loft#2864	The floor advisory of `loft compat`, which the port does not replace.
+registered	loft#665	An internal panic rendered as a loft diagnostic by the command line, which the port's driver does not replace.
+registered	loft#667	`loft install` naming a library a local copy shadows, which the port does not replace.
+registered	loft#668	The `--html` check that a call points at the loft call responsible; the port builds no page.
+registered	loft#678	The working-set loaders of an `--html` page; the port builds no page.
+registered	loft#680	The per-target builtin surface `loft` prints, which the port does not replace.
+registered	loft#681	The host a consumer supplies for an emitted wasm page; the port builds no page.
+registered	loft#684	`--` ending the command line's own options, which the port's driver does not replace.
+registered	loft#709	What an `--html` page does with a call its target cannot serve; the port builds no page.
+registered	loft#815	The advice a blocked native reader is sent, which the port's driver does not replace.
+registered	loft#830	The dependencies `loft install` resolves, which the port does not replace.
+registered	loft#831	A native build that succeeds but cannot run here, which the port's driver does not replace.
+registered	loft#851	The filesystem of an `--html` page; the port builds no page.
+registered	loft#860	The profiler notice of a native run, which the port's driver does not replace.
+registered	loft#861	`loft cache`, which the port does not replace.
+registered	loft#865	The profiler notice of a native run, which the port's driver does not replace.
+registered	loft#883	The error gate travels with the post-scope lint family, which the port keeps in one function.	selfhost/src/post_scope_lints.loft
+registered	loft#907	The Rust function each library names for its natives, read by the command line, which the port's driver does not replace.
+registered	loft#911	`loft doc` and its output kept out of unrelated repositories, which the port does not replace.
+registered	loft#913	The `loft test` target as the runner prints it, resolved by the command line, which the port's driver does not replace.
+registered	loft#916	`loft test` accepting one target, which the port's driver does not replace.
+registered	loft#925	A `loft test` target written after a flag, which the port's driver does not replace.
+registered	loft#950	The panic hook of an `--html` page; the port builds no page.
+registered	loft#954	The wasm name section an `--html` page keeps for its backtraces; the port builds no page.
+registered	loft#964	`loft test` refusing a compile-target flag it does not implement, which the port's driver does not replace.
+registered	loft#966	`loft install` naming a package from its manifest, which the port does not replace.
+registered	loft#968	`loft install` declaring a dependency it locked, which the port does not replace.
+registered	loft#970	A rooted `loft test` target on Windows, resolved by the command line, which the port's driver does not replace.
+registered	loft#985	The post-scope lint family in one place, which the port keeps in one function.	selfhost/src/post_scope_lints.loft
+registered	tests//abs/x.loft	An example path in a comment, not a citation.
+registered	tests/01-smoke.loft	The test file `loft new` writes, named in a comment, not a citation.
+registered	tests/draw.loft	An example path in a comment, not a citation.
+registered	tests/t1.loft	An example path in a comment, not a citation.
+registered	tests/unit	An example path in a comment, not a citation.
+registered	@C67	the port owes it: it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)

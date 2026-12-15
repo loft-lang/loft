@@ -24,7 +24,6 @@
 fn one_byte_slices(s: text, from: integer, till: integer) -> text {
   out = "";
   k = from;
-  #ends "inherited"
   while k < till {
     out += s[k..k + 1];
     k += 1;

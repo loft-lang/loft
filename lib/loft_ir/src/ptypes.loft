@@ -3,7 +3,7 @@
 
 // @PLN91 — the C runtime's parse table (`loft_ptypes`) built at run time from the run image's
 // schema, for the loft runner's text parses (`t as vector<T>`, `json_parse`): the rows the C
-// backend writes at compile time (src/c/parse.rs, `parse_type` / `parse_table` / `parse_field`),
+// backend writes at compile time (`parse_type` / `parse_table` / `parse_field`),
 // the same facts, handed to crt one row at a time.
 
 use ir;
@@ -179,7 +179,8 @@ fn has_default(f: ir::DbField) -> boolean {
 
 // `Stores::zero_default` (`derive_facts`): is `tp`'s default all zero bytes — no nullable
 // field, no declared default, no text, no `type` tag, recursively; an enum's is its zero tag,
-// except a `JsonValue`'s, whose default is `JNull`.
+// except a `JsonValue`'s, whose default is `JNull`.  A type that answers yes gets no prefill image:
+// a fresh element is the one zero fill (`@FR-R-FieldAppend`'s bare clause).
 pub fn zero_default(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
   t = ts[tp];
   if t == null {
@@ -352,7 +353,7 @@ fn record_row(ts: vector<ir::DbType>, tp: integer, fields: vector<ir::DbField>, 
         gheld = false;
         gnull = false;
         gk = 0;
-        #ends "inherited"
+        #decreases len(gm!) - (gk + 2)
         while gk + 2 < len(gm!) {
           gheld = gheld || (gm![gk + 1] ?? -1) == 0;
           gnull = gnull || types::nullable_element(ts, gm![gk + 2] ?? 0);

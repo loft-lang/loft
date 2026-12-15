@@ -7,7 +7,7 @@
 
 use super::Scopes;
 use super::backings::{construction_work_ref, construction_work_refs};
-use super::handoff::copy_moves_drop_from;
+use super::handoff::{copy_carries_drop, copy_moves_drop_from};
 use super::join_rewrite::branch_tail_vars;
 use crate::data::{Block, Data, Deps, Type, Value, v_set};
 use crate::variables::Function;
@@ -340,10 +340,130 @@ impl Scopes<'_> {
     /// subject into — one surviving arm, spelled without a join.  Read as "not a branch" that
     /// arm never reached [`Self::arm_bind`], so a discharged projection kept aliasing a
     /// container across a `remove` that renumbered it while the `??`-with-default spelling of
-    /// the very same read materialised (loft#1401).  One arm is still a path.
+    /// the very same read materialised.  One arm is still a path.
     ///
     /// Only a tail naming a local the block ITSELF bound qualifies, never an arbitrary
     /// variable: the value has to be one computed here for a per-path binding to mean anything.
+    /// Does the bind of `v` to `value` give its arms temps of their own
+    /// ([`Self::lift_join_arm_tails`])?  Read with `first_set` as the bind leaves it.
+    pub(super) fn lifts_arm_tails(
+        &mut self,
+        value: &Value,
+        v: u16,
+        function: &Function,
+        data: &Data,
+    ) -> bool {
+        // A RECORD only: a collection tail is lifted through `OpReplaceVector`, which reads an
+        // absent vector as empty (`[for z in v { z }]` over a `vector<integer>?` element).
+        let local_tail = if let Value::Block(bl) = value.unspan()
+            && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(_)))
+        {
+            bl.result.base().heap_def_nr().is_some()
+        } else {
+            false
+        };
+        // A write PLACE is the record the write lands in (`@FR-E-Asgn-Compound`, step 5: the
+        // write goes through the SAME temp): its arms are never lifted into copies.  Lifted, the
+        // `!` unwrap's whole-local arm (`u!.key -= 1` binds `__place_N = { test; u }`) was
+        // copied, and the write landed in the copy.
+        !function.is_place_temp(v)
+            && (Self::is_value_branch(value) || local_tail)
+            && self.arm_tails_need_binding(value, v, data, function)
+    }
+
+    /// `@FR-O-Complete`, `@FR-H-Free` — the arm lifts of each rebind in loop `lp` of a binding
+    /// live on entry, made BEFORE the body is scanned.  Such a lift is homed where the binding
+    /// lives, outside the loop, so it holds the last pass's store at every exit of the next
+    /// pass; the scan places each exit's frees as it reaches it, so a lift made at its bind is
+    /// missing from every exit ahead of that bind, and an early `return` there leaked the
+    /// store the lift held.  Made here, the lift is in every exit's sweep (null before its
+    /// first bind), and [`Self::lift_arm_tails_into`] takes it ([`Self::take_pre_lift`]).
+    /// `LOFT_NO_LOOP_PRE_LIFT=1` makes each lift at its bind.
+    pub(super) fn pre_make_loop_arm_lifts(
+        &mut self,
+        lp: &crate::data::Block,
+        function: &mut Function,
+        data: &Data,
+    ) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_LOOP_PRE_LIFT").is_some()) {
+            return;
+        }
+        for op in &lp.operators {
+            self.walk_pre_lift(op, function, data);
+        }
+    }
+
+    fn walk_pre_lift(&mut self, node: &Value, function: &mut Function, data: &Data) {
+        if let Value::Set(ov, rhs) = node.unspan() {
+            let v = *self.var_mapping.get(ov).unwrap_or(ov);
+            if let Some(&home) = self.var_scope.get(&v)
+                && (home == self.scope || self.stack.contains(&home))
+            {
+                let saved = std::mem::replace(&mut self.first_set, u16::MAX);
+                let mut tps = Vec::new();
+                if self.lifts_arm_tails(rhs, v, function, data) {
+                    self.arm_bind_types(rhs, v, function, data, &mut tps);
+                }
+                self.first_set = saved;
+                for tp in tps {
+                    let t = self.alloc_lift_var(function, &tp);
+                    self.var_scope.insert(t, home);
+                    self.lift_decl_depth.insert(t, self.loop_depth_at(home));
+                    self.pre_lifts.entry(v).or_default().push_back(t);
+                }
+            }
+        }
+        node.for_each_child(&mut |child| self.walk_pre_lift(child, function, data));
+    }
+
+    /// The types of the temps [`Self::lift_arm_tails_into`] binds the arms of `node` to, in its
+    /// order: the arms [`Self::arm_bind`] answers `Bind` for.
+    fn arm_bind_types(
+        &mut self,
+        node: &Value,
+        bound: u16,
+        function: &Function,
+        data: &Data,
+        out: &mut Vec<Type>,
+    ) {
+        match node {
+            Value::Span(b) => self.arm_bind_types(&b.1, bound, function, data, out),
+            Value::If(_, t, f) => {
+                self.arm_bind_types(t, bound, function, data, out);
+                self.arm_bind_types(f, bound, function, data, out);
+            }
+            Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
+                if let Some(last) = bl.operators.last() {
+                    self.arm_bind_types(last, bound, function, data, out);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    self.arm_bind_types(last, bound, function, data, out);
+                }
+            }
+            Value::CallRef(_, _) | Value::Call(_, _) | Value::Var(_) => {
+                if let Some(ArmBind::Bind(tp)) =
+                    self.arm_bind(node, bound, data, function, &mut false)
+                {
+                    out.push(tp);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The temp the loop's pre-pass made for the next arm of `bound` that binds one of type
+    /// `tp` ([`Self::pre_make_loop_arm_lifts`]); `None` where it made none.
+    fn take_pre_lift(&mut self, bound: u16, tp: &Type, function: &Function) -> Option<u16> {
+        let queue = self.pre_lifts.get_mut(&bound)?;
+        if queue.front().is_some_and(|&t| function.tp(t) == tp) {
+            queue.pop_front()
+        } else {
+            None
+        }
+    }
+
     pub(super) fn is_value_branch(node: &Value) -> bool {
         match node.unspan() {
             Value::If(_, _, _) => true,
@@ -631,7 +751,7 @@ impl Scopes<'_> {
             }
             Value::Call(d, _) => {
                 let def = data.def(*d);
-                if !def.is_loft_defined() {
+                if !data.loft_defined(*d) {
                     return;
                 }
                 let (returned, opt) = def.returned().peel_optional();
@@ -756,7 +876,12 @@ impl Scopes<'_> {
                 }
                 match self.arm_bind(node, bound, data, function, materialised) {
                     Some(ArmBind::Bind(tp)) => {
-                        let tmp = self.new_lift_var(function, &tp);
+                        let tmp = if let Some(t) = self.take_pre_lift(bound, &tp, function) {
+                            self.attach_pending_join_witness(t);
+                            t
+                        } else {
+                            self.new_lift_var(function, &tp)
+                        };
                         self.var_scope.insert(tmp, home);
                         self.lift_decl_depth.insert(tmp, self.loop_depth_at(home));
                         let tail = std::mem::replace(node, Value::Null);
@@ -803,7 +928,7 @@ impl Scopes<'_> {
     /// [`Self::arm_bind`] for a CALL tail: the temp its record answer takes, if it needs one.
     fn call_arm_bind(&self, d: u32, tail: &Value, bound: u16, data: &Data) -> Option<ArmBind> {
         let def = data.def(d);
-        if !def.is_loft_defined() {
+        if !data.loft_defined(d) {
             return None;
         }
         let (returned, opt) = def.returned().peel_optional();
@@ -898,9 +1023,8 @@ impl Scopes<'_> {
                     // A COLLECTION arm needs the copy EMITTED, not just a temp bound: the
                     // vector bind's copy-vs-view is decided at PARSE time, so a temp typed
                     // without deps arrives too late to be heard.  Same buffer-and-refill the
-                    // whole-vector copy takes (loft#1377's arm), reached here because the walk
-                    // NAMES a collection view on this tree — which is what made the same idea
-                    // inert where it does not (loft#1399).
+                    // whole-vector copy takes, reached here because the walk NAMES a
+                    // collection view on this tree — the same idea is inert where it does not.
                     Type::Vector(inner, _) => {
                         let wrapper = data.vector_wrapper_name(inner);
                         if data.name_type(&wrapper, data.def(self.d_nr).source) == u16::MAX {
@@ -922,7 +1046,19 @@ impl Scopes<'_> {
                 // argument back must hand back that variable's store, not a temp's.  Copying
                 // the arm there gave D-own-16's `c = maybe_b(c ?? M {}, i)` a temp that died
                 // at the statement while `c` still named it.
-                if bound == u16::MAX || *x == bound {
+                // The arm names the binding itself through the split `@FR-B-Scope` made of its name
+                // (`var_mapping`): the parser's number is the ended binding's, the bound is the
+                // split's.  A split exists only once the earlier binding ended, so an arm naming
+                // the name here can only mean the binding being rebound.  Unmapped, `x = alt(x)
+                // ?? x` after an ended `x` deep-copied `x` on every run.
+                // `LOFT_NO_SELF_REBIND_MAPPED=1` compares the parser's number.
+                let mapped =
+                    if crate::env_once!(std::env::var_os("LOFT_NO_SELF_REBIND_MAPPED").is_some()) {
+                        *x
+                    } else {
+                        *self.var_mapping.get(x).unwrap_or(x)
+                    };
+                if bound == u16::MAX || *x == bound || mapped == bound {
                     return None;
                 }
                 // A compiler temp is not a plain variable a bind may copy: a `__lift_N` is
@@ -932,7 +1068,7 @@ impl Scopes<'_> {
                 // the temp the lowering hoisted it into — the arm right above copies that same
                 // projection when it is spelled inline — and `(H-Materialise)` gives the path
                 // a store of its own, which is what makes `c = v[1] ?? d` agree with `c = v[1]`
-                // across a disturbance of `v` (loft#1401).
+                // across a disturbance of `v`.
                 //
                 // Gated on the walk's answer and not on the shape, for the reason the
                 // projection arm states: a discharge whose container is NEVER disturbed must
@@ -941,7 +1077,7 @@ impl Scopes<'_> {
                 // A hoist that holds a WHOLE local is the other exception, and it needs no walk:
                 // `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` hand the binding the local
                 // itself, which `(B-Copy)` copies wherever it is spelled — the temp only saved a
-                // second evaluation of the subject (loft#1752, `whole_value_hoists_in`).
+                // second evaluation of the subject (`whole_value_hoists_in`).
                 if function.is_compiler_generated(*x) && !self.whole_value_hoists.contains(x) {
                     if !((is_discharge_hoist(function, *x)
                         || self.arm_projection_temps.contains(x))
@@ -966,11 +1102,10 @@ impl Scopes<'_> {
                 // rewrite for a multi-assigned binding on its own, so the copy lands and the
                 // other Sets keep the fact they had.  The PROJECTION arm above never asked
                 // this question, so a `c = Box{…}; c = v[1] ?? Box{…}` differed from its
-                // inline twin only in which of the two arms the projection was spelled in
-                // (loft#1401).
+                // inline twin only in which of the two arms the projection was spelled in.
                 // A whole-value hoist bound into a binding the parser typed as a VIEW is the
                 // same kind of fact: no runtime join bind copies into a borrow, so without the
-                // lift `t = S{…}; t = (if c { s } else { null }) ?? d` aliased `s` (loft#1752).
+                // lift `t = S{…}; t = (if c { s } else { null }) ?? d` aliased `s`.
                 // An owner-typed binding keeps the runtime copy it already gets.
                 // @FR-O-Proxy asks copy — chooses whether this arm copies; authorises no free.
                 let whole_into_view = (self.whole_value_hoists.contains(x)
@@ -979,13 +1114,24 @@ impl Scopes<'_> {
                 // A binding's FIRST assignment is the exception: no other Set has given it a
                 // store yet, and the deps strip makes it an owner from here on, so a plain adopt
                 // of a variable's store would let its next rebind release that variable's — the
-                // caller's record for a parameter arm (`@FR-B-Copy`, loft#2398).  The lift copies
+                // caller's record for a parameter arm (`@FR-B-Copy`).  The lift copies
                 // the arm as the bare `at = a` copies it, and `lift_join_arm_tails` keeps the
-                // binding's own fact for a multi-assigned binding.  Not for a WITNESSED binding
-                // (`@FR-O-Witness`): its witness already names the store it holds on each path.
+                // binding's own fact for a multi-assigned binding.  A WITNESSED binding lifts on
+                // every assignment (`@FR-O-Witness`, `@FR-B-Copy`): no runtime join bind copies
+                // into it, and its witness releases what it owns without copying anything, so
+                // without the lift the binding ALIASED the local and a write through it changed
+                // that local (`x = alt(n) ?? d; x.k = 9` wrote `d.k`).  Not where the copy carries
+                // a drop hook: there it is a MOVE (`@FR-H-Move`), the source is not read again
+                // (`read-after-move`), and the binding takes the record whose hook runs at its
+                // displacement (`@FR-H-Drop`), which a lift's own release would run late.
+                // `LOFT_NO_WITNESSED_ARM_LIFT=1` leaves a witnessed binding unlifted.
+                let witnessed_lifts = self.owner_witness.contains_key(&bound)
+                    && !copy_carries_drop(function, data, bound, function.tp(*x))
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_WITNESSED_ARM_LIFT").is_some());
                 if self.multi_assigned.contains(&bound)
                     && !self.views_to_materialise.contains_key(&bound)
                     && !whole_into_view
+                    && !witnessed_lifts
                     && (self.first_set != bound || self.owner_witness.contains_key(&bound))
                 {
                     return None;
@@ -1080,8 +1226,8 @@ impl Scopes<'_> {
             crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown => {
                 // ⚠ `Own::Owned` is ALSO the `CallRef` arm's fallback for a base it cannot
                 // name — its own doc says so — so at a site that frees it is not a verdict.
-                // A second hop reaches it: `fwd = fn(q) { inner(q) }` resolves (loft#1329
-                // made a fn-ref capture resolvable) and answers `Owned` because the base
+                // A second hop reaches it: `fwd = fn(q) { inner(q) }` resolves (a fn-ref
+                // capture is resolvable) and answers `Owned` because the base
                 // arrives through the capture, while the callee's own type says the return
                 // borrows `q`.  Taking that at face value gave the temp an unwitnessed free
                 // of the CALLER's collection, one per evaluation.

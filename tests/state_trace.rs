@@ -59,10 +59,14 @@ const TWICE_PASS_1: &[&str] = &[
 ];
 
 fn run(trace: bool) -> (String, String) {
+    run_prog(PROG, if trace { "on" } else { "off" }, trace)
+}
+
+fn run_prog(src: &str, name: &str, trace: bool) -> (String, String) {
     let dir = std::env::temp_dir().join(format!("loft-state-trace-{}", std::process::id()));
     loft::file_access::create_dir_all(&dir).unwrap();
-    let prog = dir.join(if trace { "on.loft" } else { "off.loft" });
-    loft::file_access::write(&prog, PROG).unwrap();
+    let prog = dir.join(format!("{name}.loft"));
+    loft::file_access::write(&prog, src).unwrap();
     let mut cmd = loft::platform::process::harness_command(std::path::PathBuf::from(env!(
         "CARGO_BIN_EXE_loft"
     )));
@@ -111,4 +115,39 @@ fn the_trace_prints_each_point_of_a_function_and_nothing_when_off() {
         !err.contains("state "),
         "the trace printed with the switch off: {err}"
     );
+}
+
+/// A capture is reached through the closure record (`@FR-L-CapScalar`, `@FR-L-CapHeap`), so its
+/// type inside the lambda borrows nothing of the lambda's frame.  Carrying the enclosing
+/// function's dep numbers, `e` read `text["a3"]`: a local of the lambda it has nothing to do
+/// with (`LOFT_NO_CAPTURE_DEP_STRIP=1` keeps them).
+///
+/// @falsified-at: none — the receipt is this test's own run with the switch.
+///   CHANNEL: the `var` lines of the lambda on stderr, both passes.
+///   ARMED: LOFT_STATE_TRACE=1 (set by the test).
+///   WITNESS: with LOFT_NO_CAPTURE_DEP_STRIP=1 the lines read `e + text["a3"]`.
+///   HOLDS: the program prints `ay66by66` either way.
+#[test]
+fn a_capture_borrows_no_local_of_the_lambda() {
+    let src = "fn main() {
+  out = \"\";
+  for e in [\"a\", \"b\"] {
+    f = fn(s: text) -> text { a1 = 1; a2 = 2; a3 = 3; a4 = 4; a5 = 5; a6 = 6; a7 = 7; a8 = 8; a9 = 9; a10 = 10; a11 = 11; \"{e}{s}{a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11}\" };
+    out += f(\"y\");
+  }
+  println(out);
+}
+";
+    let (out, err) = run_prog(src, "capture", true);
+    assert_eq!(out, "ay66by66\n", "{err}");
+    let caps: Vec<&str> = err
+        .lines()
+        .filter(|l| {
+            l.starts_with("state ") && l.contains(" var n___lambda_main_0 ") && l.contains(" e + ")
+        })
+        .collect();
+    assert!(!caps.is_empty(), "no `var` line for the capture in:\n{err}");
+    for l in caps {
+        assert!(l.ends_with(" e + text"), "the capture borrows: {l}");
+    }
 }

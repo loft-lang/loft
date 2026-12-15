@@ -18,6 +18,10 @@
 //!   entry put goes, each `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)`, and `OpPutRef(w, c)`
 //!   follows each rebind; a rebind to another parameter keeps the guards.
 //!
+//! - A callee whose result local is renamed onto its buffer answers it (@PLN239 P3 S5): the
+//!   summary finds the buffer by the attribute's name, so a loop rebind of its result hands the
+//!   local itself as the buffer; a callee with an exit answering another store keeps its own.
+//!
 //! - The read use (@PLN239 P4 S3): the same live-buffer guard where the call sits inside a
 //!   statement (a format string, an `if` condition, an inline container) and the pooled buffer
 //!   is made live in an enclosing list; a buffer still null at the call keeps its guard.
@@ -65,6 +69,8 @@ fn introspect_path(path: &Path, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_FRESH_FNREF_REBIND")
         .env_remove("LOFT_NO_HOST_RESULT_STATIC")
         .env_remove("LOFT_NO_HOST_RESULT")
+        .env_remove("LOFT_NO_S1_STASH")
+        .env_remove("LOFT_NO_REBIND_AS_BUFFER")
         .arg("introspect")
         .arg(path);
     for (k, v) in env {
@@ -160,6 +166,38 @@ fn a_guard_over_a_call_answering_the_live_buffer_goes() {
     assert!(
         c4.contains(guard),
         "c4 IR: a callee with an exit answering another store keeps the guard\n{c4}"
+    );
+}
+
+#[test]
+fn a_callee_whose_result_local_is_renamed_onto_its_buffer_takes_the_rebound_local() {
+    let file = "239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft";
+    let handed = "d(1):ref(Cv) = n_fresh(i(3), d(1))";
+    let on = introspect(file, &[]);
+    let fresh = ir_section(&on, "n_loop_fresh");
+    assert!(
+        fresh.contains(handed),
+        "loop_fresh IR: the renamed-buffer callee answers its buffer, so the rebind hands `d`\n{fresh}"
+    );
+    let tx = ir_section(&on, "n_loop_tx");
+    assert!(
+        tx.contains("d(1):ref(Tt) = n_tx(i(3), d(1))"),
+        "loop_tx IR: a text field's record is handed too\n{tx}"
+    );
+    for (f, call) in [
+        ("n_loop_el", "n_el(i(3), __ref_2(1))"),
+        ("n_loop_rb", "__ref_2(1));"),
+    ] {
+        let ir = ir_section(&on, f);
+        assert!(
+            ir.contains(call),
+            "{f} IR: a callee with an exit answering another store keeps its buffer\n{ir}"
+        );
+    }
+    let off = introspect(file, &[("LOFT_NO_S1_STASH", "1")]);
+    assert!(
+        !ir_section(&off, "n_loop_fresh").contains(handed),
+        "loop_fresh IR under LOFT_NO_S1_STASH: no callee answers its buffer, the rebind keeps its own"
     );
 }
 

@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A tuple MEMBER's declared type is an expected type like any other (LOFT_LITERALS.md
+// § Closures), at any depth: in `((fn(integer) -> integer, integer), text)` the inner tuple
+// literal is checked against `(fn(integer) -> integer, integer)`, so `|x|` reads its parameter
+// type from it.
+//
+// Plan 246 W7 (@FR-T-Cons): the self-hosted front end seeded only the top-level members, and
+// refused the nested short lambda ("a short lambda with no `fn(…)` its position expects").
+//
+// CHANNEL: the assert.
+
+#test
+fn test_a_nested_short_lambda_reads_its_member_type() {
+  t: ((fn(integer) -> integer, integer), text) = ((|x| { x * 2 }, 1), "a");
+  f = t.0.0;
+  assert(f(4) == 8 && t.0.1 == 1 && t.1 == "a", "{f(4)} {t.0.1} {t.1}");
+}

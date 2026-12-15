@@ -37,6 +37,7 @@ use ir_loop_buffer;
 use ir_complete_write;
 use ir_loop_record;
 use ir_lift_reuse;
+use ir_rebind_buffer;
 use ir_viewer_let_go;
 use ir_witness_null;
 use sidecars;
@@ -92,15 +93,19 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
   }
 }
 
-pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vector<text> {
+pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_ivs: vector<scope::Intervals> = []) -> vector<text> {
   sops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, sops);
   ivs: vector<scope::Intervals> = [];
-  for d in b.data.definitions {
-    if d#index < upto || !ir_pass_tree::has_body(d) {
-      ivs += [empty_iv];
-    } else {
-      ivs += [scope::intervals(d.code[0]!, d.variables, sops)];
+  if len(seed_ivs) == len(b.data.definitions) {
+    ivs = seed_ivs;
+  } else {
+    for d in b.data.definitions {
+      if d#index < upto || !ir_pass_tree::has_body(d) {
+        ivs += [empty_iv];
+      } else {
+        ivs += [scope::intervals(d.code[0]!, d.variables, sops)];
+      }
     }
   }
   refused: vector<text> = [];
@@ -134,6 +139,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text) -> vect
   s15 = snap_codes(b, upto); _ = ir_loop_buffer::rewrite_program(b); refresh_live(b, upto, sops, s15, non_node, false, ivs);
   ir_complete_write::rewrite_program(b);
   s16 = snap_codes(b, upto); _ = ir_loop_record::rewrite_program(b); refresh_live(b, upto, sops, s16, non_node, false, ivs);
+  ir_rebind_buffer::rewrite_program(b);
   ir_viewer_let_go::rewrite_program(b);
   ir_witness_null::rewrite_program(b);
   s17 = snap_codes(b, upto); _ = ir_lift_reuse::rewrite_program(b); refresh_live(b, upto, sops, s17, non_node, false, ivs);
@@ -163,7 +169,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // ledger_sites, arg_copy, value_record, leaf_inline, tail_self, zero_count, exp_pow,
   // ctor_literal, stream, quiet_log, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
   // fill_loop, keyed_entry, elem_first, text_len, loop_buffer, complete_write, loop_record,
-  // viewer_let_go, witness_null, lift_reuse.
+  // rebind_buffer, viewer_let_go, witness_null, lift_reuse.
   // A closure record's borrowed capture laid out as the borrowed pointer shape.
   ir_capture_ownership::rewrite_program(b);
   // `@FR-F-ParamText` — a store-viewing text argument keeps its copy only where the call can
@@ -200,8 +206,9 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
   // would be written.
   _ = ir_quiet_log::rewrite_program(b);
-  // (`@FR-R-BoundedNest`)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
-  // copies a function's walk, and before the forward walk reshapes walks.
+  // (`@FR-R-BoundedNest`)'s reduction is its loop kernel's call (@PLN180 § Kernels): after
+  // `ir_stream`, whose walker clause copies a function's walk, and before the forward walk
+  // reshapes walks.
   _ = scope_loop_kernel::rewrite_program(b);
   // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
   _ = ir_forward_walk::rewrite_program(b);
@@ -234,6 +241,9 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-LoopRecord` — a record local minted by a literal inside a loop keeps its store
   // across the passes.
   _ = ir_loop_record::rewrite_program(b);
+  // @PLN239 P3 S5 — a call rebind hands its local as the return buffer; ahead of the let-go
+  // cut, which reads the `re_bind` answer this changes.
+  ir_rebind_buffer::rewrite_program(b);
   // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
   // guards nothing; asked of `re_bind` on the closed program.
   ir_viewer_let_go::rewrite_program(b);

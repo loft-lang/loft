@@ -143,7 +143,6 @@ fn guarded(m: integer) -> integer {
   ne = len(ea);
   s = 0;
   i = 0;
-  #ends "inherited"
   while i < ne { s += (ea[i] ?? 0) + (eb[i] ?? 7); i += 1; }
   s
 }

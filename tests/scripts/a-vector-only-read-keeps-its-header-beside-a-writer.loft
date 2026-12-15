@@ -171,7 +171,7 @@ fn steps(n: integer) -> iterator<integer> {
 }
 fn c10() -> integer {
   t = 0;
-  #ends "inherited"
+  #ends "steps(3) yields once per i in 0..3: three values"
   for x in steps(3) { t = t * 100 + x; }
   t
 }

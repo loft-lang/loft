@@ -7,9 +7,11 @@
 // byte or short kind encodes against.  One home for the front end's field reads and writes
 // (`el_ex_base::int_slot`) and the bytecode writer's linked narrow locals (`local_slot`);
 // it names no elaborator state, so the runner's writer can use it.
+// @F4 — ranged and width integer types: the bytes one occupies at rest.
 use ir;
 
-// `IntegerSpec::byte_width`: the alias's `size(n)`, else the bytes the range needs.
+// `IntegerSpec::byte_width`: the alias's `size(n)`, else the bytes the range needs.  A declared
+// width is kept at rest, never widened for the implementation's convenience (`@C83`).
 pub fn byte_width(spec: ir::IntegerSpec, nullable: boolean) -> integer {
   if spec.forced_size > 0 {
     return spec.forced_size;
@@ -19,7 +21,11 @@ pub fn byte_width(spec: ir::IntegerSpec, nullable: boolean) -> integer {
 }
 
 // `NarrowSlot::of_slot`: the kind of a slot `width` bytes wide (an op's suffix: "Byte",
-// "ShortRaw", "Int4", "Int", …) and its `min`; `narrow_vec` for a narrow-vector element.
+// "ShortRaw", "Int4", "Int", …) and its `min`; `narrow_vec` for a narrow-vector element.  A
+// non-nullable range that leaves a code spare in its width takes the plain kind
+// (`@FR-L-Narrow-Spare`): such a value takes its type's default before it reaches a slot
+// (`@FR-E-Uncomp-NN`); a nullable kind whose range fills its width gives up its bottom code to
+// null (`@FR-N-Reserve`).
 pub fn slot_of(spec: ir::IntegerSpec, nullable: boolean, width: integer, narrow_vec: boolean) -> Slot {
   unsigned_wide = spec.min >= 0 && spec.max > 2147483647;
   kind = if width == 1 {
@@ -55,6 +61,8 @@ pub fn takes_min(k: text) -> boolean {
 
 // `NarrowSlot::of_type`: the slot a narrow integer LOCAL of type `t` takes — a slot like a
 // field, never a narrow-vector element; null for the wide `integer`, which keeps its 8 bytes.
+// A linked local (`@PLN167` decision 1) holds a field's bytes (`@FR-L-Narrow-Linked`), so one
+// link reads a local and a field alike (`@FR-B-Ref-Uniform`).
 pub fn local_slot(t: ir::TypeT) -> Slot? {
   nullable = match t {
     TyOptional { inner: _ } => true,

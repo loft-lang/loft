@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Surface with @C98 — a bare `use lib;` brings in only the `lib::` qualifier, so a
+// library naming a type its mutual partner declares, through a bare `use` of it, is refused
+// where it names the type, with the import cure (loft#826's boundary note).  Rust:
+// `release_unseen_stub` and `importer_boundary_note`.  The loft-in-loft port refused the call
+// instead, "an argument converted to its parameter: TyReference to TyUnknown" (plan 246 W24).
+// @EXPECT_ERROR: `T` is declared in w24_a_lib.loft:6, which this file `use`s bare
+use w24_a_lib;
+use w24_b_lib;
+
+fn main() {
+  println("f={w24_b_lib::f(w24_a_lib::T { n: 41 })}");
+}

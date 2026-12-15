@@ -4,14 +4,13 @@
 
 // @PLN91 strand 12 — the PARAMETER-PLACE disturbance summary `@FR-R-ValueRecord`'s view leaves
 // read (@PLN164 C5): per function, the places of its parameters its body (or any loft callee it
-// hands them to) grows, reshapes, clears or overwrites — `src/scopes/disturbance.rs`'s
-// `disturbed_params_map` with the place helpers of `src/scopes/places.rs` and
-// `use_analysis::projection_walk` — and `namings_avoid_place` (`sites.rs`), the site question
+// hands them to) grows, reshapes, clears or overwrites — `disturbed_params_map` with the
+// place helpers and `use_analysis::projection_walk` — and `namings_avoid_place`, the site question
 // asked of it, and the call-side refusal of `@FR-B-Ref-Reshape`.  Kept per place: its depth (the
 // composition of a caller's place reads it), the deepest depth a growth reaches, the cause and
 // whether the event is a hand-over to a function value (`ParamDisturbance`'s `at`, `cause` and
 // `opaque`, which the refusal reads); the element index and the span decide nothing either
-// reader asks.
+// reader asks.  Part of the scope and lifetime tracker (@I60).
 
 use ir;
 use loop_shape;
@@ -29,7 +28,9 @@ pub fn add_offset(base: integer, inner: integer) -> integer {
   if base == ANY { inner } else if inner == ANY { base } else { base + inner }
 }
 
-// `same_place`: a view of `(v, f)` and a disturbance of `(w, g)` meet.
+// `same_place`: a view of `(v, f)` and a disturbance of `(w, g)` meet — the disturbance ends that
+// view and only places inside its container (`@FR-B-Disturb`); `ANY` on either side is the whole
+// variable.
 pub fn same_place(av: integer, af: integer, bv: integer, bf: integer) -> boolean {
   av == bv && (af == bf || af == ANY || bf == ANY)
 }
@@ -182,7 +183,7 @@ pub fn cause_name(c: integer) -> text {
 }
 
 // `compose_param_at`'s place and depth.
-fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
+pub fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
   field = if inner_depth == 0 || base.f == ANY || inner_f == ANY { add_offset(base.f, inner_f) } else { ANY };
   d = base.depth + inner_depth;
   Place { v: base.v, f: field, depth: if d > 255 { 255 } else { d } }
@@ -203,12 +204,17 @@ pub struct DPlace {
   // ends sit at any slot inside them, not only at the place's offset (`ParamDisturbance::span`);
   // -1 for every other event.
   pub span: integer,
+  // `ParamDisturbance::grows` — the place GROWS, whatever `cause` reports: a callee that removes
+  // and appends reports the removal, and still adds to it (`@FR-F-Ends`).
+  pub grows: boolean,
 }
 
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
 // shallower depth, the deeper deepest (past `DEEPEST_BOUND` unbounded), a removal over any
-// other cause, an opaque hand-over sticking; true when anything changed.
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer) -> boolean {
+// other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
+// moves its own container's elements and nothing a further element read reaches, so the
+// shallowest and deepest depths bound the views it ends (@C189).
+fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
       ndepth = if depth < e.depth { depth } else { e.depth };
@@ -219,9 +225,11 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       ncause = if cause == REMOVED { REMOVED } else { e.cause };
       nopaque = e.opaque || opaque;
       nspan = if span > e.span { span } else { e.span };
-      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span {
+      ngrows = e.grows || grows;
+      if ndepth == e.depth && ndeep == e.deepest && ncause == e.cause && nopaque == e.opaque && nspan == e.span && ngrows == e.grows {
         return false;
       }
+      out[e#index].grows = ngrows;
       out[e#index].depth = ndepth;
       out[e#index].deepest = ndeep;
       out[e#index].cause = ncause;
@@ -230,7 +238,7 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       return true;
     }
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span }];
+  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows }];
   true
 }
 
@@ -268,7 +276,7 @@ fn type_def_nr(t: ir::TypeT) -> integer {
 
 // The producers of one body (`disturbed_param_places`), into `out` as `[v, f, depth, cause, span]`.
 #long "inherited"
-fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
+pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
     NdCall { def_nr, args } => {
@@ -278,13 +286,17 @@ fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer
         add(out, named_place(b, args[0]!), REMOVED);
       }
       // Growth.
-      if (nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd") && len(args) > 0 {
+      // (`grown_containers`: `OpFillKeyed(parent, src, ktp, tp, fld)` names its container as
+      // `OpNewRecord(parent, tp, fld)` does, two arguments further on.)
+      keyed_fill = nm == "OpFillKeyed";
+      if (nm.starts_with("OpPush") || nm == "OpNewRecord" || keyed_fill || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed") && len(args) > 0 {
         parent = named_place(b, args[0]!);
+        tp_at = if keyed_fill { 3 } else { 1 };
         if parent.v >= 0 {
-          if nm.starts_with("OpPush") || nm != "OpNewRecord" {
+          if nm.starts_with("OpPush") || (nm != "OpNewRecord" && !keyed_fill) {
             add(out, parent, GROWN);
           } else {
-            fld = if len(args) > 2 { int_of(args[2]!) } else { null };
+            fld = if len(args) > tp_at + 1 { int_of(args[tp_at + 1]!) } else { null };
             if fld != null {
               if fld == 65535 {
                 add(out, parent, GROWN);
@@ -293,12 +305,13 @@ fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer
                 if loop_shape::unspan(args[0]!) is NdVar {
                   td = type_def_nr(vars.variables[opt_vr_shape::var_of(args[0]!)]!.type_def[0] ?? ir::TyVoid);
                   tp = if td >= 0 { b.data.definitions[td]!.known_type } else { -1 };
-                } else if len(args) > 1 {
-                  tp = int_of(args[1]!) ?? -1;
+                } else if len(args) > tp_at {
+                  tp = int_of(args[tp_at]!) ?? -1;
                 }
+                tp = if tp > 0 { tp & 32767 } else { tp };
                 off = field_position(b, tp, fld);
                 if tp >= 0 && off >= 0 {
-                  add(out, Place { v: parent.v, f: add_offset(parent.f, off), depth: parent.depth }, GROWN);
+                  add(out, Place { v: parent.v, f: if parent.depth == 0 { add_offset(parent.f, off) } else { parent.f }, depth: parent.depth }, GROWN);
                 }
               }
             }
@@ -385,6 +398,9 @@ fn add_span(out: vector<integer>, p: Place, cause: integer, span: integer) {
   }
 }
 
+// Only a VISIBLE argument slot's places are kept: the hidden return buffer is the caller's store,
+// and the value it is built into becomes the caller's only at the bind (`@FR-O-Buffer`), so the
+// callee building its result disturbs no view of the caller's.
 fn visible(def: ir::Definition, v: integer) -> boolean {
   x = def.variables.variables[v]!;
   if !x.argument || binds::is_compiler_generated(def.variables, v) {
@@ -423,7 +439,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         for r in raw {
           if r#index % 5 == 0 && raw[r#index + 3]! == cause && visible(def, r) {
             dp = raw[r#index + 2]!;
-            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!) {
+            if record(out, d, r, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!, cause == GROWN) {
               work += [d, r, raw[r#index + 1]!];
             }
           }
@@ -456,6 +472,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
     cause = REMOVED;
     opaque = false;
     span = -1;
+    grows = false;
     for e in out {
       if e.d == callee && e.slot == slot && e.f == inner {
         depth = e.depth;
@@ -463,6 +480,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         cause = e.cause;
         opaque = e.opaque;
         span = e.span;
+        grows = e.grows;
       }
     }
     if depth < 0 {
@@ -474,7 +492,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
         p = compose(base, inner, depth);
         deep = base.depth + deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span) {
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows) {
           work += [caller, p.v, p.f];
         }
       }
@@ -491,7 +509,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
   out
 }
 
-// port: disturbance.rs fn homed_payload_pos — the payload's byte offset in a `__nullable<τ>` slot
+// The payload's byte offset in a `__nullable<τ>` slot
 // (schema row `kt`) whose payload is a record of its own: the `Some` variant's `payload` field
 // holds a child record (`PtChildRec`, the layout `Data::payload_has_home` gives it).  -1 for an
 // inline payload.
@@ -531,7 +549,7 @@ fn same_slot(p: Place, q: Place) -> boolean {
   p.v == q.v && p.f == q.f && p.depth == q.depth
 }
 
-// port: disturbance.rs fn value_write_clears — does the `OpClearKeyed` at `ops[i]` open a VALUE
+// Does the `OpClearKeyed` at `ops[i]` open a VALUE
 // write: the first `OpSetEnum` of the same slot after it writes a present discriminant?  Such a
 // slot is overwritten, not emptied.
 fn opens_value_write(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> boolean {
@@ -555,10 +573,12 @@ fn opens_value_write(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> boolea
   false
 }
 
-// port: disturbance.rs fn cleared_tagged_slots, as `disturbed_param_places` reads it
+// The tagged slots a null clears, as `disturbed_param_places` reads it
 // (`@FR-H-Removed`, `@FR-B-OutOfLine`): a null written into a tagged `__nullable<τ>` slot whose
 // payload is a record of its own frees that record, so a view of the payload ends — the place
-// `(slot, field + payload offset)`, RELEASED.  A slot that a value write clears first stays.
+// `(slot, field + payload offset)`, RELEASED.  A slot that a value write clears first stays,
+// and so does an inline payload: its bytes are not freed and a view of it reads them
+// (`@FR-L-Null-Tag`, `@FR-L-Null-Which`).
 fn released_slots(b: ir::Bundle, n: ir::Node, value_write: boolean, raw: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
@@ -604,7 +624,7 @@ fn is_param(f: ir::Function, v: integer) -> boolean {
   v >= 0 && v < len(f.variables) && f.variables[v]!.argument
 }
 
-// port: disturbance.rs fn closure_capture_places — a closure's events on what it CAPTURED,
+// A closure's events on what it CAPTURED,
 // read off its capture view, each place's slot the capture's; and the calls that hand a
 // captured place on, as forward edges.
 fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<integer>, fwd: vector<integer>) {
@@ -620,7 +640,7 @@ fn capture_places(b: ir::Bundle, d: integer, out: vector<DPlace>, work: vector<i
         slot = opt_vr_fnvalue::slot_of(cv, r);
         if slot >= 0 {
           dp = raw[r#index + 2]!;
-          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!) {
+          if record(out, d, slot, raw[r#index + 1]!, dp, dp, cause, false, raw[r#index + 4]!, cause == GROWN) {
             work += [d, slot, raw[r#index + 1]!];
           }
         }
@@ -651,7 +671,7 @@ fn cap_fw_walk(b: ir::Bundle, cv: opt_vr_fnvalue::CapView, d: integer, n: ir::No
   }
 }
 
-// port: disturbance.rs fn through_fn_values — the calls through a FUNCTION VALUE in `d`'s body.
+// The calls through a FUNCTION VALUE in `d`'s body.
 // A value that holds one definition, or a parameter every call hands named functions
 // (`fn_param_targets`), forwards those definitions' facts to the parameters it is handed and to
 // the ones a closure captured; a value that may hold any may grow or remove from every heap
@@ -706,7 +726,7 @@ fn fv_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, defs: ow
           p = call_arg_place(b, a);
           if is_param(f, p.v) {
             pc = compose(p, ANY, 0);
-            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1) {
+            if record(out, d, pc.v, pc.f, pc.depth, pc.depth, REMOVED, true, -1, false) {
               work += [d, pc.v, pc.f];
             }
           }
@@ -741,6 +761,8 @@ fn fw_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, fwd: vec
 }
 
 // `Stores::top_field_containing`: the top-level field of struct `tp` holding byte `off`, -1 none.
+// The scope pass names a place inside an embedded record by its summed slot, and a reader that
+// sees only the root's own field read asks which field of the root holds it (loft#2161).
 fn top_field_containing(b: ir::Bundle, tp: integer, off: integer) -> integer {
   if tp < 0 || tp >= len(b.types) || len(b.types[tp].parts) == 0 {
     return -1;
@@ -758,12 +780,16 @@ fn top_field_containing(b: ir::Bundle, tp: integer, off: integer) -> integer {
   -1
 }
 
+// A fixed-width scalar read or write through the address it is given, which moves nothing, so a
+// naming through one reaches its own field and no other (`@FR-R-InPlace`).
 fn in_place_or_getter(nm: text) -> boolean {
   nm == "OpSetBoolean" || nm == "OpSetInt" || nm == "OpSetInt4" || nm == "OpSetInt4Raw" || nm == "OpSetCharacter" || nm == "OpSetSingle" || nm == "OpSetFloat" || nm == "OpSetByte" || nm == "OpSetByteNullable" || nm == "OpSetShort" || nm == "OpSetShortRaw" || nm == "OpSetEnum" || nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetInt4Raw" || nm == "OpGetInt4Full" || nm == "OpGetShort" || nm == "OpGetShortRaw" || nm == "OpGetShortFull" || nm == "OpGetByte" || nm == "OpGetByteNullable" || nm == "OpGetSingle" || nm == "OpGetFloat" || nm == "OpGetBoolean" || nm == "OpGetCharacter" || nm == "OpGetEnum"
 }
 
 // `namings_avoid_place`: does every naming of the watched root in `stmt` leave place
-// `(root, watch_off)` alone?
+// `(root, watch_off)` alone?  A callee that writes through the argument at all is a naming that
+// does not: a write into the viewed vector's elements moves nothing, yet a view sees it where the
+// copy it stands for would not (`@FR-O-ViewField`).
 pub fn namings_avoid_place(b: ir::Bundle, dmap: vector<DPlace>, d: integer, stmt: ir::Node, root: integer, watch_off: integer) -> boolean {
   def = b.data.definitions[d]!;
   parent = type_def_nr(def.variables.variables[root]!.type_def[0] ?? ir::TyVoid);

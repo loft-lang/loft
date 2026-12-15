@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s VALUE LOCALS and BODY gate, as
-// `src/opt/value_records/mod.rs` decides them: which locals hold a value-returned record
+// @PLN91 strand 12 — `@FR-R-ValueRecord`'s VALUE LOCALS and BODY gate:
+// which locals hold a value-returned record
 // (`value_locals_in`, every use one a tuple serves, `local_uses_ok`), whether an admitted body's
 // every result position is a value leaf (`value_body`, `retbuf_uses_ok`), and which dense
 // tuples must carry their presence (`promote_presence`).
@@ -59,7 +59,10 @@ pub fn view_offs(vr: opt_vr_layout::ValueRecords, key: integer) -> vector<intege
 }
 
 // `local_uses_ok`: is every use of local `v` in the body one a TUPLE can serve?  `phantom`: the
-// body's converted `Object` leaves when `v` is the phantom return buffer (empty otherwise).
+// body's converted `Object` leaves when `v` is the phantom return buffer (empty otherwise).  A
+// store-identity test whose other operand is a value local or a converted build's work-ref
+// releases nothing on either path, so it is moot (loft#2014) — never for a record owning a drop
+// hook, whose release is observable (`@FR-H-Drop`).
 pub fn local_uses_ok(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, value_objects: vector<boolean>) -> boolean {
   b = c.b;
   def = b.data.definitions[c.d]!;
@@ -186,7 +189,7 @@ fn ctx(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords
 }
 
 // `value_locals_in`: which locals of `d` hold a value-returned record, per variable its layout
-// key (-1 none).  A fixpoint: grow optimistically, prune to a consistent set, repeat.
+// key (-1 none); a tuple parameter is a value local its caller bound (`@FR-R-ValueLocal`).  A fixpoint: grow optimistically, prune to a consistent set, repeat.
 pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layout::ValueRecords, admitted: vector<integer>, sp: vector<boolean>) -> vector<integer> {
   def = b.data.definitions[d]!;
   nv = len(def.variables.variables);
@@ -622,7 +625,7 @@ fn scan_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<intege
 }
 
 // `promote_presence`: carry the presence where a dense tuple would otherwise be widened without
-// it; answers whether it turned any dense key into a nullable one.  `frozen` per definition: an
+// it, a dense tuple having no absent spelling (@C144); answers whether it turned any dense key into a nullable one.  `frozen` per definition: an
 // arm of a fn-ref dispatch, which keeps its ABI.
 pub fn promote_presence(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, cand: vector<integer>, frozen: vector<boolean>, sp: vector<boolean>) -> boolean {
   want = Want { params: [], fns: [for _ in cand { false }] };

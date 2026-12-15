@@ -1,0 +1,10 @@
+// @FR-R-WorkBuffer probe: a loop in this file calls a function of another file.
+// Run: loft --lib lib main.loft — prints 2000021000000.  LOFT_TRACE_WORK_BUFFER=1 shows `outer`'s buffer promoted.
+use vlib;
+fn main() {
+  total = 0;
+  for i in 0..2000000 {
+    total += vlib::outer(i);
+  }
+  println("{total}");
+}

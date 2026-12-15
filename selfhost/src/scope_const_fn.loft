@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/const_fn.rs` transcribed: `@FR-R-Const`.  A function whose body is one vector
+// @PLN91 — `@FR-R-Const`.  A function whose body is one vector
 // literal has a constant twin `__const_<name>` (`Definition::literal_const`, the image's
 // `const_linked`): its body copies the twin (`OpAppendVector(v, OpConstRef(k), elem)`), and a
 // call of such a function whose result is only read (`use_analysis::read_only_uses`) answers a
 // view of the constant (`OpConstRef(k)`), its buffer's guarded mints dropped where nothing else
 // names it.  Run by `check` on the settled body after `rebind_place`, as Rust's is.  Rust keys
 // the admitted calls by their address; here by their path through the body.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -49,7 +50,7 @@ struct Cx {
   buffers: vector<integer>
 }
 
-// port: const_fn.rs fn rewrite
+// Rewrite every admitted call of a literal-bodied function in `d_nr`; a no-op under the switch.
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_CONST_VIEW") != null || b.data.definitions[d_nr]!.def_type != 1 {
     return code;
@@ -71,7 +72,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
       }
     }
     moved = true;
-    #ends "inherited"
+    #ends "a fixpoint: each round that goes on turns one more ro.ok entry false, and none turns back"
     while moved {
       moved = false;
       for k in 0..len(ro.alias_w) {
@@ -91,6 +92,8 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     cx = Cx { admitted: ro.calls, const_ref: scope_fn::def_nr(b, "OpConstRef"), is_null: scope_fn::def_nr(b, "OpRefIsNull"), buffers: [] };
     out = substitute(b, cx, out, "");
     if len(cx.buffers) > 0 {
+      // (`OpFreeRecordIn`, the exit free of a placed result, releases as `OpFreeRef` does,
+      // `@PLN164`.)
       frees: vector<integer> = [];
       for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefUnlessEntry", "OpFreeRecordIn"] {
         x = scope_fn::def_nr(b, nm);
@@ -135,7 +138,7 @@ fn step(path: text, i: integer) -> text {
 fn unspan_path(n: ir::Node, path: text) -> text {
   p = path;
   u = n;
-  #ends "inherited"
+  #ends "u unwraps one NdSpan layer each round; the IR is a finite tree"
   while u is NdSpan {
     p = step(p, 0);
     u = match u { NdSpan { inner } => inner, _ => u };
@@ -143,9 +146,9 @@ fn unspan_path(n: ir::Node, path: text) -> text {
   p
 }
 
-// port: use_analysis.rs fn read_only_record_locals — `read_only_uses` with `marked` false and
-// `through` false: per variable, whether its one `Set` is the only write and every read is under
-// a scalar getter.
+// The record locals of a body that are only ever READ (@PLN157 § V-g) — `read_only_uses` with
+// `marked` false and `through` false: per variable, whether its one `Set` is the only write and
+// every read is under a scalar getter.
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
@@ -185,7 +188,8 @@ fn is_scalar_getter(nm: text) -> boolean {
     || nm == "t_6vector_len"
 }
 
-// port: op_sets.rs fn is_first_arg_write_name
+// The ops that write through their first argument — among them the out-of-line field writes the
+// rewrites lower to, each writing the field its first argument names (`@PLN219`).
 fn is_first_arg_write_name(n: text) -> boolean {
   n.starts_with("OpSet") || n.starts_with("OpPush") || n.starts_with("OpAppendStack") || n.starts_with("OpClearStack")
     || n == "OpNewRecord" || n == "OpAppendCopy" || n == "OpAppendVector" || n == "OpClearVector" || n == "OpClearKeyed"
@@ -308,7 +312,7 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
   }
 }
 
-// port: const_fn.rs fn substitute
+// Replace each admitted call in place; a declined one is named under the trace.
 fn substitute(b: ir::Bundle, cx: Cx, v: ir::Node, path: text) -> ir::Node {
   match v {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: substitute(b, cx, inner, step(path, 0)) },
@@ -330,7 +334,8 @@ fn substitute(b: ir::Bundle, cx: Cx, v: ir::Node, path: text) -> ir::Node {
   ir_pass_tree::with_children(v, [for c in kids { substitute(b, cx, c, step(path, c#index)) }])
 }
 
-// port: const_fn.rs fn is_guard_of — `if OpRefIsNull(b) …`.
+// `if OpRefIsNull(b) …`, the lazy mint guard of buffer `b`
+// (`@FR-O-LazyBuffer`).
 fn is_guard_of(v: ir::Node, b: integer, is_null: integer) -> boolean {
   match scope_fn::unspan(v) {
     NdIf { cond } => match scope_fn::unspan(cond) {
@@ -341,7 +346,7 @@ fn is_guard_of(v: ir::Node, b: integer, is_null: integer) -> boolean {
   }
 }
 
-// port: const_fn.rs fn mentions_outside_guards
+// Does anything name `b` apart from its guards, its null inits and its frees?
 fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vector<integer>) -> boolean {
   if is_guard_of(v, b, is_null) {
     return false;
@@ -361,7 +366,7 @@ fn mentions_outside_guards(v: ir::Node, b: integer, is_null: integer, frees: vec
   false
 }
 
-// port: const_fn.rs fn drop_guards — every statement guarding on `b`'s absence removed.
+// Every statement guarding on `b`'s absence removed.
 fn drop_guards(v: ir::Node, b: integer, is_null: integer) -> ir::Node {
   match v {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: drop_guards(inner, b, is_null) },
@@ -395,8 +400,8 @@ fn literal(b: ir::Bundle, a: ir::Node) -> boolean {
 
 struct Done { done: boolean = false }
 
-// port: const_fn.rs fn copy_from_twin — the first `Vector` literal block of the body made one
-// copy of the twin.
+// The first `Vector` literal block of the body made one copy
+// of the twin, so a huge table is no huge function (loft#1697).
 fn copy_from_twin(b: ir::Bundle, code: ir::Node, d_nr: integer, twin: integer) -> ir::Node {
   content = match scope_fn::base(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
   elem = ir_fill_loop::vector_element_type(b, content);

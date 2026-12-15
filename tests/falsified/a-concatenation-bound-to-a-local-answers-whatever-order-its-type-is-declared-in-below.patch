@@ -1,0 +1,26 @@
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 8da082386b..401ba92b7b 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -9259,21 +9259,6 @@ use a separate collection or add after the loop"
+         {
+             self.change_var(to, &append_source);
+         }
+-        // `@FR-F-Order` — a local that pass 1 could not type (its value reads an item declared
+-        // further down) has its type from `change_var` above by now, and every route below asks
+-        // the target what it is; asked with pass 1's `Unknown`, a vector concatenation was built
+-        // into a local nothing created.  Read here, the route is the declared-first program's.
+-        let settled_type;
+-        let f_type = if !self.first_pass
+-            && var_nr != u16::MAX
+-            && matches!(f_type.base(), Type::Unknown(_))
+-            && matches!(to.unspan(), Value::Var(v) if *v == var_nr)
+-        {
+-            settled_type = self.vars.tp(var_nr).clone();
+-            &settled_type
+-        } else {
+-            f_type
+-        };
+         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
+         // bound.  Any OTHER assignment to `n` drops the entry: a miss is the right
+         // failure for an advisory lint, a false warning is not.

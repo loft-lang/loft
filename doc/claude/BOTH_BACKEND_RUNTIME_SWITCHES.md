@@ -342,6 +342,13 @@ links: a parameter's variable number read as its argument position (wrong for a 
 return buffer was renamed onto a hidden parameter), and no `&` parameter's link followed.  A
 record linked into its holder through such a helper then ends at its own block.
 
+**A yielded fn value hands over only a closure built at the yield (default-ON, both backends,
+`@FR-G-Own`):** a `yield` of a fn local that holds a closure the generator keeps, or of a lambda
+capturing one, is refused (`Parser::refuse_yielded_closure_holder`).
+**`LOFT_NO_YIELD_FN_REFUSE=1`** lets it compile: the consumer and the generator then both release
+the closure record.  The switch exists so the store checker can be shown to report that defect
+(`own_sweep.py --cell`).
+
 ## Instrument: the test ledger
 
 **`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the

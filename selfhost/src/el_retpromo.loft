@@ -1,4 +1,4 @@
-// The return-promotion classifier — src/parser/control.rs `classify_ret_promotion` and the
+// The return-promotion classifier — `classify_ret_promotion` and the
 // candidate list `ref_return` asks it about — run as a post-pass over a finished function body.
 //
 // Rust decides how each value a function hands back reaches its caller with ONE ladder per
@@ -10,6 +10,8 @@
 // `classify_ret_promotion=<verdict>`, spelled as Rust's `Debug`, so the gate compares the two
 // verdicts site by site.  Nothing here changes what the body lowers to: the delivery code reads
 // its own rules until the verdicts agree, and then reads these.
+// The ownership fact each verdict reads is read once, here, not re-derived per tail shape at the
+// delivery site (OWNERSHIP_MODEL.md).
 use ir;
 use syntax::*;
 use el;
@@ -18,6 +20,7 @@ use el_vars;
 use el_types;
 use el_ex_copy;
 use el_ex_null;
+use el_ex_if;
 use el_ex_deliver;
 use el_trace;
 use el_length;
@@ -348,11 +351,14 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
   expanded = ls;
   direct = len(ls);
   // `copies_into_buffer` (loft#1482): a direct candidate that views an argument is copied into
-  // the buffer, which severs the borrow — its deps are not walked into the return.
+  // the buffer, which severs the borrow — its deps are not walked into the return.  Decided
+  // here, at the rename, because a delivery deciding it once the rename ran would copy from its
+  // own destination (@PLN160).
   bv = buffer_attr(e);
   buf_v = if bv >= 0 { el_vars::var(vars, ctx.names[bv] ?? "") } else { -1 };
   copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
   at = 0;
+  #ends "at advances one per round, and a var enters expanded at most once (expanded.contains guards the push)"
   while at < len(expanded) {
     v = expanded[at];
     at += 1;
@@ -444,12 +450,13 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   }
   // (`jo_arm_skip`, the join pre-pass's delivered bindings — `SkipDelivered` — is not carried.)
   // (`work_ref_of_another_record` — `SkipInnerRef` for a record of another type — not carried.)
-  // A constant's anchor is copied into the buffer, never renamed onto it.
+  // A constant's anchor is copied into the buffer, never renamed onto it (loft#1936).
   if starts_with(ln, "_const_view_") && buf_attr >= 0 {
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
   }
   is_work_ref = starts_with(ln, "__ref_") || starts_with(ln, "__rref_");
-  // An attribute has nothing left to place: the return borrows it.
+  // An attribute has nothing left to place: the return borrows it, and the return type records
+  // that borrow (`@FR-O-Move`) — no promotion rung may pre-empt it.
   a = name_index(ctx.names, n);
   if a >= 0 {
     if buf_attr >= 0 && a != buf_attr && !el::def(e, e.context).attributes[a]!.hidden && e.ret_site_unsettled {
@@ -458,6 +465,8 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     chain = ctx.site == MID_RETURN && is_work_ref && !transitive && el::def(e, e.context).attributes[a]!.hidden;
     return says("MergeAttr {{ a: {a}, chain_site: {b(chain)} }}", a);
   }
+  // A lambda's capture is read out of its closure record and is never promoted: a buffer grown
+  // for it is one the body ignores, and `--native` keeps it (loft#1182).
   for c in e.captures {
     if c.name == n {
       return says("SkipCaptured", -1);
@@ -468,7 +477,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   if !(el_types::base(ctx.ret) is TyVector) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null && vars.cap_names.contains(n) && buf_attr >= 0 {
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
   }
-  reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2;
+  // A local whose one bind copies a by-value parameter (`syn_param_copy_bind`) is bound once by
+  // proof: its child allocations are appends to its fields, and it views nothing once the copy
+  // is made in the buffer.
+  copy_bind = ctx.site == BLOCK_TAIL && syn_param_copy_bind(e, vars, ctx.body, v, n);
+  reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2 && !copy_bind;
   if reassigned && !(!is_work_ref && ctx.is_plain_fn && ctx.site == BLOCK_TAIL && el_types::base(ctx.ret) is TyVector) {
     return says("SkipReassigned", -1);
   }
@@ -495,20 +508,29 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     bound_to_branch(code, v) || call_rebound_nested(e, vars, code, v, false) || bound_from_fresh_call(e, vars, code, v) || rebound_reading_itself(e, code, v)
   }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
-  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v);
+  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v) && !copy_bind;
   literal_backing = starts_with(ln, "__vdb_");
   vt = el_types::base(el_vars::tp(vars, v));
+  // A candidate of another type than the return's is no buffer for it: a vector renamed onto a
+  // record buffer is cleared as a vector, the caller's record with it (loft#877).
   wrong_shape = heap_return(el_types::base(ctx.ret)) && !literal_backing && !el_types::is_unknown(vt) && !el_types::is_equal(e, vt, el_types::without_deps(el_types::base(ctx.ret)));
-  declared_in_loop = !is_work_ref && el_ex_null::made_in_loop(e, vars, v);
+  declared_in_loop = !is_work_ref && el_ex_if::made_in_loop(e, vars, v);
+  // A nullable vector local — a `??` subject temp (`__ncc_N`) is one whatever its type says — is
+  // copied, never renamed: renamed, a null answer's default arm wrote into the sentinel
+  // (loft#2233).  In a lambda with no buffer yet it awaits the reserved one.
   nullable_vector_local = !is_work_ref && vector_ret && (el_vars::tp(vars, v) is TyOptional || starts_with(ln, "__ncc_"));
-  allow_rename = !(bound_already || nullable_vector_local || wrong_shape || reassigned || declared_in_loop || returns_own_field || bound_to_vector_join || views_local || views_argument || (ctx.site == MID_RETURN && vector_ret));
+  allow_rename = !(bound_already || el_ex_base::mixed_mid_return(e, n) || el::unresolved_bind(e, v) || nullable_vector_local || wrong_shape || reassigned || declared_in_loop || returns_own_field || bound_to_vector_join || views_local || views_argument || (ctx.site == MID_RETURN && vector_ret));
+  // A lambda whose buffer was reserved between the passes binds to it instead of renaming onto
+  // it: the rename would put its argument slots out of the order the call site lowers against
+  // (loft#1188).
   lambda_reserved = !ctx.is_plain_fn && heap_return(el_types::base(ctx.ret)) && name_index(ctx.names, "__retbuf") >= 0 && el_vars::var(vars, "__retbuf", el_vars::Made) >= 0;
   rb = name_index(ctx.names, "__retbuf");
   if allow_rename && !lambda_reserved && rb >= 0 {
     return says("Rename {{ buf_attr: {rb}, chain_site: {b(ctx.site == MID_RETURN && is_work_ref)} }}", rb);
   }
   // loft#1078 / loft#2292 — a record buffer the tail's delivered leaves READ: the re-mint would
-  // destroy the copy's source.  (Read off the lowered tail: the second pass.)  `ref_return`'s
+  // destroy the copy's source.  The delivered leaves, not the whole last statement: an arm that
+  // returns the buffer local early reads nothing the tail copies (loft#2525).  (Read off the lowered tail: the second pass.)  `ref_return`'s
   // body is the site's own value list: the function's statements at the tail, the returned
   // value alone at a mid-body `return`.
   record_ret = match el_types::base(ctx.ret) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
@@ -547,8 +569,8 @@ fn heap_return(t: ir::TypeT) -> boolean {
   }
 }
 
-// A keyed collection result (`hash`, `sorted`, `index`): delivered by the collection tail, as a
-// vector is, not by the record one.
+// A keyed collection result (`hash`, `sorted`, `index` — the kinds of @FR-Col-Hash and its
+// siblings): delivered by the collection tail, as a vector is, not by the record one.
 fn keyed_return(t: ir::TypeT) -> boolean {
   match el_types::base(t) { TyHash { n: _ } => true, TySorted { n: _ } => true, TyIndex { n: _ } => true, _ => false }
 }
@@ -702,6 +724,8 @@ fn ends_in_return_statement(e: el::El, body: integer) -> boolean {
 }
 
 // `var_bound_to_branch`: `v` is set from an `if` (through a block's or an insert's last operator).
+// Such a local may not be renamed onto the caller's buffer: each arm mints its own store and the
+// set rebinds the slot, so the buffer would be left with no owner (`@FR-O-Owner`).
 fn bound_to_branch(op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => var == v && rhs_is_branch(inner),
@@ -721,7 +745,8 @@ fn rhs_is_branch(n: ir::Node) -> boolean {
 }
 
 // `var_call_rebound_nested`: inside a loop or a branch, `v` is set from a call that is handed a
-// vector work ref of its own (`__ref_N`).
+// vector work ref of its own (`__ref_N`).  Renamed onto the buffer, such a local would answer
+// the call's store, which its caller never handed in and so never frees (loft#1599).
 pub fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: integer, nested: boolean) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
@@ -750,7 +775,9 @@ pub fn call_rebound_nested(e: el::El, vars: el_vars::Vars, op: ir::Node, v: inte
 }
 
 // `var_bound_from_fresh_call`: `v` is set from a call of a function answering a vector that is
-// handed no work ref — the call makes the store.
+// handed no work ref — the call makes the store — the same leak on the straight line
+// (loft#1599).  A file read (`reading file`) fills a temp of its own and answers it, so it is
+// such a call too (loft#2760).
 pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
@@ -786,7 +813,8 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
 }
 
 // `var_rebound_reading_itself`: `v` is set from a (non-operator) call one of whose arguments
-// reads `v`.
+// reads `v`.  Renamed onto the buffer, `v` would be handed to that call as ITS buffer, which the
+// callee empties while reading it (loft#1895).
 fn rebound_reading_itself(e: el::El, op: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(op) {
     NdSet { var, inner } => {
@@ -856,6 +884,96 @@ fn assigns(e: el::El, n: integer, name: text, ops: vector<text>) -> integer {
   }
 }
 
+// `Parser::param_copy_bind` (`@FR-R-Rebind`, U4, the bind form, with `@FR-B-Copy`) over the first
+// pass's syntax: `name`'s one bind is `name = p`, the whole copy of a by-value parameter of its own
+// record type, no statement after it names `p`, and the body has no `return`.  Such a local may be
+// the return buffer, the bind a copy into it.  Asked on the first pass, which decides the rename.
+fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer, name: text) -> boolean {
+  if env_variable("LOFT_NO_PARAM_COPY_BUFFER") != null || !e.first_pass || body < 0 || v < 0 || vars.vars[v].argument {
+    return false;
+  }
+  td = match el_vars::tp(vars, v) { TyReference { n: d } => d, _ => -1 };
+  if td < 0 {
+    return false;
+  }
+  stmts: vector<integer> = match e.p.nodes[body] { SBlock { stmts: bs } => bs, _ => [] };
+  at = -1;
+  pn = "";
+  for st in stmts {
+    x = stmt_expr(e, st);
+    if x < 0 {
+      continue;
+    }
+    av = assigns(e, x, name, ["="]);
+    if av >= 0 {
+      if at >= 0 {
+        return false;
+      }
+      match e.p.nodes[av] {
+        SName { name: an, member } => { if member != "" { return false; } pn = an; },
+        _ => { return false; }
+      }
+      at = st#index;
+    } else if syn_assigns_name(e, x, name) {
+      return false;
+    }
+  }
+  if at < 0 || starts_with(pn, "__") {
+    return false;
+  }
+  p = el_vars::var(vars, pn);
+  if p < 0 || !vars.vars[p].argument {
+    return false;
+  }
+  same = match el_vars::tp(vars, p) { TyReference { n: d } => d == td, _ => false };
+  if !same {
+    return false;
+  }
+  for st in stmts {
+    if (st#index > at && el_ex_closure::mentions_name(e, st, pn)) || syn_has_return(e, st) {
+      return false;
+    }
+  }
+  key = e.context * 65536 + p;
+  if !e.param_copy_binds.contains(key) {
+    e.param_copy_binds += [key];
+  }
+  true
+}
+
+// Does the syntax at `n` assign `name` (by any operator) anywhere?
+fn syn_assigns_name(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SAssign { target } => { if e.p.nodes[target] is SName && root_target(e, target) == name { return true; } },
+    SLet { name: ln } => { if ln == name { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if syn_assigns_name(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+fn root_target(e: el::El, t: integer) -> text {
+  match e.p.nodes[t] { SName { name: tn, member } => if member == "" { tn } else { "" }, _ => "" }
+}
+
+// Does the syntax at `n` hold a `return` anywhere?
+fn syn_has_return(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SJump { kind } => { if kind == "return" { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if syn_has_return(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 fn stmt_expr(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] { SStmt { e: se } => se ?? -1, _ => n }
 }
@@ -907,7 +1025,7 @@ fn syn_call_rebound_nested(e: el::El, n: integer, name: text, nested: boolean) -
   }
 }
 
-// `var_call_rebound_nested` (`Set` only, matching `control.rs:10234`) over the syntax.
+// `var_call_rebound_nested` (`Set` only, as the Rust test is) over the syntax.
 pub fn syn_call_set_nested(e: el::El, n: integer, name: text, nested: boolean) -> boolean {
   if n < 0 {
     return false;
@@ -1264,6 +1382,9 @@ fn record_def(e: el::El, t: ir::TypeT) -> integer {
 
 // A local, named or a work-ref, holding a record of another definition than the return: never the
 // return's buffer (`@FR-F-Ret`; a `[a, ..]` binding of a nullable element is a `__nullable<S>`).
+// Both sides are asked as records through `record_def`, so a record ENUM result counts as a
+// struct one does: bound as the buffer, another record's container freed the caller's store
+// twice (loft#2515).
 pub fn work_ref_of_another_record(e: el::El, vars: el_vars::Vars, v: integer, ret: ir::TypeT) -> boolean {
   vd = record_def(e, el_vars::tp(vars, v));
   rd = record_def(e, ret);
@@ -1327,7 +1448,10 @@ fn syn_field_base(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
 }
 
 // `var_defined_by_projection`: some bind of `v` reads a field or an element of a LOCAL (not a
-// parameter, not a literal's backing) — `e = vv[0]`.
+// parameter, not a literal's backing) — `e = vv[0]`.  The defining statement is read because
+// such a local's deps need not say it views anything: it is delivered by a copy (loft#1101), and
+// a read out of an inline call's result records its container dep at a subscript only, not at a
+// bare field read (loft#882).
 fn defined_by_projection(e: el::El, vars: el_vars::Vars, code: ir::Node, ctx: Ctx, v: integer, name: text) -> boolean {
   if e.first_pass {
     return syn_defined_by_projection(e, vars, ctx.body, name);
@@ -1335,6 +1459,8 @@ fn defined_by_projection(e: el::El, vars: el_vars::Vars, code: ir::Node, ctx: Ct
   ir_defined_by_projection(e, vars, code, v)
 }
 
+// Every bind of `v` counts, an arm's too: a `match` binds its arm's capture inside the `if` that
+// tests the arm, and any one of them borrowing makes the value a view on that path (loft#2314).
 fn ir_defined_by_projection(e: el::El, vars: el_vars::Vars, n: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(n) {
     NdSet { var, inner } => (var == v && borrows_local(e, vars, inner)) || ir_defined_by_projection(e, vars, inner, v),
@@ -1346,7 +1472,10 @@ fn ir_defined_by_projection(e: el::El, vars: el_vars::Vars, n: ir::Node, v: inte
 }
 
 // `expr_borrows_local`: a field or an element read rooted at a local that is no parameter and
-// no literal's backing store (or at a call's result).
+// no literal's backing store (or at a call's result: `own = def(e, h).bounds` views the lifted
+// copy the frame frees, so it is copied, loft#2443).  Only the binding's own backing is exempt: a
+// read into any other local — a match subject, a work ref — is a part of a store the function
+// frees (loft#2314).
 fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   gf = el::def_nr(e, "OpGetField");
   gv = el::def_nr(e, "OpGetVector");
@@ -1482,6 +1611,8 @@ fn last_literal_ref(vars: el_vars::Vars) -> integer {
 
 // The routes the copy of the site's value into the buffer takes: `arms` for a branch that can
 // leave (holds a `return`), whose arm is `null`, descending into each arm; `whole` for a leaf.
+// A branch that can leave is copied per arm: copied whole, its source would need one local no
+// answer fits (loft#2384).
 // The second pass reads the lowered value, the first its syntax.
 fn materialize_routes(e: el::El, vars: el_vars::Vars, ctx: Ctx) -> vector<text> {
   // A vector `match` at the tail is read off its lowered `vector_match` block on the first pass
@@ -1503,7 +1634,8 @@ fn materialize_routes(e: el::El, vars: el_vars::Vars, ctx: Ctx) -> vector<text> 
 
 // `materialize_view_arms`, the buffer-less return's copy: the tail is walked through its branch
 // arms and blocks with no level of its own, and each leaf `return_leaf_is_owned_or_null` does not
-// hold is copied whole (`materialize_return_into` of a leaf).
+// hold is copied whole (`materialize_return_into` of a leaf): a `null` arm stays null and an owned
+// arm is handed up as it is (loft#1337).
 fn ir_view_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<text>) -> vector<text> {
   r = out;
   match el_ir::unspan(n) {

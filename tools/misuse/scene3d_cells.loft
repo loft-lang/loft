@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The scene3d library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `scene3d_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No GPU is
+// opened: the scene is on `gpu_record`, the backend that draws nothing and writes down each
+// call it receives.  Most of a scene's calls answer nothing, so a cell's answer is what the
+// backend received (`nothing` when no call arrived), or of a frame the buffers it drew, by
+// their handles: 11 and 13 the tiles, 8 the actors' cards, 9 the overlay.
+use gpu;
+use gpu_record;
+use scene3d;
+
+fn s(v: const vector<float>) -> vector<single> {
+  [for x in v { x as single }]
+}
+
+// The lines the backend received after `mark`.
+fn lines(mark: text) -> vector<text> {
+  out: vector<text> = [];
+  for l in gpu_record::log()[mark.size()..].split('\n') { if len(l.trim()) > 0 { out += [l.trim()]; } }
+  out
+}
+
+// What the backend received after `mark`, its lines joined by " / ".
+fn since(mark: text) -> text {
+  got = lines(mark);
+  if len(got) == 0 { "nothing" } else { got.join(" / ") }
+}
+
+// The calls the backend received after `mark`, by name: for a frame whose numbers are not finite.
+fn calls(mark: text) -> text {
+  out: vector<text> = [];
+  for l in lines(mark) { out += [l.split(' ')[0] ?? ""]; }
+  out.join(" ")
+}
+
+// The buffers drawn after `mark`, by their handles.
+fn drawn(mark: text) -> text {
+  out: vector<text> = [];
+  for l in lines(mark) { if l.starts_with("vertices ") { out += [l[9..]]; } }
+  if len(out) == 0 { "nothing" } else { out.join(" ") }
+}
+
+// The block a frame after `mark` gave: its size, its first float (the camera's matrix) and its last.
+fn block(mark: text) -> text {
+  for l in lines(mark) { if l.starts_with("uniforms ") { return l; } }
+  "no block"
+}
+
+// What `dev` refused after its first `had` refusals: the first new line and how many followed.
+fn told(dev: const gpu::Device, had: integer) -> text {
+  r = dev.refusals();
+  n = len(r) - had;
+  if n <= 0 { "no refusal" } else if n == 1 { r[had] ?? "" } else { "{r[had] ?? ""} +{n - 1}" }
+}
+
+// A face of four corners on the ground of cell (x, z), of picture `pic`, lit from its cell.
+fn ground(pic: float, x: float, z: float) -> vector<float> {
+  [
+    pic, -1.0, 4.0, x, z, 0.0, 1.0, x, 0.0, z, 0.0, 0.0, 1.0, x + 1.0, 0.0, z, 1.0, 0.0, 1.0,
+    x + 1.0, 0.0, z + 1.0, 1.0, 1.0, 1.0, x, 0.0, z + 1.0, 0.0, 1.0, 1.0,
+  ]
+}
+
+// A face that says it has two corners, and gives two.
+fn sliver() -> vector<float> {
+  [0.0, -1.0, 2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0]
+}
+
+fn green(count: integer) -> vector<i32> {
+  [for _ in 0..count { 2016 as i32 }]
+}
+
+fn main() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 800, 480, "cells")!;
+  scene = scene3d::new_scene(dev, gpu::INTO_WINDOW, 0xFF94BFE6)!;
+  at = scene.placed(1000, 480);
+  println("ctl_placed|{at.0} {at.1} {at.2} {at.3}");
+  at = scene.placed(480, 1000);
+  println("placed_wide_high_swapped|{at.0} {at.1} {at.2} {at.3}");
+  pt = scene.screen_point(1000, 480, 500, 240);
+  println("ctl_screen_point|{pt.0} {pt.1}");
+  pt = scene.screen_point(500, 240, 1000, 480);
+  println("screen_point_window_point_swapped|{pt.0} {pt.1}");
+
+  println("ctl_add_picture|{scene.add_picture(green(256))}");
+  println("add_picture_too_few_texels|{scene.add_picture(green(255))}");
+  mark = gpu_record::log();
+  println("ctl_add_image|{scene.add_image([for _ in 0..8 { 0xFF00FF00 as u32 }], 4)} ; {since(mark)}");
+  mark = gpu_record::log();
+  println("add_image_ragged_rows|{scene.add_image([for _ in 0..10 { 0xFF00FF00 as u32 }], 4)} ; {since(mark)}");
+
+  mark = gpu_record::log();
+  scene.set_tile(dev, 7, s(ground(0.0, 0.0, 0.0)));
+  println("ctl_set_tile|{scene.tiles()} ; {since(mark)}");
+  mark = gpu_record::log();
+  scene.set_tile(dev, 8, s(ground(99.0, 1.0, 0.0)));
+  println("set_tile_picture_not_there|{scene.tiles()} ; {since(mark)}");
+  mark = gpu_record::log();
+  scene.set_tile(dev, 9, s(ground(0.0, 3.0, 0.0) + sliver() + ground(0.0, 4.0, 0.0)));
+  println("set_tile_face_of_two_corners|{scene.tiles()} ; {since(mark)}");
+
+  mark = gpu_record::log();
+  scene.set_light(s([0.0, 3.0, 4.0, 2.0, 1.0, 0.5, 1.0]));
+  println("ctl_set_light|{since(mark)}");
+  mark = gpu_record::log();
+  scene.set_light(s([0.0, 3.0, 4.0, 2.0, 2.0, 0.5, 1.0]));
+  println("set_light_too_few_values|{since(mark)}");
+  mark = gpu_record::log();
+  scene.set_light(s([9.0, 3.0, 4.0, 1.0, 1.0, 0.5]));
+  println("set_light_layer_past_the_map|{since(mark)}");
+
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("ctl_draw|{since(mark)} ; {told(dev, 0)}");
+  scene.set_actors(s([1.0, 0.0, 0.5, 0.0, 0.5, 1.0, 1.0, 0.0, 0.5, 1.0, 0.0]), -1);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("ctl_set_actors|{drawn(mark)}");
+  scene.set_actors(s([1.0, 0.0, 0.5, 0.0, 0.5, 1.0, 1.0, 0.0, 0.5, 1.0]), -1);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("set_actors_ten_numbers|{drawn(mark)}");
+
+  mark = gpu_record::log();
+  scene.set_overlay(dev, green(8), 2, 4, 2);
+  made = since(mark);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("ctl_set_overlay|{made} ; drew {drawn(mark)}");
+  mark = gpu_record::log();
+  scene.set_overlay(dev, green(8), 4, 2, 2);
+  made = since(mark);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("set_overlay_width_height_swapped|{made} ; drew {drawn(mark)}");
+  mark = gpu_record::log();
+  scene.set_overlay(dev, green(8), 2, 4, 0);
+  made = since(mark);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("set_overlay_scale_zero|{made} ; drew {drawn(mark)}");
+
+  dev.begin_window(gpu::KEEP, 0);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("draw_inside_a_pass|{calls(mark)} ; {told(dev, 0)}");
+  had = len(dev.refusals());
+  colour = dev.texture(64, 64);
+  target = dev.colour_target(colour);
+  mark = gpu_record::log();
+  scene.draw_into(dev, target);
+  println("draw_into_target_of_another_kind|{since(mark)} ; {told(dev, had)}");
+  had = len(dev.refusals());
+
+  scene.resize(0, 0);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("resize_zero|{calls(mark)} ; {told(dev, had)}");
+  scene.resize(800, 480);
+  scene.free_camera((1.0, 2.0, 3.0), (0.0, 0.0, 0.0), 60.0);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("ctl_free_camera|{block(mark)} ; {told(dev, had)}");
+  scene.free_camera((1.0, 2.0, 3.0), (0.0, 0.0, 0.0), 0.0);
+  mark = gpu_record::log();
+  scene.draw(dev);
+  println("free_camera_field_zero|{calls(mark)} ; {told(dev, had)}");
+
+  println("ctl_set_torch_reach|{scene.set_torch_reach(s([5.0, 0.0, 3.0, 4.0, 1.0, 1.0, 0.8]))} {scene.torches()}");
+  wide = [6.0, 0.0, 3.0, 4.0, 16.0, 1.0] + [for _ in 0..16 { 0.8 }];
+  println("set_torch_reach_box_too_wide|{scene.set_torch_reach(s(wide))} {scene.torches()}");
+}

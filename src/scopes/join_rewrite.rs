@@ -245,11 +245,11 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
         Some(acc)
     }
     let mut counter = 0_u32;
-    // `LOFT_NO_COALESCE_REASSOC=1` keeps loft#1591's gate — only a chain that NAMES its
+    // `LOFT_NO_COALESCE_REASSOC=1` keeps the old gate — only a chain that NAMES its
     // destination is right-associated — so a chain the AUTHOR parenthesised keeps the hoisted
     // form, whose temp views the operand it chose.  The first bisect step for a wrong value, a
     // leak or a double release out of a `??` chain written with parentheses.  The flat spelling
-    // is right-associated by the PARSER now (loft#1612, `formal/grammar.md` (G-Assoc)) and does
+    // is right-associated by the PARSER now (loft#1612, `@FR-G-Assoc`) and does
     // not reach here at all; what is left for this pass is the grouping the author wrote.
     let only_self = crate::keys::no_coalesce_reassoc();
     let rewrite = |n: &Value, function: &mut Function, counter: &mut u32| -> Option<Value> {
@@ -380,7 +380,7 @@ pub(super) fn write_out_joined_copies(code: &mut Value, function: &Function, dat
                 return None;
             };
             let def = self.data.def(*fd);
-            if !def.is_loft_defined()
+            if !self.data.loft_defined(*fd)
                 || def.returns_borrowed_view()
                 || !matches!(
                     def.returned().peel_optional().0,
@@ -505,8 +505,7 @@ pub(super) fn write_out_joined_copies(code: &mut Value, function: &Function, dat
 /// Rewrites the reassignments a first scan wrote out per arm into that per-arm statement form, in
 /// `code` itself, and removes from `vars` the deps the parser gave each such binding for its local
 /// arms.  A rescan from the result reads, in every analysis that runs before the scan, what the
-/// author's own per-arm spelling gives it (`formal/binding.md` D-bind-34, `heap-history.md` D-heap-7).
-/// Returns whether anything was rewritten.
+/// author's own per-arm spelling gives it.  Returns whether anything was rewritten.
 ///
 /// Each site is found by the address of its `Set`'s value node, which the scan recorded while
 /// reading this same tree, together with the variable — the scan's own decision, never

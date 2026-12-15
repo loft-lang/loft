@@ -7,11 +7,27 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **0** — `D-call-33` opened AND CLOSED 2026-11-30 (loft#2717, a tuple return or `&(…)` parameter refused a member type declared later, against `(F-Order)`, below); `D-call-32` opened 2026-11-27 and CLOSED 2026-11-28 (loft#2659, @PLN232, `-> &T` place-returning accessors implemented across both backends and selfhost, below); `D-call-23` and `D-call-22` opened AND CLOSED 2026-09-28 (loft#1719, an errored operand read as a missing argument; loft#1722, a block value's null arm answered a record; below); `D-call-21` opened AND CLOSED 2026-09-14 (the method spelling read the receiver alone when picking between `m(τ, …)` and `m(τ?, …)`, below); `D-call-20` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1485, a lambda's heap return that reaches a CAPTURE is handed out as a view, below); `D-call-19` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1484, a generic monomorph's `-> T` record return aliases the argument where its concrete twin copies, and D-call-13's guard reads green over it, below); `D-call-18` opened AND CLOSED 2026-09-09 (loft#1482, the DENSE half of `D-call-17`: a `-> S` return whose tail is a named binding viewing a PARAMETER aliases the caller too, and `D-call-17` closed on the belief that it does not, below); `D-call-17` opened and closed 2026-09-08 (loft#1468, a `-> τ?` return of a match-arm view of a PARAMETER aliased the caller, where its dense twin copies, below); `D-call-16` opened and closed 2026-09-08 (loft#1451, a generic's `-> T?` at a tuple was not boxed, because the promotion matched one spelling of its own shape, below); `D-call-15` opened and closed 2026-09-08 (loft#1432, a method's two receiver nullabilities resolved by declaration order and by call spelling, below); `D-call-14` opened and closed 2026-09-05 (a vector parameter reassigned from a variable refilled the caller's store, below); `D-call-13` opened and closed 2026-09-05 (a generic's instance returned the argument it was handed, below); `D-call-12` opened and closed 2026-09-04 (loft#1357, the residue of
+OPEN: **0** — `D-call-34` opened AND CLOSED 2026-12-14 (a vector concatenation bound to a local, its first operand reading a struct declared below, was built into a local nothing created, against `(F-Order)`, below); `D-call-33` opened AND CLOSED 2026-11-30 (loft#2717, a tuple return or `&(…)` parameter refused a member type declared later, against `(F-Order)`, below); `D-call-32` opened 2026-11-27 and CLOSED 2026-11-28 (loft#2659, @PLN232, `-> &T` place-returning accessors implemented across both backends and selfhost, below); `D-call-23` and `D-call-22` opened AND CLOSED 2026-09-28 (loft#1719, an errored operand read as a missing argument; loft#1722, a block value's null arm answered a record; below); `D-call-21` opened AND CLOSED 2026-09-14 (the method spelling read the receiver alone when picking between `m(τ, …)` and `m(τ?, …)`, below); `D-call-20` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1485, a lambda's heap return that reaches a CAPTURE is handed out as a view, below); `D-call-19` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1484, a generic monomorph's `-> T` record return aliases the argument where its concrete twin copies, and D-call-13's guard reads green over it, below); `D-call-18` opened AND CLOSED 2026-09-09 (loft#1482, the DENSE half of `D-call-17`: a `-> S` return whose tail is a named binding viewing a PARAMETER aliases the caller too, and `D-call-17` closed on the belief that it does not, below); `D-call-17` opened and closed 2026-09-08 (loft#1468, a `-> τ?` return of a match-arm view of a PARAMETER aliased the caller, where its dense twin copies, below); `D-call-16` opened and closed 2026-09-08 (loft#1451, a generic's `-> T?` at a tuple was not boxed, because the promotion matched one spelling of its own shape, below); `D-call-15` opened and closed 2026-09-08 (loft#1432, a method's two receiver nullabilities resolved by declaration order and by call spelling, below); `D-call-14` opened and closed 2026-09-05 (a vector parameter reassigned from a variable refilled the caller's store, below); `D-call-13` opened and closed 2026-09-05 (a generic's instance returned the argument it was handed, below); `D-call-12` opened and closed 2026-09-04 (loft#1357, the residue of
 `D-call-9` under the release valgrind sweep), the same day as `D-call-10` and `D-call-11`
 (loft#1345, loft#1347), `D-call-9` (loft#1338) and `D-call-8` (loft#1337); before them
 `D-call-7` closed 2026-09-02 and `D-call-6` was opened and closed the same day by the
 reference review of chapter 31.
+
+### D-call-34 — OPENED AND CLOSED (2026-12-14): a concatenation bound to a local read its target's type from pass 1
+
+`ds = p.xs + q.xs`, where `p`'s struct is declared below, stopped the compiler on both backends
+with "Incorrect var ds[65535]": pass 1 cannot type the operand, so it leaves `ds` `Unknown`, and
+pass 2's assignment asked `create_vector` with that type after `change_var` had already given `ds`
+its own — the `Vector` match failed and nothing created the local the appends wrote into.  The
+self-hosted front end's `loft.loft` met it in `el_ex_proof::variant_proof` once a new import
+put `el_vars` below it in the parse order.
+
+**Closed the same day.**  The routes after `change_var` read the target's type as pass 2 gives it
+(`parse_assign_op_inner`), and the IR of each matrix cell — under a null test, a literal after the
+operand, records, handed back, in a loop, grown after — equals its declared-first twin's but for
+the file name.  The self-host had no concatenation defect; its twin gap was a `!` on a `τ?` whose
+`τ` is declared below, refused on pass 1 (`el_ex_null`), now left to pass 2 as Rust does.  Guard:
+`loft-suite/rules/calls/F-Order/a-concatenation-bound-to-a-local-answers-whatever-order-its-type-is-declared-in-{above,below}.loft`.
 
 ### D-call-33 — OPENED AND CLOSED (2026-11-30, loft#2717, @PLN236 C4): a tuple return or `&(…)` parameter refused a later-declared member type
 
@@ -1108,3 +1124,45 @@ recorded its oracles so:
   backends, `p = call()` on the interpreter, and three of the six cells DISAGREED between the
   backends against `(O-NoDiverge)` (loft#1290). A register is only as strong as the oracle
   under it; re-measure before trusting a zero.
+
+## The forwarder's copy of a plain parameter (@C188), until 2026-12-13
+
+Superseded by `binding.md` `(B-Ref-Source)`, which refuses the hand-off; the text `calls.md` held:
+
+**A plain parameter handed to a `&` parameter.** `(F-ParamNoAssign)` refuses the whole write in
+the body; a plain heap parameter handed to a `&` parameter is replaced by the CALLEE's
+write-back instead (`(F-ParamRebind)`) — the caller two frames up keeps its value, and the frame
+the write-back landed in sees the fresh one for the rest of its body.  Under
+`(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
+plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
+at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
+copy is the rule's answer only where nothing can tell it from the caller's record: the callee's
+whole write comes first on every path through it, and after the copy point no path that skipped
+the hand-off writes through the parameter, or reads it after a call that writes a record another
+name could share.  Every other such hand-off is refused at the call.
+
+    fn replace(b: &B)      { b = B { items: [9, 9] }; }
+    fn forward(b: B)       { replace(b); }              // b rebinds LOCALLY
+    fn main() { a = B { items: [1,2,3] }; forward(a); }  // a is still [1,2,3]
+
+That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts ownership on the
+LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
+the binding stopped naming was released by the callee, which cannot see that a plain heap
+parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
+`heap.md` H-Free's fourth discipline).
+
+## `(F-ParamRebind)`, withdrawn
+
+The rule as calls.md carried it until @PLN236 VP step 11 withdrew it:
+
+> F-ParamRebind — a plain parameter is never replaced, by its body (F-ParamNoAssign) or by a
+> callee: it is not handed to a `&` parameter that can write it (binding.md B-Ref-Source,
+> which superseded @C188; below).
+
+Its first form said a whole write to a plain heap parameter REBINDS it locally: the callee's
+name took a store of its own and the caller kept its value, guarded at run time by the entry
+witness.  The value-or-place ruling (VP-R1) refused the write instead (`(F-ParamNoAssign)`,
+step 3) and the link that reached it (`(B-Ref-Source)`, step 8); what the rule still said was
+those two rules' sum, so it went.  The entry witness and its guards stay for the compiler's
+hidden return buffers, which ownership.md `(O-Buffer)` states.
+

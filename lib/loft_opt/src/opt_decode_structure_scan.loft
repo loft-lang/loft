@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-DecodeView`'s structure clause, the CONSUMERS, as
-// `src/lower/decode_structure_scan.rs` scans them: the functions of a root's chain that hold a
+// the lowering scans them: the functions of a root's chain that hold a
 // decoded value as a position.  The scan admits a closed list of mentions of such a value and
 // declines on anything else:
 //
@@ -20,6 +20,7 @@
 //
 // The Rust scan keys the skipped statements and the walks by IR address; here by path
 // (`opt_decode_view::child`), marked in the code once the plan is made.
+// Part of the native C generator (`@I68`), which acts on the plan.
 
 use ir;
 use loop_shape;
@@ -1313,7 +1314,7 @@ pub fn roots(b: ir::Bundle, dv: DvPlan, plan: PsPlan) {
       seen: vector<integer> = [];
       local: vector<Consumer> = [];
       err = "";
-      #ends "inherited"
+      #ends "each callee is expanded once (seen): a round pops one entry and pushes only that callee's callees, a finite call graph"
       while len(queue) > 0 {
         callee = queue[len(queue) - 1]!;
         root = is_root[len(is_root) - 1]!;

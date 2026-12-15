@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Inputs` as `src/opt/hoist.rs` (`callee_inputs`, `path_scalar`,
+// @PLN91 strand 12 — `@FR-R-Inputs` as the hoist analysis (`callee_inputs`, `path_scalar`,
 // `substitute_path`, `input_header_at`) answers it: the invariant inputs of a function — the
 // record scalars it reads off a parameter and the vectors it indexes off one — that a caller
 // holding them may hand its `__inv` twin.
@@ -90,8 +90,8 @@ pub fn calls_in(b: ir::Bundle, node: ir::Node) -> vector<Site> {
   out
 }
 
-// `callee_inputs`: `d`'s invariant inputs, memoised in `w` (`Facts`' `Inputs` kind): a native, an
-// unknown number and a function on a cycle have none; every answer is kept, the cycle's `none`
+// `callee_inputs`: `d`'s invariant inputs, memoised in `w` (`Facts`' `Inputs` kind,
+// `@FR-Fact-Kind`): a native, an unknown number and a function on a cycle have none; every answer is kept, the cycle's `none`
 // until the walk that met it answers.
 pub fn of(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   if !enabled() || d < 0 || d >= len(b.data.definitions) {
@@ -153,6 +153,9 @@ fn has_header(out: Inputs, p: integer, offs: text) -> boolean {
   false
 }
 
+// The inputs of one admitted body: the scalars it reads off a parameter its write set does not
+// reach, the vectors it indexes off one or binds to a view the rest of its block indexes
+// (`@FR-R-View`), and what a callee it passes a parameter on to reads of it.
 #long "inherited"
 fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   def = b.data.definitions[d]!;
@@ -163,6 +166,7 @@ fn compute(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> Inputs {
   if def.rust != "" {
     return none();
   }
+  // The shape question sees through a `τ?` result (`@FR-N-Shape`).
   match cgen_types::base(def.returned[0] ?? ir::TyVoid) {
     TyIterator { step: _, inner: _ } => return none(),
     _ => {},

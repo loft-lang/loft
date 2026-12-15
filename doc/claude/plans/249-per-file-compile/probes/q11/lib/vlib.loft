@@ -1,0 +1,9 @@
+// @FR-R-WorkBuffer probe: `outer` holds a buffer for `make`'s answer; its caller loops.
+pub fn make(i: integer) -> vector<integer> {
+  [i, i + 1, i + 2, i + 3, i + 4, i + 5, i + 6, i + 7]
+}
+
+pub fn outer(i: integer) -> integer {
+  v = make(i);
+  v[3] + len(v)
+}

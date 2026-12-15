@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — pure-loft derivation of `Bundle.sidecars` and `Bundle.upgrades` (`src/ir_store.rs`
-// `run_image_sidecars` + `bundle_facts`, `src/schema_sidecar.rs`, `src/database/descriptor.rs`,
-// `src/database/allocation.rs`).  Populates layout identities, FNV-1a hashes, paged-load plans
+// @PLN91 — pure-loft derivation of `Bundle.sidecars` and `Bundle.upgrades`, as
+// `run_image_sidecars` and `bundle_facts` derive them.  Populates layout identities, FNV-1a hashes, paged-load plans
 // and converter descriptions when the bundle was elaborated by the loft front end.
+//
+// @I70 — the database subsystem's layout identity of a store, written beside it.
 
 use ir;
 use scope_fn;
@@ -26,6 +27,9 @@ fn tp_size(ts: vector<ir::DbType>, k: integer) -> integer {
   }
 }
 
+// The types reachable from `roots` through their layout — fields, collection elements, child
+// records, variants: the closure the layout hash commits to and the @PLN105 layout descriptor
+// walks, one walk for both.
 fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<integer> {
   seen: vector<integer> = [];
   stack: vector<integer> = [];
@@ -34,7 +38,7 @@ fn layout_closure(ts: vector<ir::DbType>, roots: vector<integer>) -> vector<inte
       stack += [r];
     }
   }
-  #ends "inherited"
+  #ends "each type is expanded once: seen holds it, and only types below len(ts) are pushed"
   while len(stack) > 0 {
     kt = stack[len(stack) - 1]!;
     stack.remove(len(stack) - 1);
@@ -95,6 +99,8 @@ fn key_type_orders(ts: vector<ir::DbType>, t: integer, depth: integer) -> boolea
   }
 }
 
+// Does a stored keyed collection carry the `,order=1` suffix: a `float`, `single` or `text`
+// key, whose null orders first since loft#2237?  An integer-keyed line stays the line it was.
 fn key_orders(ts: vector<ir::DbType>, elem: integer, keys: vector<ir::KeyField>) -> boolean {
   if elem < 0 || elem >= len(ts) {
     return false;
@@ -127,6 +133,10 @@ fn render_fields_dump(ts: vector<ir::DbType>, fields: vector<ir::DbField>) -> te
   parts.join(", ")
 }
 
+// One type's line of the layout dump the identity hashes.  A variant names its TYPE where the
+// type's name is not the variant's own: variant names collide across enums, and a line naming
+// only the variant let two programs with the variants swapped record one identity
+// (`@FR-L-Sound`).
 fn render_parts_dump(ts: vector<ir::DbType>, id: integer) -> text {
   match ts[id]!.parts[0] {
     PtBase => "base",
@@ -171,12 +181,12 @@ fn render_dump(ts: vector<ir::DbType>, nodes: vector<integer>) -> text {
   sorted: vector<integer> = [for x in nodes { x }];
   // Insertion sort by `(tp_name, id)`.
   i = 1;
-  #ends "inherited"
+  #decreases len(sorted) - i
   while i < len(sorted) {
     cur = sorted[i]!;
     cnm = tp_name(ts, cur);
     j = i - 1;
-    #ends "inherited"
+    #decreases j
     while j >= 0 {
       prev = sorted[j]!;
       pnm = tp_name(ts, prev);
@@ -236,6 +246,7 @@ fn render_facts(ts: vector<ir::DbType>, nodes: vector<integer>, name_ids: vector
           tn = if scope_fn::has(name_ids, f.target) { tp_name(ts, f.target) } else { "" };
           lines += ["{nm}.{f.name}\ttarget={tn}"];
         }
+        // The other fields whose keyed collection shares this one's records (`@FR-Col-Group`).
         if len(f.other_indexes) > 0 {
           g: vector<text> = [for oi in f.other_indexes { "{oi}" }];
           lines += ["{nm}.{f.name}\tgroup={g.join(",")}"];
@@ -413,6 +424,10 @@ fn is_keyed_part(ts: vector<ir::DbType>, t: integer) -> boolean {
   }
 }
 
+// The refusal a paged loader gives when the bound store's root is not the collection kind it
+// needs, naming the fix by cause: a trie or a spatial has a loader of its own, another keyed kind
+// is read whole with `store_load` — the shape is what the author wrote, so no declaration change
+// helps (loft#802) — and anything else is the wrapper-struct shape, whose fix is the declaration.
 fn wrong_collection_reason(ts: vector<ir::DbType>, tp: integer, want: text) -> text {
   name = tp_name(ts, tp);
   if tp >= 0 && tp < len(ts) {
@@ -594,6 +609,10 @@ fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector
   }
 }
 
+// The `.dschema` sidecar of a store of type `tp` (`@PLN97`), in `@FR-S-Sidecar`'s grammar: the
+// layout hash, the root, the release and the facts an upgrade reads (`@PLN196`).  The text is
+// split where the slot line goes, which the runtime writes with the slot the store has, so a
+// loader can re-point references naming it (loft#2099).
 fn build_sidecar(b: ir::Bundle, tp: integer) -> ir::RunSidecar {
   ts = b.types;
   nodes = layout_closure(ts, [tp]);
@@ -692,7 +711,7 @@ pub fn populate(b: ir::Bundle) {
   }
   old_tps: vector<integer> = [];
   ut_i = 0;
-  #ends "inherited"
+  #decreases len(b.upgrade_types) - (ut_i + 2)
   while ut_i + 2 < len(b.upgrade_types) {
     old_tps += [b.upgrade_types[ut_i + 1]!];
     ut_i += 3;

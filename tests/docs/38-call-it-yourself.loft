@@ -25,7 +25,7 @@ fn is_prime(n: integer) -> boolean {
     return false;
   }
   d = 2;
-  #ends "inherited"
+  #decreases n - d * d
   while d * d <= n {
     if n % d == 0 {
       return false;
@@ -38,7 +38,7 @@ fn is_prime(n: integer) -> boolean {
 fn nth_prime(n: integer) -> integer {
   found = 0;
   candidate = 1;
-  #ends "inherited"
+  #ends "found reaches n: the primes never run out, so a later candidate is always prime"
   while found < n {
     candidate += 1;
     if is_prime(candidate) {
@@ -91,7 +91,6 @@ fn stats(a: integer, b: integer) -> Span {
 fn walk_to(limit: integer) -> integer {
   total = 0;
   step = 0;
-  #ends "inherited"
   while step < limit {
     step += 1;
     total += fib(step);

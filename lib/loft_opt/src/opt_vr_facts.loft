@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — one function's `@FR-R-ValueRecord` facts for the C writer (`VrFn`,
-// `src/c/body/value.rs`): its result layout, value locals, dead buffers, the return buffer its
+// @PLN91 strand 12 — one function's `@FR-R-ValueRecord` facts for the C writer
+// (`VrFn`): its result layout, value locals, dead buffers, the return buffer its
 // signature dropped, and — keyed by node in the Rust writer — its forward sites
 // (`forward_sites`), value leaves (`hoist::value_leaves`) and widened leaves (`widened_leaves`).
 // The node-keyed facts are written into the code as MARKER spans (`file: "vr"`, line 0), which
@@ -134,7 +134,9 @@ fn fw_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: v
   }
 }
 
-// `dead_buffers`: the buffers of `d` whose every mention the value form drops.
+// `dead_buffers`: the buffers of `d` whose every mention the value form drops (@PLN157 § V-ah):
+// among them the pool's release of a reused buffer never minted (loft#1549), and the null test
+// in front of a lazy buffer's mint, which goes with the mint (`@FR-O-LazyBuffer`).
 pub fn dead_buffers(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: vector<integer>) -> vector<boolean> {
   def = b.data.definitions[d]!;
   nv = len(def.variables.variables);
@@ -261,7 +263,8 @@ fn add_mark(m: Marks, num: integer, kind: integer, payload: integer) {
 }
 
 // `widen_marks`: the widened leaves under `node` (number `num`), which stands where nullable
-// layout `key` is expected.
+// layout `key` is expected (`@FR-R-ValueRecord`'s nullable clause, `@FR-N-Road`): every leaf
+// whose own tuple is the dense one, through both arms of a branch.
 fn widen_marks(c: opt_vr_shape::Ctx, node: ir::Node, num: integer, sz: vector<integer>, key: integer, m: Marks) {
   u = loop_shape::unspan(node);
   match u {

@@ -1,4 +1,4 @@
-uncarried	165
+uncarried	2
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -6,11 +6,54 @@ port	selfhost/src/el_ex_bind.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_format.loft
+port	selfhost/src/el_ex_generic.loft
+port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_into.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_literal.loft
+port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_name.loft
 port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_object.loft
+port	selfhost/src/el_ex_operator.loft
 port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_vector.loft
+registered	@FR-R-FormatAppend	Writing a format string appended to a text into that text is the port's `format_append`.	selfhost/src/el_expressions.loft
+registered	loft#1408	A boxed local's value read keeps its `?` in the port's cell module.	selfhost/src/el_cell.loft
+registered	@FR-L-Narrow-Enc	The 4-byte encoding a narrow integer is written and read with is picked by the port's schema module.	selfhost/src/el_schema.loft
+registered	loft#1796	The port elaborates only programs the Rust front end accepts: a constant landing on a nullable narrow field's null code is a Rust error with no image, which the port's checked-narrow conversion states and does not ask.	selfhost/src/el_convert.loft
+registered	@FR-R-ElemFirst	Named only for the store-viewer question its window shares; the window is the port's elem-first pass.	selfhost/src/ir_elem_first.loft
+registered	@FR-I-Text	A format string's `for` over a text, which ends on its position, is the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@FR-I-NullSrc	The refusal of a nullable collection as a walk's source, `rev(…)` and `unordered(…)` included, is the port's `nullable_collection_refusal`.	selfhost/src/el_ex_loop.loft
+registered	@FR-Col-Unordered	The `unordered(c)` walk is read by the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@C151	The `unordered(c)` walk and the keyed snapshot it skips are the port's loop module.	selfhost/src/el_ex_loop.loft
+registered	@FR-R-Switch	Cited for the `LOFT_NO_NEXT_COUNTER` A/B switch, which the port does not have; the counter form it switches is the Rust's.
+registered	@PLN115	The port records no resolution index: recording a read of a local for the index is host tooling it does not replace.
+registered	formal/IMPLEMENTATIONS.md	The one home of the collection question is the port's `el_types::is_collection`.	selfhost/src/el_types.loft
+registered	loft#1008	The port refuses a method named as a value: `el_diag::unknown_variable` and `el_ex_name::global_name` give "a name that is not a variable" for a `t_<len><Type>_<name>` or a `Dynamic` definition.
+registered	@C123	The port refuses a `both` receiver's plain-name entry named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for that `Dynamic` definition.
+registered	loft#1829	The port refuses an overloaded free function named as a value: `el_ex_name::global_name` gives "a name that is not a variable" for its `Dynamic` set.
+registered	loft#934	The port refuses a forward stub read as a bare value on the second pass: `el_ex_name::global_name` gives "a name that is not a variable" for the `Unknown` definition.
+registered	loft#2627	A bind after a block that views another base than the ended one is split by the port's closure module.	selfhost/src/el_ex_closure.loft
+registered	loft#1679	The port asks the block-scope question of a called fn-ref in its syntactic diagnostics walk, which walks the callee as a name read.	selfhost/src/el_diag.loft
+registered	@PLN183	The port records no position for a call's name: hover and rename resolution is host tooling it does not replace.
+registered	loft#1043	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so no own-module qualifier reaches a call.
+registered	loft#976	The port refuses `use self::` of a package's own module (`el_definitions`: "a `use self::` of a package's own module"), so the shared qualifier slot is never in question.
+registered	@F46	The port refuses a construction through a type alias: `el_ex_object::object_expr` gives "a literal of something other than a declared struct"; the aliases themselves are the definitions module's.	selfhost/src/el_definitions.loft
+registered	loft#744	A constant whose value names a slot is refused at its declaration by the port's `parse_constant`, the one home for it.	selfhost/src/el_definitions.loft
+registered	loft#2530	The port refuses a constant whose value names a slot at its declaration (`el_definitions::parse_constant`: "a constant of this kind"), so no use site pastes one.
+registered	loft#962	The port pastes only a plain scalar or literal text constant and refuses any value naming a slot at its declaration (`el_definitions::parse_constant`: "a constant of this kind"), so no unresolved slot reaches a paste.
+registered	loft#1003	The port's diagnostics carry no fix edits: the brace positions a `{}`-to-`[]` edit spells are host tooling it does not replace.
+registered	loft#2521	The port builds a literal into a field or an element only for a struct of plain scalars: an out-of-line field is refused (`el_ex_place`: "a record literal written into a field or an element: a field that is no plain scalar"), so the staging decline has no shape here.
+registered	loft#2527	The port builds a literal into a field or an element only for a struct of plain scalars: an out-of-line field reading the element is refused (`el_ex_place`: "a record literal written into a field or an element: a field that is no plain scalar").
+registered	@FR-N-Road	A struct literal written into a nullable declared local is built in place by the port's declared-local assignment, read through its base.	selfhost/src/el_ex_place.loft
+registered	loft#900	The decline of an in-place build into a grouped vector element is the port's `builds_into_element`.	selfhost/src/el_ex_place.loft
+registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft shows it
+registered	@FR-F-Visible	the port owes it: the loft-in-loft holdout loft-suite/rules/calls/F-Visible/an-update-naming-a-private-field-outside-its-file-is-refused-as-the-write.loft shows it
+registered	DIAGNOSTICS.md	the port owes it: a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1805	the port owes it: a missing error wording (a radix letter in the wrong case, `{42:B}`); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#926	the port owes it: a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#2085	the port refuses a short lambda whose position types nothing for it (el_ex_closure: "a short lambda (`|…|`) with no `fn(…)` its position expects"), so no read of an untyped lambda parameter reaches a report
+registered	loft#2497	the port does not refuse a bare variant for want of a context type on either pass (it resolves the name by its enum, el_ex_name::global_name), so it has no first-pass report to defer

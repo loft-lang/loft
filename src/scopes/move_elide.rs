@@ -488,7 +488,7 @@ fn mentions_var(node: &Value, v: u16) -> bool {
 ///
 /// Read by BOTH move shapes — the Record copy (`OpCopyRecord(src, dst)`, source at arg 0) and
 /// the Construct append (`OpAppendVector(dst, src)`, source at arg 1) — because they had the
-/// same hole and two copies of one predicate is the shape loft#1006 was.  B1.3d already carried
+/// same hole, and two copies of one predicate drift apart.  B1.3d already carried
 /// this guard for its own rewrite (`try_replace_one`: *"`base`'s BUILD must not read the
 /// destination container"*), which is what the other two were missing.
 ///
@@ -496,7 +496,7 @@ fn mentions_var(node: &Value, v: u16) -> bool {
 /// two points disqualifies the move.  The source's own construction ops are excluded (they are
 /// what gets retargeted), so `o.f = T { x: o.g }` — building FROM the container into it — is
 /// still admitted.  A slot-exact test would admit a few more and cannot be spelled reliably:
-/// two spellings of one slot is the shape loft#1006 was.
+/// one slot has more than one spelling.
 pub(super) fn collect_move_disturbed(
     node: &Value,
     mo: &MoveOps,
@@ -611,7 +611,7 @@ fn collect_multi_database(node: &Value, mo: &MoveOps) -> HashSet<u16> {
 /// A SECOND copy is such an appearance: `a = Img { data: op }; b = Img { data: op }` copies `op`
 /// twice, and only the last is a move (`@FR-R-MoveLast`: the source is dead after it).  The
 /// rewrites build the source into the FIRST copy's field, so the second copied a vector nothing
-/// had built — empty, or garbage read through a null view, on both backends (loft#2192).
+/// had built — empty, or garbage read through a null view, on both backends.
 fn source_escapes(node: &Value, src: u16, co: &ConstructOps) -> bool {
     fn walk(node: &Value, src: u16, co: &ConstructOps, copies: &mut u32, bad: &mut bool) {
         if let Value::Call(d, args) = node.unspan() {

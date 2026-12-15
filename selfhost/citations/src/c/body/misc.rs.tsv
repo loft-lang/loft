@@ -1,2 +1,3 @@
-uncarried	6
+uncarried	0
 port	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-B-RefType-Return	The link returned as its C pointer is written in the port's `OpVarRef` arm of cgen_fn.	lib/loft_cgen/src/cgen_fn.loft

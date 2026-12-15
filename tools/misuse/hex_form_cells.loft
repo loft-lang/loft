@@ -1,0 +1,60 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_form library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_form_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_field;
+use hex_form;
+
+fn main() {
+  // The twelve headings and the doubled (k, m) lattice.
+  st = hex_form::head_step(3);
+  println("ctl_head_step|{st.0} {st.1}");
+  st = hex_form::head_step(90);
+  println("head_step_given_degrees|{st.0} {st.1}");
+  println("ctl_head_of_step|{hex_form::head_of_step(1, 3)}");
+  println("head_of_step_dk_dm_swapped|{hex_form::head_of_step(3, 1)}");
+  println("ctl_rot60|{hex_form::rot60_k(3, 3)} {hex_form::rot60_m(3, 3)}");
+  println("rot60_given_a_cell|{hex_form::rot60_k(1, 1)} {hex_form::rot60_m(1, 1)}");
+  println("ctl_vec_dot_4|{hex_form::vec_dot_4(2, 0, 1, 3)}");
+  println("vec_dot_4_ks_then_ms|{hex_form::vec_dot_4(2, 1, 0, 3)}");
+  println("ctl_sign_root3|{hex_form::sign_root3(3, -2)}");
+  println("sign_root3_swapped|{hex_form::sign_root3(-2, 3)}");
+
+  // The turtle form: a triangle of side 2.
+  f = hex_form::form_new(0, [2, 2, 2], [4, 4, 4]);
+  println("ctl_form_heading|{hex_form::form_heading(f, 2)}");
+  println("form_heading_past_the_last_side|{hex_form::form_heading(f, 7)}");
+  cells = hex_field::hexset_chunk(0, 0, 6, 4);
+  println("ctl_form_fill|{hex_form::form_fill(f, 2, 0, cells)} {hex_field::hexset_get(cells, 4, 0)}");
+  cells = hex_field::hexset_chunk(0, 0, 6, 4);
+  println("form_fill_col_row_swapped|{hex_form::form_fill(f, 0, 2, cells)} {hex_field::hexset_get(cells, 4, 0)}");
+  cells = hex_field::hexset_chunk(0, 0, 2, 2);
+  println("form_fill_window_too_small|{hex_form::form_fill(f, 0, 0, cells)}");
+  cells = hex_field::hexset_chunk(0, 0, 6, 4);
+  println("form_fill_walked_clockwise|{hex_form::form_fill(hex_form::form_new(0, [2, 2, 2], [-4, -4, -4]), 2, 2, cells)}");
+  println("ctl_hexagon_cells|{hex_form::hexagon_cells(2)}");
+  println("hexagon_cells_negative|{hex_form::hexagon_cells(-3)}");
+  println("ctl_rhombus_cells|{hex_form::rhombus_cells(3, 2)}");
+  println("rhombus_cells_negative|{hex_form::rhombus_cells(-3, 2)}");
+
+  // The canonical text.
+  back = hex_form::form_read(hex_form::form_write(f, "house"));
+  println("ctl_form_text|{hex_form::form_sides(back)} {hex_form::form_read_name(hex_form::form_write(f, "house"))}");
+  println("form_read_name_with_a_space|{hex_form::form_read_name(hex_form::form_write(f, "my house"))}");
+  println("form_read_of_a_name_with_a_space|{hex_form::form_sides(hex_form::form_read(hex_form::form_write(f, "my house")))}");
+
+  // The plan: 4 wide, 2 deep.
+  println("ctl_plan_holds|{hex_form::plan_holds(2, 1, hex_field::lattice_k(2, 0), hex_field::lattice_m(2, 0))}");
+  println("plan_holds_given_a_cell|{hex_form::plan_holds(2, 1, 2, 0)}");
+  w = hex_form::plan_to_world(hex_form::plan_new(0, 0, 4, 2, 1, false), 1.0, 0.0);
+  println("ctl_plan_new|{w.0:.3} {w.1:.3}");
+  w = hex_form::plan_to_world(hex_form::plan_new(0, 0, 4, 2, 60, false), 1.0, 0.0);
+  println("plan_new_rot_given_degrees|{w.0:.3} {w.1:.3}");
+  p = hex_form::plan_new(0, 0, 4, 2, 0, false);
+  w = hex_form::plan_side_point(p, 0, 0.5);
+  println("ctl_plan_side_point|{w.0:.3} {w.1:.3}");
+  w = hex_form::plan_side_point(p, 4, 0.5);
+  println("plan_side_point_side_four|{w.0:.3} {w.1:.3}");
+}

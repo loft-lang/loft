@@ -111,8 +111,7 @@ impl Parser {
                     // every use of `Self.Rows` inside a monomorph, where the same indices
                     // name unrelated CALLER locals: the caller's binding turns into a view
                     // of whatever variable 1 happens to be, and the free lands on a stack
-                    // record (the `#306` guard, then a fault).  loft#666 is the same defect
-                    // through a different door, which is why the answer already had a name.
+                    // record (the `#306` guard, then a fault).
                     let mut candidates: Vec<Type> = Vec::new();
                     let ret_iface = self.data.def(child_nr).returned();
                     if ret_iface.contains_def(ph) {
@@ -195,15 +194,14 @@ impl Parser {
     /// Does content `==` cover the type `concrete_nr` names — a struct (a `value struct` and a
     /// tuple's `__tuple<…>` included), a struct-enum or one of its variants, a vector, a keyed
     /// collection?
-    /// `(G-Sat-Eq)` admits such a type for an `OpEq` bound it declares no operator for.
+    /// `@FR-G-Sat-Eq` admits such a type for an `OpEq` bound it declares no operator for.
     pub(super) fn content_comparable(&self, concrete_nr: u32) -> bool {
         let name = self.data.def(concrete_nr).name();
         match self.data.def_type(concrete_nr) {
             DefType::Struct => true,
             DefType::EnumValue => true,
             // A struct-enum compares by content and a plain enum by its variant — both are the
-            // concrete `a == b` the monomorph lowers to, so `(G-Sat-Eq)` holds for every enum;
-            // asked of struct-enums alone it refused `<T: Equatable>` at a plain one (loft#2057).
+            // concrete `a == b` the monomorph lowers to, so `@FR-G-Sat-Eq` holds for every enum.
             DefType::Enum => true,
             _ => matches!(
                 name,
@@ -212,7 +210,7 @@ impl Parser {
         }
     }
 
-    /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — does `(F-Render)` format `concrete_nr` out of the
+    /// `@FR-G-Sat-Print` — does `@FR-F-Render` format `concrete_nr` out of the
     /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
     /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, a
     /// `vector` or a keyed collection (the list of its records), or a generator handle (its
@@ -225,8 +223,8 @@ impl Parser {
         match self.data.def_type(concrete_nr) {
             DefType::Struct => !name.starts_with("__tuple<"),
             DefType::Enum | DefType::EnumValue => true,
-            // A generator handle renders as its kind (loft#1585): the bound follows the
-            // formatter (`@C177`, one predicate).
+            // A generator handle renders as its kind: the bound follows the formatter
+            // (`@C177`, one predicate).
             _ => matches!(
                 name,
                 "vector" | "iterator" | "hash" | "sorted" | "index" | "spatial" | "trie"
@@ -344,7 +342,7 @@ impl Parser {
                 "it needs {}, which only the built-in types define",
                 Self::member_symbol(method_suffix, arity)
             ),
-            // `@C177`, `(G-Sat-Print)` — a type the formatter cannot render is told so, not sent
+            // `@C177`, `@FR-G-Sat-Print` — a type the formatter cannot render is told so, not sent
             // looking for a `to_text` it could not declare.
             None if method_suffix.trim_start_matches('#') == "to_text" => {
                 "it has no text rendering".to_string()
@@ -474,8 +472,7 @@ impl Parser {
             // two-operand `OpMin`, a type providing only the UNARY one answered the name and
             // satisfied the bound, and the monomorph then called it with one operand too many
             // and dropped the second — `diff(a, b)` computed `-a`, on both backends, with no
-            // diagnostic.  That is loft#1274's defect at the satisfaction site rather than the
-            // use site (loft#1275).
+            // diagnostic.
             //
             // Compared on the VISIBLE count on both sides: a struct-returning function carries
             // a hidden return buffer that an interface declaration does not, so the raw counts
@@ -503,7 +500,7 @@ impl Parser {
             // not take the call the bound promises: `OpMin(self: W, o: integer)` satisfied
             // `Subtractable`, and the monomorph handed the `integer` parameter a record —
             // `-3` on the interpreter, a SIGSEGV or a panic for `<` over `text` and `scale`
-            // over `text`, rustc refusing the native source (loft#1818).  A member of the
+            // over `text`.  A member of the
             // name's overload set that does take it is the one the monomorph binds
             // (`re_resolve_call` asks `Data::overload_with_params`, the same question).
             let mut misfit = None;
@@ -512,8 +509,8 @@ impl Parser {
                 // `@FR-G-Sat` asks for a CONCRETE function of the signature.  A template member
                 // (`fn OpAdd<U>(self: W, o: U)`) is not one: the monomorph resolves the bound's
                 // call to a definition and has no instantiation step, so the template itself
-                // reached the bytecode — an internal compiler error on both backends
-                // (loft#1826).  A concrete member of the set that takes the list still
+                // reached the bytecode — an internal compiler error on both backends.  A
+                // concrete member of the set that takes the list still
                 // satisfies; otherwise the refusal names the template.
                 if self.data.def_type(found) == DefType::Generic {
                     if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
@@ -577,11 +574,11 @@ impl Parser {
         out
     }
 
-    /// `(G-Sat-Eq)` (`@C91`) and `(G-Sat-Print)` (`@FR-G-Sat-Print`) — built-in structural
+    /// `@FR-G-Sat-Eq` (`@C91`) and `@FR-G-Sat-Print` — built-in structural
     /// satisfaction for `==` and `Printable`:
     /// - Every type satisfies `==`: one with no `OpEq` of its own is compared by content in the
     ///   monomorph (`content_eq_pending`).
-    /// - Every type that `(F-Render)` formats out of the box (structs without a plain
+    /// - Every type that `@FR-F-Render` formats out of the box (structs without a plain
     ///   `fn to_text`, enums, variants, `vector`) and any type defining
     ///   `operator to_text(self, spec: text) -> text` satisfies `Printable`; a plain `fn to_text`
     ///   still reaches `record_member_verdict` so `@FR-Op-Iface` reports that `operator` is needed.
@@ -595,6 +592,19 @@ impl Parser {
             return false;
         }
         if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
+            return true;
+        }
+        // `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C204` — a plain enum meets `Ordered` by its
+        // declaration: a generic body's `<` is the enum's own, and its `<=>` the variant numbers'.
+        if method_suffix.trim_start_matches('#') == "compare"
+            && want == 2
+            && self.data.def(child_nr).operator_form()
+            && matches!(
+                self.data.def(concrete_nr).returned().base(),
+                Type::Enum(_, false, _)
+            )
+            && crate::keys::enum_declared_order_enabled()
+        {
             return true;
         }
         if method_suffix != Data::TO_TEXT_KEY
@@ -833,7 +843,7 @@ impl Parser {
                 self.shown_type_name(concrete_nr)
             };
             let bounds = self.var_bounds(g_nr, *holder, i == 0);
-            // `@C177`, `(G-Sat-Print)` — the bound and the formatter ask one question: a
+            // `@C177`, `@FR-G-Sat-Print` — the bound and the formatter ask one question: a
             // function value has no text rendering (a format of one is refused), so it is not
             // `Printable`, although its type is kept as an integer's.
             if matches!(bound.base(), Type::Function(..))
@@ -1209,7 +1219,7 @@ impl Parser {
         let (Some(w), Some(g)) = (named(&want), named(&got)) else {
             // `@FR-G-Sat` — the return is part of the signature for every type, not only for a
             // named one: a `-> float` member met `-> integer` and the generic read the float's
-            // bits as an integer (loft#1927).  A return typed by the interface's own associated
+            // bits as an integer.  A return typed by the interface's own associated
             // type asks nothing, as such a parameter does (`bound_params_at`).  A member whose
             // interface member returns nothing may return a value: the generic discards it.
             if matches!(want.base(), Type::Void) || self.names_associated_type(iface_method, &want)
@@ -1415,7 +1425,7 @@ impl Parser {
         // that field's STORAGE spelling of `S?`, and a type variable is bound to what the
         // author wrote.  Bound to the wrapper, `copy(st.opt)` minted a `__nullable<S>`
         // instance whose answer the caller read the payload of and never released — one
-        // store per call — where the twin `keep(x: S?)` is clean (`@FR-G-Mono`, loft#2729).
+        // store per call — where the twin `keep(x: S?)` is clean (`@FR-G-Mono`).
         // `LOFT_NO_NULLABLE_WRAPPER_BIND=1` binds the wrapper again.
         if value
             && matches!(concrete_tp, Type::Enum(_, true, _))
@@ -1450,7 +1460,7 @@ impl Parser {
             // record leaked per call).
             Type::Reference(d, _) if *d == tv_nr => match concrete_tp {
                 // `null`, a call answering nothing and a value poisoned by its own report
-                // (@P376) name no type: they bind nothing, as in a literal's fields (D4).  A
+                // name no type: they bind nothing, as in a literal's fields (D4).  A
                 // short lambda answering only `null` bound `U` to `null` and minted
                 // `Grid<null>`, whose element had no layout (@PLN165 D11).
                 Type::Null | Type::Void | Type::Never => Type::Unknown(0),

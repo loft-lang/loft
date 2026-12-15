@@ -1453,8 +1453,10 @@ fn main() { x = 0; f(&x); print(\"{x}\\n\"); }
 // silenced the lint everywhere instead of at the forwarders.
 //
 // Falsified by counting: on released `loft 2026.8.0` the program below draws the advice on
-// FIVE of its five `&` parameters; here it draws TWO, the field-writing pair.  The count is
-// the assertion for that reason — a bare `contains` would have passed on both builds.
+// FIVE of its five `&` parameters; here it draws ONE, `fieldonly`.  `fwd_field` hands its
+// parameter on to a `&` parameter, and without its own `&` that hand-off is refused
+// (`@FR-B-Ref-Source`), so its `&` is load-bearing too.  The count is the assertion for that
+// reason — a bare `contains` would have passed on both builds.
 
 const FWD_1286: &str = "\
 struct B { items: vector<integer> }
@@ -1475,13 +1477,17 @@ fn main() {
 #[test]
 fn forwarded_ref_parameter_is_not_advised_away_1286() {
     let (stdout, diag, _code) = run_with_warnings("fwd_ref_1286", FWD_1286);
-    // The advice must name ONLY the two field-writing forms.  Counting is what makes this a
-    // real assertion: a bare `contains` would pass while the forwarders were still flagged.
+    // The advice must name ONLY the field-writing form.  Counting is what makes this a real
+    // assertion: a bare `contains` would pass while the forwarders were still flagged.
     let hits = diag.matches("only slows it down").count();
     assert_eq!(
-        hits, 2,
-        "expected the advice on `fieldonly` and `fwd_field` and on nothing else; \
+        hits, 1,
+        "expected the advice on `fieldonly` and on nothing else; \
          got {hits} occurrences in {diag:?}"
+    );
+    assert!(
+        diag.contains(":3:"),
+        "the advice belongs to `fieldonly` (line 3); got {diag:?}"
     );
     for quiet in ["fwd1", "fwd2", "fwd3", "reassign"] {
         assert!(

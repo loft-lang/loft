@@ -1727,6 +1727,22 @@ fn generator_remove_rejected() {
     .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:57");
 }
 
+/// `@FR-L-CapOwn` — a yielded lambda takes a copy of a heap value it captures, and that copy
+/// READS the generator's local: no "Variable v is never read".  The yield copy cleared the
+/// capture mark that silences the lint and counted no read of its own, so the one variable
+/// the lambdas depend on was reported unread, and deleting it as advised breaks the program.
+/// `code!` asserts the exact diagnostics: any warning fails this test.
+#[test]
+fn a_yielded_lambdas_capture_is_read() {
+    code!(
+        "fn gen() -> iterator<fn() -> integer> {
+           v = [1, 2];
+           for i in 0..2 { yield fn() -> integer { v[i]! }; }
+         }
+         fn test() { t = 0; #ends \"two\" for f in gen() { t += f(); } assert(t == 3, \"sum\"); }"
+    );
+}
+
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
 
 // ── S23 — reject generator functions as par() workers ────────────────────────
@@ -5139,8 +5155,8 @@ fn binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op() {
 
 /// A closure may not replace the whole value of a captured heap PARAMETER (loft#1281).
 ///
-/// `(F-ParamRebind)` makes that rebind local to the callee and the capture has no route back
-/// to the parameter's SLOT, so before the refusal the write went to the store the closure
+/// A parameter is never the target of `=` (`(F-ParamNoAssign)`), and the capture has no route
+/// back to the parameter's SLOT, so before the refusal the write went to the store the closure
 /// record's DbRef copy names — which `(F-ParamHeap)` makes the CALLER's. `fn f(p:
 /// vector<integer>) { g = fn() { p = [7,7]; }; g(); }` left the caller's `[1,2]` as `[7,7]`
 /// on both backends with nothing reported.
@@ -6126,7 +6142,7 @@ fn a_deviation_marker_without_its_reason_is_refused() {
 #[test]
 fn a_deviation_marker_changes_no_answer() {
     code!(
-        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  #ends \"n reaches 3\"\n  while n < 3 { n += 1; }\n  assert(d(n) == 3, \"d\");\n}"
+        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  s = 1;\n  #ends \"n reaches 3\"\n  while n < 3 { n += s; }\n  assert(d(n) == 3, \"d\");\n}"
     );
 }
 
@@ -6158,9 +6174,9 @@ fn main() {{
   b = Box {{ items: [1, 2], f: fn(x: integer) -> integer {{ x + 1 }} }};
   grow(b);
   answer();
-  n = 0;
+  n = 0; s = 1;
   #ends \"n reaches 3\"
-  while n < 3 {{ n += 1; }}
+  while n < 3 {{ n += s; }}
   while true {{ n += 1; if n > 5 {{ break; }} }}
   for i in 0.. {{ if i > 2 {{ break; }} }}
   for w in Walk {{ n: 0 }} {{ n += w; }}

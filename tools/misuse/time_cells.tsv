@@ -1,0 +1,21 @@
+cell	function	rung	answer	report	why
+ctl_from_ymd	from_ymd	ok	2026-12-12	-	the right call
+from_ymd_month_day_swapped	from_ymd	5	2028-01-14	-	`from_ymd(2026, 25, 12)`: a month past 12 answers a date two years on
+from_ymd_year_day_swapped	from_ymd	5	0018-06-18	-	`from_ymd(12, 12, 2026)`: 2026 days counted on from the year 12
+from_ymd_day_not_in_month	from_ymd	5	2026-03-03	-	the 31st of February answers the 3rd of March
+from_ymd_month_zero	from_ymd	5	2025-12-12	-	month 0 answers December of the year before
+ctl_parse	parse	ok	2026-12-12	-	the right call
+parse_not_a_date	parse	4	null	-	null is no time
+parse_day_not_in_month	parse	5	2026-03-03	-	`2026-02-31` answers the 3rd of March
+parse_month_thirteen	parse	5	1798761600000	-	`2026-13-01` answers a time in the year after
+ctl_at_time	at_time	ok	2026-12-12 09:30	-	the right call
+at_time_past_the_clock	at_time	5	2026-12-13 02:02	-	`at_time(day, 25, 61, 61)` answers a time on the day after
+ctl_combine	combine	ok	2026-12-12 09:30	-	the right call
+combine_past_the_clock	combine	5	1797129540000	-	`25:99` answers a time on the day after
+ctl_days_between	days_between	ok	13	-	the right call
+days_between_swapped	days_between	5	-13	-	the two days the wrong way round answer the count with its sign turned
+ctl_month_name	month_name	ok	Dec	-	the right call: the month of a time
+month_name_of_a_month_number	month_name	5	Jan	-	`month_name(12)`: 12 is read as a time, twelve milliseconds into 1970
+weekday_name_of_a_day_number	weekday_name	5	Thu	-	`weekday_name(3)`: 3 is read as a time, and 1970 began on a Thursday
+ctl_from_unix_seconds	from_unix_seconds	ok	2025-12-12	-	the right call
+from_unix_seconds_given_millis	from_unix_seconds	5	57916-06-20	-	milliseconds given as seconds answer a date in the year 57916

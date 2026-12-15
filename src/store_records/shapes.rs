@@ -936,8 +936,8 @@ impl Run<'_> {
         let (verdict, view_type) = self.bind_inputs(x, val, is_fn);
         // A call's fresh answer the records say may also be null (an optional answer, an
         // advance of an exhausted cursor — `@FR-G-Own`): each graph splits into one where `x`
-        // names the new store and one where it is null, so a test of `x` reaches both arms
-        // (loft#2740).  `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+        // names the new store and one where it is null, so a test of `x` reaches both arms.
+        // `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
         let null_answer = bound_pts.contains(&super::Pt::Null)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         self.shapes_map(st, |run, g| {
@@ -1118,6 +1118,22 @@ impl Run<'_> {
         });
     }
 
+    /// `(G-Own)` — a yield handed the temps `handed` to the consumer
+    /// (`coroutine_layout::yield_handed_temps`): the graphs forget them as the records do, so
+    /// a later free of one of their names ends nothing the frame still holds.
+    pub(super) fn shapes_forget(&mut self, st: &mut State, handed: &[u16]) {
+        if !st.shapes.active() || handed.is_empty() {
+            return;
+        }
+        self.shapes_map(st, |_, mut g| {
+            for v in handed {
+                g.names.remove(v);
+                g.holds.remove(v);
+            }
+            vec![g]
+        });
+    }
+
     /// Before an `OpFreeRef(x)` the records run: the parameters they say `x` may name.
     pub(super) fn shapes_pre_free(&mut self, st: &State, d: u32, args: &[Value]) {
         if !st.shapes.active() || self.op_name(d) != "OpFreeRef" {
@@ -1136,7 +1152,7 @@ impl Run<'_> {
             .unwrap_or_default();
     }
 
-    /// A parameter the source wrote and passes by value (`@FR-F-ParamRebind`): not a hidden
+    /// A parameter the source wrote and passes by value (`@FR-F-ParamHeap`): not a hidden
     /// buffer, not a `&` parameter — the one whose stashed free the records judge.
     pub(super) fn visible_param(&self, p: u16) -> bool {
         // The function's parameter attribute, as the records ask it too (`Run::stashed_free`).
@@ -1811,7 +1827,7 @@ impl Run<'_> {
     /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
     /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`), and neither is a records
     /// finding about `w` at this call — the callee's release of `w`'s old store (a `&R?` written
-    /// null, @FR-F-ParamRebind) happens where the graphs do not look, so their silence at this
+    /// null, @FR-F-ParamRef) happens where the graphs do not look, so their silence at this
     /// line is no evidence (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it, as before).
     fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
         let callee = self.data.def(d).name();
@@ -1842,11 +1858,14 @@ impl Run<'_> {
             }
             let cause = format!("`{callee}` replaced `{}`", self.var_name(w));
             self.shapes_map(st, |run, mut g| {
-                if let Tgt::Node(n) = g.get(w) {
+                let own = g.get(w);
+                if let Tgt::Node(n) = own {
                     run.shape.lost.insert(g.nodes[n as usize].site);
                 }
                 let t = run.walk_node(&g, w);
-                run.replace_walked(&mut g, t, &cause);
+                if !run.below_walked(&g, w, t) {
+                    run.replace_walked(&mut g, t, &cause);
+                }
                 vec![g]
             });
         }
@@ -1867,6 +1886,31 @@ impl Run<'_> {
             }
         }
         Tgt::Unknown
+    }
+
+    /// `@FR-I-Replace` — is `w` a part BELOW a collection a walk keeps in node `t`: a place
+    /// other than that collection's local whose type views it (an element `v[i]`, a field of
+    /// one, a link to either)?  Replacing such a part writes it in place, and the walk goes on
+    /// over the collection it started with — the parser reads a longer place the same way
+    /// (`ReplacePlace::replaces`).  The collection itself, a link to it and a record holding
+    /// it name no walked local in their deps, so their replacement stays a replacement.
+    fn below_walked(&self, g: &Graph, w: u16, t: Tgt) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        g.holds.values().any(|&(c, n, _)| {
+            if n != t || c == w {
+                return false;
+            }
+            let mut todo = vec![(w, 0u8)];
+            while let Some((v, depth)) = todo.pop() {
+                if v != w && v == c {
+                    return true;
+                }
+                if depth < 3 && v < vars.count() {
+                    todo.extend(vars.tp(v).depend().into_iter().map(|d| (d, depth + 1)));
+                }
+            }
+            false
+        })
     }
 
     /// The collection in node `t` is replaced in place: every walk over it reads what replaced

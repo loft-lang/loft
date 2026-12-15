@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The parts of `src/scopes/stored_refs.rs` (`@FR-H-RefHome`) the scope pass runs on the
+// The parts of the stored-reference homes (`@FR-H-RefHome`) the scope pass runs on the
 // settled body: `insert_evacuations` and `keep_placed_results`.  The analysis itself
 // (`stored_reference_homes`) is the parser's, which leaves its facts in the image
-// (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).
+// (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).  Part of the
+// scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
 use ir_pass_tree;
 
-// port: stored_refs.rs fn keep_placed_results — a variable bound to a call handed a place
+// A variable bound to a call handed a place
 // buffer holds the record claimed in the holder's store: the frees the pass emitted for it go.
 pub fn keep_placed_results(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   any = false;
@@ -93,7 +94,7 @@ struct EvacOps {
   drops: vector<integer>
 }
 
-// port: stored_refs.rs fn insert_evacuations — every free of a copied-out home's owner is
+// Every free of a copied-out home's owner is
 // preceded by the copy-out of each reference that may name one of its records,
 // `OpEvacuate(holder, fld, owner, tp)`; `evs` is `Function::ref_evacuations`, flattened.
 pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, evs: vector<integer>) -> ir::Node {
@@ -137,7 +138,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
   if stmts != null {
     operators = [for o in stmts! { o }];
     i = 0;
-    #ends "inherited"
+    #decreases len(operators) - i
     while i < len(operators) {
       operators[i] = visit_evacuations(operators[i]!, evs, ops);
       owner = match scope_fn::unspan(operators[i]!) {
@@ -152,7 +153,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
       if owner >= 0 {
         mine: vector<integer> = [];
         k = 0;
-        #ends "inherited"
+        #decreases len(evs) - (k + 3)
         while k + 3 < len(evs) {
           if evs[k + 2]! == owner {
             mine += [evs[k]!, evs[k + 1]!, evs[k + 2]!, evs[k + 3]!];
@@ -160,7 +161,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
           k += 4;
         }
         m = 0;
-        #ends "inherited"
+        #decreases len(mine) - (m + 3)
         while m + 3 < len(mine) {
           before += [ir::NdCall { def_nr: ops.evacuate, args: [ir::NdVar { n: mine[m]! }, ir::NdInt { n: mine[m + 1]! }, ir::NdVar { n: mine[m + 2]! }, ir::NdInt { n: mine[m + 3]! }] }];
           m += 4;
@@ -170,7 +171,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
         if len(mine) > 0 && i > 0 && drops_var(operators[i - 1]!, owner, ops.drops) {
           stmt = operators[i - 1]!;
           m = 0;
-          #ends "inherited"
+          #decreases len(mine) - (m + 3)
           while m + 3 < len(mine) {
             stmt = not_evacuated(stmt, mine[m]!, mine[m + 1]!, mine[m + 2]!, ops);
             m += 4;
@@ -198,7 +199,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
   ir_pass_tree::with_children(node, [for c in kids { visit_evacuations(c, evs, ops) }])
 }
 
-// port: stored_refs.rs fn drops_var — does `stmt` call a drop hook on `owner` itself?
+// Does `stmt` call a drop hook on `owner` itself?
 fn drops_var(stmt: ir::Node, owner: integer, drops: vector<integer>) -> boolean {
   u = scope_fn::unspan(stmt);
   match u {
@@ -215,7 +216,7 @@ fn drops_var(stmt: ir::Node, owner: integer, drops: vector<integer>) -> boolean 
   false
 }
 
-// port: stored_refs.rs fn not_evacuated — `stmt`, run only where `OpEvacuate(holder, fld, owner,
+// `stmt`, run only where `OpEvacuate(holder, fld, owner,
 // _)` copies nothing.
 fn not_evacuated(stmt: ir::Node, holder: integer, fld: integer, owner: integer, ops: EvacOps) -> ir::Node {
   target = ir::NdCall { def_nr: ops.get_db_ref, args: [ir::NdVar { n: holder }, ir::NdInt { n: fld }] };

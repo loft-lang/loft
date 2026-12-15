@@ -72,7 +72,7 @@ use sha2::{Digest, Sha256};
 /// without them mints a second placeholder for a `<T>` the stdlib already has.
 ///
 /// 15 — `Variable` carries `user_named` (stride 42 → 43, loft#1834): a warm load without it
-/// reads a user's `_`-prefixed parameter as a compiler temporary, and loses F-ParamRebind.
+/// reads a user's `_`-prefixed parameter as a compiler temporary.
 ///
 /// 16 — `Variable` carries `user_appended` and `copy_bound` (stride 43 → 45, loft#1840): a
 /// warm load without them reads a copy the program appended to as unwritten, and loses its
@@ -255,11 +255,18 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
 /// well: it reports from the parse, and a warm load replaced by a bundle a census run wrote
 /// would be silent, a count of zero no one could tell from a program with no site.  Read here
 /// by name: a runtime module names no compiler module.
+///
+/// A run that reads or writes file headers (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`,
+/// `LOFT_CHECK_HEADERS`, @PLN249) turns it off too: the headers are inputs of the parse the
+/// key does not hold, and writing or checking them is the parse's own work.
 #[must_use]
 pub fn program_cache_enabled() -> bool {
     cache_decision(
         std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
-            || std::env::var_os("LOFT_VP_CENSUS").is_some(),
+            || std::env::var_os("LOFT_VP_CENSUS").is_some()
+            || ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+                .iter()
+                .any(|v| std::env::var_os(v).is_some()),
     )
 }
 

@@ -1,0 +1,5 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — an enum another file's struct defaults a field to.
+pub enum Node { Nil, Leaf { v: integer } }
+pub fn leaf(v: integer) -> Node { Leaf { v: v } }

@@ -244,7 +244,7 @@ struct Layout {
     subs: Vec<(i32, u16, i32)>,
     /// Each [`Kind::View`] field: `(offset, the field's type)`.
     views: Vec<(i32, Type)>,
-    /// `@FR-R-ValueRecord`'s nullable clause (`(N-Road)`): the tuple ends in a PRESENCE word,
+    /// `@FR-R-ValueRecord`'s nullable clause (`@FR-N-Road`): the tuple ends in a PRESENCE word,
     /// `(f₁, …, fₙ, bool)` — absent, every field its null and `false`.
     presence: bool,
 }
@@ -602,7 +602,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             // frees the droppable bare (the store records' `copied-lease`).
             Err("its record owns a droppable")
         } else if value_param_answer(data, d) {
-            // A VALUE struct read out of a parameter is copied (@PLN107), so a body answering
+            // A VALUE struct read out of a parameter is copied (`@FR-B-Copy`), so a body answering
             // one of its parameters binds each arm by a copy, which the record form hands to the
             // caller as its answer.  Read field-wise into a tuple, that copy has no owner and
             // leaks once per call (loft#2641).  `LOFT_NO_VALUE_PARAM_DECLINE=1` admits it.
@@ -2851,7 +2851,7 @@ impl Rewrite<'_> {
 }
 
 /// `t` names the record `place` answers, without copying it: a record `Set` COPIES
-/// (`(B-Copy)`), so the reference is declared null and bound by the raw slot store, as the
+/// (`@FR-B-Copy`), so the reference is declared null and bound by the raw slot store, as the
 /// tail jump binds a pointer (`opt::tail_self`).
 fn bind_ref(t: u16, place: Value, ops: &Ops) -> Vec<Value> {
     vec![

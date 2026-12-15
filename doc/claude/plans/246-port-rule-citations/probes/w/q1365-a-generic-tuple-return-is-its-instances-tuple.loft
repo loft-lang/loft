@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-G-Mono (loft#1365) — a generic's tuple return that names its type variable is the
+// instance's tuple: `(T, integer)` at `T = integer` is `(integer, integer)`, at a struct it holds
+// that struct.  Rust defers the template's return boxing to the instance
+// (`generic_return_promotable`).  The loft-in-loft port boxed it at the template, so every
+// instance answered `T#4` ("No matching operator '+' on 'T#4' and 'integer'"), until
+// `el_definitions` deferred the boxing as Rust does.
+struct C { n: integer }
+
+fn pair<T>(x: T) -> (T, integer) { (x, 1) }
+
+fn tagged<T>(x: T) -> (T, text) { (x, "t") }
+
+#test
+fn test_an_integer_instance() {
+  a = pair(4);
+  b = a.0 + 1;
+  assert("{b} {a.1}" == "5 1", "integer: {b} {a.1}");
+  assert(pair(40).0 + 2 == 42, "inline");
+}
+
+#test
+fn test_a_text_member_beside_the_variable() {
+  a = tagged(7);
+  assert(a.0 * 3 == 21 && a.1 == "t", "text member: {a.0} {a.1}");
+}
+
+#test
+fn test_a_struct_instance() {
+  c = C { n: 2 };
+  b = pair(c);
+  b.0.n = 50;
+  assert("{c.n} {b.0.n}" == "2 50", "struct: {c.n} {b.0.n}");
+}

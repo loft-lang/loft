@@ -2,19 +2,20 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/literal_append.rs` transcribed: `@FR-R-LiteralAppend`, a record literal bound to
+// @PLN91 — `@FR-R-LiteralAppend`, a record literal bound to
 // a local whose one use is the append of it is built in its element.  `L = null; OpDatabase(L,
 // tp); OpSet<scalar>(L, off, v)…; E = OpNewRecord(V, ptp, fld); OpCopyRecord(L, E, _);
 // OpFinishRecord(V, E, ptp, fld); OpFreeRef(L)` becomes `E = OpNewRecord(…); OpSet…(E, off, v)…;
 // OpFinishRecord(…)` where every value is simple and `L` is named nowhere else.  Run by `check`
 // on the settled body, after `literal_host`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
 use binds;
 use ir_pass_tree;
 
-// port: literal_append.rs fn rewrite — every admitted literal-append of `d`.
+// Every admitted literal-append of `d`.
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_LITERAL_APPEND") != null || !binds::is_loft_defined(d) {
     return code;
@@ -61,7 +62,7 @@ fn find_in(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, sites: vector<
   }
 }
 
-// port: literal_append.rs fn mentions — how often `x` is named, as a variable or a `Set` target.
+// How often `x` is named, as a variable or a `Set` target.
 fn mentions(n: ir::Node, x: integer) -> integer {
   k = match n {
     NdVar { n: y } => if y == x { 1 } else { 0 },
@@ -74,7 +75,7 @@ fn mentions(n: ir::Node, x: integer) -> integer {
   k
 }
 
-// port: literal_append.rs fn named — the arguments of a call of the operator `name`.
+// The arguments of a call of the operator `name`.
 fn named(b: ir::Bundle, v: ir::Node, name: text) -> vector<ir::Node>? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => if ir_pass_tree::def_name(b, def_nr) == name { args } else { null },
@@ -89,7 +90,6 @@ fn is_var(args: vector<ir::Node>, i: integer, x: integer) -> boolean {
   match scope_fn::unspan(args[i]!) { NdVar { n: y } => y == x, _ => false }
 }
 
-// port: literal_append.rs fn scalar
 fn scalar(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyInteger => true,
@@ -101,7 +101,7 @@ fn scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: literal_append.rs fn simple — a literal, a scalar variable, or a native scalar op over
+// A literal, a scalar variable, or a native scalar op over
 // those: reads no record.
 fn simple(b: ir::Bundle, v: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(v) {
@@ -147,7 +147,7 @@ struct Site {
   n: integer
 }
 
-// port: literal_append.rs fn admit — is `all` the start of an admissible run?  `L` and the
+// Is `all` the start of an admissible run?  `L` and the
 // run's length in statements.
 fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
   ops: vector<ir::Node> = [];
@@ -170,6 +170,7 @@ fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
     _ => { return null; }
   }
   t = scope_fn::tp(f, l);
+  // A nullable local is not a literal's plain record (`@FR-N-Shape`): declined.
   if scope_fn::is_argument(f, l) || scope_fn::is_captured(f, l) || t is TyOptional || !(scope_fn::base(t) is TyReference) {
     return null;
   }
@@ -181,7 +182,7 @@ fn admit(b: ir::Bundle, all: vector<ir::Node>, f: ir::Function) -> Site? {
     return null;
   }
   k = 2;
-  #ends "inherited"
+  #decreases len(ops) - k
   while k < len(ops) {
     stop = false;
     match scope_fn::unspan(ops[k]!) {
@@ -278,7 +279,7 @@ fn apply_all(b: ir::Bundle, n: ir::Node, l: integer) -> ir::Node {
 fn applied(ops: vector<ir::Node>, l: integer) -> vector<ir::Node> {
   out = ops;
   at = 0;
-  #ends "inherited"
+  #decreases len(out) - at
   while at < len(out) {
     if starts_run(out[at]!, l) {
       out = apply(out, at, l);
@@ -288,7 +289,7 @@ fn applied(ops: vector<ir::Node>, l: integer) -> vector<ir::Node> {
   out
 }
 
-// port: literal_append.rs fn apply — `L = null; mint(L); set(L,…)…; E = new; copy(L, E);
+// `L = null; mint(L); set(L,…)…; E = new; copy(L, E);
 // finish; free(L)` → `E = new; set(E,…)…; finish`, the `Line` markers of the run kept in front.
 fn apply(ops: vector<ir::Node>, at: integer, l: integer) -> vector<ir::Node> {
   idx: vector<integer> = [];
@@ -298,7 +299,7 @@ fn apply(ops: vector<ir::Node>, at: integer, l: integer) -> vector<ir::Node> {
     }
   }
   k = 2;
-  #ends "inherited"
+  #decreases len(idx) - k
   while k < len(idx) && match scope_fn::unspan(ops[idx[k]]!) { NdCall { args } => is_var(args, 0, l), _ => false } {
     k += 1;
   }

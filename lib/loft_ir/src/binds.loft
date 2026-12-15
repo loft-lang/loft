@@ -5,7 +5,9 @@
 // The FACTS the bytecode writer's binds decide on (doc/claude/plans/91-self-host/1b-s3.md
 // § "Binds and frees — the bytecode writer's, ported", step B-1a): one function per Rust fact,
 // named as it is and beside its home, read off the program image (`ir.loft`) as the Rust reads
-// its warm-loaded `Data`.  Every helper a fact calls is ported too, transitively.
+// its warm-loaded `Data`.  Every helper a fact calls is ported too, transitively.  They are the
+// scope and lifetime tracker's facts (@I60), and the arm a reassignment takes from them is the
+// one lowering decision doc/claude/STORE_RECORDS_LOWERING.md gives its store meaning.
 //
 // The ownership ORACLE (`use_analysis::ownership_of`, `return_ownership`) is `own.loft`'s port,
 // and so are the helpers the two share (`depend`, `heap_def_nr`, `record_copy_source`,
@@ -100,7 +102,8 @@ pub fn ret_promo_peels(t: ir::TypeT) -> boolean {
 }
 
 // src/use_analysis.rs:3870 fn first_bind_shape — the shape a FIRST bind of a call's answer is
-// lowered by: a `τ?` as its `τ` twin (`LOFT_NO_NULLABLE_RETBUF` unset, default ON).
+// lowered by: a `τ?` as its `τ` twin (`LOFT_NO_NULLABLE_RETBUF` unset, default ON), since a
+// record callee delivers through the same buffer in either spelling (`@FR-N-Road`).
 pub fn first_bind_shape(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner } => inner,
@@ -186,6 +189,7 @@ fn inline_field_defs(t: ir::TypeT, out: vector<integer>) {
     }
     TyRewritten { inner } => inline_field_defs(inner, out),
     TyTuple { elems } => {
+      // A tuple is its members' bytes (`formal/tuples.md` T-Absent): each embeds as a field does.
       for e in elems {
         inline_field_defs(e, out);
       }
@@ -306,7 +310,7 @@ pub fn out_of_line_def(b: ir::Bundle, t: ir::TypeT) -> integer? {
 pub fn link_targets(f: ir::Function, v: integer) -> vector<integer> {
   out: vector<integer> = [];
   todo: vector<integer> = [v];
-  #ends "inherited"
+  #ends "a variable is pushed onto todo only when it first joins out (own::has), so each enters once and a round pops one"
   while len(todo) > 0 {
     x = todo[len(todo) - 1]!;
     todo.remove(len(todo) - 1);
@@ -323,8 +327,10 @@ pub fn link_targets(f: ir::Function, v: integer) -> vector<integer> {
   out
 }
 
-// src/variables/mod.rs fn link_target_owns — does the place a link names own its store?  An
-// argument's does; a local link's when what it depends on is a link or an owning local.
+// Does the place a link names own its store, so a whole write through the link releases the
+// store it displaces (`@FR-B-Ref-Write` × `@FR-O-Owner`)?  An argument's does; a local link
+// writes the variable it names (`@FR-B-OutOfLine`), which owns when it is a link or an owning
+// local — a link whose every target borrows leaves the store with its owner.
 fn link_target_owns(f: ir::Function, v: integer) -> boolean {
   if own::is_argument(f, v) {
     return true;
@@ -379,15 +385,10 @@ pub fn slot_self_step(b: ir::Bundle, value: ir::Node, v: integer) -> ir::Node? {
   }
 }
 
-// src/variables/mod.rs fn link_write_releases — does a write through link `v` release what it
-// displaces?  Not where the link reaches a plain parameter, which borrows
-// (`@FR-F-ParamRebind`; `LOFT_LINK_PARAM_RELEASES` unset).
+// src/variables/mod.rs fn link_write_releases — `@FR-B-Ref-Write`: does a write through link
+// `v` release what it displaces?  Where the place the link names owns its store; a link never
+// reaches a by-value parameter whole (`@FR-B-Ref-Source`).
 pub fn link_write_releases(f: ir::Function, v: integer) -> boolean {
-  for t in link_targets(f, v) {
-    if own::is_argument(f, t) && !(base(tp(f, t)) is TyRefVar) {
-      return false;
-    }
-  }
   link_target_owns(f, v)
 }
 
@@ -486,8 +487,8 @@ pub fn rebind_keeps_displaced(f: ir::Function, v: integer) -> boolean {
   is_buffer_witnessed(f, v)
 }
 
-// src/variables/mod.rs fn owns_displaced_store — may the store `v` DISPLACES at
-// `v = value` be freed?
+// May the store `v` DISPLACES at `v = value` be freed?  One predicate both emitters ask, so they
+// cannot disagree on the displacement free (`@FR-O-NoDiverge`).
 // A bare `null` is a pass's LET-GO (`a = null` reaches the IR as `OpNullRefSentinel()`): the
 // local hands its record on and displaces nothing it owns (`LOFT_NULL_LETGO_FREES` unset).
 pub fn owns_displaced_store(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
@@ -588,7 +589,8 @@ fn names_hidden_attr(d: ir::Definition, nm: text) -> boolean {
 }
 
 // src/data.rs:4812 fn hidden_return_buffer_attr — the index of the hidden RETURN BUFFER
-// attribute, its type read BARE; null for `None`.
+// attribute, its type read BARE; null for `None`.  Bare because a nullable heap return is
+// loft#896's `__nullable<S>`, delivered on its own: a `τ?` attribute is no buffer.
 pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
   for a in d.attributes {
     if !a.hidden || a.work_buffer {
@@ -622,7 +624,7 @@ pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
 
 // src/data.rs:4339 enum KeyKind, as `split_key` answers it: 0 for `None`.
 pub const KEY_NONE = 0;
-const KEY_METHOD = 1;
+pub const KEY_METHOD = 1;
 pub const KEY_FREE_OVERLOAD = 2;
 pub const KEY_INSTANCE = 3;
 
@@ -804,7 +806,9 @@ fn is_null_sentinel_detach(b: ir::Bundle, f: ir::Function, v: integer, value: ir
 // ── the bytecode writer's own facts (src/state/codegen.rs, `generate_set_inner`) ──
 
 // src/state/codegen.rs:2573 `s1_substituted` — the right-hand CALL is handed `v` itself at a
-// HIDDEN parameter position, the buffer `nrvo_collapse_tail_set` substitutes.
+// HIDDEN parameter position, the buffer `nrvo_collapse_tail_set` substitutes.  A VISIBLE `v`
+// argument (`s = grow(s)`, `s` passed as plain data) is not that buffer: read as one, the bind
+// skipped both the pre-set free and the copy and adopted the call-site buffer (loft#290).
 pub fn s1_substituted(b: ir::Bundle, v: integer, value: ir::Node) -> boolean {
   match value {
     NdSpan { pos: _, inner } => s1_substituted(b, v, inner),
@@ -841,7 +845,10 @@ fn is_hidden_buf_arg(b: ir::Bundle, d: integer, f: ir::Function, v: integer, s1:
 
 // src/state/codegen.rs:2651 `rhs_may_alias_v` — may the value name `v`'s OWN store?  The
 // oracle's borrow base (`ownership_of` = `Borrowed`/`Join { base }`, `rhs_base` at :2643); a
-// base of `u16::MAX` names no variable, so it may be `v` exactly when the value reads `v`.
+// base of `u16::MAX` names no variable (a borrow of one of several arguments, loft#1550), so it
+// may be `v` exactly when the value reads `v`.  The answer orders the displaced store's release
+// after every read of it the value makes (`@FR-O-Detach`): a value that may name it is copied
+// into a fresh store, not into `v`'s own in place.
 fn rhs_may_alias_v(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   rhs_base = own::base_of(own::ownership_of(b, ops, d, value));
   if rhs_base == null {
@@ -861,7 +868,9 @@ pub fn rhs_is_new_record(b: ir::Bundle, value: ir::Node) -> boolean {
 }
 
 // src/state/codegen.rs:2770 `nullable_local` — `v`'s own type is the nullability marker (no
-// peel: the marker IS the question).
+// peel: the marker IS the question).  Such a slot may hold the null sentinel or a stack record
+// instead of a store of its own, so its displaced free is the guarded one, which `@FR-H-Free`'s
+// `store(r) ≠ 0` side condition separates from the plain free.
 pub fn nullable_local(f: ir::Function, v: integer) -> boolean {
   is_optional(tp(f, v))
 }
@@ -923,7 +932,8 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
 // src/use_analysis.rs fn is_copyable_projection — a projection a record COPY can be read from:
 // one rooted at a variable (`projection_container_var`), or one rooted at a top-level constant
 // (`projection_of_constant`).  Both are places a plain bind views (`@FR-B-View-Base`), and the
-// arms that take the copy ask here, so the two roots cannot drift apart.
+// arms that take the copy ask here, so the two roots cannot drift apart.  A part of a constant
+// handed to a writing parameter is a copy, as the whole is (`@FR-H-WriteLocked-Static`).
 pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
   projection_container_var(b, value) != null || projection_of_constant(b, value)
 }
@@ -934,7 +944,7 @@ pub fn is_copyable_projection(b: ir::Bundle, value: ir::Node) -> boolean {
 pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
   cur = unspan_node(value);
   projected = false;
-  #ends "inherited"
+  #ends "each round steps cur into a projection's first argument; the IR is a finite tree, and a constant or non-projection returns"
   while true {
     if call_args(b, cur, "OpConstRef") != null {
       return projected;
@@ -954,7 +964,6 @@ pub fn projection_of_constant(b: ir::Bundle, value: ir::Node) -> boolean {
 
 fn slot_read_var(b: ir::Bundle, v: integer, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> integer? {
   at = len(slot_vars) - 1;
-  #ends "inherited"
   while at >= 0 {
     if slot_vars[at]! == v {
       return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -977,7 +986,6 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
     NdSpan { pos: _, inner } => projection_container_walk(b, inner, slot_vars, slot_reads),
     NdVar { n: sv } => {
       at = len(slot_vars) - 1;
-      #ends "inherited"
       while at >= 0 {
         if slot_vars[at]! == sv {
           return projection_container_walk(b, slot_reads[at]!, slot_vars, slot_reads);
@@ -999,7 +1007,8 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
         return slot_read_var(b, vc!, slot_vars, slot_reads);
       }
       // A tagged `__nullable<S>` slot's read is the slot's payload when present
-      // (`@FR-L-Null-Tag`): the walk goes on into it.
+      // (`@FR-L-Null-Tag`): the walk goes on into it, a place inside the slot's holder that a
+      // write to the slot disturbs as it does any field (`@FR-B-Disturb`).
       if tag_read_payload(b, cond, t, f) {
         return projection_container_walk(b, t, slot_vars, slot_reads);
       }
@@ -1141,7 +1150,9 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 
 // src/use_analysis.rs:3225 fn protectable_ref_args — which ref-typed arguments of this call the
 // store-lock bracket can protect, and do they cover every one?  `defs` is the calling function's
-// `own::function_defs`.
+// `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
+// an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
+// loft#982): a set read as complete while protecting nothing frees a parameter's store.
 pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {
@@ -1211,7 +1222,10 @@ fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vec
     if returns_record && scalar_vector {
       continue;
     }
-    // src/use_analysis.rs fn is_protectable_store_type — `is_dbref(tp.base())`.
+    // A store the bracket can protect is a DbRef once its `τ?` is peeled: a `τ?` value is the
+    // same DbRef (`@FR-L-Null`), so a nullable parameter is protected as its dense twin is.  A
+    // hash parameter's element is protected through its container, as
+    // `tests/scripts/882-keyed-element-read-borrows-its-container` guards.
     protectable = own::base_is_dbref(t);
     // The arms match the argument AS GIVEN, spans included; only `view_root_slots` peels them.
     match arg {
@@ -1324,7 +1338,7 @@ fn choice_leaves(b: ir::Bundle, n: ir::Node, out: vector<ir::Node>) {
       }
       at = len(ops) - 1;
       if bl.name == "ncc" && !ncc_choice_join_off() {
-        #ends "inherited"
+        #decreases at
         while at >= 0 && is_free_call(b, ops[at]!) {
           at -= 1;
         }
@@ -1441,7 +1455,9 @@ fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
 // src/use_analysis.rs:4821 fn callee_of — the definition this call reaches, in EITHER spelling;
 // null for `None` (not a call, or a fn-ref whose target is unresolved, ambiguous, or a nullable
 // struct return borrowing its closure).  `defs` is the calling function's `own::function_defs`:
-// a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.
+// a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.  A nullable struct return, read
+// in both spellings (loft#1114), is admitted where it borrows a VISIBLE argument, which the
+// reassign copy's bracket protects (loft#1353).
 pub fn callee_of(b: ir::Bundle, defs: own::Defs, value: ir::Node) -> integer? {
   pc = own::place_ref_call_inner(value);
   if pc != null {
@@ -1695,53 +1711,384 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
 }
 
 // src/use_analysis.rs fn answers_its_buffer — does `fn_nr` answer its hidden return buffer on
-// every exit, writing that slot only by `OpDatabase(buffer, …)`?  A caller handing a local as that
-// buffer (S1) then gets back the store the local held, or one minted into its null.
+// every exit?  A caller handing a local as that buffer (S1) then gets back the store the local
+// held, or one minted into its null.  The reuse summary `answers_live_buffer` is the one home.
 pub fn answers_its_buffer(b: ir::Bundle, fn_nr: integer) -> boolean {
   if env_variable("LOFT_NO_S1_STASH") != null {
     return false;
   }
-  d = def(b, fn_nr);
-  rbuf = hidden_return_buffer_attr(d);
-  if rbuf == null || !is_loft_defined(d) || len(d.code) == 0 || (unspan_node(d.code[0]!) is NdNull) {
-    return false;
-  }
-  ends_in_var(d.code[0]!, rbuf!) && buffer_only_minted(b, d.code[0]!, rbuf!)
+  answers_live_buffer(b, fn_nr, [])
 }
 
-// src/use_analysis.rs fn ends_in_var — is every value `x` can answer the variable `v`, through a
-// `return`, the arms of an `if` and the tail of a block?
-fn ends_in_var(x: ir::Node, v: integer) -> boolean {
-  match unspan_node(x) {
-    NdVar { n } => n == v,
-    NdReturn { inner } => ends_in_var(inner, v),
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      len(ops) > 0 && ends_in_var(ops[len(ops) - 1]!, v)
-    },
-    NdIf { cond: _, t, f } => ends_in_var(t, v) && ends_in_var(f, v),
+// ── The reuse summary (src/live_buffer.rs fn answers_live_buffer, @PLN239 P4 S1) ──
+
+struct VarAssign {
+  v: integer,
+  vals: vector<ir::Node>
+}
+
+fn add_assign(list: &vector<VarAssign>, v: integer, val: ir::Node) {
+  for it in list {
+    if it.v == v {
+      list[it#index].vals += [val];
+      return;
+    }
+  }
+  list += [VarAssign { v: v, vals: [val] }];
+}
+
+fn assigns_of(list: vector<VarAssign>, v: integer) -> vector<ir::Node> {
+  for it in list {
+    if it.v == v {
+      return it.vals;
+    }
+  }
+  []
+}
+
+fn has_assign_key(list: vector<VarAssign>, v: integer) -> boolean {
+  for it in list {
+    if it.v == v {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_var_node(arg: ir::Node, slot: integer) -> boolean {
+  match unspan_node(arg) {
+    NdVar { n } => n == slot,
     _ => false,
   }
 }
 
-// The walk of `answers_its_buffer`: every `return` answers `v`, and no node writes `v`'s slot but
-// an `OpDatabase(v, …)`.
-fn buffer_only_minted(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
-  u = unspan_node(n);
-  mints = false;
-  match u {
-    NdReturn { inner } => if !ends_in_var(inner, v) { return false; },
-    NdCall { def_nr, args } => {
-      mints = own::def_name(b, def_nr) == "OpDatabase" && len(args) > 0
-        && var_named_here(unspan_node(args[0]!)) == v;
+// The hidden return buffer's variable, through the attribute's name (a result local renamed onto
+// it included); -1 for none.
+fn hidden_retbuf_var(d: ir::Definition) -> integer {
+  at = hidden_return_buffer_attr(d);
+  if at == null || at! < 0 || at! >= len(d.attributes) {
+    return -1;
+  }
+  v = var_named(d.variables, d.attributes[at!]!.name);
+  if v == own::MAX { -1 } else { v }
+}
+
+// src/live_buffer.rs fn buffer_mint_if_absent — the null-guarded mint into `buf`.
+pub fn buffer_mint_if_absent(n: ir::Node, buf: integer, mint: integer) -> boolean {
+  match n {
+    NdIf { cond, t, f: other } => {
+      if !(unspan_node(t) is NdNull) {
+        return false;
+      }
+      mints = match unspan_node(other) {
+        NdCall { def_nr: mf, args: ma } => mf == mint && len(ma) > 0 && is_var_node(ma[0]!, buf),
+        _ => false
+      };
+      if !mints {
+        return false;
+      }
+      match unspan_node(cond) {
+        NdIf { cond: c2, t: t2, f: e2 } => {
+          c_ok = match unspan_node(c2) { NdCall { def_nr: _, args: ca } => len(ca) == 1 && is_var_node(ca[0]!, buf), _ => false };
+          t_ok = match unspan_node(t2) { NdBoolean { b: bv } => !bv, _ => false };
+          e_ok = match unspan_node(e2) { NdCall { def_nr: _, args: ea } => len(ea) == 1 && is_var_node(ea[0]!, buf), _ => false };
+          c_ok && t_ok && e_ok
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+struct LiveScan {
+  guarded_mints: integer,
+  mints: integer,
+  frees: integer,
+  written: boolean,
+  assigns: vector<VarAssign>,
+  exits: vector<ir::Node>,
+  rebinds: vector<ir::Node>
+}
+
+fn walk_live_scan(b: ir::Bundle, n: ir::Node, buf: integer, mint: integer, st: LiveScan) {
+  if buffer_mint_if_absent(n, buf, mint) {
+    st.guarded_mints += 1;
+  }
+  match n {
+    NdSet { var: v, inner: val } => {
+      add_assign(st.assigns, v, val);
+      if v == buf {
+        st.rebinds += [val];
+      }
+    },
+    NdReturn { inner: e } => {
+      st.exits += [e];
+    },
+    NdCall { def_nr: f, args: a } => {
+      if len(a) > 0 && is_var_node(a[0]!, buf) && own::def_name(b, f).starts_with("OpFree") {
+        st.frees += 1;
+      } else if f == mint && len(a) > 0 && is_var_node(a[0]!, buf) {
+        st.mints += 1;
+      } else if writes_slot_here(b, n, buf, true) {
+        st.written = true;
+      }
+    },
+    _ => if writes_slot_here(b, n, buf, true) {
+      st.written = true;
+    }
+  }
+  for ch in children(n) {
+    walk_live_scan(b, ch, buf, mint, st);
+  }
+}
+
+fn count_frees_in(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
+  c = 0;
+  match n {
+    NdCall { def_nr: f, args: a } => if len(a) > 0 && is_var_node(a[0]!, buf) && own::def_name(b, f).starts_with("OpFree") {
+      c += 1;
     },
     _ => {}
   }
-  if !mints && writes_slot_here(b, u, v, false) {
+  for ch in children(n) {
+    c += count_frees_in(b, ch, buf);
+  }
+  c
+}
+
+fn count_witnessed_frees(b: ir::Bundle, n: ir::Node, buf: integer, witness: integer) -> integer {
+  c = 0;
+  match n {
+    NdIf { cond, t, f: _ } => match unspan_node(cond) {
+      NdCall { def_nr: f, args: a } => if own::def_name(b, f) == "OpDistinctStore" && len(a) == 2 && is_var_node(a[0]!, buf) && is_var_node(a[1]!, witness) {
+        c += count_frees_in(b, t, buf);
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  for ch in children(n) {
+    c += count_witnessed_frees(b, ch, buf, witness);
+  }
+  c
+}
+
+// src/live_buffer.rs fn witnessed_frees — the frees of `buf` under `if OpDistinctStore(buf,
+// w)`, `w = OpRefAlias(buf)` bound once.
+fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<VarAssign>) -> integer {
+  witness = -1;
+  for it in assigns {
+    if len(it.vals) == 1 {
+      match unspan_node(it.vals[0]!) {
+        NdCall { def_nr: f, args: a } => if own::def_name(b, f) == "OpRefAlias" && len(a) == 1 && is_var_node(a[0]!, buf) {
+          witness = it.v;
+        },
+        _ => {}
+      }
+    }
+  }
+  if witness < 0 {
+    return 0;
+  }
+  count_witnessed_frees(b, code, buf, witness)
+}
+
+// src/live_buffer.rs fn is_null — a null reference in either spelling.
+fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
+  match unspan_node(v) {
+    NdNull => true,
+    NdCall { def_nr: f, args } => len(args) == 0 && own::def_name(b, f) == "OpNullRefSentinel",
+    _ => false,
+  }
+}
+
+// src/live_buffer.rs fn exit_answers — the exit walk of `answers_live_buffer`.
+fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
+  if is_null_ref(b, v) {
     return false;
   }
-  for ch in children(u) {
-    if !buffer_only_minted(b, ch, v) {
+  match unspan_node(v) {
+    NdVar { n: x } => {
+      if x == buf {
+        return true;
+      }
+      if seen.contains(x) || !has_assign_key(assigns, x) {
+        return false;
+      }
+      next_seen = seen + [x];
+      for val in assigns_of(assigns, x) {
+        if is_null_ref(b, val) || !exit_answers(b, buf, assigns, next_seen, active, val) {
+          return false;
+        }
+      }
+      true
+    },
+    NdReturn { inner: e } => exit_answers(b, buf, assigns, seen, active, e),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && exit_answers(b, buf, assigns, seen, active, ops[len(ops) - 1]!)
+    },
+    NdInsert { items } => len(items) > 0 && exit_answers(b, buf, assigns, seen, active, items[len(items) - 1]!),
+    NdIf { cond: _, t, f: other } => exit_answers(b, buf, assigns, seen, active, t) && exit_answers(b, buf, assigns, seen, active, other),
+    NdCall { def_nr: f, args } => {
+      nm = own::def_name(b, f);
+      if nm == "OpGetField" {
+        zero = match unspan_node(args[1] ?? ir::NdNull) { NdInt { n } => n == 0, _ => false };
+        len(args) >= 2 && zero && exit_answers(b, buf, assigns, seen, active, args[0]!)
+      } else if nm.starts_with("n_") {
+        if len(args) == 0 || !is_var_node(args[len(args) - 1]!, buf) {
+          return false;
+        }
+        for i in 0..len(args) - 1 {
+          if reads_var(args[i]!, buf) {
+            return false;
+          }
+        }
+        answers_live_buffer(b, f, active)
+      } else {
+        false
+      }
+    },
+    _ => false
+  }
+}
+
+// src/live_buffer.rs fn remint_keeps_store — does a mint into `buf` without the null guard
+// keep the store a live `buf` names?  It does in place on both backends, unless a live generator
+// frame holds that store (`@FR-G-Arg-Rebind`): so neither `buf` nor a heap local assigned from it
+// is handed to a call (but `buf` as a chain call's last argument), a function value or an iterator.
+fn remint_keeps_store(b: ir::Bundle, code: ir::Node, buf: integer, f: ir::Function) -> boolean {
+  if env_variable("LOFT_NO_REMINT_BUFFER_GUARDS") != null {
+    return false;
+  }
+  names = [buf];
+  grew = true;
+  while grew {
+    grew = false;
+    for y in assigned_heap_reading(code, names, f) {
+      if !names.contains(y) {
+        names += [y];
+        grew = true;
+      }
+    }
+  }
+  !hands_out(b, code, buf, names)
+}
+
+// Every heap local `y` bound by a `Set` whose value reads one of `names`.
+fn assigned_heap_reading(n: ir::Node, names: vector<integer>, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdSet { var: y, inner: val } => {
+      if !names.contains(y) && own::heap_def_nr(tp(f, y)) != null && any_reads_var_of(val, names) {
+        out += [y];
+      }
+    },
+    _ => {}
+  }
+  for ch in children(n) {
+    out += assigned_heap_reading(ch, names, f);
+  }
+  out
+}
+
+fn any_reads_var_of(n: ir::Node, names: vector<integer>) -> boolean {
+  for x in names {
+    if reads_var(n, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// A node that hands one of `names` to a user call (but `buf` as its last argument), a function
+// value, an iterator, a function reference or a tuple put.
+fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -> boolean {
+  hit = match n {
+    NdCall { def_nr: f, args } => {
+      h = false;
+      if !own::def_name(b, f).starts_with("Op") {
+        for a in args {
+          if any_reads_var_of(a, names) && !(a#index + 1 == len(args) && is_var_node(a, buf)) {
+            h = true;
+          }
+        }
+      }
+      h
+    },
+    NdCallRef { var: _, args } => {
+      h = false;
+      for a in args {
+        if any_reads_var_of(a, names) {
+          h = true;
+        }
+      }
+      h
+    },
+    NdIter { var: _, create: _, next: _, init: _ } => any_reads_var_of(n, names),
+    NdFnRef { def_nr: _, var: _, t: _ } => any_reads_var_of(n, names),
+    NdTuplePut { var: _, idx: _, inner: _ } => any_reads_var_of(n, names),
+    _ => false,
+  };
+  if hit {
+    return true;
+  }
+  for ch in children(n) {
+    if hands_out(b, ch, buf, names) {
+      return true;
+    }
+  }
+  false
+}
+
+// src/live_buffer.rs fn answers_live_buffer — does every exit of `d` answer the store its
+// caller handed it as its hidden buffer, whenever that store is live at the call?
+pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
+  if active.contains(d) || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if def.def_type != 1 || len(def.code) == 0 || (unspan_node(def.code[0]!) is NdNull) {
+    return false;
+  }
+  buf = hidden_retbuf_var(def);
+  if buf < 0 {
+    return false;
+  }
+  code = def.code[0]!;
+  mint = own::def_nr(b, "OpDatabase");
+  st = LiveScan { guarded_mints: 0, mints: 0, frees: 0, written: false, assigns: [], exits: [], rebinds: [] };
+  walk_live_scan(b, code, buf, mint, st);
+  if st.written || st.frees != witnessed_frees(b, code, buf, st.assigns) {
+    return false;
+  }
+  if st.mints != st.guarded_mints && !remint_keeps_store(b, code, buf, def.variables) {
+    return false;
+  }
+  match unspan_node(code) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        last = ops[len(ops) - 1]!;
+        if !(unspan_node(last) is NdReturn) {
+          st.exits += [last];
+        }
+      }
+    },
+    _ => return false
+  }
+  if len(st.exits) == 0 {
+    return false;
+  }
+  next_active = active + [d];
+  for rb in st.rebinds {
+    if !exit_answers(b, buf, st.assigns, [], next_active, rb) {
+      return false;
+    }
+  }
+  for ex in st.exits {
+    if !exit_answers(b, buf, st.assigns, [], next_active, ex) {
       return false;
     }
   }
@@ -1750,7 +2097,8 @@ fn buffer_only_minted(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
 
 // src/use_analysis.rs:3764 fn call_return_frees_source — may this call site set
 // `OpCopyRecord`'s `0x8000` source-free bit on the store the call returned?  `d` is the calling
-// function, `defs` its `own::function_defs`.
+// function, `defs` its `own::function_defs`.  A capturing fn-ref whose capture can be returned
+// never does: the store may be a live variable's (loft#1114).
 pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::Defs, call: ir::Node) -> boolean {
   if call_of(call) == null && callref_var(call) == null {
     return false;
@@ -1788,13 +2136,16 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
 
 // src/use_analysis.rs:4367 fn adopts_minted_at_bind — does `v = value` ADOPT the record the
 // callee minted?  `LOFT_NO_ADOPT_FIRST_BIND` unset (`keys::adopt_first_bind_enabled`, default
-// ON), so it is the shape half alone.
+// ON), so it is the shape half alone (@PLN164 B1).  The answer holds whichever way the bind is lowered: the
+// adopt takes the callee's store, and the `@FR-R-Switch` off form copies it into one `v` owns.
+// Only a direct call adopts: a fn-ref call's empty deps cannot license it (`@FR-O-Opaque`).
 pub fn adopts_minted_at_bind(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   binds_the_callees_minted_store(b, ops, f, v, value)
 }
 
 // src/use_analysis.rs:4386 fn binds_the_callees_minted_store — a direct call to a loft-defined
 // callee returning exactly its promoted buffer, bound to a plain local that is not that buffer.
+// A `-> S?` return is read by its nullability marker, never by a missing arm (`@FR-N-Shape`).
 fn binds_the_callees_minted_store(b: ir::Bundle, ops: own::Ops, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   match value {
     NdSpan { pos: _, inner } => binds_the_callees_minted_store(b, ops, f, v, inner),
@@ -1881,7 +2232,7 @@ pub fn rhs_reads_a_view_of(f: ir::Function, value: ir::Node, v: integer) -> bool
     views[v] = true;
   }
   grew = true;
-  #ends "inherited"
+  #ends "a fixpoint: views[w] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for w in 0..n {
@@ -1910,7 +2261,8 @@ pub fn keyed_null_mints(f: ir::Function, v: integer) -> boolean {
   !(is_inline_ref(f, v) || is_overwritten_view(f, v))
 }
 
-// src/variables/mod.rs fn is_overwritten_view — a skip-free `_mv_` capture or `__ncc_` hold.
+// A skip-free `_mv_` capture or `__ncc_` hold: a view the parser overwrites before any read, so a
+// keyed null init mints no store for it — one orphaned store per call otherwise (loft#1155).
 pub fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v]!;
   x.skip_free && (own::label_of(x).starts_with("_mv_") || own::label_of(x).starts_with("__ncc_"))
@@ -2079,14 +2431,40 @@ fn delivered_tail(n: ir::Node) -> ir::Node {
 }
 
 // src/bind_lowering.rs fn answers_a_view_to_copy (`@FR-B-Copy`): a value that answers a VIEW on
-// some path and is not a call's answer or a bare variable.  `LOFT_NO_READING_VIEW_COPY` unset.
-pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, value: ir::Node) -> boolean {
+// some path and is not a call's answer or a bare variable — nor an owned-join `??` a bind moved
+// (`binds_a_moved_join`).  `LOFT_NO_READING_VIEW_COPY` unset.
+pub fn answers_a_view_to_copy(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node) -> boolean {
+  if binds_a_moved_join(f, value) {
+    return false;
+  }
   tail = delivered_tail(value);
   if tail is NdVar || tail is NdCall || tail is NdCallRef {
     return false;
   }
   o = own::ownership_of(b, ops, d, value);
   own::is_borrowed(o) || own::is_join(o)
+}
+
+// src/bind_lowering.rs fn binds_a_moved_join (`@FR-H-Move`): `value` is an owned-join `??` a bind
+// moved into its local — an "ncc" block one of whose `Set`s writes a temp marked `join_moved`.  Its
+// subject temp holds a store of its own and every default is a mint, so the join answers a fresh
+// store on every path.  Any other value answers no.
+pub fn binds_a_moved_join(f: ir::Function, value: ir::Node) -> boolean {
+  match unspan_node(value) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncc" {
+        return false;
+      }
+      for op in block[0]!.operators {
+        t = match unspan_node(op) { NdSet { var } => var, _ => -1 };
+        if t >= 0 && in_range(f, t) && f.variables[t]!.join_moved {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // src/bind_lowering.rs fn join_record — the record a runtime JOIN bind copies into: a heap
@@ -2200,8 +2578,12 @@ pub struct ReBind {
   pub base: integer,
   pub src: integer,
   pub fresh: boolean,
+  pub exchange: boolean,
+  pub moved_in: boolean,
 }
 
+// A call — and, `through_value`, a call through a function value too: a lifted inline call
+// reassigned in a loop is either spelling, and both reach the copy arms (loft#1245).
 fn is_call_node(n: ir::Node, through_value: boolean) -> boolean {
   match unspan_node(n) {
     NdCall { def_nr: _, args: _ } => true,
@@ -2597,23 +2979,60 @@ fn rel_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, value: ir::
   }
 }
 
+fn recompute_fresh(rb: ReBind) -> boolean {
+  (rb.witnessed && rb.reads_v)
+    || (rb.moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null)
+    || (rb.free == "stash" && (rb.alias_v || (!rb.reads_v && env_variable("LOFT_NO_STASH_FRESH") == null)))
+}
+
 pub fn re_bind_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer, v: integer, value: ir::Node) -> ReBind {
+  f = b.data.definitions[d]!.variables;
+  var = f.variables[v]!;
   rb = re_bind_arm_of(b, own_ops, defs, d, v, value);
+  reads_view = rhs_reads_a_view_of(f, value, v);
+  stash_for_null_only = rb.owned_ref && nullable_local(f, v) && !rb.reads_v && !rb.new_record && !reads_view;
+  frees_displaced = rb.owned_ref && (!var.argument || rb.entry_w != null);
+  has_pre = frees_displaced && !rb.s1;
+  pre_cand = if has_pre { projection_container_var(b, value) ?? (rb.buffer_w ?? -1) } else { -1 };
+  first = if rb.free == "pre" {
+    rb.pre_witness < 0 || rb.pre_witness == (rb.buffer_w ?? -1)
+  } else if rb.free == "stash" && stash_for_null_only && has_pre {
+    pre_cand < 0 || pre_cand == (rb.buffer_w ?? -1)
+  } else {
+    false
+  };
+  if first && rb.arm == "R2b" && rb.entry_w == null && rb.owned_ref && !rb.witnessed
+      && env_variable("LOFT_NO_SWAP_REBIND") == null {
+    callee = callee_of(b, defs, value);
+    if call_return_frees_source(b, own_ops, d, defs, value)
+        || (callee != null && never_mints(b, own_ops, callee!)) {
+      rb.free = "none";
+      rb.pre_witness = -1;
+      rb.exchange = true;
+    }
+  }
+  if rb.free == "pre" && rb.pre_witness >= 0 && env_variable("LOFT_NO_SOLE_WITNESS") == null
+      && sole_witness(b, d, f, v, value, rb.pre_witness) {
+    rb.pre_witness = -1;
+  }
   // @PLN239 P3 S5 — the slot holds no live store at this bind on any path: the free, first or
   // stashed, frees nothing; only where it decides nothing else (a plain bind, or a free first).
   if (rb.free == "pre" || (rb.free == "stash" && rb.arm == "R3"))
-    && env_variable("LOFT_NO_RELEASED_BIND") == null
-    && released_at(b, d, b.data.definitions[d]!.variables, v, value) {
+      && env_variable("LOFT_NO_RELEASED_BIND") == null
+      && released_at(b, d, f, v, value) {
     rb.free = "none";
     rb.pre_witness = -1;
-    rb.fresh = rb.witnessed && rb.reads_v;
   }
-  // @PLN239 P3 S5 — the call is handed `v` as its return buffer and answers that buffer on every
+  if rb.free == "pre" && env_variable("LOFT_NO_BOUND_ONCE") == null && bound_once(b, d, f, v) {
+    rb.free = "none";
+    rb.pre_witness = -1;
+  }
+  // @PLN239 P3 S5 — the call is handed `v` at its return buffer and answers that buffer on every
   // exit: `v` gets back its own store, or one minted into its null, so there is no stashed free.
   if rb.free == "stash" && rb.arm == "R3" && s1_buffer_call(b, v, value) {
     rb.free = "none";
-    rb.fresh = rb.witnessed && rb.reads_v;
   }
+  rb.fresh = recompute_fresh(rb);
   rb
 }
 
@@ -2640,7 +3059,7 @@ pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, valu
   reads_nothing_of_v = !rb.reads_v && !rhs_reads_a_view_of(f, value, v);
   mints_its_store = !rb.s1 && env_variable("LOFT_NO_STASH_DISTINCT_MINT") == null
     && (own::ownership_of(b, ops, d, value) is Owned);
-  rb.free == "stash" && rb.arm == "R3" && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
+  rb.free == "stash" && rb.arm == "R3" && !rb.exchange && (reads_nothing_of_v || mints_its_store) && !rb.alias_v
     && !rb.witnessed && rb.entry_w == null && !is_captured(f, v)
     && env_variable("LOFT_NO_STASH_DISTINCT") == null
     && stash_carrier_clear(b, d, f, v, value, rb.buffer_w)
@@ -2676,42 +3095,41 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   alias_v = rhs_may_alias_v(b, own_ops, d, f, v, value);
   entry_w = entry_witness(f, v);
   owned_r = owned_ref(b, own_ops, d, f, v, value);
+  // An argument frees what it displaces only with an entry witness: a renamed return buffer
+  // holds its caller's store (the `decode` of
+  // tests/scripts/a-value-read-and-dropped-is-built-outside-the-store.loft).
   frees_displaced = owned_r && (!var.argument || entry_w != null);
   new_record = rhs_is_new_record(b, value);
   nullable_loc = nullable_local(f, v);
+  // A local whose owner witness releases its stores (`@FR-O-Witness`) takes no free here, but
+  // still takes the copy arms below, each into a fresh store.
   witnessed = owner_witness(f, v) != null;
   buffer_kept = !reads_v && rebind_keeps_displaced(f, v) && owns_its_binding(b, f, v, value);
   buffer_w = displaced_buffer_witness(b, f, v, value);
   temp_null_reset = is_compiler_generated(f, v) && is_null_value(b, value);
+  reads_view = rhs_reads_a_view_of(f, value, v);
+  stash_for_null_only = owned_r && nullable_loc && !reads_v && !new_record && !reads_view;
+  moved_in = moves_in(b, value, v);
+  null_stash_of_arg = stash_for_null_only && !frees_displaced;
   free = "none";
   pre_witness = -1;
-  // @PLN239 P4 S4 — the call MOVES `v` in: the callee owns the store `v` held and frees it on
-  // every exit that does not answer it, so this assignment displaces nothing.
-  if temp_null_reset || moves_in(b, value, v) {
+  // @PLN239 P4 S4 — the call MOVES `v` in (`@FR-F-ParamHeap`): the callee owns the store `v`
+  // held and frees it on every exit that does not answer it, so this assignment displaces
+  // nothing.
+  if temp_null_reset || moved_in || null_stash_of_arg {
     free = "none";
-  } else if owned_r && (reads_v || new_record || nullable_loc || rhs_reads_a_view_of(f, value, v)) {
+  } else if owned_r && (reads_v || new_record || nullable_loc || reads_view) {
     free = "stash";
   } else if frees_displaced && !s1 {
     free = "pre";
     pre_witness = projection_container_var(b, value) ?? (buffer_w ?? -1);
-    // @PLN239 P3 S5 — a witness whose store reaches `v` only through this bind, which runs once
-    // per frame, never holds the displaced store: the free tests nothing.
-    if pre_witness >= 0 && env_variable("LOFT_NO_SOLE_WITNESS") == null
-      && sole_witness(b, d, f, v, value, pre_witness) {
-      pre_witness = -1;
-    }
-    // @PLN239 P3 S5 — a slot bound once holds only its declaration's null here: the free that
-    // goes first frees nothing.
-    if env_variable("LOFT_NO_BOUND_ONCE") == null && bound_once(b, d, f, v) {
-      free = "none";
-      pre_witness = -1;
-    }
   }
   rb = ReBind {
     arm: "R3", free: free, pre_witness: pre_witness, s1: s1, reads_v: reads_v, rhs_base: rhs_base,
     alias_v: alias_v, entry_w: entry_w, owned_ref: owned_r, new_record: new_record,
     witnessed: witnessed, buffer_kept: buffer_kept, buffer_w: buffer_w, rec: -1, base: -1, src: -1,
-    fresh: (witnessed && reads_v) || (free == "stash" && (alias_v || !reads_v))
+    fresh: (witnessed && reads_v) || (moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null) || (free == "stash" && (alias_v || (!reads_v && env_variable("LOFT_NO_STASH_FRESH") == null))),
+    exchange: false, moved_in: moved_in
   };
   if owns_keyed_store(tp) && raw_null_node(value) {
     rb.arm = "B0";
@@ -2737,6 +3155,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       return rb;
     }
   }
+  // A captured local owns nothing by the proxy, yet its projection rebind still copies, into a
+  // fresh store, freeing nothing (`@FR-L-CapHeap`): so the copy is decided before the owner gate,
+  // which a captured local never passes.
   if copies_captured_projection(f, v) && has_no_deps(tp) && !own::is_skip_free(f, v)
       && !owned_r && !buffer_kept && !s1 && !reads_v && !new_record {
     hd0 = own::heap_def_nr(tp);
@@ -2750,6 +3171,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     return rb;
   }
   promoted = is_promoted_return_buffer(b, d, f, v);
+  // A closure call whose target is unresolved: copied when its answer predates the call,
+  // adopted when the call minted it (`@FR-O-Unknown`), into any local or a renamed return
+  // buffer whose entry witness tells the caller's store apart.
   if owned_r && !witnessed && (!var.argument || (promoted && entry_w != null)) && !var.view_elided {
     opaque = opaque_callref_bind(b, defs, tp, value);
     if opaque != null {
@@ -2766,6 +3190,14 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   };
   if record >= 0 && (!var.argument || (promoted && (!reads_v || fresh))) && is_call_node(value, true)
       && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+    // The call's record copied (`R2b`) — except a borrowed view of an argument the call reads
+    // `v` through, kept as the plain pointer, unless `v` is witnessed (`@FR-O-Witness`: its
+    // witness would adopt a view) or the view may be one of several arguments (loft#1550);
+    // asked of the call reading `v`, never of the stash routing, so both backends copy alike
+    // (`@FR-O-NoDiverge`).  An elided view keeps the pointer, its minted arm freed by identity
+    // (@PLN157 § V-g); a local whose one bind after its pre-init is its first adopts the
+    // callee's minted store (@PLN164 B1).  A method takes the caller's buffer as a global does,
+    // so the fact is read for both (`is_loft_defined`, loft#810).
     cd = b.data.definitions[callee!]!;
     if !return_adopts_fresh_store(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
@@ -2791,6 +3223,9 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
       return rb;
     }
   }
+  // The element or field copy (`R2d`), its record asked by `heap_def_nr` as the first bind
+  // asks it (loft#1693); not for a witnessed local, whose per-bind witness cannot follow the
+  // final dep list the materialise clause is decided from (loft#1336).
   on_exit_only = reads_v && stashed && !reads_var_unless_exiting(value, v);
   kept_copies = buffer_kept && has_no_deps(tp);
   if (owned_r || kept_copies) && hd != null && (!reads_v || on_exit_only) && !new_record
@@ -2800,7 +3235,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     return rb;
   }
   if owned_r && stashed && reads_v && !new_record && hd != null
-      && answers_a_view_to_copy(b, own_ops, d, value) {
+      && answers_a_view_to_copy(b, own_ops, d, f, value) {
     rb.arm = "R2d";
     rb.rec = hd!;
   }

@@ -1,0 +1,38 @@
+diff --git b/src/parser/binder_assign.rs a/src/parser/binder_assign.rs
+index 03c16657f7..19b8394aa5 100644
+--- b/src/parser/binder_assign.rs
++++ a/src/parser/binder_assign.rs
+@@ -190,14 +190,6 @@ impl Parser {
+             Some("param") => "a parameter",
+             Some("loopvar") => "a loop variable",
+             Some("capture") => "a pattern capture",
+-            // A `-> &τ` body's exits are checked once the body is parsed, its loops closed:
+-            // a `return x` inside `for x in …` names a variable that served as the loop's.
+-            None if matches!(how, LinkOf::Return)
+-                && !self.vars.is_compiler_generated(self.vp_declared(v))
+-                && self.vars.was_loop_var(self.vp_declared(v)) =>
+-            {
+-                "a loop variable"
+-            }
+             _ => return false,
+         };
+         let d = self.vp_declared(v);
+diff --git b/src/variables/mod.rs a/src/variables/mod.rs
+index 4956f73b00..438c6427d1 100644
+--- b/src/variables/mod.rs
++++ a/src/variables/mod.rs
+@@ -2177,13 +2177,7 @@ impl Function {
+             }
+             c = self.loops[c as usize].inside;
+         }
+-        // A loop already closed — a `-> &τ` exit is checked after the body: the last loop that
+-        // had this variable, as the self-host's `loop_places` list answers.
+-        self.loops
+-            .iter()
+-            .rev()
+-            .find(|l| l.variable == var_nr)
+-            .and_then(|l| l.element_place.as_deref())
++        None
+     }
+ 
+     pub fn loop_on(&self, var_nr: u16) -> u8 {

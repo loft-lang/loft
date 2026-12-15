@@ -6,6 +6,8 @@
 // `crt::lex`), and this reads its records (the format: `selfhost/crt/shim/crt.c`, `loft_crt_lex`)
 // into `Toks`: one `Tok` per token with its line and column, `End` last.  `oracle_line` writes a
 // token as `LOFT_TRACE_TOKENS` writes Rust's, so the two streams diff (`front/tokens_gate.py`).
+// @I57 — the lexer.  @F36 — a string's holes: the segments before them, and the spaces and
+// line ends a hole's text mode reads.
 use crt;
 
 // Every enum variant name is a GLOBAL type name in loft, hence the `Kw` prefix on the keywords.
@@ -235,7 +237,7 @@ pub fn lex(source: text) -> Toks {
   b = crt::lex(source);
   r = Toks { src: [], line: [], col: [], eline: [], ecol: [] };
   at = 0;
-  #ends "inherited"
+  #decreases len(b) - at
   while at < len(b) {
     k = b[at] ?? 88;
     cur_line = uint(b, at + 1, 4);
@@ -309,12 +311,12 @@ fn f64_bits(v: float) -> integer {
   }
   m = v;
   e = 0;
-  #ends "inherited"
+  #bound 1024
   while m >= 2.0 {
     m = m / 2.0;
     e += 1;
   }
-  #ends "inherited"
+  #decreases e + 1022
   while m < 1.0 && e > -1022 {
     m = m * 2.0;
     e -= 1;
@@ -336,12 +338,12 @@ fn f32_bits(s: single) -> integer {
   }
   m = v;
   e = 0;
-  #ends "inherited"
+  #bound 128
   while m >= 2.0 {
     m = m / 2.0;
     e += 1;
   }
-  #ends "inherited"
+  #decreases e + 126
   while m < 1.0 && e > -126 {
     m = m * 2.0;
     e -= 1;

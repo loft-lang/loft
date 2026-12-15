@@ -1,0 +1,244 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-G-Own` — a generator of fn values (`iterator<fn(…) -> …>`) hands the consumer a lambda it
+// owns: a named function as a whole fn value, a lambda written at the yield with copies of what
+// it captures, and a fn value holding a closure the generator keeps refused (loft#2909).  Part
+// of the parser (@I58).
+
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_ex_base;
+use el_ex_literal;
+use el_ex_vector;
+use el_ex_object;
+
+// A bare function number yielded into a fn element is the whole fn value — its definition and
+// the null closure half — so the channel carries what `OpCoroutineNext` reads for the element
+// (`frame::width` of a function, the d_nr and the closure handle).
+pub fn whole_fn_value(v: ir::Node, step: ir::TypeT) -> ir::Node {
+  match el_ir::unspan(v) {
+    NdInt { n } => ir::NdFnRef { def_nr: n, var: el::NO_TYPE, t: [step] },
+    NdLong { n } => if n != null { ir::NdFnRef { def_nr: n!, var: el::NO_TYPE, t: [step] } } else { v },
+    _ => v
+  }
+}
+
+fn local_var(vars: el_vars::Vars, f: integer) -> boolean {
+  f >= 0 && f < len(vars.vars) && !vars.vars[f]!.argument
+}
+
+// `Parser::refuse_yielded_closure_holder` (`@FR-G-Own`, loft#2909) — a fn value that
+// holds a closure this frame keeps (a local bound to a lambda, to another such local or to a
+// call's closure; a fn member of a local tuple) names the generator's own record, and so does a
+// fn capture of one inside a yielded lambda: handed over as it is, the consumer and the
+// generator would each release that record, so each is refused.  A plain fn passes.
+// `LOFT_NO_YIELD_FN_REFUSE=1` switches the refusal off.
+pub fn refuse_yielded_closure_holder(e: el::El, vars: el_vars::Vars, v: ir::Node, step: ir::TypeT) {
+  if e.first_pass || env_variable("LOFT_NO_YIELD_FN_REFUSE") != null {
+    return;
+  }
+  if !(el_types::base(step) is TyFunction) {
+    return;
+  }
+  held = "";
+  match el_ir::unspan(v) {
+    NdVar { n: f } => if local_var(vars, f) && el_ex_object::fn_local_captures(vars, f, 0) {
+      held = el_vars::name_of(vars, f);
+    },
+    NdTupleGet { var: t, idx } => if local_var(vars, t) {
+      match el_types::base(el_vars::tp(vars, t)) {
+        TyTuple { elems } => if idx >= 0 && idx < len(elems) && el_types::base(elems[idx]!) is TyFunction {
+          held = "{el_vars::name_of(vars, t)}.{idx}";
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  if held != "" {
+    el::diag_error(e, -1, "cannot yield `{held}` — a yield hands the consumer a lambda it owns, and `{held}` holds a closure this generator keeps, so both would release it. Yield the lambda written in place (`yield fn(…) {{ … }}`), or the call that makes it");
+    return;
+  }
+  bl = match el_ir::unspan(v) { NdBlock { block } => block[0]!, _ => return };
+  if bl.name != "fn_ref_with_closure" {
+    return;
+  }
+  for op in bl.operators {
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetDbRef" && len(args) > 2 {
+        match el_ir::unspan(args[2]!) {
+          NdCall { def_nr: cd, args: ca } => if el::def(e, cd).name == "OpFnRefClosure" && len(ca) > 0 {
+            c = match el_ir::unspan(ca[0]!) { NdVar { n: cn } => cn, _ => -1 };
+            if local_var(vars, c) && el_ex_object::fn_local_captures(vars, c, 0) {
+              nm = el_vars::name_of(vars, c);
+              el::diag_error(e, -1, "cannot yield a lambda that captures `{nm}` — a yielded lambda gets a copy of what it captures, and `{nm}` holds a closure, which is not copied: write `{nm}`'s lambda in the one yielded, or capture what `{nm}` reads");
+              return;
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// `Parser::yield_owned_closure` (`@FR-G-Own`'s lambda clause, @C128 — a yielded lambda
+// owns copies of what it captures).  Every heap capture the closure record would name
+// (`OpSetDbRef(clos, pos, v)`, a handle to the generator's own local) is copied into a fresh
+// `ycap` local first, and the record names — adopts (`@FR-L-CapOwn`) — the copy; a type owning
+// a droppable is refused.  The release the build prefixes for the record it displaces is
+// dropped: that record is the consumer's now.
+pub fn yield_owned_closure(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::Node {
+  if e.first_pass {
+    return v;
+  }
+  sp = match v { NdSpan { pos } => pos, _ => ir::Position { file: "", line: -1, pos: 0 } };
+  bl = match el_ir::unspan(v) { NdBlock { block } => block[0]!, _ => return v };
+  if bl.name != "fn_ref_with_closure" || len(bl.operators) == 0 {
+    return v;
+  }
+  w = match el_ir::unspan(el_ir::last(bl.operators)) { NdFnRef { def_nr: _, var: fw } => fw, _ => -1 };
+  if w < 0 || w == el::NO_TYPE {
+    return v;
+  }
+  start = 0;
+  for o in bl.operators {
+    if start == 0 && match o { NdSet { var: sv, inner } => sv == w && inner is NdNull, _ => false } {
+      start = o#index;
+    }
+  }
+  out: vector<ir::Node> = [];
+  for op in bl.operators {
+    if op#index < start {
+      continue;
+    }
+    c = match el_ir::unspan(op) {
+      NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetDbRef" && len(args) > 2 && match el_ir::unspan(args[0]!) { NdVar { n: r } => r == w, _ => false } {
+        match el_ir::unspan(args[2]!) { NdVar { n: cn } => cn, _ => -1 }
+      } else { -1 },
+      _ => -1
+    };
+    if c < 0 {
+      out += [op];
+      continue;
+    }
+    tp = el_vars::tp(vars, c);
+    if el_types::base(tp) is TyRefVar {
+      out += [op];
+      continue;
+    }
+    if el_types::type_owns_hook(e, el_types::base(tp), "#drop", []) {
+      el::diag_error(e, -1, "cannot yield a lambda that captures `{el_vars::name_of(vars, c)}` — a yielded lambda gets a copy of what it captures, and `{shown(e, tp)}` owns a resource, so the copy would release it a second time");
+      out += [op];
+      continue;
+    }
+    copy = capture_copy(e, vars, c, tp);
+    if copy == null {
+      out += [op];
+      continue;
+    }
+    o = copy!.var;
+    out += copy!.ops;
+    el_vars::in_use(vars, c, true);
+    args = match el_ir::unspan(op) { NdCall { args: oa } => oa, _ => [] };
+    dn = match el_ir::unspan(op) { NdCall { def_nr: od } => od, _ => -1 };
+    args[2] = ir::NdVar { n: o };
+    out += [ir::NdCall { def_nr: dn, args: args }];
+    el_vars::set_captured(vars, o, "yield_owned_closure");
+    vars.yield_copied += [c];
+    builds = 0;
+    for cv in vars.cap_of_v {
+      if cv == c {
+        builds += 1;
+      }
+    }
+    copied = 0;
+    for yc in vars.yield_copied {
+      if yc == c {
+        copied += 1;
+      }
+    }
+    // Every record that captured `c` so far took a copy: the generator's `c` is its own again,
+    // and its frame releases it.  A later kept build marks it again.
+    if builds <= copied {
+      el_vars::clear_captured(vars, c);
+    }
+  }
+  bl.operators = out;
+  r = ir::NdBlock { block: [bl] };
+  if sp.line >= 0 { ir::NdSpan { pos: sp, inner: r } } else { r }
+}
+
+// The type as the program writes it, for a message: a record's own name.
+fn shown(e: el::El, tp: ir::TypeT) -> text {
+  match el_types::base(tp) {
+    TyReference { n } => el::def(e, n).name,
+    TyEnum { n } => el::def(e, n).name,
+    _ => el_ex_base::type_kind(tp)
+  }
+}
+
+pub struct CaptureCopy {
+  pub var: integer,
+  pub ops: vector<ir::Node>,
+}
+
+// `Parser::yield_capture_copy` — the owned copy handed to a record in place of capture
+// `c`, and the ops that build it: the copy a plain bind makes of each heap kind.
+fn capture_copy(e: el::El, vars: el_vars::Vars, c: integer, tp: ir::TypeT) -> CaptureCopy? {
+  owned = el_types::without_deps(el_types::base(tp));
+  match owned {
+    TyVector { inner: elm } => {
+      rows = el_ex_base::vector_rows(e, elm, 0, true);
+      rec = el_ex_vector::append_row(e, elm);
+      if rows == null || rec < 0 {
+        return null;
+      }
+      o = el_vars::create_unique(vars, "ycap", owned);
+      el_vars::set_defined(vars, o);
+      ops = el_ex_literal::literal_store(e, vars, o, rows!);
+      ops += [el::cl(e, "OpAppendVector", [ir::NdVar { n: o }, ir::NdVar { n: c }, ir::NdInt { n: rec }])];
+      return CaptureCopy { var: o, ops: ops };
+    },
+    _ => {}
+  }
+  if el_ex_base::keyed_kind(owned) {
+    kt = el_schema::keyed_type(e, owned);
+    if kt < 0 {
+      return null;
+    }
+    o = el_vars::create_unique(vars, "ycap", owned);
+    el_vars::set_defined(vars, o);
+    return CaptureCopy { var: o, ops: [
+      el_ir::v_set(o, ir::NdNull),
+      el::cl(e, "OpDatabase", [ir::NdVar { n: o }, ir::NdInt { n: kt }]),
+      el::cl(e, "OpReplaceKeyed", [ir::NdVar { n: c }, ir::NdVar { n: o }, ir::NdInt { n: kt }])
+    ] };
+  }
+  d = match owned {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  };
+  if d < 0 {
+    return null;
+  }
+  kt = el::def(e, d).known_type;
+  if kt < 0 || kt == el::NO_TYPE {
+    return null;
+  }
+  o = el_vars::create_unique(vars, "ycap", owned);
+  el_vars::set_defined(vars, o);
+  CaptureCopy { var: o, ops: [
+    el_ir::v_set(o, ir::NdNull),
+    el::cl(e, "OpDatabase", [ir::NdVar { n: o }, ir::NdInt { n: kt }]),
+    el::cl(e, "OpCopyRecord", [ir::NdVar { n: c }, ir::NdVar { n: o }, ir::NdInt { n: kt }])
+  ] }
+}

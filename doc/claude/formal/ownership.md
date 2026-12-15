@@ -466,16 +466,19 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 and another hands it a VIEW, no static reading is right for both.  Such a
                 local is given a hidden witness `__own_<name>` naming the store it minted
                 for as long as it still holds it, and the sentinel otherwise.  The witness
-                is maintained in the IR at every assignment — a mint points it; a view
-                releases it by STORE IDENTITY (`OpDistinctStore`) after the value is
-                computed, per O-Detach.  Two views answer that test statically: a rebind
-                to null names no store and releases it plainly, and a projection of the
-                local itself stays in the store the witness holds unless it answers null,
-                so a null test decides it; a projection of a declared parameter names a
-                store the caller made before the frame, never the witness's, and releases
-                it plainly, as does a projection of a local no value of the witnessed one
-                flows into; a mint that reads the local releases the same way
-                — and released at scope exit.  The local itself is never-free
+                is maintained in the IR at every assignment — a mint releases what it
+                held and points it, after the value is computed, per O-Detach.  A view
+                releases it only where the view's store is known apart from the
+                witness's: a rebind to null names no store; a projection of the local
+                itself stays in the witness's store unless it answers null, so a null test
+                decides it; a projection of a declared parameter names a store the caller
+                made before the frame, as does a projection of a local no value of the
+                witnessed one flows into.  Every other view LEAVES the witness holding its
+                store, which goes at the next mint, null rebind or such release, or at
+                scope exit — never earlier than the store is free of the local.  Three
+                sites release by STORE IDENTITY (`OpDistinctStore`) instead, because they
+                see a later release: a type with a drop hook (its hook runs at the
+                displacement, H-Drop), a captured local, and the hand-over below.  The local itself is never-free
                 (O-Override), and both backends translate the one fact (O-NoDiverge).  A
                 projection bound into such a local is always a VIEW: binding.md's
                 materialise clause does not apply to it, and a binding that clause names
@@ -486,7 +489,12 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 place — the slot may hold a view.  A store a COMPILER TEMP holds — an
                 element of a call's result held by the call's work-ref, a `??` result held
                 by its subject or its default's work-ref — is such a view too: the temp
-                releases it.  Its release must not precede a read of the view: a `??` subject
+                releases it.  So is a CHOICE whose other arms name whole local records
+                (`x = alt(n) ?? d`): each such arm is copied into a compiler temp of its
+                own (O-Complete, B-Copy), and a witnessed local takes that copy on every
+                assignment, since nothing else copies into it — unless the copy carries a
+                drop hook, where it is a MOVE (H-Move) and the local takes the record
+                itself.  Its release must not precede a read of the view: a `??` subject
                 temp a LOOP re-enters releases at the head of the next pass, before that
                 pass's value reads a local that outlives the pass, so such a local is
                 witnessed and the temp hands the witness the store on the run the local took
@@ -661,8 +669,12 @@ proof (under-free is a disjoint class the shipped leak-check owns — @PLN94's c
 **oracle**, not the codegen: the shipped path inherits the certificate only where the two agree,
 which is why they run beside forever.
 
-**(1) The abstract domain — DISCHARGED.** `OFact = ⊥ | Owned | Borrowed(b) | Join(b)` with meet `⊔`
-is a join-semilattice (finite height ≤ 3), and `refines` is its partial order. *Proof:*
+**(1) The abstract domain — DISCHARGED.** `OFact = ⊥ | Owned | Borrowed(b) | Join(b)`, a base `b`
+being a variable or `∅` (spelled `u16::MAX`), with meet `⊔` is a join-semilattice (finite height
+≤ 3), and `refines` is its partial order: `⊥` below everything, every `Borrowed(b)` below the
+base-less `Borrowed(∅)`, every `Join(b)` below `Join(∅)`, and `Owned` and every `Borrowed` below
+every `Join`.  `a ⊔ b` is an upper bound of both under `refines`, and a `Join` keeps its base only
+where the other side is `Owned` or of the same base (else `Join(∅)`, by (3)'s `γ`). *Proof:*
 `ofact_meet_is_a_join_semilattice` + `ofact_refines_marks_precision_and_flags_the_unsound_direction`
 (unit tests, `src/ownership_cfg.rs`).
 
@@ -677,14 +689,24 @@ where `v` aliases `b`'s store, `owns(v)=owns(b)≠v` } (**O-Borrow**); `γ(Join(
 γ(Borrowed(b))` (runtime-dependent); `γ(⊥) = ∅`. `α` is the pointwise best abstraction. Obligation:
 `γ` is monotone w.r.t. `refines` and `⊔` is its sound join — *straightforward from (1); to write.*
 The join of two borrows with DIFFERENT bases is not `Join` of either — `Borrowed(a) ⊔
-Borrowed(b)` is covered by no `Join(b)` — so the domain carries a base-less top below `⊤`:
-`γ(Join(∅)) = γ(Owned) ∪ ⋃ₓ γ(Borrowed(x))`, spelled `Join { base: u16::MAX }`.  A reader of
-it has no witness to compare against, so it decides per run by COPYING, the arguments
-bracketed (@P290) so the copy's source-free releases only a store the callee minted.  The
-implementation takes it at the CALL boundary (`use_analysis::returns_one_of_several_args`):
-inside a body a second "base" may be the function's own literal backing (`q ?? [7, 8]`),
-which the lattice cannot tell from a parameter, while a callee's return deps name exactly the
-parameters a caller must witness (loft#1550, `D-own-45`).
+Borrowed(b)` is covered by no `Join(b)`, and no path owns — so the domain carries two base-less
+elements, both spelled with the base `u16::MAX`:
+
+- **`Borrowed(∅)`**, `Borrowed { base: u16::MAX }`: `γ(Borrowed(∅)) = ⋃ₓ γ(Borrowed(x))`.  It is
+  the LEAST upper bound of two different-base borrows, and inside a body it is what the join
+  answers: `OFact::meet` (`src/ownership_cfg.rs`) and the shipped `Own::join`
+  (`src/use_analysis.rs`, its port `lib/loft_ir/src/own.loft` `fn join`).  No path owns, so it
+  licenses no free; it names no witness, so every reader COPIES it, on every run.  Read as
+  `Join(a)` instead, `if c { return a; } b` adopts the caller's record on the run that answers
+  `b`.  The conservative answer of a recursion (4d) is the same element.
+- **`Join(∅)`**, `Join { base: u16::MAX }`: `γ(Join(∅)) = γ(Owned) ∪ ⋃ₓ γ(Borrowed(x))`.  A
+  reader of it has no witness to compare against, so it decides per run by COPYING, the
+  arguments bracketed (@P290) so the copy's source-free releases only a store the callee
+  minted.  The implementation takes it at the CALL boundary
+  (`use_analysis::returns_one_of_several_args`), where a callee's return deps name exactly the
+  parameters a caller must witness (`D-own-45`).  Inside a body it is not the join
+  of two borrows: a second "base" there may be the function's own literal backing (`q ?? [7,
+  8]`), which the lattice cannot tell from a parameter.
 
 **(4) Local soundness of the transfer — DISCHARGED for the over-free property (given the O-\* rules).**
 The property the over-free check needs is **no false `Owned`**: wherever the fixpoint reports
@@ -714,7 +736,7 @@ shape that `f=Owned ⇒ owns'(var)=var`, and that a non-`Owned` `f` authorizes n
 - **(d) non-native call `var = f(args)` → `call_own`.** `f=Owned` only when the callee
   `return_ownership` is `Owned` = *returns a fresh store* (**O-Move**), so `owns'(var)=var`; a
   `Borrowed(argᵢ)` return authorizes no free. Sound by induction over the call graph — the callee
-  summary is (4) applied to `f`; the recursion back-edge is `Borrowed(⊤)`, never `Owned`, so no false
+  summary is (4) applied to `f`; the recursion back-edge is `Borrowed(∅)` (3), never `Owned`, so no false
   `Owned` is manufactured. ∎ *(inductive over the call graph)*
 - **(e) else.** Record → `Owned` (fresh, O-Owner). Scalar/literal → `Owned`, but it owns no heap store,
   so a "free" of it is a no-op — no over-free. Native op → `call_ownership` (as d). ∎
@@ -747,9 +769,12 @@ whose states come from the IR alone, never from this fact.  The A1b plan (`LOFT_
 two sibling guards off) is caught at run time, its fixture failing (`tests/ownership_oracle.rs`).
 
 **(7) Coexistence conclusion.** The proven oracle is a machine-checked *certifier*: on every program
-where oracle and shipped analysis agree (empirically: 505-corpus + 54-cell fuzzer + 377 scripts, all
-0 RED), the program carries a proof-backed over-free-freedom certificate; a residual disagreement
-indicts one side for adjudication. This upgrades the register's *"validated"* to *"the flow-sensitive
+where oracle and shipped analysis agree, the program carries a proof-backed over-free-freedom
+certificate; a residual disagreement indicts one side for adjudication.  The goal is no disagreement: the
+count of `DISAGREE` lines that `LOFT_OWN_ORACLE=own loft --check` prints over every file
+`scripts/corpus_files.sh` lists is 0.  No gate runs that census; one shape it caught, the
+slot-tagged projection, is guarded by `tests/ownership_oracle.rs`
+`the_oracle_reads_a_slot_tagged_projection_as_a_borrow`. This upgrades the register's *"validated"* to *"the flow-sensitive
 fact is over-free-sound given the O-\* rules; the shipped analysis is certified per-program by the
 proven oracle running beside it."*
 
@@ -926,7 +951,10 @@ analysis directly (the certifier sidesteps it).
   so a local that outlives the pass and views it (`for … { x = alt(x) ?? x }`) would read it
   released.  Such a local is witnessed, and on the run that takes the temp's store the temp hands
   it to the witness and is reset; the witness releases it after the value displacing it is
-  computed.  Guard `loft-suite/rules/ownership/O-Witness/2699-…`.
+  computed.  A local outlives the pass where a bind of it before the rebind sits at a shallower
+  loop depth (the shallowest such bind, not the first: a first bind in an earlier sibling loop
+  is at the rebind's own depth).  Guards `loft-suite/rules/ownership/O-Witness/2699-…` and
+  `…/a-coalesce-rebind-in-a-loop-after-a-sibling-loops-bind-is-witnessed.loft`.
 
 - **A witnessed local's view through a value block keeps its holder alive (`O-Witness`,
   `O-Borrow`)** — a `match` that hands out a capture of a call's answer

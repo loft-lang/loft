@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-G-Arg-Rebind with @FR-R-ExitVector — a generator frame holds its heap argument past the
+// call, so a local vector handed to a loft generator whose frame is returned in the same exit
+// literal is not moved into the literal out from under it.  Rust: exit_vector.rs `call`'s
+// `transient_loft_arg` declines the move.  The loft-in-loft port moved the vector and the
+// generator yielded nothing (plan 246 P3, late row 8).
+// Hand: items = [2, 3, 4]; the generator yields 2, 3, 4: sum 9.
+//
+// CHANNEL: the asserts.
+struct OutG { items: vector<integer>, g: iterator<integer> }
+
+fn walk(v: vector<integer>) -> iterator<integer> {
+  for e in v {
+    yield e;
+  }
+}
+
+fn make() -> OutG {
+  items: vector<integer> = [];
+  for i in 2..5 {
+    items += [i];
+  }
+  return OutG { g: walk(items), items: items };
+}
+
+#test
+fn test_the_generator_still_walks_the_vector() {
+  o = make();
+  s = 0;
+  #ends "the generator ends with its vector"
+  for x in o.g {
+    s += x;
+  }
+  assert(s == 9 && "{o.items}" == "[2,3,4]", "s={s} items={o.items}");
+}

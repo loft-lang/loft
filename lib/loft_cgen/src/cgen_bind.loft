@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — a record or vector local's bind in the function writer: the arms of
-// `set_stmt_arms` of `src/c/body.rs` from `keyed-null` on, on the facts of `binds.loft` and
+// `set_stmt_arms` from `keyed-null` on, on the facts of `binds.loft` and
 // `own.loft` and the reassignment decision of `bgen_set.loft` (`bind_lowering::re_bind`).
 //
 // An arm not written yet refuses the function under its name.
@@ -22,7 +22,7 @@ use cgen_lazy;
 use cgen_tables;
 use cgen_w::*;
 
-// `@PLN239` P4 S4 (`src/bind_lowering.rs::moves_in`, `src/data.rs::moved_params`): does `bare_value`
+// `@PLN239` P4 S4 (`bind_lowering::moves_in`, `moved_params`): does `bare_value`
 // call a moved variant (`<key>@mv<mask>`) passing `var` at a moved parameter bit?
 fn call_moves_var_in(b: ir::Bundle, bare_value: ir::Node, var: integer) -> boolean {
   match bare_value {
@@ -112,7 +112,9 @@ fn record_of(shape: ir::TypeT) -> integer {
 }
 
 // `fresh_unless_owned`: the target starts from the null reference unless it holds a store of
-// its own the copy may reuse.
+// its own the copy may reuse (`owns_displaced_store`, `@FR-O-Proxy`).  A witnessed local
+// (`@FR-O-Witness`) and any first bind own nothing in their slot, which may still name a view
+// or a released store.
 fn fresh_unless_owned(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Node, first: boolean, name: text, ind: integer) {
   witnessed = binds::owner_witness(f, var) != null;
   first_resets = env_variable("LOFT_C_FIRST_KEEPS_SLOT") == null;
@@ -303,6 +305,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     _ => false,
   };
   if is_null && vector_dep_free && !cgen_lazy::table_dead_buf(w, var) {
+    // A lazy buffer's first null init writes only the sentinel, and its later null bind, which
+    // the scope pass placed behind a null test, makes the store (`@FR-O-LazyBuffer`).
     mints = if first {
       plain_vector = match tp {
         TyVector { inner: _, dep: _ } => true,
@@ -310,6 +314,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       };
       !(own::is_skip_free(f, var) || binds::is_inline_ref(f, var) || v.lazy_buffer) && plain_vector
     } else if v.lazy_buffer {
+      // A lazy buffer's later bind to null is its mint (`@FR-O-LazyBuffer`).
       true
     } else {
       !(own::is_skip_free(f, var) || binds::is_inline_ref(f, var))
@@ -534,6 +539,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       NdCall { def_nr: _, args: _ } => true,
       _ => false,
     };
+    // `@FR-H-SwapRebind`: a call's result the bind gives up is exchanged into the destination
+    // where the type allows it.
     if is_call && swap_safe(b, bytes, []) {
       cgen_tables::copy_type(x, bytes);
       line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); if ({keep}) loft_free_ref(cx, {r}); }}");
@@ -568,8 +575,10 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     flush(w, ind);
     return;
   }
-  // `reading_view_copy`.
-  if !first && hd != null && binds::reads_var(value, var) && binds::owns_displaced_store(b, f, var, value) && binds::answers_a_view_to_copy(b, x.ops, d, value) {
+  // `reading_view_copy`: `x = x.next ?? y` is computed first, copied into a fresh store, and
+  // the displaced store released after — bound plainly, both names would free it
+  // (`@FR-H-FreeTwice`).
+  if !first && hd != null && binds::reads_var(value, var) && binds::owns_displaced_store(b, f, var, value) && binds::answers_a_view_to_copy(b, x.ops, d, f, value) {
     bytes = b.data.definitions[hd!]!.known_type;
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");
@@ -583,7 +592,8 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     flush(w, ind);
     return;
   }
-  // `whole_value_bind`.
+  // `whole_value_bind`: `v = src` of a record type that copies is a copy of the whole value
+  // (`@FR-B-Copy`, @C86).
   src = loop_shape::var_of(bare_value);
   if (first || arm == "R2c") && hd != null && src >= 0 {
     sd = own::record_copy_source(b, f, var, src);
@@ -597,7 +607,9 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       return;
     }
   }
-  // `displacing_rebind`.
+  // `displacing_rebind`: the displaced store is released after the value is built, and only
+  // where the value names another store (STORE_MODEL.md D38); a temporary `re_bind` says has
+  // let go of its store already is not freed again (`@FR-H-FreeTwice`).
   if !first {
     entry = binds::entry_witness(f, var);
     compound = match bare_value {

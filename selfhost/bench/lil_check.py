@@ -1707,6 +1707,11 @@ def main():
     extra = f", {len(skipped)} skipped" if skipped else ""
     print(f"{len(passing)} of {len(names)} program(s) pass both halves{suffix}; "
           f"{len(unexpected)} unexpected failure(s), {len(held)} known failing, {len(fixed)} newly fixed{extra}")
+    if stale and unexpected:
+        # Said again beside the count it may explain: a compiler source newer than the binary
+        # makes nearly every program read "unit differs", and the first warning is long scrolled away.
+        print(f"lil_check: these verdicts read the Rust side through a binary that may not be this "
+              f"tree's: {stale}")
     if audit and audit[1]:
         print(f"{len(audit[1])} cached verdict(s) differ from a fresh check: the cache is not to be trusted")
         return 1

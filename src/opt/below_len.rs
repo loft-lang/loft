@@ -20,7 +20,7 @@
 //! resize nothing.
 //!
 //! The answer is the upper bound only: a writer that drops the index test also needs `e >= 0`
-//! (`(R-Range)`'s index clause), since loft reads a negative index from the end.
+//! (`@FR-R-Range`'s index clause), since loft reads a negative index from the end.
 //! `LOFT_NO_GUARD_BOUND=1` answers none.
 
 use crate::data::{Data, Value};

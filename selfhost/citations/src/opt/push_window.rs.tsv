@@ -1,3 +1,5 @@
-uncarried	12
+uncarried	0
 port	lib/loft_opt/src/opt_facts.loft
 port	lib/loft_opt/src/opt_window.loft
+registered	@FR-R-WorkBuffer	the promoted-parameter test is ported in the hoist analysis, which the push window calls	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-R-Switch	the enum-record switch is read inline where the port asks it, in the record-push qualification	lib/loft_opt/src/opt_push.loft

@@ -275,7 +275,6 @@ selfhost/src/scope.loft
 selfhost/src/scope_loop_kernel.loft
 selfhost/src/scope_move_elide.loft
 selfhost/src/scope_nested_refs.loft
-selfhost/src/scope_param_handoff.loft
 selfhost/src/scope_phase.loft
 selfhost/src/scope_place_result.loft
 selfhost/src/scope_pure.loft

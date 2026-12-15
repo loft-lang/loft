@@ -961,6 +961,7 @@ fn emit(l: Lowering, code: Code, kind: Kind, a: integer, b: integer) {
 pub fn native_index(name: text) -> integer? {
   match name {
     "n_assert" => 0,
+    "n___loop_check" => 0,
     "n_env_variable" => 1,
     "n_vector_sum_int" => 2,
     "t_4text_starts_with" => 3,
@@ -1029,7 +1030,7 @@ fn bind_row(l: Lowering, b: ir::Bundle, var: integer, first: boolean, at: intege
   for i in at..len(l.notes) {
     joined += if i > at { " {l.notes[i] ?? ""}" } else { l.notes[i] ?? "" };
   }
-  #ends "inherited"
+  #decreases len(l.notes) - at
   while len(l.notes) > at {
     l.notes.remove(len(l.notes) - 1);
   }
@@ -1302,7 +1303,7 @@ fn expr(l: Lowering, b: ir::Bundle, n: ir::Node) {
 // it lowers to is read through them, as the generators read it.
 pub fn unspan(n: ir::Node) -> ir::Node {
   at = n;
-  #ends "inherited"
+  #ends "each round strips one NdSpan wrapper; the IR is a finite tree"
   while at is NdSpan {
     match at {
       NdSpan { inner } => { at = inner; }
@@ -1325,9 +1326,9 @@ fn literal(l: Lowering, n: ir::Node) -> integer {
   }
 }
 
-// `@FR-R-FirstClaim` (`codegen.rs` `gen_call`, `prealloc_elide_enabled`): is the reservation
+// `@FR-R-FirstClaim` (`gen_call`, `prealloc_elide_enabled`): is the reservation
 // `OpPreAllocVector(v, count, size)` exactly the append's own first claim — `count` the
-// elements `vector::grown_elems(1, size)` gives (`src/vector.rs:85`: twice the length, never
+// elements `vector::grown_elems(1, size)` gives (twice the length, never
 // less than the 88-byte start room, one element at least)?  Any other count is reserved
 // exactly (`@FR-Col-Capacity`) and stays.
 fn first_claim_count(count: ir::Node, size: ir::Node) -> boolean {
@@ -1437,7 +1438,7 @@ fn push_of(name: text) -> integer? {
 }
 
 // The key parts `args[from..]` of a lookup or a keyed write, each pushed onto the key stack as
-// its key's type converts it (`key_value`, `src/c/body/keyed.rs`).
+// its key's type converts it (`key_value`).
 fn key_parts(l: Lowering, b: ir::Bundle, keys: vector<ir::Key>, args: vector<ir::Node>, from: integer) {
   key_parts_n(l, b, keys, args, from, len(args) - from);
 }
@@ -1481,7 +1482,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     // owns it, as the generators write into it (1b-s3.md § Ownership at run time).
     emit(l, Database, KRef, slot, tp);
   } else if name == "OpFreeRef" {
-    // `gen_call`'s rules for a free of a variable (`codegen.rs:4638–4700`), on the argument as
+    // `gen_call`'s rules for a free of a variable, on the argument as
     // written: a never-freed variable — F3's moved source among them — emits nothing; one the
     // walk owned-reassigned (B2's pre-free) reads the sentinel after its free.
     raw_target = args[0]!;
@@ -1862,7 +1863,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     emit(l, VecGet, KRef, size, 0);
   } else if name == "OpPreAllocVector" && args[0]! is NdVar && first_claim_count(args[1]!, args[2]!) {
     // `@FR-R-FirstClaim` (`prealloc_elide_enabled`, on): a reservation into a variable that is
-    // exactly the append's own first claim is not emitted (`gen_call`, `codegen.rs`).
+    // exactly the append's own first claim is not emitted (`gen_call`).
   } else if name == "OpPreAllocVector" {
     value(l, b, args[0]!, KRef);
     emit(l, VecPrealloc, KRef, literal(l, args[1]!), literal(l, args[2]!));
@@ -1923,7 +1924,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
       return true;
     }
     if helem != null {
-      // `keyed_new` / `keyed_finish` (`src/c/body/keyed.rs`): an entry of the hash's table,
+      // `keyed_new` / `keyed_finish`: an entry of the hash's table,
       // filled with the element's default image, then filed under its key.
       entry = b.types[helem]!;
       if name == "OpNewRecord" {
@@ -1943,7 +1944,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     }
   } else if name == "OpGetRecord" {
     // `OpGetRecord(data, tp, n, value…)` on a hash: the collection, then each key part as its
-    // key's type converts it (`key_value`, `src/c/body/keyed.rs`), then the find.
+    // key's type converts it (`key_value`), then the find.
     tp = literal(l, args[1]!);
     kind = types::keyed_kind(b.types, tp) ?? 0;
     if types::hash_element(b.types, tp) == null && kind == 0 {
@@ -2285,7 +2286,7 @@ fn copies_as(b: ir::Bundle, dst: integer, src: integer) -> boolean {
   if ds == null || ss == null {
     return false;
   }
-  // DefType::EnumValue is ordinal 4 (`src/data.rs`).
+  // `DefType::EnumValue` is ordinal 4.
   (ss.def_type == 4 && ss.parent == dst) || (ds.def_type == 4 && ds.parent == src)
 }
 
@@ -2429,8 +2430,8 @@ fn integer_key(s: ir::IntegerSpec) -> text {
 }
 
 // The schema type of a hash variable's collection, by the name `Stores::hash` gives it:
-// `hash<{content}[{key},…]>`, through a nullability marker; null for another type, or a hash the
-// image has no type for.
+// `hash<{content}[{key},…]>`, through a nullability marker — a nullable keyed local holds its
+// dense twin's store (`@FR-L-Null`); null for another type, or a hash the image has no type for.
 pub fn hash_type_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
   t = ts[0];
   if t == null {
@@ -2555,7 +2556,7 @@ fn deps_of(ts: vector<ir::TypeT>) -> vector<integer> {
 // variable, as `projection_container_var` finds one for the field reads this slice carries?
 fn projects_a_variable(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
-  #ends "inherited"
+  #ends "each round steps into a projection's first argument; the IR is a finite tree, and a variable or any other node returns"
   while true {
     match at {
       NdVar { n: _ } => { return true; }
@@ -2573,7 +2574,7 @@ fn projects_a_variable(b: ir::Bundle, n: ir::Node) -> boolean {
   false
 }
 
-// ── The binds: `generate_set` (`src/state/codegen.rs:2446`), ported arm for arm ────────────
+// ── The binds: `generate_set`, arm for arm ────────────────────────────────────────────────
 // (1b-s3.md § Binds and frees).  `v = x` lowered as the bytecode writer lowers it: the same arm
 // for the same facts, emitting the same operators, with the Rust semantics `run.loft` gives
 // them.  The bytecode writer changes the function's variable table as it walks — a variable is
@@ -2706,7 +2707,7 @@ fn walk_step(l: Lowering, b: ir::Bundle, c: integer) -> boolean {
   true
 }
 
-// `generate_set_inner` (`codegen.rs:2467`).
+// The bind of `var` to `x`, after the first assignment's arms (`generate_set_inner`).
 fn set_inner(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // `@FR-R-CharWalk`: a text walk's loop variable set from its step block is one fused step.
   if unspan(x) is NdBlock && walk_step(l, b, var) {
@@ -2821,7 +2822,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
         && !rhs_is_new_record && binds::is_copyable_projection(b, x) {
       arm = "R2d";
     } else if owned_ref && stash && reads_v && !rhs_is_new_record && hd != null
-        && binds::answers_a_view_to_copy(b, l.own_ops, l.def_nr, x) {
+        && binds::answers_a_view_to_copy(b, l.own_ops, l.def_nr, f, x) {
       arm = "R2d";
     }
   }
@@ -3057,7 +3058,7 @@ fn note_first(l: Lowering, b: ir::Bundle, f: ir::Function, var: integer, x: ir::
   note(l, arm);
 }
 
-// `free_stashed` (`codegen.rs:3547`): the displaced value the stash left under the
+// `free_stashed`: the displaced value the stash left under the
 // assignment, freed now unless it is the new value's store (or the entry's).
 fn free_stashed(l: Lowering, var: integer, keep: integer?) {
   emit(l, Load, KRef, slot_of(l, var), 0);
@@ -3084,7 +3085,7 @@ fn copy_operand(b: ir::Bundle, raw: integer) -> integer {
     + (if raw & 16384 != 0 { 4 } else { 0 }))
 }
 
-// The first assignment (`gen_set_first_at_tos`, `codegen.rs:3558`): the arms in its order.
+// The first assignment (`gen_set_first_at_tos`): the arms in its order.
 #long "inherited"
 fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   v = fvar(b, l.def_nr, var);
@@ -3095,7 +3096,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   is_null = x is NdNull;
   slot = if var_kind(l, var) == KRef { slot_of(l, var) } else { -1 };
   if base is TyText {
-    // `gen_set_first_text` (`codegen.rs:1769`): the positional init — the empty text written at
+    // `gen_set_first_text`: the positional init — the empty text written at
     // the slot, which holds what an earlier frame left — then the set, which the empty literal
     // needs none of.  A text view (@FR-R-TextBorrow) owns no text and takes no init; the loft
     // interpreter holds every text loop variable as its own copy, so it never is one here.
@@ -3217,7 +3218,7 @@ fn set_first(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
 }
 
 // `OpInitRefSentinel` of the slot while a value is on the stack: the stores above leave it.
-// port: use_analysis.rs join_witness_members — the members of a TUPLE join base that hold a
+// The members of a TUPLE join base that hold a
 // record of their own, each a witness (loft#2471); null for a base that is no tuple, and no
 // members for one with a nested tuple member.
 fn join_witness_members(b: ir::Bundle, l: Lowering, base: integer) -> vector<integer>? {
@@ -3239,7 +3240,7 @@ fn join_witness_members(b: ir::Bundle, l: Lowering, base: integer) -> vector<int
   found
 }
 
-// port: codegen.rs push_join_witness — the join's witness on the stack: the base itself, or for
+// The join's witness on the stack: the base itself, or for
 // a tuple base its first heap member; answers the further members to recheck after the bind.
 fn push_join_witness(l: Lowering, b: ir::Bundle, base: integer) -> vector<integer> {
   m = join_witness_members(b, l, base);
@@ -3251,7 +3252,7 @@ fn push_join_witness(l: Lowering, b: ir::Bundle, base: integer) -> vector<intege
   []
 }
 
-// port: codegen.rs recheck_join_witnesses — a tuple base with several heap members (loft#2472):
+// A tuple base with several heap members (loft#2472):
 // each further member compared with what the slot now holds, by the same op, so a store equal
 // to ANY member is copied and a minted answer is re-bound to itself.
 fn recheck_join_witnesses(l: Lowering, b: ir::Bundle, slot: integer, base: integer, rest: vector<integer>, tp: integer) {
@@ -3267,7 +3268,7 @@ fn init_ref_under(l: Lowering, slot: integer) {
   init_ref(l, slot);
 }
 
-// F2 (`gen_set_first_ref_copy`, `codegen.rs:3985`): `v = OpCopyRecord(call, v, tp)`.  A call
+// F2 (`gen_set_first_ref_copy`): `v = OpCopyRecord(call, v, tp)`.  A call
 // whose record comes back fresh is adopted; otherwise `v` gets its record and the copy fills it.
 fn first_copy(l: Lowering, b: ir::Bundle, var: integer, d: integer, u: ir::Node) {
   slot = slot_of(l, var);
@@ -3294,7 +3295,7 @@ fn first_copy(l: Lowering, b: ir::Bundle, var: integer, d: integer, u: ir::Node)
   statement(l, b, u);
 }
 
-// F3 (`gen_set_first_ref_var_copy`, `codegen.rs:4071`): a record variable bound to another.  A
+// F3 (`gen_set_first_ref_var_copy`): a record variable bound to another.  A
 // source used once, owned and local is MOVED — its reference taken and itself never freed
 // (`set_skip_free`); any other is copied (`OpBindOrCopy` against itself, so always a copy).
 fn var_copy(l: Lowering, b: ir::Bundle, var: integer, src: integer, d: integer) {
@@ -3314,7 +3315,7 @@ fn var_copy(l: Lowering, b: ir::Bundle, var: integer, src: integer, d: integer) 
   emit(l, BindOrCopy, KRef, slot, copy_operand(b, known_type(b, d)));
 }
 
-// F4 and R2d (`gen_set_first_ref_elem_copy`, `codegen.rs:4175`): a projection copied out into a
+// F4 and R2d (`gen_set_first_ref_elem_copy`): a projection copied out into a
 // record of `v`'s own; an absent one binds null.
 fn elem_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, d: integer, value_first: boolean) {
   slot = slot_of(l, var);
@@ -3330,7 +3331,7 @@ fn elem_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, d: integer, 
   emit(l, CopyRefOrNull, KRef, slot, copy_operand(b, t));
 }
 
-// F9c (`gen_set_first_ref_call_copy`, `codegen.rs:4336`): `v` gets a record, the result is
+// F9c (`gen_set_first_ref_call_copy`): `v` gets a record, the result is
 // copied in (its source freed when the call hands back a temporary whose store is none of
 // `ref_args`), and the caller's hidden buffers are released.
 fn call_copy(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node, d: integer) {
@@ -3370,7 +3371,7 @@ fn caller_hidden_args(b: ir::Bundle, d: integer, var: integer, u: ir::Node) -> v
   out
 }
 
-// `release_caller_hidden_arg` (`codegen.rs:4362`): a buffer argument is released unless it is
+// `release_caller_hidden_arg`: a buffer argument is released unless it is
 // the store its entry witness names; a local buffer is freed; either way it reads null after.
 fn release_caller_hidden_arg(l: Lowering, b: ir::Bundle, a: integer) {
   slot = slot_of(l, a);
@@ -3397,7 +3398,7 @@ fn is_call_of(b: ir::Bundle, u: ir::Node, name: text) -> boolean {
   }
 }
 
-// `size(tp, Context::Variable) == 0` (`variables/mod.rs:6072`): a variable with no storage.
+// `size(tp, Context::Variable) == 0`: a variable with no storage.
 fn is_zero_size(tp: vector<ir::TypeT>) -> boolean {
   t0 = tp[0];
   if t0 == null {
@@ -3428,7 +3429,7 @@ fn is_zero_size(tp: vector<ir::TypeT>) -> boolean {
   }
 }
 
-// `@FR-R-LoopSlot` (`codegen.rs:2486`): `v = { …range step…; w }`, a counted loop's variable
+// `@FR-R-LoopSlot`: `v = { …range step…; w }`, a counted loop's variable
 // whose slot is its range index's own.
 fn is_loop_slot(b: ir::Bundle, d: integer, var: integer, x: ir::Node) -> boolean {
   match unspan(x) {
@@ -3449,7 +3450,7 @@ fn is_loop_slot(b: ir::Bundle, d: integer, var: integer, x: ir::Node) -> boolean
   }
 }
 
-// `gen_set_first_vector_null` (`codegen.rs:2130`): a never-freed, built-in-place or lazy
+// `gen_set_first_vector_null`: a never-freed, built-in-place or lazy
 // vector keeps the sentinel; one that owns its store is minted a `main_vector<T>`; a
 // dependent one views its dependency's (`OpInitCreateStack`, the stack store's — F-1).
 fn vector_null(l: Lowering, b: ir::Bundle, var: integer) {
@@ -3465,7 +3466,7 @@ fn vector_null(l: Lowering, b: ir::Bundle, var: integer) {
   }
 }
 
-// `gen_owned_vector_store` (`codegen.rs:2178`): the variable's own `main_vector<T>` store,
+// `gen_owned_vector_store`: the variable's own `main_vector<T>` store,
 // the variable left at the wrapper's one field (`pos` 8, where `OpDatabase` puts it and
 // `OpGetField(…, 0)` names it, `@FR-H-ClearRelease`), and that field zeroed.
 fn owned_vector(l: Lowering, b: ir::Bundle, var: integer) {
@@ -3481,7 +3482,7 @@ fn owned_vector(l: Lowering, b: ir::Bundle, var: integer) {
   emit(l, SetW, KInt, 0, width_of("OpSetInt4")!);
 }
 
-// `gen_keyed_null` (`codegen.rs:2264`): a keyed local bound to null is minted AS its
+// `gen_keyed_null`: a keyed local bound to null is minted AS its
 // collection type, in place — unless it is built in place or an overwritten view, which keep
 // the sentinel from their first bind.
 fn keyed_null(l: Lowering, b: ir::Bundle, var: integer, first: boolean) {
@@ -3506,7 +3507,7 @@ fn keyed_null(l: Lowering, b: ir::Bundle, var: integer, first: boolean) {
   emit(l, Database, KRef, slot, ht);
 }
 
-// `set_var` (`codegen.rs:6172`), R3 and every plain arm: the value stored into the variable.
+// `set_var`, R3 and every plain arm: the value stored into the variable.
 // A lazy buffer's null is its mint.
 fn plain_set(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // A `&` of a variable that is not a text is written through, as `set_var` writes through
@@ -3527,7 +3528,7 @@ fn plain_set(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     inner = l.var_inner[var] ?? KOther;
     // A fresh OWNED store written through a link to a store-backed place displaces the store
     // the place held: kept by value before the write, released after it unless the place
-    // still names it (`amp_owned_writeback`, `codegen.rs`) — a self-reading value keeps the
+    // still names it (`amp_owned_writeback`) — a self-reading value keeps the
     // old store live while it is built.
     displaces = inner == KRef && own::ownership_of(b, l.own_ops, l.def_nr, x) is Owned;
     if displaces {
@@ -3600,7 +3601,7 @@ fn param_kinds(d: ir::Definition) -> vector<Kind> {
 }
 
 // A call: its arguments, left to right, then what the Rust interpreter's bytecode generator
-// makes of the callee (`src/state/codegen.rs`, the call of a definition), in its order — so
+// makes of the callee (the call of a definition), in its order — so
 // the loft interpreter runs exactly the stdlib bodies the Rust one runs, from the same IR:
 //   an operator is its op; a definition with a native symbol is a native; a definition with
 //   a loft body is CALLED, even when it also has a `#rust` template (that is for native code
@@ -3718,15 +3719,17 @@ fn call(l: Lowering, b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) {
   }
 }
 
-// src/op_sets.rs fn is_release_statement — does `n` release something: a free, a drop cascade,
+// `is_release_statement` — does `n` release something: a free, a drop cascade,
 // the guarded release `if <holds> <release> else null`, or a release with its reset
 // (`{ OpFreeRef(w); w = OpNullRefSentinel() }`, an owner witness's)?  The one reading the C and
-// rustc writers and the store records share of which statement of a block is no value.
+// rustc writers and the store records share of which statement of a block is no value.  Every
+// spelling of a free is one by its prefix, so a new one is never missed: `@FR-O-Override`'s
+// contract is stated over this notion.
 pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
   at = unspan(n);
   // The guarded release's arm, followed as a loop: a tail call on a part of `unspan(n)` stays a
   // call.
-  #ends "inherited"
+  #ends "each round steps into the if's then-branch; the IR is a finite tree, and any other node breaks"
   while true {
     match at {
       NdIf { cond: _, t, f } => {
@@ -3767,7 +3770,7 @@ pub fn is_free(b: ir::Bundle, n: ir::Node) -> boolean {
 // The position of the last operator of `ops` that is not a line, or -1.
 fn last_non_line(ops: vector<ir::Node>) -> integer {
   at = len(ops) - 1;
-  #ends "inherited"
+  #decreases at
   while at >= 0 && unspan(ops[at]!) is NdLine {
     at -= 1;
   }
@@ -3775,8 +3778,8 @@ fn last_non_line(ops: vector<ir::Node>) -> integer {
 }
 
 // A value the scope pass left on the bytecode's stack for the function to answer: `[value,
-// frees…, return null]`, where `OpReturn` answers the stack top (`tail_capture`,
-// `src/c/body.rs`).  The value's position, when `ops` ends that way and the value is of the
+// frees…, return null]`, where `OpReturn` answers the stack top (`tail_capture`).  The
+// value's position, when `ops` ends that way and the value is of the
 // function's result kind; the return is `last_non_line`.
 fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
   if l.result == KNone || l.result == KTuple {
@@ -3795,7 +3798,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
     _ => { return null; }
   }
   at = ret - 1;
-  #ends "inherited"
+  #decreases at
   while at >= 0 && (unspan(ops[at]!) is NdLine || is_free(b, ops[at]!)) {
     at -= 1;
   }
@@ -3806,7 +3809,7 @@ fn tail_capture(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>) -> integer? {
 }
 
 // A block as an expression.  Its value is the last operator that is neither a line, a `Set`
-// nor a free (`assign_seq`, `src/c/body.rs`): the operators before it are statements, and the
+// nor a free (`assign_seq`): the operators before it are statements, and the
 // frees after it run once the value is taken, as they run under it on the bytecode's stack.
 // A `tail_capture` answers its value after the frees.
 fn block_value(l: Lowering, b: ir::Bundle, whole: ir::Block) {
@@ -3829,7 +3832,6 @@ fn block_value(l: Lowering, b: ir::Bundle, whole: ir::Block) {
     return;
   }
   at = len(blk.operators) - 1;
-  #ends "inherited"
   while at >= 0 {
     o = unspan(blk.operators[at]!);
     if !(o is NdLine) && !(o is NdSet) && !is_free(b, o) {
@@ -3945,12 +3947,12 @@ fn leave_loop(l: Lowering, n: integer, is_break: boolean) {
   }
 }
 
-// ── Loops: the bytecode writer's rotation (`gen_loop`, `codegen.rs:1162`) ─────────────────
+// ── Loops: the bytecode writer's rotation (`gen_loop`) ─────────────────
 // A loop whose first statement is its exit test — a `while`'s `if c { break }`, or a counted
 // range's iterator — is laid out bottom-tested: the body, then the step, then the test that
 // jumps back.  Its iterator's statements are lowered in that order, so the binds are too.
 
-// `Rotation` (`codegen.rs:7290`): the statements before the exit test, the test, those after
+// `Rotation`: the statements before the exit test, the test, those after
 // it, the loop variable and the index it takes (`store`), and the counter the start step seeds
 // from the other (`seed`).  The Rust's two `Option<(u16, u16)>`; a tuple has no `?` of its own
 // (`@FR-T-Absent`), so each pair is a record.
@@ -3974,7 +3976,7 @@ struct Seed {
   nxt: integer,
 }
 
-// `exit_test` (`codegen.rs:7303`): `if c { break }` of the innermost loop, answering `c`.
+// `exit_test`: `if c { break }` of the innermost loop, answering `c`.
 fn exit_test(n: ir::Node) -> vector<ir::Node> {
   match unspan(n) {
     NdIf { cond, t, f } => {
@@ -4061,7 +4063,7 @@ fn holds_jump_in(ns: vector<ir::Node>) -> boolean {
   false
 }
 
-// `rotation` (`codegen.rs:7324`): a loop's first statement read as a rotatable exit, or null
+// `rotation`: a loop's first statement read as a rotatable exit, or null
 // when it is none.
 fn rotation(first: ir::Node) -> Rotation? {
   c = exit_test(first);
@@ -4111,7 +4113,7 @@ fn rotation(first: ir::Node) -> Rotation? {
   }
 }
 
-// `start_step` (`codegen.rs:7377`, `@FR-R-StartStep`): `{if c(next) break; index = next;
+// `start_step` (`@FR-R-StartStep`): `{if c(next) break; index = next;
 // next = next + 1; index}` stepped as one counter, `index` seeded from `next`; null when it does
 // not apply.
 fn start_step(r: Rotation) -> Rotation? {
@@ -4189,7 +4191,7 @@ fn is_int(n: ir::Node, v: integer) -> boolean {
   }
 }
 
-// `start_step_holds` (`codegen.rs:1276`): the body never reads `next`, nor `index` unless the
+// `start_step_holds`: the body never reads `next`, nor `index` unless the
 // loop variable shares its slot.
 fn start_step_holds(b: ir::Bundle, d: integer, ops: vector<ir::Node>, s: Rotation) -> boolean {
   sd = s.seed;
@@ -4211,7 +4213,7 @@ fn start_step_holds(b: ir::Bundle, d: integer, ops: vector<ir::Node>, s: Rotatio
   true
 }
 
-// `gen_rotated_loop` (`codegen.rs:1205`): [the seed]; a jump to the step (or, seeded, to the
+// `gen_rotated_loop`: [the seed]; a jump to the step (or, seeded, to the
 // test); the body: the post statements, the loop variable, the rest; the step; the test, which
 // jumps back to the body while it is false.  A `continue` goes to the step.
 fn rotated_loop(l: Lowering, b: ir::Bundle, ops: vector<ir::Node>, r: Rotation) {
@@ -4520,7 +4522,7 @@ fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
       }
     }
   }
-  // The return address's slot follows the arguments (`codegen.rs`: `stack.step(4)`).
+  // The return address's slot follows the arguments (`stack.step(4)`).
   args_end = 0;
   for a in l.arg_vars {
     args_end += frame::stepped(frame::width(f.variables[a]!.type_def[0]!, true));
@@ -4565,7 +4567,7 @@ fn lower_walk(b: ir::Bundle, def_nr: integer, d: ir::Definition) -> Lowering {
   l
 }
 
-// port: data.rs def_nr (`get_or_std`) — the definition named `name` in the image's current source
+// The definition named `name` (`get_or_std`) in the image's current source
 // (the entry program's), else in the standard library's: an imported module's own `main` is not
 // the program's (loft#1351).
 pub fn find(b: ir::Bundle, name: text) -> integer? {

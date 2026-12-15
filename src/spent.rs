@@ -4,7 +4,7 @@
 
 //! @I60 — Scope & dependency/lifetime tracker (deps): the spent-name half of the copy leases.
 //!
-//! `formal/heap.md` `(H-Spent)`: a name whose value has MOVED to a new owner is spent from the
+//! `formal/heap.md` `@FR-H-Spent`: a name whose value has MOVED to a new owner is spent from the
 //! end of the statement that moved it, and reading it is a compile-time error that names where
 //! the value went.
 //!
@@ -452,7 +452,7 @@ impl Flow<'_> {
                     }
                 });
             }
-            // `(G-Hold)` — a generator local stored into a field or an element MOVES there; the
+            // `@FR-G-Hold` — a generator local stored into a field or an element MOVES there; the
             // handle is written with `OpSetDbRef`, where a record takes `OpCopyRecord`, so the
             // walk asks the one home that names that store (loft#1585's `handle_handoff`).
             Value::Call(d, args)

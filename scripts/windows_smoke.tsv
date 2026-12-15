@@ -149,6 +149,8 @@ scripts/lib_audit.sh	--help
 scripts/lib_warning_scan.py	--help
 scripts/licence_census.py	--help
 scripts/lint_sweep.py	--help
+scripts/loop_marks.py	--help
+scripts/misuse_census.py	--help
 scripts/native_cache_prune.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help

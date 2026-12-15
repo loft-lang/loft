@@ -17,12 +17,12 @@ fn squares(n: integer) -> iterator<integer> {
 // 14 * 10 + 5.
 fn walked(n: integer) -> integer {
   sum = 0;
-  #ends "inherited"
+  #ends "squares(n) yields once per step of its 0..n range, then returns"
   for v in squares(n) {
     sum += v;
   }
   count = 0;
-  #ends "inherited"
+  #ends "squares(n + 1) yields once per step of its 0..n range, then returns"
   for _ in squares(n + 1) {
     count += 1;
   }

@@ -7,7 +7,7 @@
 // interpreter reads and writes them at.
 use ir;
 
-// `variables::size` (src/variables/mod.rs:6081) in the two contexts a frame slot takes: an
+// `variables::size` in the two contexts a frame slot takes: an
 // ARGUMENT, laid out by the bytecode writer at its argument size (a text a 16-byte `&str`
 // view), and a local (`Context::Variable`, a text a 24-byte `String`).  0 for a type that
 // takes no slot.
@@ -65,14 +65,15 @@ pub fn member_step(t: ir::TypeT, owned: boolean) -> integer {
   stepped(member_width(t, owned))
 }
 
-// `call_frames::aligned_stack_step`: the next multiple of 8.
+// The next multiple of 8: every value on the stack occupies a stepped span (the finished
+// sanitizer-ci-lever plan, cluster 2 / S4).
 pub fn stepped(size: integer) -> integer {
   (size + 7) / 8 * 8
 }
 
 // Where variable `nr` of `f` lives in its frame, or null when it has no slot.  A local's
 // position is the compiler's (`assign_slots_v2`), carried by the image; an argument's is
-// decided when the bytecode is written (`codegen.rs`, `set_stack_pos`): each at the sum of
+// decided when the bytecode is written (`set_stack_pos`): each at the sum of
 // the stepped ARGUMENT sizes of the arguments before it, in variable order.
 pub fn position(f: ir::Function, nr: integer) -> integer? {
   v = f.variables[nr];

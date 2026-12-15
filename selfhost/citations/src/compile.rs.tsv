@@ -1,5 +1,24 @@
-uncarried	23
+uncarried	0
 port	selfhost/src/debug_log.loft
 port	selfhost/src/ir_pass_tree.loft
 port	selfhost/src/ir_passes.loft
 port	selfhost/src/report.loft
+registered	@I64	the whole-program bytecode step is ported in the bytecode writer's image module, not in this register's files	lib/loft_bgen/src/bgen_image.loft
+registered	@FR-G-Mono	the port's writer skips a placeholder instance where it picks the functions that get bytecode	lib/loft_bgen/src/bgen_image.loft
+registered	loft#665	the port's writer names the function it stops on where it lays out the stream	lib/loft_bgen/src/bgen_image.loft
+registered	@PLN11	the program cache is host tooling: the port lowers the image it builds and has no warm-cache entry or store-backed body source
+registered	loft#1858	the program cache's warm load is host tooling the port does not have
+registered	@PLN201	the test ledger's sites are named only under the host's ledger instrument, which the port does not run
+registered	@PLN130	the copy manifest is a host instrument the port does not have
+registered	loft#2620	a cost memo of the host's codegen loop; the port's writer asks its callee facts through the ownership table built once per image
+registered	STORE_RECORDS.md	the port observes the store records after closing the program, in its store-records module	selfhost/src/store_records.loft
+registered	@FR-B-Scope	the port keeps the out-of-scope check in its store-records module	selfhost/src/store_records.loft
+registered	@PLN228	the port keeps the one lifetime report in its store-records module	selfhost/src/store_records.loft
+registered	@PLN199	the port has no native stubs to register; its writer emits the destination-passing call in its text-call module	lib/loft_bgen/src/bgen_text.loft
+registered	loft#920	the port's runner has no native-symbol stubs: its natives are a fixed table run on the C runtime
+registered	loft#1189	the port's runner has no native-symbol stubs: its natives are a fixed table run on the C runtime
+registered	loft#1863	a Rust unit test of the host's program cache, chunked for its time limit; the port has no such test
+registered	tests/oracle	the corpus of a Rust unit test of the host's program cache; the port has no such test
+registered	tests/scripts	the corpus of a Rust unit test of the host's program cache; the port has no such test
+registered	tests/wrap.rs	a Rust unit test of the host's program cache follows that file's chunking; the port has no such test
+registered	@PLN165	`Stores::shown` is read only by `show_loft` (the REPL and the debugger's variables panel), host tooling the port does not replace.

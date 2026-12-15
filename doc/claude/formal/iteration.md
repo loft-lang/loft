@@ -237,11 +237,18 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         run after a removal in one step — no move written
                                         after it, no removal inside a loop of the body;
                                         anywhere else x keeps the copy above.
-                                        A WHOLE write to x (`x = …`: a literal, an update, a
-                                        variable, a call) gives x a value of its own and
-                                        leaves the collection, as calls.md F-ParamRebind does
-                                        for a parameter; a later field write reaches x's own
-                                        record.  Only a `&` name writes its place (@C194).
+  (I-LoopNoAssign) a loop variable — of every type, over every source — is never the target
+                                        of `=` in the body: how a name is bound is part of its
+                                        type, as calls.md F-ParamNoAssign says of a parameter.
+                                        The program gives the new value a name of its own
+                                        (`next = …`), or replaces the element where the
+                                        collection is to hold it: `v[x#index] = …` in a
+                                        vector, or a link by the key in a keyed collection
+                                        (`l = &c[x.k]; l = …`, which keeps the key,
+                                        collections.md Col-Assign, and does not disturb the
+                                        walk).  `⊕=` and a write to a part stay (I-Item,
+                                        operators.md Op-Compound).  Only a `&` name writes its
+                                        place (@C194).
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified

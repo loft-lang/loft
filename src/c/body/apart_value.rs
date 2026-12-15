@@ -417,7 +417,7 @@ impl FnWriter<'_> {
             ind,
             &format!(
                 "{b} = loft_ap_store(cx, {b}, {bytes}, {}, {}, (const uint32_t[]){{ {} }}, (const double *const[]){{ {} }}, (const uint32_t[]){{ {} }}); /* @FR-R-Apart boundary */",
-                layout.rec_tp,
+                self.cx.type_number(layout.rec_tp),
                 layout.fields.len(),
                 offs.join(", "),
                 vals.join(", "),

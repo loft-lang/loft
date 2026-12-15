@@ -51,7 +51,7 @@ pub struct StoreTextBorrows {
 ///
 /// The slice points into the parameter's store, and it stays valid while that store is
 /// neither grown, freed nor has the text's block released.  A parameter's store was live
-/// when this frame began, so it is none of the stores the frame mints (`(H-Alloc)`: a fresh
+/// when this frame began, so it is none of the stores the frame mints (`@FR-H-Alloc`: a fresh
 /// store is distinct from every live one) — which lets the condition be read off the
 /// operands: over the innermost statement block that holds every mention of the borrow,
 /// every store writer must name only stores this frame minted ([`frame_minted_locals`]), or

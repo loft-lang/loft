@@ -32,6 +32,7 @@ fn main() {
   raw_a = arguments();
   a: vector<text> = [];
   ai = 0;
+  #decreases len(raw_a) - ai
   while ai < len(raw_a) {
     rt = raw_a[ai] ?? "";
     if rt == "--path" && ai + 1 < len(raw_a) {
@@ -46,6 +47,7 @@ fn main() {
     cli_project = "";
     pos_args: vector<text> = [];
     i = 1;
+    #decreases len(a) - i
     while i < len(a) {
       tok = a[i] ?? "";
       if tok == "--lib" && i + 1 < len(a) {
@@ -81,6 +83,7 @@ fn main() {
     as_json = false;
     pos_args: vector<text> = [];
     i = 1;
+    #decreases len(a) - i
     while i < len(a) {
       tok = a[i] ?? "";
       if tok == "--show-bytecode" {
@@ -143,6 +146,7 @@ fn main() {
     pos_args: vector<text> = [];
     is_subcmd = (a[0] ?? "") == "test";
     i = if is_subcmd { 1 } else { 0 };
+    #decreases len(a) - i
     while i < len(a) {
       tok = a[i] ?? "";
       if tok == "--tests" || tok == "--interpret" || tok == "--production" {

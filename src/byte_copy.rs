@@ -165,7 +165,7 @@ fn pure_bound(v: &Value, cx: &Cx) -> bool {
 fn match_copy(v: &Value, cx: &Cx) -> Option<Copy> {
     let (i, lo, hi, body) = compact::match_loop(v, cx.ops)?;
     let stmts = compact::significant(&body.operators);
-    // The reservation `(R-PushFill)` writes ahead of a counted push, then the one push.
+    // The reservation `@FR-R-PushFill` writes ahead of a counted push, then the one push.
     let push = match stmts.as_slice() {
         [(_, one)] => *one,
         [(_, first), (_, second)] if compact::call(first, cx.ops.pre_alloc).is_some() => *second,

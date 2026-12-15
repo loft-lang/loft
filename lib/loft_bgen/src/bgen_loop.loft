@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its loops (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of `State::gen_loop`,
-// `gen_rotated_loop`, `rotation`, `start_step` and `start_step_holds`
-// (`src/state/codegen.rs`).  A loop whose first statement is its exit test — or a range step
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes a loop's bytes as
+// `State::gen_loop`, `gen_rotated_loop`, `rotation`, `start_step` and `start_step_holds` write
+// them.  A loop whose first statement is its exit test — or a range step
 // that holds one — is tested at its bottom (`@FR-R-Rotate`); a counted loop with a computed
 // start steps one counter (`@FR-R-StartStep`); any other runs its body and jumps back.
 use ir;
@@ -244,7 +244,7 @@ pub fn loop_slot(g: bgen::Gen, v: integer, value: ir::Node) -> boolean {
 // The jumps of loop `me` still waiting for their step, written to land here.
 fn land(g: bgen::Gen, waiting: vector<integer>, me: integer) {
   k = 0;
-  #ends "inherited"
+  #decreases len(waiting) - (k + 1)
   while k + 1 < len(waiting) {
     if waiting[k] == me {
       at = waiting[k + 1] ?? 0;

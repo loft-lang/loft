@@ -164,7 +164,14 @@ fn a_program_whose_library_has_dependencies_or_builds_native_warms() {
         "c1: the cache holds the stdlib image and ONE program image, never one per library \
          (@C70); found {images:?}"
     );
-    let arts = recorded_artifacts(&home);
+    // The manifest also records the compiled standard library the run adopted, from the
+    // `stdlib-units/` every test of the binary shares: removing it here would pull it from
+    // under a concurrent test (on Windows the delete is refused while one has it loaded).
+    // c2 asks about the library's own cdylib.
+    let arts: Vec<String> = recorded_artifacts(&home)
+        .into_iter()
+        .filter(|a| !fa::file_name(a).is_some_and(|n| n.starts_with("loft_stdlib_")))
+        .collect();
     assert!(
         !arts.is_empty(),
         "c1: the manifest must record the library's auto-native cdylib (alib)"

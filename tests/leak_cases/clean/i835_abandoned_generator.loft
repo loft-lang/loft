@@ -52,22 +52,22 @@ fn plain_vector() -> vector<integer> {
 pub fn test() {
   // Abandoned — the shapes that leaked.
   seen = 0;
-  #ends "inherited"
+  #ends "from_vector yields its five elements; the break at 20 stops it sooner"
   for x in from_vector() { seen += x; if x >= 20 { break; } }
   assert(seen == 30, "abandoned vector generator: {seen}");
 
   seen2 = 0;
-  #ends "inherited"
+  #ends "two_heap_locals yields six values; the break at 2 stops it sooner"
   for x in two_heap_locals() { seen2 += x; if x >= 2 { break; } }
   assert(seen2 == 3, "abandoned generator with two heap locals: {seen2}");
 
   seen3 = 0;
-  #ends "inherited"
+  #ends "from_struct_vector yields three values; the break at 2 stops it sooner"
   for x in from_struct_vector() { seen3 += x; if x >= 2 { break; } }
   assert(seen3 == 3, "abandoned generator over a vector of structs: {seen3}");
 
   seen5 = 0;
-  #ends "inherited"
+  #ends "straight_line_heap_locals yields three values; the break at 1 stops it sooner"
   for x in straight_line_heap_locals() { seen5 += x; if x >= 1 { break; } }
   assert(seen5 == 1, "abandoned straight-line generator holding heap locals: {seen5}");
 
@@ -79,12 +79,12 @@ pub fn test() {
 
   // Controls — clean before the fix, and the frame's locals must not be freed twice.
   total = 0;
-  #ends "inherited"
+  #ends "from_vector yields its five elements"
   for x in from_vector() { total += x; }
   assert(total == 150, "generator run to exhaustion: {total}");
 
   ranged = 0;
-  #ends "inherited"
+  #ends "from_range yields five values; the break at 2 stops it sooner"
   for x in from_range() { ranged += x; if x >= 2 { break; } }
   assert(ranged == 3, "abandoned range generator: {ranged}");
 
@@ -96,10 +96,10 @@ pub fn test() {
   // Two generators in sequence: the first exhausts and its slot is recycled, then the
   // first handle's scope-exit free must not reach the second one's frame.
   first = 0;
-  #ends "inherited"
+  #ends "from_vector yields its five elements"
   for x in from_vector() { first += x; }
   second = 0;
-  #ends "inherited"
+  #ends "from_vector yields its five elements; the break at 20 stops it sooner"
   for x in from_vector() { second += x; if x >= 20 { break; } }
   assert(first == 150, "first generator exhausted: {first}");
   assert(second == 30, "second generator abandoned after a slot recycle: {second}");

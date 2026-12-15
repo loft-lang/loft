@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/byte_copy.rs` transcribed: `@FR-R-ByteCopy`, a text or byte vector copied into a
+// @PLN91 — `@FR-R-ByteCopy`, a text or byte vector copied into a
 // byte vector one byte at a time is ONE append.  A counted loop whose body is the one push of
 // `t`'s byte at the loop index (masked with 255 or not) into a raw-byte vector becomes `if 0 <=
 // lo && lo <= hi && hi <= size(t) { OpAppendTextBytes(buf, t, lo, hi) } else { the loop as
 // written }`; the vector clause (`v[off + i] ?? d`) uses `scope_vec_copy::shared_element_type`
 // for `OpSliceVector` and runs `scope_text_run::rewrite` after it.
 // The loop matcher is `compact::match_loop`'s.  Run by `check` on the settled body.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -53,9 +54,9 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
   }
 }
 
-// ── compact.rs's helpers ──
+// ── the counted-loop matcher and its helpers, which `scope_compact` uses too ──
 
-// port: compact.rs fn call — the arguments of a call of `op`, or null.
+// The arguments of a call of `op`, or null.
 fn call(v: ir::Node, op: integer) -> vector<ir::Node>? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => if def_nr == op && op >= 0 { args } else { null },
@@ -63,12 +64,10 @@ fn call(v: ir::Node, op: integer) -> vector<ir::Node>? {
   }
 }
 
-// port: compact.rs fn var
 fn var(v: ir::Node) -> integer {
   match scope_fn::unspan(v) { NdVar { n } => n, _ => -1 }
 }
 
-// port: compact.rs fn int
 fn int(v: ir::Node) -> integer? {
   match scope_fn::unspan(v) { NdInt { n } => n, _ => null }
 }
@@ -77,7 +76,7 @@ fn is_int(v: ir::Node, k: integer) -> boolean {
   match scope_fn::unspan(v) { NdInt { n } => n == k, _ => false }
 }
 
-// port: compact.rs fn block — the operators of a block named `name`, or null.
+// The operators of a block named `name`, or null.
 fn block(v: ir::Node, name: text) -> vector<ir::Node>? {
   match scope_fn::unspan(v) {
     NdBlock { block: bl } => if bl[0].name == name { bl[0].operators } else { null },
@@ -85,7 +84,7 @@ fn block(v: ir::Node, name: text) -> vector<ir::Node>? {
   }
 }
 
-// port: compact.rs fn significant — the statements but the line marks and nulls.
+// The statements but the line marks and nulls.
 fn significant(ls: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for v in ls {
@@ -128,7 +127,7 @@ fn body_of(v: ir::Node) -> vector<ir::Node>? {
   }
 }
 
-// port: compact.rs fn match_loop — a counted `for` over `lo..hi` in either range prelude.
+// A counted `for` over `lo..hi` in either range prelude.
 pub fn match_loop(v: ir::Node, o: Ops) -> Counted? {
   bl = block(v, "For block");
   if bl == null {
@@ -292,7 +291,7 @@ fn computed_start(s: vector<ir::Node>, o: Ops) -> Counted? {
   Counted { i: i, lo: lo, hi: hi, body: body! }
 }
 
-// ── byte_copy.rs ──
+// ── the byte-copy rewrite ──
 
 struct VecSrc {
   v: integer,
@@ -316,7 +315,7 @@ struct VecTp {
   tp: integer
 }
 
-// port: byte_copy.rs fn pure_bound — a literal, a variable, or `size(t)`.
+// A literal, a variable, or `size(t)`.
 fn pure_bound(v: ir::Node, o: Ops) -> boolean {
   u = scope_fn::unspan(v);
   if u is NdInt || u is NdVar {
@@ -326,7 +325,8 @@ fn pure_bound(v: ir::Node, o: Ops) -> boolean {
   a != null && len(a!) == 1 && var(a![0]!) >= 0
 }
 
-// port: byte_copy.rs fn match_copy
+// The loop body is the one push, or the reservation `@FR-R-PushFill` writes ahead of a counted push
+// and then the push.
 fn match_copy(v: ir::Node, o: Ops) -> Copy? {
   lp = match_loop(v, o);
   if lp == null {
@@ -381,7 +381,7 @@ fn match_copy(v: ir::Node, o: Ops) -> Copy? {
   Copy { buf: buf, text: text, vec: vec, off: off, lo: lp!.lo, hi: lp!.hi }
 }
 
-// port: byte_copy.rs fn block_ops — the significant statements of a block named `name`.
+// The significant statements of a block named `name`.
 fn block_ops(v: ir::Node, name: text) -> vector<ir::Node>? {
   ops = block(v, name);
   if ops == null {
@@ -390,7 +390,7 @@ fn block_ops(v: ir::Node, name: text) -> vector<ir::Node>? {
   [for x in significant(ops!) { scope_fn::unspan(x) }]
 }
 
-// port: byte_copy.rs fn vector_read — a raw byte element of a vector variable at the loop index,
+// A raw byte element of a vector variable at the loop index,
 // discharged with a literal (`v[i] ?? d` or `v[off + i] ?? d`).
 fn vector_read(v: ir::Node, i: integer, o: Ops) -> VecSrc? {
   ncc = block_ops(v, "ncc");
@@ -471,7 +471,8 @@ fn pure_off(v: ir::Node, i: integer, src: integer) -> boolean {
   }
 }
 
-// port: byte_copy.rs fn collect_vector_types
+// Collects the element type the slice append names for every vector clause the body admits; a pair
+// the registry cannot type is left out and its loop stays.
 fn collect_vector_types(v: ir::Node, b: ir::Bundle, f: ir::Function, o: Ops, out: vector<VecTp>) {
   c = match_copy(v, o);
   if c != null {
@@ -497,7 +498,8 @@ fn vec_tp_of(tps: vector<VecTp>, buf: integer, src: integer) -> integer {
   -1
 }
 
-// port: byte_copy.rs fn guarded
+// The append, run only when every index the loop reads is in range and no sum can overflow, with
+// the loop as written as the other arm.
 fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
   tests: vector<ir::Node> = [];
   if scope_fn::unspan(c.lo) is NdVar {
@@ -535,7 +537,6 @@ fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
   // `if t0 { if t1 { … tN } else false } else false` — the tests folded from the last.
   cond = tests[len(tests) - 1]!;
   k = len(tests) - 2;
-  #ends "inherited"
   while k >= 0 {
     cond = ir::NdIf { cond: tests[k]!, t: cond, f: ir::NdBoolean { b: false } };
     k -= 1;
@@ -543,7 +544,7 @@ fn guarded(c: Copy, original: ir::Node, tp: integer, o: Ops) -> ir::Node {
   ir::NdIf { cond: cond, t: ir::NdInsert { items: [append] }, f: ir::NdInsert { items: [original] } }
 }
 
-// port: byte_copy.rs fn visit
+// `v` with every admitted copy loop replaced by its guarded append.
 fn visit(v: ir::Node, o: Ops, tps: vector<VecTp>) -> ir::Node {
   c = match_copy(v, o);
   if c != null {
@@ -596,7 +597,7 @@ fn pushes_byte(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-// port: byte_copy.rs fn rewrite — every admitted byte-wise copy of a settled body, followed by
+// Every admitted byte-wise copy of a settled body, followed by
 // `@FR-R-TextRun` when at least one vector clause was typed.
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, f: ir::Function, code: ir::Node) -> ir::Node {
   if (env_variable("LOFT_NO_BYTE_COPY") ?? "") != "" || d.def_type != 1 {

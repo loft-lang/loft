@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I68 — Native Rust generator: a second compiled target, C
+// @I68 — Native C99 generator: a second compiled target, C
 
-//! The C backend (@PLN200 B5, @PLN91 strand 5): loft programs written as C99 and built with
+//! The C backend (@PLN91 strand 5): loft programs written as C99 and built with
 //! `cc`.  It is a part of its own, beside the Rust writer (`generation`) and the interpreter:
 //! it reads the IR, the analyses in `opt` and the plans in `lower`, and names neither sibling
 //! (`@C153`, `scripts/crate_layers.py`).
@@ -298,14 +298,20 @@ pub(crate) struct Cx<'a> {
     deliver_flats: std::cell::RefCell<std::collections::BTreeMap<u16, String>>,
     /// Every compile-time constant the unit reads (`loft_const_<ident>`, [`Cx::const_ident`]), by definition number.
     consts: std::cell::RefCell<std::collections::BTreeSet<u32>>,
-    /// The signatures the unit calls function values through: `loft_call{n}`.
+    /// The signatures the unit calls function values through: `loft_call_<code>`.
     /// The dispatcher signatures: each parameter's shape and whether it is a `&` link.
     fn_sigs: std::cell::RefCell<Vec<(Vec<(CType, u8)>, CType)>>,
     /// `@FR-R-FnRefBuffer`: the signatures a call asked for with the caller's record buffer —
-    /// each gets a `loft_call{n}b` dispatcher beside `loft_call{n}`.
+    /// each gets a `loft_call_<code>b` dispatcher beside `loft_call_<code>`.
     pub(crate) fn_sigs_buf: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     /// Every function the unit uses as a value, by definition number.
     fn_values: std::cell::RefCell<std::collections::BTreeSet<u32>>,
+    /// @PLN249 B8: the functions a split build's units name as values by a constant the shared
+    /// unit defines (`loft_fnid_<name>`, [`Cx::fn_number`]), by definition number.
+    pub(crate) fn_ids: std::cell::RefCell<std::collections::BTreeSet<u32>>,
+    /// The types a split build's units name by constant (`Cx::type_number`): the shared unit
+    /// defines `loft_tp_<ident>` for each.
+    pub(crate) tp_ids: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// Every type the unit compares by content (`loft_eq{tp}`), by type number.
     eq_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// Every keyed collection type whose key parts the unit names (`loft_keys_<ident>`).
@@ -419,7 +425,7 @@ pub(crate) struct Cx<'a> {
     /// write (`Cx::value_records`).
     vr: std::cell::OnceCell<std::rc::Rc<crate::opt::value_records::layout::ValueRecords>>,
     /// `@FR-R-GuardFree`'s verdicts: which frames need the fn-ref buffer mark (`framed`).
-    pub(crate) guard_free: std::cell::RefCell<crate::opt::frame_calls::GuardFree>,
+    pub(crate) guard_free: std::cell::RefCell<crate::frame_calls::GuardFree>,
     /// `vr_ptr_params`'s answers, per function.
     vr_ptr: std::cell::RefCell<std::collections::HashMap<u32, std::rc::Rc<Vec<usize>>>>,
     apr: std::cell::OnceCell<std::rc::Rc<crate::lower::apart_records::RecPlan>>,
@@ -554,6 +560,8 @@ impl<'a> Cx<'a> {
             fn_sigs: std::cell::RefCell::new(Vec::new()),
             fn_sigs_buf: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_values: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            fn_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            tp_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             eq_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             key_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             sidecars: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -820,6 +828,18 @@ impl<'a> Cx<'a> {
             .unwrap_or_else(|| tp.to_string())
     }
 
+    /// Type `tp`'s number as a unit's code writes it: the literal, or in a split build the
+    /// constant `loft_tp_<ident>` the shared unit defines (@PLN249 A7) — the number moves when a
+    /// type is added anywhere before it, and a unit is compiled apart from the program's other
+    /// files.  Only for code: a static table's initialiser needs the literal.
+    pub(crate) fn type_number(&self, tp: u16) -> String {
+        if !self.split_units.get() {
+            return tp.to_string();
+        }
+        self.tp_ids.borrow_mut().insert(tp);
+        format!("loft_tp_{}", self.type_ident(tp))
+    }
+
     /// The C name of keyed collection type `tp`'s key parts (`loft_keys_<ident>`) and their count.
     pub(crate) fn keys_of(&self, tp: u16) -> (String, usize) {
         self.key_types.borrow_mut().insert(tp);
@@ -863,7 +883,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Does `tp` reach a `trie`?  A whole load of an image whose tries an older placement wrote
-    /// files them again by a walk of the type (loft#2241, `loft_trie_refile`), so such a type
+    /// files them again by a walk of the type (`loft_trie_refile`, C_BACKEND.md), so such a type
     /// is described as one holding references is.
     pub(crate) fn holds_trie(&self, tp: u16) -> bool {
         crate::schema_sidecar::holds_trie_in(self.stores, tp)
@@ -965,7 +985,7 @@ impl<'a> Cx<'a> {
         )
     }
 
-    /// Does `tp`'s layout hold a collection whose key order moved (loft#2237)?  An image of it
+    /// Does `tp`'s layout hold a collection whose key order moved (C_BACKEND.md)?  An image of it
     /// written before is converted by a whole load (`loft_rekey_walk`).
     fn needs_rekey(&self, tp: u16) -> bool {
         crate::schema_sidecar::needs_rekey_in(self.stores, tp)
@@ -1173,30 +1193,36 @@ impl<'a> Cx<'a> {
     fn tuple_code(&self, id: u32) -> String {
         self.tuple_shapes(id)
             .iter()
-            .map(|c| match c {
-                CType::Int => "l".to_string(),
-                CType::Int32 => "i".to_string(),
-                CType::Bool => "b".to_string(),
-                CType::Text => "t".to_string(),
-                CType::Ref => "r".to_string(),
-                CType::Enum => "e".to_string(),
-                CType::Float => "d".to_string(),
-                CType::Single => "f".to_string(),
-                CType::Char => "c".to_string(),
-                CType::Fn => "n".to_string(),
-                CType::Ptr(_) => "p".to_string(),
-                CType::TrVec => "v".to_string(),
-                CType::Void => "z".to_string(),
-                CType::Tuple(t) => {
-                    let inner = self.tuple_code(*t);
-                    format!("T{}{inner}", inner.len())
-                }
-                CType::Tr(g) => {
-                    let ident = self.type_ident(*g);
-                    format!("R{}{ident}", ident.len())
-                }
-            })
+            .map(|c| self.shape_code(*c))
             .collect()
+    }
+
+    /// One shape as a name spells it: a letter, or a tuple or record with its members' code
+    /// behind its length, so a run of shapes reads back one way.
+    pub(crate) fn shape_code(&self, c: CType) -> String {
+        match c {
+            CType::Int => "l".to_string(),
+            CType::Int32 => "i".to_string(),
+            CType::Bool => "b".to_string(),
+            CType::Text => "t".to_string(),
+            CType::Ref => "r".to_string(),
+            CType::Enum => "e".to_string(),
+            CType::Float => "d".to_string(),
+            CType::Single => "f".to_string(),
+            CType::Char => "c".to_string(),
+            CType::Fn => "n".to_string(),
+            CType::Ptr(_) => "p".to_string(),
+            CType::TrVec => "v".to_string(),
+            CType::Void => "z".to_string(),
+            CType::Tuple(t) => {
+                let inner = self.tuple_code(t);
+                format!("T{}{inner}", inner.len())
+            }
+            CType::Tr(g) => {
+                let ident = self.type_ident(g);
+                format!("R{}{ident}", ident.len())
+            }
+        }
     }
 
     /// @PLN229 B0 — `text` with every tuple struct named from its members' shapes
@@ -2040,6 +2066,15 @@ impl Cx<'_> {
         hot
     }
 
+    /// Does the unit that writes `caller` see `callee`'s body?  Always, but in a split build,
+    /// whose units are compiled apart: there only a callee of the caller's own file.  A twin or
+    /// a rewrite that reads what the callee's body does is taken only where this holds, so a
+    /// unit's text never depends on another file's bodies (@PLN249 B8).
+    pub(crate) fn body_seen(&self, site: u32, target: u32) -> bool {
+        !self.split_units.get()
+            || self.data.def(site).position.file == self.data.def(target).position.file
+    }
+
     /// `@FR-Fact-Twin` — register writer twin `key` for emission with this unit.
     pub(crate) fn request_twin(&self, key: crate::twins::TwinKey) {
         self.twins.borrow_mut().request_writer(key);
@@ -2154,7 +2189,7 @@ pub(crate) fn cx_params(params: &[String]) -> String {
 )]
 pub(crate) fn native_c(name: &str) -> Option<&'static str> {
     match name {
-        "n_assert" => Some("loft_assert"),
+        "n_assert" | "n___loop_check" => Some("loft_assert"),
         "n_panic" => Some("loft_panic"),
         "n_exit" => Some("loft_exit"),
         // The test ledger's instrumented operators (`loft_ledger.h`).
@@ -2385,7 +2420,7 @@ fn write_twins(
             function: cx.data.def(d).original_name().clone(),
             why,
         })?;
-        let _ = writeln!(protos, "{sig};");
+        let _ = writeln!(protos, "{};", proto_of(&sig));
         let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
     }
     Ok(())
@@ -2428,7 +2463,7 @@ pub fn emit_unit(data: &Data, stores: &Stores, roots: &[u32]) -> Result<String, 
 /// What one unit is written for — the options of ONE emission, handed down to its [`Cx`] rather
 /// than kept beside it (@PLN226): a browser page's module, a wasm32 module, a debug build's
 /// `#line`s, a shipped artefact that keeps its functions whole (an ESP app), a hosted unit's
-/// source root.
+/// source root, a fragment another unit includes.
 #[derive(Default, Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -2439,6 +2474,9 @@ pub(crate) struct UnitShape {
     pub(crate) wasm: bool,
     pub(crate) source_lines: bool,
     pub(crate) whole: bool,
+    /// Code another C unit includes (the loft runner's compiled bodies, `bodies.rs`): one unit
+    /// whatever `LOFT_C_UNITS` says, configured by the unit that includes it.
+    pub(crate) fragment: bool,
     pub(crate) source_root: Option<String>,
 }
 
@@ -2584,16 +2622,35 @@ fn emit_unit_with(
             }
         }
     }
-    let split = split_units_asked(hosted.is_some() || shape.browser || shape.wasm);
+    let split =
+        split_units_asked(hosted.is_some() || shape.browser || shape.wasm || shape.fragment);
     cx.split_units.set(split);
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
+        // @PLN249: a function placed from its file's header has its body in that file's unit;
+        // this unit declares it, and the cut reads the mark as that unit's definition.
+        if data.bodied_elsewhere.contains(&d) {
+            let sig = placed_prototype(&cx, d).map_err(|why| Refusal {
+                function: data.def(d).original_name().clone(),
+                why,
+            })?;
+            let _ = writeln!(protos, "{};", proto_of(&sig));
+            if split {
+                let _ = write!(
+                    bodies,
+                    "\n{SPLIT_FN}{}*/\n{SPLIT_PLACED}{};\n{SPLIT_FN_END}\n",
+                    data.def(d).position.file.as_str(),
+                    proto_of(&sig)
+                );
+            }
+            continue;
+        }
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
                 why,
             })?;
-        let _ = writeln!(protos, "{sig};");
+        let _ = writeln!(protos, "{};", proto_of(&sig));
         if split {
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
             let _ = write!(
@@ -2657,6 +2714,12 @@ fn emit_unit_with(
         out.push_str(
             "static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_ptypes; }\n",
         );
+    } else if split {
+        // The converter is in every split unit; it reaches the table only through an image
+        // sidecar's upgrade, which a program without one never writes.
+        out.push_str(
+            "static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return 0; }\n",
+        );
     }
     if reflects {
         out.push_str(&cx.reflect_table());
@@ -2665,7 +2728,31 @@ fn emit_unit_with(
     out.push_str(&cx.gen_decls.borrow());
     out.push_str(&protos);
     if split {
+        // The declarations in name order: a unit takes those it names in the head's order, and
+        // a number's order changes with the program's other files.
+        let ids = cx.fn_ids.borrow();
+        let mut decls: Vec<String> = ids
+            .iter()
+            .map(|&d| format!("extern const int64_t loft_fnid_{};\n", c_name(data, d)))
+            .collect();
+        let tps = cx.tp_ids.borrow();
+        decls.extend(
+            tps.iter()
+                .map(|&tp| format!("extern const uint32_t loft_tp_{};\n", cx.type_ident(tp))),
+        );
+        decls.sort();
+        out.push_str(&decls.concat());
         out.push_str(SPLIT_SHARED);
+        for &d in ids.iter() {
+            let _ = writeln!(
+                out,
+                "const int64_t loft_fnid_{} = INT64_C({d});",
+                c_name(data, d)
+            );
+        }
+        for &tp in tps.iter() {
+            let _ = writeln!(out, "const uint32_t loft_tp_{} = {tp};", cx.type_ident(tp));
+        }
     }
     out.push_str(&dispatch);
     // The closure release only where something calls it: a unit with no function value
@@ -2737,7 +2824,7 @@ fn emit_unit_with(
 /// @PLN229 B1 — the opt-in split build (`LOFT_C_UNITS=1`): one C unit per source file, compiled
 /// apart and linked.  For a development pass of a large program: no inlining between files and no
 /// whole-program optimisation, so it is never the shipped tier (`--ship` keeps one unit), nor a
-/// hosted unit, a page or a wasm module.
+/// hosted unit, a page, a wasm module or a fragment another unit includes.
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
         && !crate::ship_tier::shipped_units()
@@ -2748,6 +2835,9 @@ fn split_units_asked(other_kind: bool) -> bool {
 pub(crate) const SPLIT_SHARED: &str = "\n/*@LOFT_SPLIT_SHARED*/\n";
 /// The head and the end of one function's body in a unit to be split: the head names its file.
 pub(crate) const SPLIT_FN: &str = "/*@LOFT_SPLIT_FN ";
+/// Opens a function's prototype in its file's section where the build placed the file from its
+/// header (@PLN249): the function is that file's unit's, which this build does not write.
+pub(crate) const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
 pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 /// The line each unit of a split build starts with, as the C driver reads it (`c_driver`).
 pub const SPLIT_UNIT: &str = "/*@LOFT_UNIT ";
@@ -2943,7 +3033,7 @@ fn c_libraries(
         },
         optional.len()
     );
-    // @PLN195 — the libraries a shipped program opens at start (`loft_c_bind_libraries`): each
+    // The libraries a shipped program opens at start (`loft_c_bind_libraries`): each
     // one's package, version and file, never its directory — a package's `#c` libraries, and
     // the prebuilt native parts the unit calls (`loft_ffi_sym` finds its symbols there).
     let row = |pkg_dir: &str, file: String, shim: bool| {
@@ -3326,7 +3416,12 @@ fn unit_defines(
             def.name() == name && def.is_stdlib()
         })
     };
-    if reaches_std("n_file_map") {
+    // A split build (@PLN249 B8) links units written at different times, so the runtime every
+    // unit carries cannot depend on what the program's other files reach: each feature that
+    // only adds runtime code (and links nothing beyond the C library) is in, and threads are
+    // never left out.  The one-unit and the shipped build keep the smallest set.
+    let split = cx.split_units.get();
+    if split || reaches_std("n_file_map") {
         out.push_str("#define LOFT_FOREIGN 1\n");
     }
     // `@FR-Path-Case` — a unit that reaches the file library compares a name with the entries
@@ -3337,12 +3432,14 @@ fn unit_defines(
     // `Op…` (the walks', the cursors') is in every unit with a loop, and a type's own
     // `operator to_text` (`Release`'s) in every unit that formats a record (`@C177` reaches
     // every override), so counting either gave such units the table.
-    if reached.iter().any(|&d| {
-        let def = data.def(d);
-        def.position.file.ends_with("02_files.loft")
-            && !is_operator(data, d)
-            && !def.name().contains('#')
-    }) {
+    if split
+        || reached.iter().any(|&d| {
+            let def = data.def(d);
+            def.position.file.ends_with("02_files.loft")
+                && !is_operator(data, d)
+                && !def.name().contains('#')
+        })
+    {
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
     }
@@ -3366,7 +3463,8 @@ fn unit_defines(
         .iter()
         .chain(cx.parse_types.borrow().iter())
         .any(|&tp| type_nests(stores, tp));
-    if !cx.threads.get()
+    if !split
+        && !cx.threads.get()
         && !engine
         && !deep
         && !crate::env_once!(std::env::var("LOFT_NO_THREAD_FACT").is_ok_and(|v| v != "0"))
@@ -3381,16 +3479,21 @@ fn unit_defines(
     // The JSON reader (`loft_json.h`) is compiled in for a unit that reads JSON: the JsonValue
     // tree with its layout read from this program's type table for one that reaches a JSON
     // native, the typed walk (`loft_parse.h`) for one that parses a type.
-    let json_tree = reached.iter().any(|&d| {
-        let n = data.def(d).name();
-        n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue"
-    }) || cx.show_types.borrow().iter().any(|&t| {
-        stores
-            .types
-            .get(t as usize)
-            .is_some_and(|t| t.name == "JsonValue")
-    });
-    let parses = !cx.parse_types.borrow().is_empty()
+    let json_tree = split
+        || reached.iter().any(|&d| {
+            let n = data.def(d).name();
+            n.starts_with("n_json_")
+                || n.starts_with("t_9JsonValue_")
+                || n == "n_struct_from_jsonvalue"
+        })
+        || cx.show_types.borrow().iter().any(|&t| {
+            stores
+                .types
+                .get(t as usize)
+                .is_some_and(|t| t.name == "JsonValue")
+        });
+    let parses = split
+        || !cx.parse_types.borrow().is_empty()
         || reached
             .iter()
             .any(|&d| data.def(d).name() == "n_parse_errors_of");
@@ -3405,15 +3508,16 @@ fn unit_defines(
     }
     // A unit that converts a store of another layout on load (@PLN196) carries the converter;
     // it builds records through the parse writer, which `upgrade_of` made this unit hold.
-    if parses && !cx.upgrades.borrow().is_empty() {
+    if parses && (split || !cx.upgrades.borrow().is_empty()) {
         out.push_str("#define LOFT_UPGRADE 1\n");
     }
-    let reflects = reached.iter().any(|&d| {
-        matches!(
-            data.def(d).name(),
-            "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
-        )
-    });
+    let reflects = split
+        || reached.iter().any(|&d| {
+            matches!(
+                data.def(d).name(),
+                "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
+            )
+        });
     if reflects {
         out.push_str("#define LOFT_REFLECT 1\n");
     }
@@ -3428,9 +3532,10 @@ fn unit_defines(
         .iter()
         .filter_map(|&d| in_binary_native(data.def(d).native()))
         .collect();
-    if runtimes
-        .iter()
-        .any(|r| matches!(*r, "loft_process_run" | "loft_git_query"))
+    if split
+        || runtimes
+            .iter()
+            .any(|r| matches!(*r, "loft_process_run" | "loft_git_query"))
     {
         out.push_str("#define LOFT_PROCESS 1\n");
     }
@@ -3885,7 +3990,7 @@ pub(crate) fn variable_shapes(
             shapes.push(CType::Int);
             continue;
         }
-        // `(C-Never)` — a local bound to a value that never arrives: the parser keeps the
+        // `@FR-C-Never` — a local bound to a value that never arrives: the parser keeps the
         // diverging value as the statement and nothing after it, so no operator names the local
         // (loft#2388).  It takes the integer shape the null-only local takes, and `tidy` drops
         // the unused declaration.
@@ -4134,6 +4239,73 @@ fn hot_twin(key: &crate::twins::TwinKey, statements: usize) -> bool {
         && statements <= 64
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_TWIN").is_ok_and(|v| v != "0"))
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_HINT").is_ok_and(|v| v != "0"))
+}
+
+/// The prototype a unit declares for a function whose head is `sig`: its parameters named by
+/// their place (`a<i>`), the context `cx` as it is.  A body names its parameters after its own
+/// variables, whose numbers depend on the body; a prototype names nothing of the body, so a
+/// unit that calls a function of another file declares it the same way whatever that file's
+/// bodies hold, as a function placed from its header is declared (@PLN249 B8).
+fn proto_of(sig: &str) -> String {
+    let (Some(open), Some(close)) = (sig.find('('), sig.rfind(')')) else {
+        return sig.to_string();
+    };
+    let params: Vec<String> = sig[open + 1..close]
+        .split(", ")
+        .enumerate()
+        .map(|(i, p)| {
+            if p == "loft_cx *cx" || p == "void" || p.is_empty() {
+                return p.to_string();
+            }
+            match p.rfind([' ', '*']) {
+                Some(at) => format!("{}a{i}", &p[..=at]),
+                None => p.to_string(),
+            }
+        })
+        .collect();
+    format!("{}{}{}", &sig[..=open], params.join(", "), &sig[close..])
+}
+
+/// The prototype of `d`, a function placed from its file's header (@PLN249): what [`function`]
+/// declares for its plain form, read off the declaration alone.  Its parameters are named by
+/// their place in the declaration, as the header names them, never by the body's variables.
+/// Only an OPEN program places a file (`Data::open_world`): a closed one rewrites signatures
+/// from the bodies (`@FR-R-ValueRecord`), which a header does not carry.
+fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
+    let data = cx.data;
+    let def = data.def(d);
+    if !(data.open_world || cx.open) {
+        return Err("a function placed from its header, in a program closed for rewrites".into());
+    }
+    let ret = cx
+        .return_ctype(d, 0)
+        .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
+    let mut params = vec!["loft_cx *cx".to_string()];
+    for (i, attr) in def.attributes().iter().enumerate() {
+        let name = body::var_name(
+            &attr.name,
+            u16::try_from(i).map_err(|_| "a parameter out of range")?,
+        );
+        let (tp, by_ref) = match attr.typedef.base() {
+            Type::RefVar(inner) => (&**inner, true),
+            tp => (tp, false),
+        };
+        let c = cx
+            .ctype(tp)
+            .filter(|c| *c != CType::Void)
+            .ok_or_else(|| format!("parameter of type {}", type_word(tp)))?;
+        params.push(if by_ref {
+            format!("{} *{name}", held(cx, c))
+        } else {
+            format!("{} {name}", passed(cx, c))
+        });
+    }
+    let name = spell_twin(data, &crate::twins::TwinKey::plain(d));
+    Ok(format!(
+        "static {} {name}({})",
+        held(cx, ret),
+        params.join(", ")
+    ))
 }
 
 /// The signature and the body of `key`.
@@ -4726,7 +4898,7 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
             format!("loft_cfp({})", args.join(", ")),
         )
     } else if let Some(when) = bound_by(data, &file) {
-        // @PLN195 — a library a shipped program opens at start is not linked, so its symbol is
+        // A library a shipped program opens at start is not linked, so its symbol is
         // found once, in the program and then in that library; an ordinary build calls it.
         (
             format!(
@@ -5305,8 +5477,9 @@ fn moved_args(
             copies,
             "    loft_ref mv{j} = {{ 0, 0, 0, 0 }};\n    \
              if (a{j}.rec && a{j}.store_nr != (uint16_t) ({store}) && !loft_ffi_is_foreign(cx, a{j})) {{ \
-             mv{j} = loft_ffi_move_in(cx, loft_types, (uint32_t) ({store}), a{j}, {v}, {tp}, {size}); \
-             r{j} = loft_ffi_moved_ref(cx, mv{j}, {v}); }}"
+             mv{j} = loft_ffi_move_in(cx, loft_types, (uint32_t) ({store}), a{j}, {v}, {tp_c}, {size}); \
+             r{j} = loft_ffi_moved_ref(cx, mv{j}, {v}); }}",
+            tp_c = cx.type_number(tp)
         );
         let _ = writeln!(
             back,
@@ -5404,7 +5577,7 @@ fn library_answer(
                 };
                 let _ = writeln!(
                     body,
-                    "    loft_ref v = {minted_pin}{own}(cx, loft_types, {answer_tp}, {convert}(cx, r));"
+                    "    loft_ref v = {minted_pin}{own}(cx, loft_types, {answer_tp}, {convert}(cx, r));",
                 );
                 body.push_str(post);
                 // loft#2239 — the copy of a shared store the call worked in goes.
@@ -5802,7 +5975,7 @@ fn always_inline_body(storage: &str) -> String {
 
 /// Whether `d`'s calls reach `d` again — directly, or through other functions with a body.
 /// Answered for every function the question reaches at once, by the call graph's strongly
-/// connected components (`opt::frame_calls::call_sccs`): a function is on a cycle when its
+/// connected components (`frame_calls::call_sccs`): a function is on a cycle when its
 /// component holds another function, or it calls itself.  Walked function by function over
 /// the closure, a call chain re-walked everything below each function (@PLN229 A3).
 fn on_call_cycle(cx: &Cx, d: u32) -> bool {
@@ -5811,9 +5984,7 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     }
     let sccs = {
         let known = cx.on_cycle.borrow();
-        crate::opt::frame_calls::call_sccs(d, &|f| direct_callees(cx, f), &|f| {
-            known.contains_key(&f)
-        })
+        crate::frame_calls::call_sccs(d, &|f| direct_callees(cx, f), &|f| known.contains_key(&f))
     };
     let mut memo = cx.on_cycle.borrow_mut();
     for scc in sccs {
@@ -6196,13 +6367,16 @@ fn emit_tests_shaped(
 ) -> Result<String, Refusal> {
     // A failed test `longjmp`s past its frames' frees: the unit keeps the texts they hold
     // (`LOFT_HOLD`) so the halt releases them (loft#2198).
+    // The selector in `argv[1]` stands where a program's path stands: it is taken out before
+    // `loft_start`, so `arguments()` lists only what follows it — `[]` from the runner, as on
+    // the interpreter — and `argv[0]` stays the executable (loft#2905).
     let mut out = format!(
         "#define LOFT_HALT_RELEASE 1\n{}",
         emit_unit_shaped(data, stores, tests, shape)?
     );
     let _ = write!(
         out,
-        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n    cx->in_test = 1;\n",
+        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    if (argc > 1) {{ argv[1] = argv[0]; argv++; argc--; }}\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n    cx->in_test = 1;\n",
         anchor(stores)
     );
     // Each test runs in a wrapper of its own, called through a `volatile` pointer that no
@@ -6218,7 +6392,7 @@ fn emit_tests_shaped(
             body::c_string(&name)
         );
         // A test that answers a value hands it back to nobody: the interpreter drops it, so the
-        // C releases it here, or the store it built outlives the run (@PLN206 D31).
+        // C releases it here, or the store it built outlives the run.
         let call = c_name(data, d);
         let run = match data.def(d).returned().base() {
             Type::Reference(..)

@@ -84,7 +84,7 @@ fn b5() {
   for i in 1..4 {
     g: vector<integer> = [];
     g += [i, i + 1];
-    #ends "inherited"
+    #ends "squares(g) yields once per element of g: two values"
     for q in squares(g) { s5 += q; }
   }
   // 1+4, 4+9, 9+16 → 43

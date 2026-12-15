@@ -1,0 +1,65 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The tween library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `tween_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use tween;
+
+fn main() {
+  println("ctl_lerp|{tween::lerp(0.0, 10.0, 0.25)}");
+  println("lerp_from_to_swapped|{tween::lerp(10.0, 0.0, 0.25)}");
+  println("lerp_t_first|{tween::lerp(0.25, 0.0, 10.0)}");
+  println("lerp_t_a_percentage|{tween::lerp(0.0, 10.0, 25.0)}");
+
+  println("ctl_ease|{tween::ease(tween::Curve.Quad, tween::Shape.In, 0.5)}");
+  println("ease_t_past_one|{tween::ease(tween::Curve.Quad, tween::Shape.In, 1.5)}");
+  println("ease_t_negative|{tween::ease(tween::Curve.Quad, tween::Shape.In, -0.5)}");
+  nan = 0.0 / 0.0;
+  println("ease_t_nan|{tween::ease(tween::Curve.Quad, tween::Shape.In, nan)}");
+  println("ease_out_t_nan|{tween::ease(tween::Curve.Quad, tween::Shape.Out, nan)}");
+  println("ctl_curve_in|{tween::curve_in(tween::Curve.Quad, 0.5)}");
+  println("curve_in_t_past_one|{tween::curve_in(tween::Curve.Quad, 1.5)}");
+  println("curve_in_circ_t_past_one|{tween::curve_in(tween::Curve.Circ, 1.5)}");
+
+  a = tween::tween_new(0.0, 100.0, 10);
+  println("ctl_tween|{tween::advance(a, 2)} {tween::value(a)} {tween::done(a)}");
+  b = tween::tween_new(100.0, 0.0, 10);
+  tween::advance(b, 2);
+  println("tween_new_from_to_swapped|{tween::value(b)}");
+  c = tween::tween_new(0.0, 100.0, 0);
+  println("tween_new_duration_zero|{tween::value(c)} {tween::done(c)} {tween::progress(c)}");
+  d = tween::tween_new(0.0, 100.0, -10);
+  println("tween_new_duration_negative|{tween::value(d)} {tween::done(d)}");
+  println("advance_negative|{tween::advance(a, -2)} {tween::value(a)}");
+  e = tween::tween_new(0.0, 100.0, 10);
+  tween::delay(e, 4);
+  println("ctl_delay|{tween::advance(e, 6)} {tween::value(e)}");
+  f = tween::tween_new(0.0, 100.0, 10);
+  tween::delay(f, -4);
+  println("delay_negative|{tween::advance(f, 6)} {tween::value(f)}");
+  g = tween::tween_new(0.0, 100.0, 10);
+  tween::advance(g, 6);
+  tween::delay(g, 4);
+  println("delay_after_start|{tween::advance(g, 4)} {tween::value(g)} {tween::done(g)}");
+  h = tween::tween_new(0.0, 100.0, 10);
+  tween::advance(h, 10);
+  tween::delay(h, 4);
+  println("delay_after_done|{tween::done(h)} {tween::value(h)}");
+  i = tween::tween_new(0.0, 100.0, 10);
+  tween::advance(i, 6);
+  tween::rewind(i, -4);
+  println("rewind_lead_negative|{tween::advance(i, 2)} {tween::value(i)}");
+
+  t = tween::track_new();
+  tween::add(t, tween::tween_new(0.0, 10.0, 10));
+  tween::add(t, tween::tween_new(10.0, 30.0, 10));
+  println("ctl_track|{tween::advance(t, 15)} {tween::active(t)} {tween::value_at(t, 0)} {tween::value_at(t, 1)}");
+  println("value_at_past_end|{tween::value_at(t, 2)}");
+  println("value_at_negative|{tween::value_at(t, -1)}");
+  p = tween::track_new(tween::Play.Parallel);
+  tween::add(p, tween::tween_new(0.0, 10.0, 10));
+  tween::add(p, tween::tween_new(10.0, 30.0, 20));
+  println("ctl_parallel|{tween::advance(p, 25)} {tween::done(p)}");
+  println("active_of_a_parallel_track|{tween::active(p)}");
+}

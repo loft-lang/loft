@@ -35,9 +35,9 @@ fn binding_source(val: &Value, gf_nr: u32, holds: &HashMap<u16, u16>) -> Option<
 /// `@FR-O-Complete` — per binding, PER PATH: a local rebound away under a branch or a
 /// loop still holds its old store on the paths that skip the rebind, and the reads after
 /// it are attributed to the new store alone.  Such a store is `pinned` — it has no
-/// data-death point and keeps its scope-exit free (loft#2408: `if c { l = f(l) }` freed
-/// `l`'s store at the next allocation, and the path that skipped the rebind read the
-/// store that allocation reused).
+/// data-death point and keeps its scope-exit free: freed at the next allocation, `if c {
+/// l = f(l) }` left the path that skipped the rebind reading the store that allocation
+/// reused.
 struct StoreLiveness {
     db_nr: u32,
     gf_nr: u32,
@@ -327,7 +327,7 @@ fn reclaim_safe(code: &Value, vars: &Function, st: u16) -> bool {
     // `@FR-L-CapRebind` — a closure record built over a local keeps the store the local named
     // AT THE BUILD, past a rebind of the local: the type's deps name only the latest bind, so a
     // store a CAPTURED local was ever bound to is read through the record after its last read
-    // here, and keeps its scope-exit free (loft#2459).
+    // here, and keeps its scope-exit free.
     if crate::keys::caprebind_keep() && bound_to_a_captured_local(code, vars, st) {
         return false;
     }

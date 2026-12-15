@@ -37,6 +37,8 @@ fn statements(ops: vector<ir::Node>) -> vector<ir::Node> {
   out
 }
 
+// `@FR-R-Fill`'s shape: the loop as one fill, or null.  Shape only; the writer confirms the
+// path has a header.
 #long "inherited"
 pub fn fill_loop(b: ir::Bundle, lp: ir::Block) -> FillLoop? {
   if lp.name != "For loop" || len(lp.operators) != 2 {
@@ -47,7 +49,7 @@ pub fn fill_loop(b: ir::Bundle, lp: ir::Block) -> FillLoop? {
     NdBlock { block } => statements(block[0].operators),
     _ => return null,
   };
-  // The guarded clause: `t = <index>; if t < N { <the setter at v[t]> }`.
+  // `@FR-R-Fill`'s guarded clause: `t = <index>; if t < N { <the setter at v[t]> }`.
   guard_var = -1;
   held: vector<ir::Node> = [];
   if len(stmts) != 1 && len(stmts) != 2 {

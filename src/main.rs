@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN184 A1: compiler code reaches the file system only through `file_access` (clippy.toml).
+// Compiler code reaches the file system only through `file_access` (clippy.toml).
 #![warn(clippy::disallowed_methods, clippy::disallowed_types)]
 #![warn(clippy::pedantic)]
 #![allow(
@@ -1663,7 +1663,7 @@ fn write_api_stubs(lock_path: &std::path::Path, project_dir: &std::path::Path) {
     }
 }
 
-/// @PLN78 step 5 — report advisories against the loft version now running.
+/// Report advisories against the loft version now running.
 ///
 /// Reports; never restricts.  Whether to keep running a flagged release is the user's
 /// call on their machine — a tool that refused to start would be worked around rather
@@ -1697,7 +1697,7 @@ fn report_advisories(current: &str, refresh: bool, allow_unsigned: bool) {
     }
 }
 
-/// @PLN78 steps 3-4 — how `loft self-update` was invoked.
+/// How `loft self-update` was invoked.
 ///
 /// A struct rather than five positional arguments: `self_update_cmd(true, false, false,
 /// None, true)` at the call site is unreadable, and a transposed pair of bools here
@@ -1717,7 +1717,7 @@ struct SelfUpdateArgs<'a> {
     force: bool,
 }
 
-/// @PLN78 step 4 — install a bundle the user already has (`--from <dir>`).
+/// Install a bundle the user already has (`--from <dir>`).
 ///
 /// This route must always exist, for the same reason a library can be installed from a
 /// local path: the people who need it are the ones who cannot or will not compile loft,
@@ -1898,7 +1898,7 @@ fn install_staged_bundle(a: &StagedInstall) -> i32 {
     }
 }
 
-/// @PLN78 step 3 — `loft self-update`: report what an update WOULD do.
+/// `loft self-update`: report what an update WOULD do.
 ///
 /// Read-only in this step: it resolves and reports, and the replacement itself is
 /// step 4.  Plain `self-update` and `--dry-run` behave identically for now, so a
@@ -1954,7 +1954,7 @@ fn self_update_cmd(args: &SelfUpdateArgs<'_>) -> i32 {
         }
     };
     println!("loft self-update — running {current} ({triple})");
-    // @PLN78 step 5 — check the version we are RUNNING, not only the one on offer.
+    // Check the version we are RUNNING, not only the one on offer.
     // A stalled or pinned registry offers no update at all, and a user sitting on a
     // flagged release would otherwise be told "up to date" — true, and exactly wrong.
     report_advisories(current, refresh, allow_unsigned);
@@ -3190,7 +3190,7 @@ fn scaffold_library(name: &str, native: bool, chunk: bool) -> i32 {
         return 1;
     }
     // A library may not claim a language-namespace name (`std`, `core`): those
-    // resolve to a built-in namespace, not a package (@PLN13 / @C101).
+    // resolve to a built-in namespace, not a package (@C101).
     if loft::libscan::is_reserved_package_name(name) {
         eprintln!(
             "loft new: `{name}` is a reserved namespace name (the standard library is `std::`); choose another library name"
@@ -4274,11 +4274,11 @@ fn exec_native_binary(
     if let Some(left) = loft::timeout::remaining() {
         cmd.push_env("LOFT_TIMEOUT", left.as_secs().max(1).to_string());
     }
-    // @PLN195 — where the libraries this build linked are: the program binds them itself.
+    // Where the libraries this build linked are: the program binds them itself.
     if let Some(lib_path) = &lib_path {
         cmd.push_env("LOFT_LIB_PATH", lib_path);
     }
-    // @PLN26 follow-up — run the native binary with cwd = source_dir so its
+    // Run the native binary with cwd = source_dir so its
     // raw `std::fs` anchors where its loft `file()` does (the binary bakes
     // `program_relative` + reads source_dir from LOFT_SOURCE_DIR).  Mirrors
     // the interpreter chdir above; gated on the same `program_relative`.
@@ -7102,7 +7102,7 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
     }
 }
 
-// ── agent-facing code-intelligence queries (@PLN63) ──────────────────────────
+// ── agent-facing code-intelligence queries ───────────────────────────────────
 // One-shot CLI over the `loft::lsp` accessors — the same code intelligence the
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
@@ -7386,7 +7386,7 @@ fn main() {
     // Handled FIRST, ahead of the execution-timeout watchdog below: a worker is idle
     // between calls by design, and the caller's `LOFT_TIMEOUT` bounds the caller's work,
     // not how long a library worker may wait between calls.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     if std::env::args().nth(1).is_some_and(|a| a == "--lib-worker") {
         let a: Vec<String> = std::env::args().skip(1).collect();
@@ -7415,7 +7415,7 @@ fn main() {
     // Started by an operator where the library should run; takes over the process and
     // never returns. Handled ahead of the watchdog for the same reason as `--lib-worker`:
     // sitting idle waiting for requests is its normal state.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     if std::env::args().nth(1).is_some_and(|a| a == "--lib-server") {
         let a: Vec<String> = std::env::args().skip(1).collect();
@@ -7489,7 +7489,7 @@ fn main() {
     let mut production = false;
     let mut generate_log_config: Option<Option<String>> = None;
     let mut native_mode = true;
-    // @PLN13 step 2 — `--script`: desugar a beginner script (loose top-level statements,
+    // `--script`: desugar a beginner script (loose top-level statements,
     // no `fn main`) into one run-once `fn main` before parsing. Opt-in for now.
     let mut script_mode = false;
     // LibCI: `loft test` / `--tests` default to the interpreter, but honour an
@@ -7531,7 +7531,7 @@ fn main() {
     // Some(path) = explicit output path
     let mut native_emit: Option<String> = None;
     let mut native_wasm: Option<String> = None;
-    // @PLN204 — `--native-esp [dir]`: the program as an ESP-IDF app for the Tanmatsu, through the C.
+    // `--native-esp [dir]`: the program as an ESP-IDF app for the Tanmatsu, through the C.
     let mut native_esp: Option<String> = None;
     // `--assets a,b`: what the app packs, beside the program; none given, the files the
     // program and its data name (esp_app.rs `named_assets`).
@@ -7596,15 +7596,15 @@ fn main() {
     let mut no_warnings = false;
     let mut deny_warnings = false;
     let mut check_only = false;
-    // @PLN195 — `--out <dir>`: write the native program and its libraries there.
+    // `--out <dir>`: write the native program and its libraries there.
     let mut dist_dir: Option<String> = None;
-    // @PLN195 — `--install-libs`: place its libraries in the per-user root.
+    // `--install-libs`: place its libraries in the per-user root.
     let mut install_libs = false;
     // Phase 6t Tier 4 — `--deps[=direct|=transitive]` walks the current
     // project's dep tree and runs `loft test` in each dep.  None = off,
     // Direct = only manifest.dependencies, Transitive = also deps-of-deps.
     let mut test_deps: Option<&'static str> = None;
-    // @PLN77 T4/T5 — which lockfile drives registry-dep resolution, and which
+    // Which lockfile drives registry-dep resolution, and which
     // packages to leave untested.  Both only mean anything under `--deps`.
     let mut deps_lock: Option<String> = None;
     let mut deps_skip: Vec<String> = Vec::new();
@@ -7886,7 +7886,7 @@ fn main() {
             // the program's own `#link` directive (`native_utils::link_by_flag`).
             native_utils::link_by_flag(a == "--static");
         } else if a == "--out" || a.starts_with("--out=") {
-            // @PLN195 — a native build writes the program and every library file it links
+            // A native build writes the program and every library file it links
             // into one directory, which runs wherever it is copied (`native_utils::write_dist`).
             let dir = if let Some(d) = a.strip_prefix("--out=") {
                 d.to_string()
@@ -7899,7 +7899,7 @@ fn main() {
             };
             dist_dir = Some(dir);
         } else if a == "--install-libs" {
-            // @PLN195 — place the libraries a native build links in `~/.loft/lib/`, by
+            // Place the libraries a native build links in `~/.loft/lib/`, by
             // version (`native_utils::install_libraries`).
             install_libs = true;
         } else if a == "--lean" {
@@ -8076,7 +8076,7 @@ fn main() {
         } else if a == "--deps=transitive" {
             test_deps = Some("transitive");
         } else if let Some(v) = a.strip_prefix("--lock=") {
-            // @PLN77 T4 — resolve registry deps through THIS lockfile, so a
+            // Resolve registry deps through THIS lockfile, so a
             // candidate `loft.lock` can be tested before it is committed.
             if v.is_empty() {
                 eprintln!("--lock= requires a path to a lockfile");
@@ -8099,7 +8099,7 @@ fn main() {
             }
             deps_lock = Some(v.to_string());
         } else if let Some(v) = a.strip_prefix("--skip=") {
-            // @PLN77 T5 — leave these packages untested (known-broken on this
+            // Leave these packages untested (known-broken on this
             // platform, or simply not this run's business).  Their own deps are
             // still walked; see `run_dep_tests`.
             deps_skip.extend(
@@ -8113,7 +8113,7 @@ fn main() {
                 std::process::exit(2);
             }
         } else if a == "--strict-deps" {
-            // @PLN77 — hold dependencies to the same warning bar as the project
+            // Hold dependencies to the same warning bar as the project
             // itself.  Off by default: lint debt inside a package you do not own
             // is not your build's failure.
             strict_deps = true;
@@ -8125,7 +8125,7 @@ fn main() {
             // Env equivalent: LOFT_DENY_WARNINGS=1
             deny_warnings = true;
         } else if a == "--width" {
-            // @PLN204 — `--width 32` puts every source, the stdlib too, under the 32-bit regime
+            // `--width 32` puts every source, the stdlib too, under the 32-bit regime
             // (a plain `integer` is an `i32`, a plain `float` a `single`), as `LOFT_WIDTH=32`
             // does; a file's own `#width 64` still keeps it out.
             let bits = argv
@@ -8228,7 +8228,7 @@ fn main() {
                     // fingerprint / TTL (a deterministic clean build; CI can pin it).
                     force = true;
                 } else if arg == "--install" {
-                    // @PLN195 — also place the native target's libraries in the per-user
+                    // Also place the native target's libraries in the per-user
                     // root, `~/.loft/lib/<package>-<version>/`.
                     install = true;
                 } else if arg.starts_with('-') {
@@ -8782,7 +8782,7 @@ fn main() {
             // mechanical ones on `--apply`.
             std::process::exit(run_fix_command(&argv[i..]));
         } else if a == "symbols" {
-            // @PLN63 — code-intelligence queries over the loft::lsp accessors.
+            // Code-intelligence queries over the loft::lsp accessors.
             std::process::exit(run_symbols_command(&argv[i..]));
         } else if a == "def" {
             std::process::exit(run_def_command(&argv[i..]));
@@ -8838,7 +8838,7 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "self-update" {
-            // @PLN78 step 3 — resolve + report only; step 4 adds the replacement.
+            // Resolve + report, or install a bundle given with `--from`.
             #[cfg(feature = "registry")]
             {
                 let rest = &argv[i..];
@@ -8864,7 +8864,7 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "verify-self" {
-            // @PLN78 step 2 — read-only: hash the installation against the manifests
+            // Read-only: hash the installation against the manifests
             // the release bundle ships, and say what that does and does not prove.
             std::process::exit(verify_self_cmd());
         } else if a == "list-installed" {
@@ -9771,6 +9771,19 @@ fn main() {
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
     p.data.inline_open_lambdas = ships_live_tier && html_out.is_none();
+    // @PLN249: writing or checking headers builds each file's signatures as a per-file build
+    // would, so headers written by two programs can be compared.
+    // `LOFT_HEADERS=<dir>` places each library with a fresh header there instead of parsing
+    // it, for `--check`, which runs nothing: a placed library has no bodies.
+    let headers = std::env::var("LOFT_HEADERS").ok();
+    if headers.is_some() && !check_only && native_emit.is_none() {
+        eprintln!("loft: LOFT_HEADERS is read by --check only; every file is parsed");
+    } else {
+        p.headers_dir = headers;
+    }
+    p.data.per_file = std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+        || p.headers_dir.is_some();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
         loft::interp::extensions::set_browser_target();
@@ -9900,7 +9913,7 @@ fn main() {
     // sandboxed program is never warm-loaded.)
     let t_parse_user = std::time::Instant::now();
     if !program_warm {
-        // @PLN13 — parse the desugared script (auto-detected above), or for a normal
+        // Parse the desugared script (auto-detected above), or for a normal
         // program parse the file unchanged.
         match &script_desugared {
             Some(src) => {
@@ -10003,6 +10016,15 @@ fn main() {
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
+    // @PLN249 B2 — each used file's header written, or read back against this program.
+    #[cfg(feature = "mmap")]
+    if std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+    {
+        for line in loft::headers::check_all(&p.data, &p.database) {
+            eprintln!("{line}");
+        }
+    }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
     // checks its examples and guides this way, and a deny that only the test runner honoured
@@ -10401,7 +10423,7 @@ fn main() {
     // the whole-program binary, so its calls never reach a worker however they
     // were marked. Marking anyway would leave a dispatch symbol nothing routes
     // and start a worker process to sit idle for the run.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     if !native_requested {
         for (_, pkg_dir, _) in &placed_libs {
@@ -10571,7 +10593,7 @@ fn main() {
     // functions at it. After `byte_code`, because the stubs this replaces are
     // what `byte_code` registered — and only where marking happened, since a
     // worker with nothing routed to it is a process that idles for the run.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     // A fault this run renders names its file from the program's roots, as the generated
     // binary's does (`source_name`, @PLN229) — named before a placed library's worker starts,
     // which is handed them (`lib_placement::wire::serve`).
@@ -10768,7 +10790,7 @@ fn main() {
         return;
     }
 
-    // @PLN204 — the ESP-IDF app: the unit with its `app_main`, the project around it, `idf.py`.
+    // The ESP-IDF app: the unit with its `app_main`, the project around it, `idf.py`.
     if let Some(ref esp_out) = native_esp {
         let out = if esp_out.is_empty() {
             default_artifact_path(&abs_file, "esp")
@@ -11713,7 +11735,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                if native_requested || native_required || ship_build {
+                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
+                // its placed files: there is nothing to interpret.
+                if native_requested || native_required || ship_build || p.headers_dir.is_some() {
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }
@@ -11995,7 +12019,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         }
         return;
     }
-    // @PLN26 follow-up — anchor native file I/O at source_dir: chdir so a native
+    // Anchor native file I/O at source_dir: chdir so a native
     // crate's raw `std::fs` resolves a relative path the SAME way loft's
     // `resolve_path` (which joins source_dir) does.  Gated on `program_relative`
     // so a `#cwd` program keeps both at the cwd.  Done here — after parse +
@@ -12219,7 +12243,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     // the kernel.  The parent-death watch (`wire::die_with_parent`) is the backstop
     // covering `exit` paths below and outright kills; running graceful shutdown
     // after the leak check ensures worker teardown is never conflated with a leak.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     loft::lib_placement::dispatch::shutdown();
     // @PLN130 F8 — LOFT_STRICT_STORES makes both store-lifetime faults fatal: a reference

@@ -1,0 +1,10 @@
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -5462,6 +5462,7 @@
+                 let mut a = a.clone();
+                 a[0] = dest.clone();
+                 out.push(Value::Call(*d, a));
++                break;
+             }
+         }
+         Some(out)

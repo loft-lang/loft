@@ -1,0 +1,25 @@
+cell	function	rung	answer	report	why
+ctl_rects_overlap	rects_overlap	ok	true false	-	the right calls: two boxes that overlap, two that are apart
+rects_overlap_corners_for_size	rects_overlap	5	true	-	two boxes that are apart, each given its far corner as its size, answer true as two that overlap do
+rects_overlap_negative_size	rects_overlap	5	false	-	a box written from its far corner with a negative size answers false for a box inside it, as two apart do
+ctl_rect_overlap_depth	rect_overlap_depth	ok	2 5	-	the right call
+rect_overlap_depth_negative_size	rect_overlap_depth	5	0 0	-	a box of negative size answers no depth for a box inside it, as two apart do
+ctl_circles_overlap	circles_overlap	ok	true false	-	the right calls: two circles that overlap, two that are apart
+circles_overlap_negative_radius	circles_overlap	5	false	-	a radius of -5 cancels the other circle's 5, so two circles a unit apart answer false as two apart do
+circles_overlap_both_radii_negative	circles_overlap	5	true	-	two negative radii answer as the same radii above zero do
+ctl_rect_circle_overlap	rect_circle_overlap	ok	true false	-	the right calls: a circle inside the box, a circle far from it
+rect_circle_overlap_negative_radius	rect_circle_overlap	5	true	-	a negative radius answers as the same radius above zero does
+rect_circle_overlap_negative_size	rect_circle_overlap	5	false	-	a box of negative size answers false for a circle inside it, as a circle far away does
+ctl_aabb_overlap	aabb_overlap	ok	true	-	the right call
+aabb_overlap_x_y_swapped	aabb_overlap	5	false	-	the second box's x and y the wrong way round answer false, as two apart do
+aabb_overlap_corners_for_size	aabb_overlap	5	true	-	two boxes that are apart, each given its far corner as its size, answer true as two that overlap do
+aabb_overlap_size_before_position	aabb_overlap	5	false	-	each box given as width, height, x, y: two that overlap answer false, as two apart do
+ctl_aabb_depth	aabb_depth_x	ok	2 5	-	the right calls: the depth on x and on y
+aabb_depth_x_y_swapped	aabb_depth_x	5	5	-	the second box's x and y the wrong way round answer the depth on the other axis
+aabb_depth_y_corners_for_size	aabb_depth_y	5	10	-	two boxes that are apart, each given its far corner as its size, answer a depth of 10 as two that overlap do
+ctl_proxy	proxy_hits	ok	true 150 0 0 20 10 0.5	-	the right calls: a hit, the area, the bounds and the overshoot of two boxes
+bounds_empty_proxy	bounds	5	0 0 0 0	-	a proxy of no boxes answers a box of no size at the origin, as a proxy holding that box does; documented
+overshoot_solid_zero	overshoot	5	0	-	a solid area of 0 answers 0, as an exact fit does; documented
+overshoot_solid_negative	overshoot	5	0	-	a negative solid area answers 0, as an exact fit does; documented
+area_negative_width_box	area	5	0	-	a box of negative width takes its area away, so two boxes answer 0 as a proxy of no boxes does
+bounds_negative_width_box	bounds	5	10 0 15 10	-	a box written from its right edge with a negative width is left out of the bounds

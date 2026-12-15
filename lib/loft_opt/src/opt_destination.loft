@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/lower/destination.rs`: `@FR-R-Destination`, a call whose result's one
+// @PLN91 strand 12 — `@FR-R-Destination`: a call whose result's one
 // heap field is moved whole into a fresh element is built IN that element.
 //
 // `sub = f(args); if sub.ok { e = mint(C); move(sub.value → e); finish(C, e); p = sub.next }`:
@@ -10,6 +10,7 @@
 // moved field sits at offset 0, every write the body makes to it lands in `e`, and the scalar
 // fields go to locals the twin answers as a tuple.  Admission asks the callee (`shape`) and the
 // caller (`site`).
+// Part of the native C generator (`@I68`).
 
 use ir;
 use binds;
@@ -285,7 +286,7 @@ fn no_site() -> Site {
 
 fn skip_lines(ops: vector<ir::Node>, i: integer) -> integer {
   j = i;
-  #ends "inherited"
+  #decreases len(ops) - j
   while j < len(ops) && (ops[j]! is NdLine) {
     j += 1;
   }

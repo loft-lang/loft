@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a placed file's field default builds an enum value, its own file's (`ow`) and
+// another placed file's (`us` of `en`): the program lays out types after the files are placed,
+// and reads each default's type again then (`headers::read_values_again`).  Prints
+// `3 Nil {}` and `4 Nil {}`.
+use us;
+use ow;
+
+fn main() {
+  println(us::show(us::mk(3)));
+  println(ow::show(ow::mk(4)));
+}

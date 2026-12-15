@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The drop and copy cascades (src/parser/definitions.rs `synth_drop_cascades`,
+// The drop and copy cascades (`synth_drop_cascades`,
 // `synth_copy_cascades`, one synthesis over a `Hook`).  The drop cascades, made after the second pass
 // once every type and every `OpDrop` hook is known: each type that holds a droppable — a type
 // declaring `OpDrop`, or one holding such a type in a field or a vector's element — takes a
@@ -11,7 +11,7 @@
 // of droppables walks its elements, an enum dispatches to its present variant's.  What the port
 // does not carry — a keyed collection or a shared vector of droppables, an iterator, a linked
 // vector, an owner slot — is refused by name.  A copy cascade (`t_<LEN><Type>_OpCopyAll`) is the
-// mirror for a type declaring `OpCopy` inside it (`@FR-H-Copy-Lease`): its own hook first, then
+// mirror for a type declaring `OpCopy` inside it (`@FR-H-Copy-Lease`, formal/heap.md): its own hook first, then
 // its members' in declaration order.
 use ir;
 use el;
@@ -38,6 +38,8 @@ pub fn copy_hook() -> Hook {
   Hook { own: "#copy", all: "OpCopyAll", forward: true }
 }
 
+// Every type that owns a droppable through a member takes a function releasing what it owns,
+// its own hook first, then its members last to first (@PLN139 stage B).
 pub fn synth_drop_cascades(e: el::El) {
   synth_cascades(e, drop_hook());
 }
@@ -54,6 +56,7 @@ pub fn synth_copy_cascades(e: el::El) {
   // `OpCopyTail`: a vector of leasing elements takes a walk the copy of its tail calls — every
   // element from `min(len, n)` on, through its element's cascade.
   h = copy_hook();
+  #ends "one pass over the definitions: only a vector definition adds a function (once, by the source_nr check), and the walk passes over an added function"
   for d in e.b.data.definitions {
     t = d#index;
     nm = "t_{len(d.name)}{d.name}_OpCopyTail";
@@ -125,7 +128,10 @@ fn synth_cascades(e: el::El, h: Hook) {
   unfilled: vector<integer> = [];
   for d in e.b.data.definitions {
     t = d#index;
-    if el::source_nr(e, d.source, cascade_name(e, t, h)) >= 0 {
+    // `Parser::cascade_declared`: one the scope pass retired as releasing nothing is declared
+    // too, as a file placed from its header brings it.
+    nm = cascade_name(e, t, h);
+    if el::source_nr(e, d.source, nm) >= 0 || el::source_nr(e, d.source, "{nm}_retired") >= 0 {
       continue;
     }
     wanted = false;
@@ -160,6 +166,7 @@ fn synth_cascades(e: el::El, h: Hook) {
   keyed_tps: vector<ir::TypeT> = [];
   if generators && !h.forward {
     seen: vector<text> = [];
+    #ends "one pass over the definitions: a `__frames_` walk is added once per keyed type (`seen`), and reaching one adds nothing new"
     for d in e.b.data.definitions {
       kts: vector<ir::TypeT> = [for a in d.attributes { a.typedef[0] ?? ir::TyVoid }];
       if d.def_type == el::DT_FUNCTION {
@@ -335,7 +342,8 @@ fn refused_shapes(e: el::El, t: integer, h: Hook) -> boolean {
   true
 }
 
-// `cascade_keyed` (loft#1601): each laid-out keyed field whose records hold a generator.
+// `cascade_keyed` (loft#1601): each laid-out keyed field whose records hold a generator.  Only
+// their frames are released: a keyed collection's records keep their hooks (`@FR-H-Drop-Not`).
 fn cascade_keyed(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   for a in el::def(e, t).attributes {
@@ -358,8 +366,8 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
   it_def = el::source_nr(e, el::STD_SOURCE, "iterator");
   for a in el::def(e, t).attributes {
     // A closure record's hidden OWNER slot (`<name>__own`) holds the capture's whole record
-    // where the record owns it: its drop hooks run here as a capture's do; a copy never
-    // duplicates what it owns.
+    // where the record owns it: its drop hooks run here as a capture's do (`@FR-L-CapOwn`); a
+    // copy never duplicates what it owns.
     owner_base = if ends_with(a.name, "__own") && el_ex_base::attr_nr(el::def(e, t), a.name[..len(a.name) - 5]) >= 0 { a.name[..len(a.name) - 5] } else { "" };
     owner_slot = owner_base != "";
     if (a.hidden && !(owner_slot && !h.forward)) || a.constant {
@@ -396,7 +404,9 @@ fn self_child(e: el::El, t: integer, a: integer, h: Hook) -> boolean {
   field_record(e, el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid, h) == t && el_schema::out_of_line(e, t, a)
 }
 
-// `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.
+// `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.  A
+// tuple is a record stored inline (`@FR-L-Tuple`), released through its `__tuple<…>`'s cascade;
+// a `&τ` field is a link whose source frees the store (`@FR-B-Ref-Alias`), so it holds none.
 fn field_record(e: el::El, t: ir::TypeT, h: Hook) -> integer {
   match t {
     TyOptional { inner } => field_record(e, inner, h),
@@ -408,7 +418,8 @@ fn field_record(e: el::El, t: ir::TypeT, h: Hook) -> integer {
   }
 }
 
-// `cascade_vectors`: each laid-out vector field whose element holds a droppable.
+// `cascade_vectors`: each laid-out vector field whose element holds a droppable; the container's
+// death releases every element (@PLN139 stage E).
 fn cascade_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r: vector<integer> = [];
   for a in el::def(e, t).attributes {
@@ -485,7 +496,7 @@ fn collection_element(e: el::El, t: integer, h: Hook) -> integer {
   }
 }
 
-// port: definitions.rs fn record_releases_members (`@FR-H-Drop`, `@FR-L-CapOwn`) — does struct or
+// `@FR-H-Drop`, `@FR-L-CapOwn`: does struct or
 // variant `t` own something its cascade releases?  For a copy, a field or a vector; for a drop
 // also a keyed or shared collection, a capture slot, or a fn field's closure record.  The one
 // test for giving the record a cascade and for an enum dispatching to it (loft#2873).
@@ -494,7 +505,8 @@ fn record_releases_members(e: el::El, t: integer, h: Hook) -> boolean {
 }
 
 // `cascade_variants`: the variants of enum `t` with a cascade of their own, in definition order.
-// A variant with nothing to release gets no arm, so a unit-only enum makes no cascade.
+// A variant with nothing to release gets no arm, so a unit-only enum makes no cascade
+// (@PLN139 stage D).
 // `LOFT_NO_VARIANT_RELEASES_MEMBERS=1` dispatches a drop only to a variant with a droppable field
 // or vector, which leaks what a variant's closure captured: the switch the store records'
 // checker is held to.
@@ -556,6 +568,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     finish(e, c, vars, ops, if h.forward { "copy_cascade_enum" } else { "drop_cascade_enum" });
     return;
   }
+  // `fill_handle_release`: `self` is the slot a generator handle is kept in, and the release
+  // frees the generator it names (`@FR-G-Hold`); a slot holding the null handle frees nothing.
   if el::def(e, t).def_type == el::DT_TYPE && el::def(e, t).name == "iterator" {
     ops += [el::cl(e, "OpFreeRef", [el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: 0 }])])];
     finish(e, c, vars, ops, "drop_cascade");
@@ -686,7 +700,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       release: vector<ir::Node> = [];
       // (loft#1869: a captured function value's closure record whose lambda is a run-time fact,
       // `__fn_record`, releases what it adopted first, through the number beside it — as a
-      // function-value local's release does.  `__held_fn` only names the slot's record.)
+      // function-value local's release does.  `__held_fn` only names the slot's record, which
+      // this release frees, so it takes no release of its own (`@FR-H-FreeTwice`).)
       held = match el_types::base(el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
       // (An adopted closure RECORD — a captured function value's whose lambda is known —
       // releases what it adopted through its own cascade first.)
@@ -726,7 +741,9 @@ fn any_closure_drop(e: el::El, h: Hook) -> boolean {
 
 // `cascade_fn_fields` (`Data::fn_field_record`): a struct's function fields whose closure record
 // has a store to release — the attribute of each.  One lambda per field
-// (`assigned_lambda_d_nr`), so the record's type is known.
+// (`assigned_lambda_d_nr`), so the record's type is known.  The record is built in the host's
+// own store, so it lives and dies with the host (`@FR-L-Escape`), and the host owns what its
+// closures adopted: its cascade releases their records (@C75).
 fn cascade_fn_fields(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   d = el::def(e, t);

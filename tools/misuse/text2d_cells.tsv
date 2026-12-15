@@ -1,0 +1,33 @@
+cell	function	rung	answer	report	why
+ctl_text_width	text_width	ok	22 14	-	the right calls: two characters at twice the size, and the line height
+text_width_scale_zero	text_width	5	11 7	-	a scale of 0 is measured as a scale of 1; documented
+ctl_write_text	write_text	ok	5 5 true	-	the right call: a dash of five pixels, its left end at (2, 4)
+write_text_x_y_swapped	write_text	5	5 5 false	-	x and y the wrong way round draw the same dash somewhere else
+write_text_no_such_glyph	write_text	5	5 0	-	a character the face does not hold answers the width of one and draws a blank, as a space does; documented
+ctl_blit_glyph	blit_glyph	ok	5 true	-	the right call
+blit_glyph_scale_zero	blit_glyph	5	0	-	a scale of 0 draws nothing here, where `write_text` draws it at a scale of 1
+blit_glyph_code_last	blit_glyph	5	0	-	`blit_glyph(cv, 2, 1, 45, …)` meant as x, y, code: 2 is read as the character, which has no glyph, and nothing is drawn
+ctl_write_centred	write_centred	ok	5 5 true	-	the right call: the dash in the middle of the canvas
+write_centred_size_before_position	write_centred	5	5 0	-	the box given as width, height, x, y answers the width of the text and draws it off the canvas
+ctl_atlas_cell	atlas_cell	ok	0 1 0 2	-	the right calls: two glyphs, the first asked for twice
+atlas_cell_no_such_glyph	atlas_cell	5	2 3	-	a character the face does not hold is given a cell of its own, which stays blank
+atlas_cell_sheet_full	atlas_cell	4	-1	-	-1 is no cell; documented
+atlas_new_capacity_zero	atlas_new	5	0 -1	-	a capacity of 0 answers a sheet with room for one glyph
+atlas_new_scale_capacity_swapped	atlas_new	5	-1	-	`atlas_new(64, 2)` meant as a scale of 2 with room for 64: a sheet of two glyphs at 64 times the size, full when the third is asked
+ctl_layout	layout	ok	2 16 20 1	-	the right call: the second of two glyphs, six pixels on
+layout_x_y_swapped	layout	5	2 26 10 1	-	x and y the wrong way round place the line somewhere else
+layout_sheet_full	layout	4	1 -1	-	a glyph the full sheet has no room for is placed with a cell of -1, and -1 is no cell
+ctl_draw_quads	draw_quads	ok	5 true	-	the right call: the dash laid out and drawn from its own atlas
+draw_quads_of_another_atlas	draw_quads	5	4 false	-	quads laid out with one atlas and drawn from another draw the glyph the other holds in that cell: a full stop for a dash
+draw_quads_atlas_never_filled	draw_quads	5	0	-	an atlas that holds no glyph draws nothing, as a line of spaces does
+ctl_metrics_builtin	metrics_builtin	ok	12 14 24	-	the right call: the advance, the height and the width of two characters at twice the size
+metrics_builtin_scale_zero	metrics_builtin	5	0 7 0 11	-	a scale of 0 answers an advance and a width of 0, though text at that scale is drawn at a scale of 1 and is 11 wide
+ctl_metrics_measured	metrics_measured	ok	6 14 true	-	the right call: ten characters measured 60 wide
+metrics_measured_no_characters	metrics_measured	5	0 false 0	-	runs of 0 characters answer an advance of 0, so every text measures 0 wide and fits
+metrics_measured_n_height_swapped	metrics_measured	5	4 10	-	the count and the line height the wrong way round answer another advance and another height
+ctl_fit_text	fit_text	ok	HELLO ..	-	the right call: eight characters fit in 48 pixels
+fit_text_width_negative	fit_text	5	[]	-	a negative width answers an empty text, as an empty text does
+ctl_wrap	wrap	ok	AB/CD	-	the right call: two words that do not fit on one line
+wrap_width_zero	wrap	5	A/B/C/D	-	a width of 0 answers a line for every character, as a width of one character does; documented
+ctl_align_x	align_x	ok	98	-	the right call: a line of 12 pixels at the right of a box of 100 that starts at 10
+align_x_no_such_align	align_x	5	10	-	an alignment of 7 answers the left edge, as ALIGN_LEFT does

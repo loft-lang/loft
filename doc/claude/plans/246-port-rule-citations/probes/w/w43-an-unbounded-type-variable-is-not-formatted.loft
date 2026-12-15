@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-G-Gen — inside a generic only the bounds may be relied on, and formatting is no
+// exception: `"{x}"` over an unbounded `T` is refused, naming the bound that renders it.
+//
+// Plan 246 W43: the self-hosted front end rendered the unbounded hole (`[3]`).
+//
+// CHANNEL: the expected error.
+
+fn show<T>(x: T) -> text { "{x}" }
+
+// @EXPECT_ERROR: generic type T cannot be formatted
+#test
+fn test_an_unbounded_type_variable_is_refused() {
+  assert(show(3) == "3", "unreachable");
+}

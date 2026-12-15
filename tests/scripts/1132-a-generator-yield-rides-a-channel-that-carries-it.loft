@@ -34,7 +34,7 @@ struct Ck { k: integer, v: integer }
 fn test_a_keyed_yield_from_a_loop_body() {
   seen = 0;
   elements = 0;
-  #ends "inherited"
+  #ends "keyed_gen(3) yields once per i in 0..3: three values"
   for c in keyed_gen(3) {
     seen += 1;
     elements += len(c);
@@ -61,7 +61,7 @@ fn test_a_by_value_tuple_from_a_loop_body() {
   floats = 0.0;
   trues = 0;
   chars = 0;
-  #ends "inherited"
+  #ends "tuple_gen(3) yields once per i in 0..3: three values"
   for t in tuple_gen(3) {
     ints += t.0;
     floats += t.1;
@@ -84,7 +84,7 @@ fn tuple_gen(k: integer) -> iterator<(integer, float, boolean, character)> {
 #test
 fn test_a_boolean_tuple_member_reads_back() {
   seen = 0;
-  #ends "inherited"
+  #ends "bool_gen yields exactly one value"
   for t in bool_gen() {
     assert(t.0 == 1, "the integer member is unaffected by the boolean beside it: {t.0}");
     assert(t.1, "the boolean member arrives true");

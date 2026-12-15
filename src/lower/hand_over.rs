@@ -7,7 +7,7 @@
 //! `history_push(h, e)` appends a copy of `e` to `h.entries`, then, past a depth K, lets a
 //! callee drop the oldest: `<append of a copy to h.F>; S; if K < len(h.F) { g(h, len(h.F) -
 //! K) }`, `g` a SUFFIX keep — its body keeps `[n, len)` of its first parameter's field F
-//! (`(R-Compact)`'s `OpKeepVectorRange`) and reads F nowhere else.  When `len(h.F) == K`
+//! (`@FR-R-Compact`'s `OpKeepVectorRange`) and reads F nowhere else.  When `len(h.F) == K`
 //! before the append, the sequence claims a slot, claims a block per vector of the copy,
 //! finishes the record, moves K elements one place forward and frees the oldest element's
 //! blocks.  The rotate does the same in place (`Stores::rotate_into`): the copy is written
@@ -175,7 +175,7 @@ fn touches_field_or_calls(data: &Data, stmt: &Value, owner: u16, pos: i64) -> bo
 
 /// The suffix keep a callee makes of its first parameter's vector field — `[n, len)` —
 /// as `(pos, field tp, element tp)`.  `None` unless the body is: null inits of locals, early
-/// returns proved false at a rotate's call, ONE `(R-Compact)` keep, and statements that read
+/// returns proved false at a rotate's call, ONE `@FR-R-Compact` keep, and statements that read
 /// neither the field nor anything a call could reach.  Every other shape is `None`: a
 /// statement this cannot read might observe the element the rotate kept in place.
 fn keep_of(data: &Data, f: u32) -> Option<(i64, i64, u16)> {

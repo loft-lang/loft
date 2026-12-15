@@ -1,0 +1,10 @@
+cell	function	rung	answer	report	why
+ctl_decode	decode	ok	true 1 int 5	-	the right call
+ctl_decode_null	decode	ok	true null	-	the value null decodes with `ok` true
+decode_no_bytes	decode	4	false 0 null	-	`ok` says so; documented
+decode_truncated	decode	4	false null	-	`ok` says so; documented
+decode_trailing_bytes	decode	4	false 1 null	-	bytes after the value are refused: `ok` says so
+decode_not_shortest_form	decode	4	false null	-	`ok` says so; documented
+ctl_get	get	ok	int 1	-	the right call
+ctl_get_absent_key	get	ok	true	-	a key the map does not hold answers null
+get_on_a_number	get	5	true	-	`get` on a value that is no map answers null, as an absent key does

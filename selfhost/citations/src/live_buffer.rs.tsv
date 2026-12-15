@@ -1,0 +1,3 @@
+uncarried	0
+port	lib/loft_ir/src/binds.loft
+registered	@FR-H-FreeNull	The port keeps the null case where its buffer guards place a guard over a null buffer (`is_null_buffer_cand`).	selfhost/src/ir_buffer_guards.loft

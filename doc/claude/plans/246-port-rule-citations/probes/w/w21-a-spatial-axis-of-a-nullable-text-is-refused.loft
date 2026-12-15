@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-L-Null with @FR-Col-Spatial — a `spatial` index interleaves integer-not-null axes into a
+// Morton code, so an axis of `text?` is refused at its declaration: the KIND question peels
+// the `?` (a `text?` is a text), and nullability is a spatial axis' own refusal.  Rust:
+// `check_key_is_text` (src/parser/definitions.rs).  The loft-in-loft port accepted the
+// declaration and answered `len=1` (plan 246 W21).
+struct P { t: text?, n: integer }
+
+// @EXPECT_ERROR: a spatial index interleaves its axes into a Morton code, and the axis `t` is `text?`
+#test
+fn test_a_nullable_text_axis() {
+  s: spatial<P[t]> = [P { t: "a", n: 1 }];
+  assert(len(s) == 1, "unreached");
+}

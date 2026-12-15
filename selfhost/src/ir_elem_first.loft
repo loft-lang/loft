@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/elem_first.rs` transcribed (`@FR-R-ElemFirst`): a local vector built by a
+// @I64 — the analyses every backend asks.
+// @PLN91 — `@FR-R-ElemFirst`: a local vector built by a
 // literal and consumed once as a field of an appended record is built INSIDE the appended
 // element.  The pairing is `ir_elem_pairs::element_first`'s (`opt::hoist::element_first`); this
 // writes its answer into the IR: the append's reservation and mint at the first temp's
@@ -92,7 +93,7 @@ fn has_call(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-// port: elem_first.rs fn rewrite_program — every admitted pair of the program rewritten; answers
+// Every admitted pair of the program rewritten; answers
 // how many, and the functions whose pairing names a declaration the IR form does not find (an
 // internal compiler error in Rust).
 pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
@@ -146,7 +147,9 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       continue;
     }
     b.data.definitions[d#index].code = [code];
-    // Each paired temp now IS its element's field: it depends on the element.
+    // Each paired temp now IS its element's field: it depends on the element, the store it
+    // lives in, so no store-distinctness verdict reads a push into it as another store's growth
+    // and holds an `@FR-R-RecPtr` address across it.
     f = &b.data.definitions[d#index].variables;
     if f == null {
       continue;
@@ -161,7 +164,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   refused
 }
 
-// port: elem_first.rs fn plan_of — what the rewrite does with `pairs`; null when a call-filled
+// What the rewrite does with `pairs`; null when a call-filled
 // temp's copy names no field type.
 fn plan_of(code: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>, ops: Ops) -> Plan? {
   plan = Plan { decl_var: [], decl_pi: [], decl_bi: [], buf_var: [], buf_pi: [], buf_bi: [], buf_ftp: [], elm_var: [], elm_pi: [], copy_comp: [], copy_elm: [] };
@@ -197,7 +200,7 @@ fn plan_of(code: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>, ops: Ops) ->
   plan
 }
 
-// port: elem_first.rs fn copy_field_type — the field type a call-filled temp's paired copy names.
+// The field type a call-filled temp's paired copy names.
 fn copy_field_type(code: ir::Node, ops: Ops, plan: Plan, pi: integer, bd: ir_elem_pairs::ElemBind) -> ir::Node? {
   found: vector<ir::Node> = [];
   ftp_walk(code, ops, plan, pi, bd, found);
@@ -225,7 +228,9 @@ fn ftp_walk(n: ir::Node, ops: Ops, plan: Plan, pi: integer, bd: ir_elem_pairs::E
   }
 }
 
-// port: elem_first.rs fn merge_arms — a joined append's other arms name the minted element.
+// A joined append's other arms name the minted element
+// (@PLN164 E-2b): renamed, not aliased, since a `Set` of one record from another binds a copy
+// (`@FR-B-Copy`) and the arm would write and file that copy.
 fn merge_arms(code: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>) -> ir::Node {
   c = code;
   for p in pairs {
@@ -236,7 +241,7 @@ fn merge_arms(code: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>) -> ir::No
   c
 }
 
-// port: elem_first.rs fn replace_var — every `Var(buf)` (its spans with it) replaced by `place`.
+// Every `Var(buf)` (its spans with it) replaced by `place`.
 fn replace_var(v: ir::Node, buf: integer, place: ir::Node) -> ir::Node {
   match scope_fn::unspan(v) {
     NdVar { n } => if n == buf { return place; },
@@ -249,7 +254,7 @@ fn replace_var(v: ir::Node, buf: integer, place: ir::Node) -> ir::Node {
   ir_pass_tree::with_children(v, [for k in kids { replace_var(k, buf, place) }])
 }
 
-// port: elem_first.rs fn rewrite — the statements of every block under `v` (a block under its
+// The statements of every block under `v` (a block under its
 // spans, and again as the span's child, as `unspan_mut` and `for_each_child_mut` reach it).
 fn rewrite(v: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>, plan: Plan, ops: Ops, minted: vector<boolean>) -> ir::Node {
   w = with_statements(v, pairs, plan, ops, minted);
@@ -272,7 +277,7 @@ fn with_statements(v: ir::Node, pairs: vector<ir_elem_pairs::ElemFirst>, plan: P
 fn statements(old: vector<ir::Node>, pairs: vector<ir_elem_pairs::ElemFirst>, plan: Plan, ops: Ops, minted: vector<boolean>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   i = 0;
-  #ends "inherited"
+  #decreases len(old) - i
   while i < len(old) {
     i += statement(old, i, pairs, plan, ops, minted, out);
   }
@@ -291,7 +296,7 @@ fn has_off(p: ir_elem_pairs::ElemFirst, off: integer?) -> boolean {
   false
 }
 
-// port: elem_first.rs fn statement — `stmts[at]` (or what replaces it) into `out`; answers how
+// `stmts[at]` (or what replaces it) into `out`; answers how
 // many statements it consumed.
 #long "inherited"
 fn statement(stmts: vector<ir::Node>, at: integer, pairs: vector<ir_elem_pairs::ElemFirst>, plan: Plan, ops: Ops, minted: vector<boolean>, out: vector<ir::Node>) -> integer {
@@ -432,7 +437,7 @@ fn set_value(stmt: ir::Node, val: ir::Node) -> ir::Node {
   }
 }
 
-// port: elem_first.rs fn mint — the append's reservation and mint at the first temp's
+// The append's reservation and mint at the first temp's
 // declaration, and a zero for every paired field's vector handle.
 fn mint(p: ir_elem_pairs::ElemFirst, ops: Ops, out: vector<ir::Node>) {
   if p.out_fld == 65535 {
@@ -444,7 +449,7 @@ fn mint(p: ir_elem_pairs::ElemFirst, ops: Ops, out: vector<ir::Node>) {
   }
 }
 
-// port: elem_first.rs fn declaration — a temp's declaration `OpDatabase(vdb, …) · t =
+// A temp's declaration `OpDatabase(vdb, …) · t =
 // OpGetField(vdb, 0, ftp) · OpSetInt4(vdb, 0, 0)`: the element's mint (the first temp), then
 // the field-slot bind.  Answers how many statements it consumed.
 fn declaration(stmts: vector<ir::Node>, at: integer, args: vector<ir::Node>, pairs: vector<ir_elem_pairs::ElemFirst>, plan: Plan, ops: Ops, minted: vector<boolean>, out: vector<ir::Node>) -> integer {

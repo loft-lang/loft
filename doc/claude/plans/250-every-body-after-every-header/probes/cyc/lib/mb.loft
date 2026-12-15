@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN250 probe cyc: one of two files that use each other, each reading the other's struct.
+use ma;
+pub fn from_a(x: ma::As) -> integer {
+  ds = [];
+  ds += x.xs;
+  len(ds) * 10 + ds[1]!
+}
+pub fn concat_a(x: ma::As) -> integer {
+  ds = x.xs + x.xs;
+  len(ds) * 10 + ds[3]!
+}
+pub struct Bs { pub ys: vector<integer> }

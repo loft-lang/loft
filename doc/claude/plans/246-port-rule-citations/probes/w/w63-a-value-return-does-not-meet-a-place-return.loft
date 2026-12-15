@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-B-RefType-Return — a place-returning `-> &T` and a value-returning `-> T` do not satisfy
+// one another across an interface bound: a `-> integer` member meets no `-> &integer`
+// requirement, so a generic writing through the place is refused at its call.  Rust:
+// `return_type_mismatch` (src/parser/bounds.rs).  The loft-in-loft port accepted the bound and
+// its `+=` landed on a temporary, `d0=41` (plan 246 W63).
+interface Slot { fn at(self: Self, i: integer) -> &integer; }
+struct S { d: vector<integer> }
+fn at(self: S, i: integer) -> integer { self.d[i]! }
+fn bump<T: Slot>(x: T) { x.at(0) += 1; }
+
+// @EXPECT_ERROR: 'S' does not satisfy interface 'Slot': 'at' returns 'integer' but the interface declares '&integer'
+#test
+fn test_a_value_member_for_a_place_requirement() {
+  s = S { d: [41] };
+  bump(s);
+  assert(s.d[0] == 42, "unreached");
+}

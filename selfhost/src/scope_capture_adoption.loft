@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/capture_adoption.rs`: which closure-record captures a record ADOPTS and
+// @PLN91 — `src/scopes/capture_adoption.rs`, part of the scope and dependency/lifetime tracker
+// (@I60), whose release is emitted code (CODEGEN_METHOD.md § Ownership and copy semantics are
+// emitted code): which closure-record captures a record ADOPTS and
 // which it BORROWS, the per-arm release of a record a return delivers on some path
 // (`free_record_in_omitting_arms`), and the part `check` runs after its loop
 // (`mark_borrowed_captures`).  The verdicts are decided on the settled body of each frame that
@@ -60,7 +62,7 @@ pub fn frame_decided_cascades(b: ir::Bundle, records: vector<integer>) -> vector
   }
   // A cascade that calls one decided by a frame (through other cascades) is decided too.
   changed = true;
-  #ends "inherited"
+  #ends "a fixpoint: each round that goes on marks one more #drop definition in out, and none is unmarked"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -138,7 +140,7 @@ pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<i
 fn fixed_point(b: ir::Bundle, cand: vector<boolean>, settled: vector<boolean>, unsettled_pruned: boolean) -> vector<boolean> {
   pruned: vector<boolean> = [for d in b.data.definitions { unsettled_pruned && (cand[d#index] ?? false) && !(settled[d#index] ?? false) }];
   changed = true;
-  #ends "inherited"
+  #ends "a fixpoint: each round that goes on marks one more definition pruned, and none is unmarked"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -227,7 +229,7 @@ fn drop_calls(n: ir::Node, pruned: vector<boolean>) -> ir::Node {
 // `trim_start_matches('_')`.
 pub fn strip_underscores(t: text) -> text {
   i = 0;
-  #ends "inherited"
+  #decreases len(t) - i
   while i < len(t) && t[i] == '_' {
     i += 1;
   }
@@ -598,7 +600,9 @@ fn reads_slot(n: ir::Node, get_dbref: integer, off: integer) -> boolean {
   false
 }
 
-// port: capture_adoption.rs fn strip_borrowed_displaced_releases — in a `fn_ref_with_closure`
+// The parse-time release of the
+// store a capture slot displaces (loft#1483) is dropped where this pass decided the record
+// borrows: in a `fn_ref_with_closure`
 // block, the displaced-record release of a borrowed slot (`if … { OpFreeRefIfDistinct(
 // OpGetDbRef(w, off), …) }`) goes.
 fn strip_displaced(b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Function, borrowed: vector<integer>) -> ir::Node {
@@ -799,6 +803,8 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
     if d.def_type != 1 || len(d.code) == 0 || !(settled[i] ?? false) || scope_fn::has(unsettled, i) || !holds_a_record(b, d.variables) {
       continue;
     }
+    // A Confined or OneHolder record is released on one route only, so its cascade needs no
+    // liveness test (@PLN239 P1c S3).
     plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d.variables, d.code[0]!) };
     handed: vector<integer> = if env_variable("LOFT_NO_HANDED_BUILD_IDENTITY") != null { [] } else { handed_record_locals(b, d.variables, d.code[0]!) };
     rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: settled, unsettled: unsettled, blocked: false, handed: handed };
@@ -933,7 +939,8 @@ fn owed(b: ir::Bundle, rx: ReleaseOps, f: ir::Function, op: ir::Node) -> integer
   -1
 }
 
-// port: capture_adoption.rs fn ReleaseOps::old_record — a bind of a displaced record
+// A fn field's reset, or a struct-valued
+// field's overwrite (loft#1877): a bind of a displaced record
 // (`___oldrec_N = …`, not null) whose type has a cascade: `t * 2^32 + cascade`, -1 for none.
 fn old_record(b: ir::Bundle, f: ir::Function, op: ir::Node) -> integer {
   match scope_fn::unspan(op) {
@@ -1024,9 +1031,9 @@ fn handed_locals_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, child_rec: in
   }
 }
 
-// port: capture_adoption.rs fn ReleaseOps::unless_own_build — a displaced record this frame
-// itself built (a `___clos_N` of its type, by identity) is left behind: that local is emptied and
-// no cascade runs.
+// loft#2284: a displaced fn-field
+// record this frame itself built (a `___clos_N` of its type, by identity) is left behind: that
+// local is emptied and no cascade runs.
 fn unless_own_build(rx: ReleaseOps, t: integer, cascade: ir::Node, f: ir::Function) -> ir::Node {
   if rx.eq_ref == opt_names::NONE || rx.ops.null_ref_sentinel == opt_names::NONE {
     return cascade;
@@ -1189,6 +1196,8 @@ pub fn free_record_in_omitting_arms(op: ir::Node, r: integer, f: ir::Function, t
         return op;
       }
       out: vector<ir::Node> = [for x in release { x }];
+      // Widened before it is wrapped: an `Insert` hides a bare def-number from the block-result
+      // fn-ref pair completion (loft#1469).
       out += [widen_bare_fn_ref(op, tp) ?? op];
       ir::NdInsert { items: out }
     }
@@ -1370,7 +1379,8 @@ fn adoption_owner_index(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g
 
 // port: capture_adoption.rs fn owning_record_locals — the closure-record locals whose cascade
 // releases the store capture `v` names (`@FR-L-CapOwn`), read off the same grouping the
-// borrow-marking reads.  A scalar argument a closure mutates lives in a shadow cell
+// borrow-marking reads: a record local is null until its build runs, so it witnesses that the
+// cascade replacing the frame's free will happen (loft#1464).  A scalar argument a closure mutates lives in a shadow cell
 // (`__bx_<name>`) whose record attribute keeps the argument's name: the shadow answers to it
 // (loft#2639, `LOFT_NO_SHADOW_CELL_OWNER=1` matches the shadow's own name only).
 pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer) -> vector<integer> {
@@ -1491,6 +1501,8 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
     if record < 0 || !ir::def_label(b.data.definitions[record]!).starts_with("__closure_") {
       continue;
     }
+    // A fn field's UNION record carries every lambda's captures; a build writes only its own
+    // (loft#1874).
     united = ir::def_label(b.data.definitions[record]!).starts_with("__closure_u_");
     for at in b.data.definitions[record]!.attributes {
       a = at#index;
@@ -1547,7 +1559,9 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
   AdopterSets { groups: out, never: never }
 }
 
-// port: capture_adoption.rs fn adopted_store_key — `(capture, generation)`, or the unique
+// A build that names no capture the field's name
+// resolves to (a yielded lambda's record names the copy it took, loft#1676) keys alone:
+// `(capture, generation)`, or the unique
 // `(NONE, record_local << 16 | a)` that groups with nothing; as `capture * 2^32 + second`.
 fn adopted_store_key(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record_local: integer, record: integer, a: integer) -> integer {
   unique = scope_fn::NONE * 4294967296 + record_local * 65536 + a % 65536;
@@ -1597,6 +1611,7 @@ fn record_held_by_a_leaving_record(s: scope_scan::Scopes, b: ir::Bundle, f: ir::
 
 // port: capture_adoption.rs fn closure_record_leaves_frame — does closure-record local `v` leave
 // this frame: its own store delivered, or held through a captured fn-ref by a record that is?
+// Gated on `v` being a closure record, `τ?` peeled, the same shape (`@FR-N-Shape`).
 pub fn closure_record_leaves_frame(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   closure = match scope_fn::base(scope_fn::tp(f, v)) {
     TyReference { n: r } => ir::def_label(b.data.definitions[r]!).starts_with("__closure_"),
@@ -1682,7 +1697,8 @@ fn set_latest(latest: vector<scope_scan::VarList>, g: integer, held: vector<inte
 }
 
 // port: capture_adoption.rs fn claimed_into_delivered — the closure records CLAIMED into a
-// struct the return delivers (loft#1867): `record = OpChildRec(<field of the host>, _)` with the
+// struct the return delivers (loft#1867, `@FR-L-CapOwn` with `@FR-L-Escape`):
+// `record = OpChildRec(<field of the host>, _)` with the
 // host the return buffer, a returned local or an argument.
 pub fn claimed_into_delivered(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function) -> vector<integer> {
   body = s.def_code;
@@ -1896,7 +1912,7 @@ fn returned_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   if len(hoisted) > 0 {
     hoisted_walk(body, hoisted, delivered);
   }
-  #ends "inherited"
+  #ends "delivered walks a finite IR tree: each node popped pushes only its own sub-nodes"
   while len(delivered) > 0 {
     v = delivered[len(delivered) - 1]!;
     delivered.remove(len(delivered) - 1);
@@ -2010,8 +2026,9 @@ fn is_fn_link(f: ir::Function, v: integer) -> boolean {
 }
 
 // port: capture_adoption.rs fn link_written_closure_records — the closure records a function
-// writes OUT through a `&fn(…)` link, less those a later write to the same link in the same
-// straight line of operators supersedes.
+// writes OUT through a `&fn(…)` link (loft#1443), less those a later write to the same link in
+// the same straight line of operators supersedes.  A write through a link is a delivery, as a
+// `return` is: a `&τ` variable is used exactly like a τ variable (`@FR-B-Ref-Uniform`).
 pub fn link_written_closure_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function) -> vector<integer> {
   any = false;
   for v in 0..scope_fn::count(f) {
@@ -2071,7 +2088,7 @@ fn link_walk(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node,
 fn records_of_link_write(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<integer>) {
   sources: vector<integer> = [];
   delivered: vector<ir::Node> = [value];
-  #ends "inherited"
+  #ends "delivered walks a finite IR tree: each node popped pushes only its own sub-nodes"
   while len(delivered) > 0 {
     cur = delivered[len(delivered) - 1]!;
     delivered.remove(len(delivered) - 1);
@@ -2113,11 +2130,14 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
     return false;
   }
   match scope_fn::base(at.typedef[0] ?? ir::TyVoid) {
+    // A `__cell_<T>` boxed for this closure is the record's alone, where this frame declares the
+    // binding; a nested lambda relaying it outward has none (loft#1236).
     TyReference { n: cell } => if cell >= 0 && ir::def_label(b.data.definitions[cell]!).starts_with("__cell_") && scope_fn::var(f, at.name) >= 0 {
       return true;
     },
     _ => {}
   }
+  // A record confined to one loop pass outlives nothing it captured (loft#1610).
   if scope_fn::has(builds.pass_confined, record) {
     return false;
   }
@@ -2125,6 +2145,8 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
   }
+  // A capture no statement of this frame assigns is a RELAY from an enclosing closure record,
+  // no binding of this frame (loft#2504).
   if !scope_fn::has(builds.assigned, v) && env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") == null {
     return false;
   }
@@ -2135,7 +2157,8 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   }
   // loft#2835 — a struct reference with deps is a VIEW into another binding's store, and one
   // the loop binds again names a different place each pass: the frame keeps the backing's
-  // release, so the record borrows it (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` adopts it).
+  // release, so the record borrows it: `@FR-O-Proxy` asks copy, and a view only withholds the
+  // record's free (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` adopts it).
   if env_variable("LOFT_NO_CAPTURED_VIEW_BORROWS") == null && scope_fn::has(builds.rebound_in_loop, v) {
     vt = scope_fn::tp(f, v);
     if (scope_fn::base(vt) is TyReference) && len(scope_fn::depend(vt)) > 0 {
@@ -2145,7 +2168,11 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   frame_owns_capture_store(f, v)
 }
 
-// port: capture_adoption.rs fn frame_owns_capture_store
+// Does the frame own the store behind
+// local `v`, directly or through the backing local a collection VIEW depends on (a vector
+// local's `__vdb_N`, loft#1308)?  `@FR-O-Proxy` asks free: the frame's scope-exit free stands
+// or the record's cascade takes it over.  A `??` temp's join owners, and a JOIN of more than one
+// dep, are owned only when every arm's store is the frame's (loft#1721).
 fn frame_owns_capture_store(f: ir::Function, start: integer) -> boolean {
   v = start;
   for _ in 0..8 {
@@ -2178,7 +2205,7 @@ fn frame_owns_capture_store(f: ir::Function, start: integer) -> boolean {
   false
 }
 
-// port: capture_adoption.rs fn owner_slot_takes — loft#2131: the build hands capture `c` to
+// loft#2131, loft#2132: the build hands capture `c` to
 // the record's OWNER slot (the record borrows `c` but the frame's holder of it is handed over).
 pub fn owner_slot_takes(b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, record: integer, c: integer) -> boolean {
   nm = scope_fn::name(f, c);

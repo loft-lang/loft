@@ -1,0 +1,23 @@
+cell	function	rung	answer	report	why
+ctl_terrain_idx	terrain_idx	ok	6	-	the right call: column 2 of row 1 in a map 4 wide
+terrain_idx_col_row_swapped	terrain_idx	5	9	-	row and column the wrong way round answer the index of another cell
+terrain_idx_column_past_the_width	terrain_idx	5	5	-	column 5 of a map 4 wide answers index 5, which is column 1 of the row after
+terrain_new_negative_width	terrain_new	5	0 0.00	-	a negative width answers a map of no cells, and a height sampled on it is 0, as on a flat map at sea level
+ctl_terrain_center	terrain_center	ok	400.00 692.82	-	the right call: column 1 of row 2
+terrain_center_col_row_swapped	terrain_center	5	1000.00 346.41	-	row and column the wrong way round answer the centre of another cell
+terrain_center_tile_zero	terrain_center	5	0.00 0.00	-	a tile of no size puts every cell at the origin, where cell (0, 0) is
+terrain_flow_to_before_hydrology	terrain_flow_to	5	2 1	-	before `terrain_hydrology` every cell answers itself, as a cell with nowhere to drain does; documented
+ctl_terrain_flow_to	terrain_flow_to	ok	1 1	-	the right call: on a ramp that rises to the east, (2, 1) drains to (1, 1)
+terrain_flow_to_column_past_the_width	terrain_flow_to	5	5 0	-	column 6 of a map 4 wide reads the flow of another cell and answers (5, 0), which is not on the map either
+ctl_terrain_vnoise	terrain_vnoise	ok	true	-	the right call: at a whole number of wavelengths the noise is the hash of that point
+terrain_vnoise_wavelength_zero	terrain_vnoise	4	null	-	a wavelength of 0 answers null, which is no noise value
+ctl_terrain_fbm	terrain_fbm	ok	true	-	the right call: one octave is the noise spread over -1 to 1
+terrain_fbm_no_octaves	terrain_fbm	5	0 0	-	no octaves answer 0 at every point, the middle of the range
+terrain_fbm_wavelength_zero	terrain_fbm	5	0 0	-	a wavelength of 0 answers 0 at every point: the null `terrain_vnoise` gives is turned into the middle of the range
+ctl_terrain_blend_h	terrain_blend_h	ok	50.00	-	the right call: a flat map 50 m up
+terrain_blend_h_outside_the_map	terrain_blend_h	5	50.00	-	a point 90 km off the map answers the height of the map's edge
+ctl_terrain_surface_at	terrain_surface_at	ok	1	-	the right call: a plain is material 1
+terrain_surface_at_material_not_in_types	terrain_surface_at	5	0	-	cells of material 7 with 3 types given answer material 0, the sea
+terrain_surface_at_material_minus_one	terrain_surface_at	5	2	-	cells of material -1 are read as the last type, and material 2, rock, is answered
+ctl_terrain_edge_cross	terrain_edge_cross	ok	800.00 69.28	-	the right call: 69.28 m to one side of the middle of the shared edge
+terrain_edge_cross_not_adjacent	terrain_edge_cross	5	600.00 69.28	-	two cells that share no edge answer a crossing 69.28 m from the point halfway between them

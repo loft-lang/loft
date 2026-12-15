@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I64 — Bytecode compiler (IR to bytecode): the analyses every backend asks
 
-//! @PLN157 P3 (loft#1426 M3) — the "provably non-sentinel" fact, and the float
+//! @PLN157 P3 — the "provably non-sentinel" fact, and the float
 //! compares it lets the emitter simplify.
 //!
 //! loft's float null is NaN, and loft's `<`/`<=`/`==` define a total order in
@@ -421,7 +421,7 @@ fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
     data.nn_memo
         .with(|m: &mut NnMemo| m.returns.insert(d_nr, false));
     let vars = non_sentinel_vars(data, def.variables(), def.code());
-    // A `Loop` tail is no exit (`(R-TailSelf)`'s frame loop returns only from inside it), so
+    // A `Loop` tail is no exit (`@FR-R-TailSelf`'s frame loop returns only from inside it), so
     // the `return`s below are every exit.
     let tail = def.code().tail();
     let mut every_exit = matches!(tail.unspan(), Value::Loop(_)) || non_sentinel(data, &vars, tail);
@@ -480,7 +480,7 @@ fn non_negative_literal(v: &Value) -> bool {
 /// A PARAMETER is never such a local (`@FR-R-Range`: a parameter is never proven by
 /// shape, @C80): the caller's argument is an assignment the body does not show, so a
 /// parameter the body assigns only literals still holds whatever was passed until the
-/// first of them runs (loft#2143).
+/// first of them runs.
 ///
 /// NO self-step induction, deliberately.  An earlier cut admitted
 /// `v = v ± <proven>` (the counted-for counter's shape) on the argument

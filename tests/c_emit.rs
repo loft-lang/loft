@@ -9322,6 +9322,205 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN249 B8 — a file's C unit is a function of its own source and the headers of the files
+/// it uses: built with its libraries placed from their headers, the program's unit equals the
+/// one cut from the whole split build.  The program names a library's record types and its own
+/// (type numbers), a function value with a closure (its number and dispatcher), a library
+/// function that writes a parameter (a body fact the header carries), a store load (the
+/// runtime's feature set), and a library enum read through a chain of fields, whose record
+/// store the unit makes by type number, and a library function whose body a rewrite roots in
+/// a sequence rather than a block (`twice`, answered in the caller's buffer): its header says it
+/// has a body, so the unit calls it as a loft function and judges its own frame by it.  And
+/// a program function whose work buffer is lifted from a library function's body (`run`'s
+/// `vector<character>` from `count`): the unit mints that buffer's store by its wrapper type,
+/// which only the library's parse made.  And calls of a library function that answers its
+/// result buffer on every exit (`rec`), rebound and lifted: whether the caller keeps or frees
+/// that buffer's store is a fact of the callee's body, which its header carries.
+/// @falsified-at 7032af3861 with `Cx::type_number` answering the literal: the unit read
+/// `loft_database_typed(cx, &v0_b, 16, 106)` where the cut reads `107`.
+/// @falsified-at 0e026b4bb6 four ways: `Data::has_loft_body` reading a block only (the placed
+/// build refused `twice` as native); no wrapper made at placement (`run`'s buffer minted as type
+/// 65535); the header's buffer verdicts unread (a `loft_free_var_distinct` of `q` and of a lift
+/// the cut does not have); the rebind witness asking whether the callee has code (the buffer
+/// dropped from a rebind's kept stores).
+#[test]
+fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("unit-from-headers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::create_dir_all(dir.join("hdr")).expect("header dir");
+    let files = [
+        (
+            "lib/g.loft",
+            "pub struct Def { pub name: text, pub code: vector<integer> }\n\
+             pub struct Data { pub defs: vector<Def> }\n\
+             pub struct Bundle { pub data: Data, pub tag: integer }\n\
+             pub fn walk(xs: vector<integer>, f: fn(integer)) {\n  for x in xs { f(x); }\n}\n\
+             pub fn mark(d: Def) {\n  d.code += [9];\n}\n",
+        ),
+        (
+            "lib/ld.loft",
+            "pub struct Box {\n  pub n: integer,\n  pub ks: vector<integer> = [],\n  \
+             pub name: text = \"box{$.n}\"\n}\n\
+             pub fn mk(n: integer) -> Box { Box { n: n } }\n\
+             pub enum Tok { Gt, Shr, Id { pub name: text } }\n\
+             pub struct Toks { pub src: vector<Tok>, pub pos: integer }\n\
+             pub fn twice(t: Toks) -> Toks {\n  p = Toks { src: [], pos: 0 };\n  \
+             for i in 0..len(t.src) {\n    k = t.src[i];\n    if k is Shr {\n      \
+             p.src += [Gt, Gt];\n    } else {\n      p.src += [k];\n    }\n  }\n  p\n}\n\
+             pub struct Rec { pub n: integer, pub v: vector<integer> }\n\
+             pub fn rec(n: integer) -> Rec {\n  r = Rec { n: n, v: [] };\n  \
+             for i in 0..n {\n    r.v += [i];\n  }\n  r\n}\n\
+             pub fn count(t: text) -> integer {\n  r: vector<character> = [];\n  \
+             for c in t {\n    r += [c];\n  }\n  len(r)\n}\n\
+             pub fn load_into(b: Box, path: text) -> boolean { store_load(b, path) }\n",
+        ),
+        (
+            "lib/h.loft",
+            "pub enum Ty {\n  TyVoid,\n  TyInt { pub bits: integer },\n  \
+             TyRef { pub n: integer, pub dep: vector<integer> }\n}\n\
+             pub struct Attr { pub name: text, pub typedef: vector<Ty> }\n\
+             pub struct Def { pub name: text, pub attributes: vector<Attr> }\n\
+             pub struct Data { pub definitions: vector<Def> }\n\
+             pub struct Bundle { pub data: Data }\npub struct Store { pub b: Bundle }\n\
+             pub fn def(st: Store, d: integer) -> Def {\n  st.b.data.definitions[d]!\n}\n",
+        ),
+        (
+            "main.loft",
+            "use g;\nuse h;\nuse ld;\n\nstruct Local { a: integer, b: text }\n\n\
+             fn value_of(st: h::Store, d: integer) -> h::Ty {\n  \
+             h::def(st, d).attributes[0]!.typedef[0] ?? h::TyVoid\n}\n\n\
+             fn bits(t: h::Ty) -> integer {\n  match t {\n    TyInt { bits } => bits,\n    \
+             _ => 0\n  }\n}\n\n\
+             fn total(b: g::Bundle) -> integer {\n  defs = b.data.defs;\n  state = [0, 0];\n  \
+             g::walk(defs[0].code, fn(n: integer) {\n    state[0] = state[0]! + n;\n    \
+             state[1] = len(defs);\n  });\n  state[0]! + state[1]! * 0\n}\n\n\
+             fn marked(b: g::Bundle) -> integer {\n  kept = b.data.defs;\n  g::mark(kept[0]!);\n  \
+             len(kept[0]!.code) * 10 + len(b.data.defs[0]!.code)\n}\n\n\
+             fn run(t: text) -> integer {\n  ld::count(t)\n}\n\n\
+             fn sizes() -> integer {\n  r = ld::rec(1);\n  s = 0;\n  for i in 0..4 {\n    \
+             r = ld::rec(i);\n    s += len(ld::rec(i).v);\n    q = ld::rec(i);\n    \
+             s += q.n;\n  }\n  s + r.n\n}\n\n\
+             fn main() {\n  n = 0;\n  for t in [\"ab\", \"xyz\"] {\n    n += run(t);\n  }\n  b = g::Bundle { data: g::Data { defs: [g::Def { name: \"a\", code: [3, 4] }, \
+             g::Def { name: \"b\", code: [] }] }, tag: 1 };\n  \
+             ls = [Local { a: 1, b: \"x\" }, Local { a: 2, b: \"y\" }];\n  x = ld::mk(3);\n  \
+             if len(arguments()) > 5 && !ld::load_into(x, \"absent.store\") {\n    \
+             println(\"no image\");\n  }\n  \
+             st = h::Store { b: h::Bundle { data: h::Data { definitions: [h::Def { name: \"a\", \
+             attributes: [h::Attr { name: \"x\", typedef: [h::TyInt { bits: 32 }] }] }] } } };\n  \
+             println(\"{total(b)} {marked(b)} {len(ls)} {ls[1].b} {x.name} {bits(value_of(st, 0))} {len(ld::twice(ld::Toks { src: [ld::Shr, ld::Id { name: \"a\" }], pos: 0 }).src)} {n} {sizes()}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let emit = |out: &str, headers: (&str, &std::path::Path)| {
+        let c = dir.join(out);
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_C_UNITS", "1")
+            .env(headers.0, headers.1)
+            .env("LOFT_TRACE_HEADERS", "1")
+            .arg("--lib")
+            .arg(dir.join("lib"))
+            .arg("--native-emit")
+            .arg(&c)
+            .arg(dir.join("main.loft"))
+            .output()
+            .expect("run loft --native-emit");
+        let err = String::from_utf8_lossy(&run.stderr).to_string();
+        assert!(run.status.success(), "{out}: {err}");
+        (fa::read_to_string(&c).expect("read the C"), err)
+    };
+    let hdr = dir.join("hdr");
+    let (whole, _) = emit("whole.c", ("LOFT_WRITE_HEADERS", &hdr));
+    let (placed, trace) = emit("placed.c", ("LOFT_HEADERS", &hdr));
+    assert_eq!(
+        trace.matches("placed from").count(),
+        3,
+        "the libraries are placed from their headers: {trace}"
+    );
+    let unit = |text: &str| -> String {
+        text.split(loft::c::SPLIT_UNIT)
+            .find(|u| {
+                u.starts_with("file ") && u[..u.find("*/").unwrap_or(0)].ends_with("main.loft")
+            })
+            .map(str::to_string)
+            .unwrap_or_default()
+    };
+    let (cut, own) = (unit(&whole), unit(&placed));
+    assert!(
+        cut.contains("n_main"),
+        "the whole build has the program's unit"
+    );
+    let differ: Vec<(&str, &str)> = cut
+        .lines()
+        .zip(own.lines())
+        .filter(|(a, b)| a != b)
+        .take(4)
+        .collect();
+    assert!(
+        cut == own,
+        "the unit differs from the cut ({} lines against {}): {differ:?}",
+        own.lines().count(),
+        cut.lines().count()
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 B8 — a split build answers as the one-unit build where a unit carries a static table
+/// that names the type table (an image's sidecar), where nothing parses JSON though every split
+/// unit carries the JSON reader, and where the program names no type at all: the type table is
+/// one unit's, declared by the others, and the reader falls back on the runtime's copy.
+/// @falsified-at b94b47e535 + the feature flags of this change: the split build of the image
+/// program failed to compile (`loft_types` read through a variable in `loft_sidecar104`'s
+/// initializer).
+#[test]
+fn a_split_build_answers_as_one_unit_with_a_sidecar_and_no_parse() {
+    if !have_cc() {
+        return;
+    }
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("split-answers");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for prog in [
+        "scripts/1064-load-keys-text.loft",
+        "scripts/a-json-value-formats-as-its-json-on-every-backend.loft",
+        "docs/33-features.loft",
+    ] {
+        let run = |split: bool| {
+            let mut cmd = loft::platform::process::harness_command(loft);
+            cmd.current_dir(&dir)
+                .env("LOFT_NO_CACHE", "1")
+                .env_remove("LOFT_PERSIST_TEST_PATH")
+                .arg("--native-c")
+                .arg(root.join(prog));
+            if split {
+                cmd.env("LOFT_C_UNITS", "1");
+            } else {
+                cmd.env_remove("LOFT_C_UNITS");
+            }
+            let out = cmd.output().expect("run loft --native-c");
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).to_string(),
+                String::from_utf8_lossy(&out.stderr).to_string(),
+            )
+        };
+        let one = run(false);
+        let split = run(true);
+        assert!(one.0, "{prog} as one unit: {}", one.2);
+        assert!(split.0, "{prog} split: {}", split.2);
+        assert_eq!(
+            one.1, split.1,
+            "{prog}: the split build answers as one unit"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN229 B0 — a tuple struct is named from its members' shapes (`loft_tup_<code>`), never
 /// numbered by first use: a program that meets another tuple first still names `pair`'s
 /// `(integer, float)` the same, so the units that use it are unchanged.

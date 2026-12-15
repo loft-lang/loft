@@ -27,6 +27,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_if;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -175,7 +176,8 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     _ => {}
   }
   // (`lo..`, an open range, counts to the largest integer, inclusive — the walk stops at it rather
-  // than stepping past it, `i#index == max` tested first.)
+  // than stepping past it, `i#index == max` tested first: an inclusive range stops on the value it
+  // yielded, never representing `till + 1`, `@FR-I-RangeIncl`.)
   open = whole_enum >= 0 || (lo_n != null && hi_n == null);
   if whole_enum < 0 && (lo_n == null || (hi_n == null && !open)) {
     el::refuse(e, "a range that is open, inclusive or starts at no literal");
@@ -282,7 +284,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     last = if hc == null { null } else if incl { hc } else { hc! - 1 };
     end_fits = last != null && last! <= spec.max && last! >= spec.min;
     if !end_fits {
-      ju = el_ex_null::int_arm_union(e, base_in, h.tp);
+      ju = el_ex_if::int_arm_union(e, base_in, h.tp);
       if ju != null {
         elem_t = match ju! { TyOptional { inner: jui } => jui, _ => ju! };
       }
@@ -402,6 +404,7 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
 // no range rule names are refused here; the rest are left to the lowering.
 pub fn range_start_refusal(e: el::El, tp: ir::TypeT) -> text? {
   t = tp;
+  #ends "each round strips one wrapper off a finite type"
   while true {
     match t {
       TyRefVar { inner } => { t = inner; },
@@ -528,6 +531,8 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
 // `StructField` with its name, that value and whether the field is declared nullable, the loop
 // variable set to it, then the body (read once, repeated).  A record, vector or keyed field has
 // no scalar payload and is skipped.  The walk is no loop: `break` and `#count` do not reach it.
+// Its variable is still bound as a loop's, so a later `for f` is no shadowing of a local `f`
+// (loft#1717).
 pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex {
   sv = el_vars::var(vars, name);
   sd = if sv < 0 { -1 } else { match el_types::base(el_types::peel_link(el_vars::tp(vars, sv))) { TyReference { n } => n, _ => -1 } };
@@ -764,6 +769,7 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
 pub fn statement_end(e: el::El, from: integer) -> integer {
   at = from;
   depth = 0;
+  #decreases len(e.p.src) - at
   while at < len(e.p.src) {
     t = e.p.src[at];
     // (A format string's hole opens inside its `StrHole` token and closes on a `}` token.)

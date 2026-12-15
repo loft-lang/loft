@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Reshape` — A KEYED COLLECTION THAT IS A STRUCT FIELD HAS NO WRITABLE KEY: A WRITE TO
+// ITS ELEMENT'S KEY FIELD IS REFUSED, THROUGH A `&` LINK AS THROUGH ANY OTHER NAME (plan 246 W47).
+//
+// `H.s: sorted<E[k]>` makes `E.k` immutable (`set_mutable`), so `r.k = 9` is refused by the check
+// every field write answers (`check_field_write`): a record is made instead.  The port had no
+// such check and wrote the key in place, `[{k:9,v:1}]`, leaving the element under the wrong key
+// with nothing said.
+//
+// Axes this file MOVES:  nothing — one refusal per cell (the CLI runner).
+// Axes it HOLDS FIXED:   a `sorted` field, the element bound by a `&` link, `=`.
+//
+// CHANNEL: the compile diagnostic.
+
+struct E { k: integer, v: integer }
+struct H { s: sorted<E[k]> }
+
+fn main() {
+  h = H { s: [E { k: 1, v: 1 }] };
+  r = &h.s[1];
+  // @EXPECT_ERROR: Cannot write to key field E.k create a record instead
+  r.k = 9;
+  println("{h.s}");
+}

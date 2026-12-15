@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/loop_record.rs` transcribed (`@FR-R-LoopRecord`): a plain no-heap record
+// @I64 — the analyses every backend asks.
+// @PLN91 — `@FR-R-LoopRecord`: a plain no-heap record
 // local declared and minted by a literal inside a loop keeps its store and its record across the
 // passes.  The records are `ir_loop_records::loop_records`'; this writes the answer into the IR:
 // the declaration before the outermost loop and one free after it, the per-pass declaration and
@@ -67,7 +68,7 @@ fn int_of(args: vector<ir::Node>, i: integer) -> integer? {
   ir_pass_tree::int_of(args[i]!)
 }
 
-// port: loop_record.rs fn rewrite_program — every admitted loop record rewritten; answers how
+// Every admitted loop record rewritten; answers how
 // many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_LOOP_RECORD") ?? "0") != "0" || (env_variable("LOFT_NO_LOOP_BUFFER_REUSE") ?? "") != "" {
@@ -120,7 +121,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   total
 }
 
-// port: loop_record.rs fn admit — the admitted records of function `d` the rewrite takes.
+// The admitted records of function `d` the rewrite takes.
 fn admit(b: ir::Bundle, d: integer, found: vector<ir_loop_records::LoopRecord>, apr: opt_apart_records::Plan, ops: Ops) -> vector<Rec> {
   complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
   // A record another rule owns is left to it.
@@ -174,7 +175,7 @@ fn struct_fields(b: ir::Bundle, t: integer) -> vector<ir::DbField> {
   }
 }
 
-// port: loop_record.rs fn record_type — the type number `v`'s mint names (the last walked), -1.
+// The type number `v`'s mint names (the last walked), -1.
 fn record_type(b: ir::Bundle, n: ir::Node, v: integer, ops: Ops) -> integer {
   t = record_type_in(b, n, v, ops);
   if t == -2 { -1 } else { t }
@@ -201,7 +202,7 @@ fn record_type_in(b: ir::Bundle, n: ir::Node, v: integer, ops: Ops) -> integer {
   tp
 }
 
-// port: loop_record.rs fn rewrite — the statement lists under `v` (a block under its spans, and
+// The statement lists under `v` (a block under its spans, and
 // again as the span's child, as `unspan_mut` and `for_each_child_mut` reach it); `hv`/`hs`
 // collect each record whose declaration moved, with the scope it moved to.  After the children,
 // the loops of this block that keep a record get the record's free ahead of every `return`
@@ -229,7 +230,7 @@ fn mine_of(recs: vector<Rec>, ls: integer) -> vector<integer> {
   }
   for i in 1..len(mine) {
     j = i;
-    #ends "inherited"
+    #decreases j
     while j > 0 && mine[j - 1]! > mine[j]! {
       t = mine[j - 1]!;
       mine[j - 1] = mine[j]!;
@@ -259,10 +260,10 @@ fn kept_statements(bl: ir::Block, recs: vector<Rec>, ops: Ops) -> vector<ir::Nod
   }]
 }
 
-// port: loop_record.rs fn free_before_returns — every `return` inside a loop that keeps records
+// Every `return` inside a loop that keeps records
 // `mine` frees them first, unless its own block already frees one ahead of it; a `return` that
 // is no statement of a block becomes a block of the frees and the return, its spans inside it
-// (loft#2681).
+// (loft#2681).  The record outlives its pass, so this is how `@FR-H-FreeAll` holds on that path.
 fn free_before_returns(v: ir::Node, mine: vector<integer>, ops: Ops) -> ir::Node {
   match scope_fn::unspan(v) {
     NdBlock { block } => {
@@ -361,7 +362,7 @@ fn statements(bl: ir::Block, recs: vector<Rec>, ops: Ops, hv: vector<integer>, h
       // `sort_unstable`.
       for i in 1..len(mine) {
         j = i;
-        #ends "inherited"
+        #decreases j
         while j > 0 && mine[j - 1]! > mine[j]! {
           t = mine[j - 1]!;
           mine[j - 1] = mine[j]!;
@@ -386,7 +387,7 @@ fn is_free(ops: Ops, op: integer) -> boolean {
   op >= 0 && (op == ops.free_a || op == ops.free_b || op == ops.free_c)
 }
 
-// port: loop_record.rs fn statement — `stmt` of a block of `scope` (or what replaces it) into
+// `stmt` of a block of `scope` (or what replaces it) into
 // `out`.
 fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: vector<ir::Node>) {
   match scope_fn::unspan(stmt) {
@@ -439,7 +440,7 @@ fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: v
   out += [stmt];
 }
 
-// port: loop_record.rs fn literal_clause — THE LITERAL CLAUSE: a literal's temporary minted
+// THE LITERAL CLAUSE: a literal's temporary minted
 // inside a loop keeps its store across the passes, its mint taken only where it holds no store;
 // answers how many temporaries it kept.
 fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> integer {
@@ -451,11 +452,11 @@ fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: 
   len(kept)
 }
 
-// port: loop_record.rs fn literal_of — the temporary a record literal `n` is built in, seen
+// The temporary a record literal `n` is built in, seen
 // through one-statement blocks; -1 none.
 fn literal_of(n: ir::Node, ops: Ops) -> integer {
   bl = match scope_fn::unspan(n) { NdBlock { block } => block[0]!, _ => { return -1; } };
-  #ends "inherited"
+  #ends "bl steps into its only nested block each round, one level deeper; the IR is a finite tree"
   while len(bl.operators) == 1 {
     bl = match scope_fn::unspan(bl.operators[0]!) { NdBlock { block } => block[0]!, _ => { return -1; } };
   }
@@ -472,7 +473,7 @@ fn literal_of(n: ir::Node, ops: Ops) -> integer {
   }
 }
 
-// port: loop_record.rs struct Lit — the temporaries (each with whether a mint of it stands in a
+// The temporaries (each with whether a mint of it stands in a
 // loop), the locals bound to a literal and their whole views (each to its temporary), and the
 // temporaries declined.
 struct Lit {
@@ -665,7 +666,9 @@ fn lit_check(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) {
   lit_children(b, l, u, in_loop, ops);
 }
 
-// port: Lit::call.
+// port: Lit::call — a mention of a temporary as a call's operand.  Its literal's value may go
+// only where no handle outlives the pass: a loft callee's parameter its return does not borrow
+// (`@FR-O-Borrow`); a native callee, or one whose return depends on it, declines.
 fn lit_call(b: ir::Bundle, l: Lit, op: integer, a: vector<ir::Node>, in_loop: boolean, ops: Ops) {
   x = var_of(a, 0);
   r = root(l, x);
@@ -714,7 +717,7 @@ fn collect_nodes(n: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// port: loop_record.rs fn literal_temporaries — the temporaries of function `d` the literal
+// The temporaries of function `d` the literal
 // clause keeps.
 fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> vector<integer> {
   def = b.data.definitions[d]!;
@@ -780,7 +783,7 @@ fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, 
   out
 }
 
-// port: loop_record.rs fn guard_literal_mints — each literal of a kept temporary takes its mint
+// Each literal of a kept temporary takes its mint
 // only where the temporary holds no store.
 fn guard_literal_mints(v: ir::Node, kept: vector<integer>, ops: Ops) -> ir::Node {
   t = literal_of(v, ops);

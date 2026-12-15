@@ -80,7 +80,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C191](DESIGN_DECISIONS_OWNERSHIP.md#c191--a-link-to-an-element-follows-it-across-an-append-in-its-frame) — A link to an element follows it across an append in its frame
 - [C192](DESIGN_DECISIONS_OWNERSHIP.md#c192--on-a-list-a-removal-through-a-link-is-the-word-remove) — On a list, a removal through a link is the word `#remove`
 - [C193](DESIGN_DECISIONS_OWNERSHIP.md#c193--an-element-handed-with-its-container-follows-it-across-the-callees-growth) — An element handed with its container follows it across the callee's growth
-- [C194](DESIGN_DECISIONS_OWNERSHIP.md#c194--a-whole-write-to-a-plain-name-rebinds-it-only--writes-its-place) — A whole write to a plain name rebinds it; only `&` writes its place
+- [C194](DESIGN_DECISIONS_OWNERSHIP.md#c194--a-name-that-views-a-place-is-not-assigned-only--writes-its-place) — A name that views a place is not assigned; only `&` writes its place
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function
@@ -88,6 +88,8 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C176](DESIGN_DECISIONS_SYNTAX.md#c176--an-operator-definition-is-reached-only-through-its-form) — an `operator` definition is reached only through its form; `a <=> b` is `compare`'s
 - [C199](DESIGN_DECISIONS_SYNTAX.md#c199--a-deviation-from-the-coding-standard-is-a--marker-with-its-reason-read-by-the-compiler) — A deviation from the coding standard is a `#` marker with its reason, read by the compiler
 - [C201](DESIGN_DECISIONS_SYNTAX.md#c201--a-calls-result-nobody-reads-is-a-warning-_--f-drops-it-on-purpose) — A call's result nobody reads is a warning; `_ = f()` drops it on purpose
+- [C203](DESIGN_DECISIONS_SYNTAX.md#c203--a-loop-that-cannot-be-proved-to-end-says-so-with-a-checked-measure-a-counted-one-says-nothing) — A loop that cannot be proved to end says so with a checked measure; a counted one says nothing
+- [C204](DESIGN_DECISIONS_SYNTAX.md#c204--a-plain-enum-is-ordered-by-its-declaration-and-by-nothing-else) — A plain enum is ordered by its declaration, and by nothing else
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies
@@ -143,6 +145,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C155](DESIGN_DECISIONS_FAILURE.md#c155--a-tail-self-call-the-frame-cannot-jump-stays-a-call-with-a-warning-never-silently) — A tail self-call the frame cannot jump stays a call with a warning, never silently
 - [C196](DESIGN_DECISIONS_FAILURE.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner) — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 - [C200](DESIGN_DECISIONS_FAILURE.md#c200--the-exit-code-names-the-phase-that-stopped-the-run-several-outcomes-give-the-most-severe) — The exit code names the phase that stopped the run; several outcomes give the most severe
+- [C202](DESIGN_DECISIONS_FAILURE.md#c202--a-shipped-build-carries-no-assertion-what-it-skips-has-no-effect) — A shipped build carries no assertion; what it skips has no effect
 
 ## Backends, execution and libraries — [DESIGN_DECISIONS_PLATFORM.md](DESIGN_DECISIONS_PLATFORM.md)
 

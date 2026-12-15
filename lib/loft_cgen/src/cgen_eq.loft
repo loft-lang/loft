@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/eq.rs`: `==` on two records by content (`@FR-E-Eq`).  The unit
+// @PLN91 strand 12 U-1 — `==` on two records by content in the C (`@FR-E-Eq`).  The unit
 // writes one `loft_eq{tp}` per type a body compares, each field by its own comparison; the
 // runtime's `loft_eq_*` helpers are the parts every type shares.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

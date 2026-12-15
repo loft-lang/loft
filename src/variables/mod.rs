@@ -35,7 +35,7 @@ mod validate;
 pub(crate) mod walk_replace;
 
 pub use intervals::compute_intervals;
-// @PLAN53 — the aligned V2 allocator is the only allocator; scopes.rs drives
+// The aligned V2 allocator is the only allocator; scopes.rs drives
 // it directly via `assign_slots_v2` + `apply_v2_result`.
 #[allow(unused_imports)]
 pub use slots_v2::{AllocatorResult, SlotAssignment, SlotKind, apply_v2_result, assign_slots_v2};
@@ -134,15 +134,20 @@ struct Iterator {
     /// (parser/fields.rs::parse_key). `#remove` used to rebuild the first spelling by hand
     /// and fall back to `{loop}#index` when it missed — and for a range that fallback names
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
-    /// exist and the compile ended in an arithmetic overflow (loft#1272).
+    /// exist and the compile ended in an arithmetic overflow.
     state_var: u16,
+    /// `@FR-I-LoopNoAssign`, `@FR-B-Ref-Source` — the element this loop's variable stands
+    /// for, spelled as a place of the program's (`units[u#index]`, or by its key
+    /// `h[u.k]`), which the refusals of `u = …` and of a link to `u` name; `None` where the
+    /// walk has no element of the program's own (a range, a text, an iterator).
+    element_place: Option<String>,
     /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
     /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
     /// into a copy; `u16::MAX` until minted.
     step_var: u16,
 }
 
-/// @PLAN28 C4 — borrowed view of the codegen-read fields of one `Variable`,
+/// Borrowed view of the codegen-read fields of one `Variable`,
 /// produced by [`Function::snapshot_var`] for the snapshot encoder.
 #[allow(clippy::struct_excessive_bools)] // mirrors `Variable`'s codegen-read flags
 pub(crate) struct VarSnapshot<'a> {
@@ -186,7 +191,7 @@ pub(crate) struct VarSnapshot<'a> {
     pub scope: u16,
 }
 
-/// @PLAN28 C4 — owned codegen-read fields of one `Variable`, consumed by
+/// Owned codegen-read fields of one `Variable`, consumed by
 /// [`Function::from_snapshot`] on the decode path.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct RestoredVar {
@@ -313,7 +318,7 @@ pub struct Variable {
     /// releases only the callee's per-execution minted store, by identity at scope exit.
     /// Set by `scopes::scan_set`, read by both backends' copy arms (`is_view_elided`).
     view_elided: bool,
-    /// @PLN198 (`@FR-R-TextBorrow`) — a text loop variable that BORROWS its element: its
+    /// `@FR-R-TextBorrow` — a text loop variable that BORROWS its element: its
     /// slot holds a 16-byte `Str` view, as a `text` parameter's does, not an owned `String`.
     /// Set when the function is compiled to bytecode, from the native generator's own
     /// predicate, so it is never stored with the IR.  A reader of the slot's layout asks
@@ -341,7 +346,7 @@ pub struct Variable {
     /// information the IR no longer carries.  A marker rather than `Type::RefVar` on
     /// purpose — RefVar would re-route every read and write through the double
     /// indirection parameters use, slowing every access to carry a compile-time fact.
-    /// See loft#779 / `formal/binding.md` D-bind-8.
+    /// See `@FR-B-Ref-Reshape`.
     amp_link: bool,
     /// This work-ref carries a PLACE handed to a `&` parameter (`bump(v[0])`, `bump(s.h)`):
     /// it holds the place's reference for the call, and the parameter links to it
@@ -465,7 +470,7 @@ pub struct Variable {
     /// as a loop's own variable), and `scope` is the block nesting, which two sibling loops
     /// share.
     pub created_in_loop: u16,
-    /// @PLAN51 Cluster IV: set by `add_defaults` when it synthesises a
+    /// Set by `add_defaults` when it synthesises a
     /// caller-side work-ref for a callee's hidden return-buffer arg.
     /// These work-refs are allocated by the parser as call-site placeholders
     /// (the caller pre-allocates the buffer, the callee writes into it),
@@ -681,7 +686,7 @@ pub(crate) struct CaptureBuilds {
     /// This is the STORE identity `(L-CapOwn)`'s "freed once" needs.  Two records may name one
     /// local and hold two different stores — `s = S{…}; k1 = |…| s.a; s = S{…}; k2 = |…| s.a`
     /// — so the capture NAME cannot decide which of them owns, and grouping by it made one
-    /// borrow a store the other never held (loft#1440's first cut, measured as a leaked `S`).
+    /// borrow a store the other never held (measured as a leaked `S`).
     pub(crate) adopted: crate::fxhash::FxHashMap<u16, Vec<(u16, u32)>>,
     /// Per literal BUFFER: the `(closure record, capture local)` pairs that adopted the store
     /// THAT buffer minted.
@@ -698,6 +703,25 @@ pub(crate) struct CaptureBuilds {
     /// again — a type's dep list is the whole body's, and the reassignment's store is on it —
     /// so the arms are read off the assignment that reached the build.  loft#1725.
     pub(crate) join_arms_at_build: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// The function's captured locals, ascending, listed where these facts are gathered: only
+    /// the parser marks a local captured, and a local made after it starts uncaptured, so the
+    /// list holds for every later question.  `None` where the facts were made otherwise.
+    pub(crate) captured: Option<Vec<u16>>,
+}
+
+impl CaptureBuilds {
+    /// The captured locals of `function`, ascending: the gathered list, or a scan of every
+    /// local where there is none.
+    pub(crate) fn captured_locals(&self, function: &Function) -> std::borrow::Cow<'_, [u16]> {
+        match &self.captured {
+            Some(list) => std::borrow::Cow::Borrowed(list.as_slice()),
+            None => std::borrow::Cow::Owned(
+                (0..function.next_var())
+                    .filter(|&c| function.is_captured(c))
+                    .collect(),
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -751,6 +775,10 @@ pub struct Function {
     /// (a literal's buffer, a call default's owner, a nested such join, `null`).  A local bound
     /// to such a join owns what it holds on every path, so returning it MOVES (loft#2737).
     owned_joins: std::collections::HashSet<u16>,
+    /// `@FR-H-Move` — the owned-join `??` temps whose store a BIND took: the bound local owns
+    /// it, so the temp is reset behind that bind and releases nothing of its own there
+    /// (`scopes::scan_set`).  Set by the parser where it binds a local to such a join.
+    moved_joins: std::collections::HashSet<u16>,
     /// `@FR-H-RefHome` — the stored references to copy out before a local's store is freed:
     /// `[holder, field offset, owner, record type]`, the holder a parameter whose field may
     /// name a record of the store `owner` owns.  Set by `Parser::check_reshape_under_reference`
@@ -842,6 +870,10 @@ pub struct Function {
     /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
     /// convention tells it from a bind.  Carried like `text_payload_views`.
     pub pattern_captures: std::collections::HashSet<u16>,
+    /// The captures an `if x is V { f }` binds (`bind_single_is_captures`,
+    /// `bind_multi_is_captures`): a pattern's capture for `@FR-P-CapNoAssign`, kept apart from
+    /// `pattern_captures` because the copy rule's walk reads that set and does not take these.
+    pub is_captures: std::collections::HashSet<u16>,
     /// The compiler temporaries that stand for an author's `=` (`@FR-B-Copy`): a staged record
     /// update binds each named value to one before any field is written
     /// (`Parser::parse_object_update`), and the update means the copy the author's own
@@ -850,7 +882,7 @@ pub struct Function {
     /// Carried like `text_payload_views`.
     pub author_binds: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
-    /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
+    /// `g = vs[0].h` — `@FR-B-View-Depth`).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
     /// scope pass copies it with `OpReplaceKeyed` (`(H-Materialise)`).  A `&` link is not
     /// here: it is refused at the disturbance, never copied.  Carried like
@@ -1191,6 +1223,7 @@ impl Function {
             capture_placeholders: std::collections::HashSet::new(),
             join_owners: HashMap::new(),
             owned_joins: std::collections::HashSet::new(),
+            moved_joins: std::collections::HashSet::new(),
             ref_evacuations: Vec::new(),
             ref_named: Vec::new(),
             name: name.to_string(),
@@ -1206,6 +1239,7 @@ impl Function {
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             pattern_captures: std::collections::HashSet::new(),
+            is_captures: std::collections::HashSet::new(),
             author_binds: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1253,7 +1287,7 @@ impl Function {
         }
     }
 
-    // ─── @PLAN28 startup-cache snapshot seam (C4) ────────────────────────
+    // ─── Startup-cache snapshot seam ─────────────────────────────────────
     //
     // The variable table is stored in the snapshot as DEBUG SYMBOLS plus the
     // FINAL `stack_pos`.  The codec lives in `src/ir_schema.rs`; these
@@ -1444,7 +1478,7 @@ impl Function {
         // A snapshot is taken AFTER `scopes::check` ran (the stored `code`
         // already carries its free-ops); mark the reconstructed function
         // `done` so a load-path `scopes::check` skips it and does not
-        // double-insert those frees (@PLN11 arc D / @PLAN28 C4 insight).
+        // double-insert those frees.
         f.done = true;
         f
     }
@@ -1509,6 +1543,7 @@ impl Function {
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.pattern_captures.clone_from(&other.pattern_captures);
+        self.is_captures.clone_from(&other.is_captures);
         self.author_binds.clone_from(&other.author_binds);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
@@ -1523,6 +1558,7 @@ impl Function {
         self.join_owners.clear();
         self.join_owners.clone_from(&other.join_owners);
         self.owned_joins.clone_from(&other.owned_joins);
+        self.moved_joins.clone_from(&other.moved_joins);
         self.ref_evacuations.clone_from(&other.ref_evacuations);
         self.ref_named.clone_from(&other.ref_named);
         // CARRIED: pass 1 promotes a `text?` local to a hidden work buffer and pass 2 reads
@@ -1623,6 +1659,7 @@ impl Function {
             capture_placeholders: other.capture_placeholders.clone(),
             join_owners: other.join_owners.clone(),
             owned_joins: other.owned_joins.clone(),
+            moved_joins: other.moved_joins.clone(),
             ref_evacuations: other.ref_evacuations.clone(),
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
@@ -1641,6 +1678,7 @@ impl Function {
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             pattern_captures: other.pattern_captures.clone(),
+            is_captures: other.is_captures.clone(),
             author_binds: other.author_binds.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -1672,7 +1710,7 @@ impl Function {
             // Starting at 0 here handed `promote_monomorph_tuple_return` the `__ref_1` the
             // template's tuple-member copy had already claimed, retyping the member's backing
             // into the return record while `t` still depended on it — the caller read zeroes
-            // (the join of loft#1361 and the @FR-F-Ret walk, 2026-09-05).  Past the carried
+            // (the join of the tuple-member copy and the @FR-F-Ret walk).  Past the carried
             // names, a monomorph-time mint is always new; the empty sets keep the before/after
             // snapshots the passes take (`work_texts()`) meaning "minted here".
             work_text: Self::highest_minted(other, "__work_"),
@@ -1740,6 +1778,7 @@ impl Function {
             source_places: Vec::new(),
             state_var: u16::MAX,
             step_var: u16::MAX,
+            element_place: None,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -2144,6 +2183,33 @@ impl Function {
             c = self.loops[c as usize].inside;
         }
         out
+    }
+
+    /// Record the place of the element the current loop's variable stands for
+    /// (`Iterator::element_place`).  No-op when there is no active loop, matching `set_loop`.
+    pub(crate) fn set_loop_element_place(&mut self, place: Option<String>) {
+        if self.current_loop == u16::MAX || self.current_loop as usize >= self.loops.len() {
+            return;
+        }
+        self.loops[self.current_loop as usize].element_place = place;
+    }
+
+    /// The place of the element the active loop variable `var_nr` stands for.
+    pub(crate) fn loop_element_place(&self, var_nr: u16) -> Option<&str> {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == var_nr {
+                return self.loops[c as usize].element_place.as_deref();
+            }
+            c = self.loops[c as usize].inside;
+        }
+        // A loop already closed — a `-> &τ` exit is checked after the body: the last loop that
+        // had this variable, as the self-host's `loop_places` list answers.
+        self.loops
+            .iter()
+            .rev()
+            .find(|l| l.variable == var_nr)
+            .and_then(|l| l.element_place.as_deref())
     }
 
     pub fn loop_on(&self, var_nr: u16) -> u8 {
@@ -2731,7 +2797,7 @@ impl Function {
             // `τ?` over a substituted `τ` stays `τ?` (@FR-N-Shape: the arm the catch-all
             // below would take, named so the shape test sees the wrapper) — through the
             // idempotent former, because `T? [T ↦ integer?]` is `integer?`, never `integer??`
-            // (@FR-N-Idem, loft#1771).
+            // (@FR-N-Idem).
             Type::Optional(inner) => Type::optional(Self::subst_type(*inner, tv_nr, concrete)),
             // An open instance of a generic ENUM (@PLN165 D8), as `Type::substitute` reads it.
             Type::Enum(d, mixed, deps) if d == tv_nr => match concrete.base() {
@@ -2782,8 +2848,8 @@ impl Function {
     /// caller. Without that, the timeline recorded deps being ADDED and never REMOVED — so a
     /// borrow that gets promoted to an owner looked like a variable that was born owned, and
     /// the promotion site could only be found by reading every `make_independent` call by
-    /// hand. That is exactly how @PLN130's F1 had to be tracked down: the container-destroying
-    /// free came from a dep strip the instrument could not show.
+    /// hand. That is exactly how one container-destroying free had to be tracked down: it came
+    /// from a dep strip the instrument could not show.
     #[track_caller]
     pub fn make_independent(&mut self, var_nr: u16, remove: u16) {
         if crate::log_config::type_timeline_target().is_some() {
@@ -3025,7 +3091,7 @@ impl Function {
         self.variables[var_nr as usize].uses
     }
 
-    /// Number of variables in this function's table (@PLN107 — for the dead-store walk).
+    /// Number of variables in this function's table (for the dead-store walk).
     #[must_use]
     pub fn var_count(&self) -> usize {
         self.variables.len()
@@ -3042,9 +3108,9 @@ impl Function {
     /// Return the lowest byte offset at which a new variable slot can safely be placed —
     /// i.e. the maximum end-byte of all variables that already have an assigned slot.
     ///
-    /// Currently unused in production code.  Retained for Step 3 of the stack-slot
-    /// assignment plan (`assign_slots` in ASSIGNMENT.md): the linear-scan pass will use
-    /// this to find the next free position when no expired slot is available for reuse.
+    /// Currently unused in production code.  The linear-scan slot assignment
+    /// (`assign_slots`) could use it to find the next free position when no expired slot
+    /// is available for reuse.
     ///
     /// Note: a naive guard that advances `stack.position` to this value inside
     /// `generate_set` was attempted and reverted — it broke the bridging invariant
@@ -3689,7 +3755,7 @@ impl Function {
         // `_elm_5` can meet pass 1's `_elm_5` at another element SHAPE.  Pass 1's code is
         // discarded, so that type is no fact: pass 2's wins.  Kept the old way, a correct
         // program was refused — `c = v` on a `vector<vector<integer>>` followed by a deeper
-        // literal: "Variable '_elm_5' cannot change type" (found by loft#1739's guard).  Only
+        // literal: "Variable '_elm_5' cannot change type".  Only
         // a SHAPE conflict, and only these families: another family can mint the same site
         // twice on purpose and read pass 1's type (a multi-pattern capture keeps its local `τ?`).
         // loft#2340 — a value literal's accumulator `_vec_N` is the same case: a literal written
@@ -3866,7 +3932,7 @@ impl Function {
             // pass 2), so the same NAME can denote a DIFFERENT site per pass. Keeping
             // pass 1's type then hands pass-2 code a contradicting temp — the routing
             // `add_tile` corruption: `txs as integer ?? -1`'s temp kept a pass-1
-            // `ref(Img)` type, mis-emitting native (`E0605 as DbRef`) AND mis-reading
+            // `ref(Img)` type, mis-emitting native AND mis-reading
             // interp (a silent wrong value). A user variable keeps the old behaviour
             // (its name IS its cross-pass identity; type evolution has its own checks).
             // A discharge hoist is a generated temp under either spelling
@@ -4204,6 +4270,17 @@ impl Function {
         self.owned_joins.contains(&var_nr)
     }
 
+    /// Record that a bind took the owned-join `??` temp `tmp`'s store (see `moved_joins`).
+    pub fn set_join_moved(&mut self, tmp: u16) {
+        self.moved_joins.insert(tmp);
+    }
+
+    /// Did a bind take the store of the owned-join `??` temp `var_nr`?
+    #[must_use]
+    pub fn is_join_moved(&self, var_nr: u16) -> bool {
+        self.moved_joins.contains(&var_nr)
+    }
+
     /// The other stores `var_nr` — a `??` temp — may deliver; empty for every other local.
     #[must_use]
     pub fn join_owners(&self, var_nr: u16) -> &[u16] {
@@ -4342,7 +4419,7 @@ impl Function {
         // result is owned; pass 2 knows the body hands back what it CAPTURED and says so.
         // Keeping the first answer is what left the call site with an empty dep for a store
         // the outer scope still owns — the bind adopted it and scope exit released it, while
-        // `(L-CapHeap)` says a captured heap value is shared (loft#1181).  Same base type
+        // `@FR-L-CapHeap` says a captured heap value is shared.  Same base type
         // either way, so the frame the two passes lay out is unchanged.
         let adopt_fnref_ret = matches!(
             (var_tp, type_def),
@@ -4370,7 +4447,7 @@ impl Function {
             self.trace_type_change(var_nr, &met, "change_var_type(fn-ref const parameters)");
             self.variables[var_nr as usize].type_def = met;
         }
-        // @P376 — assigning the `Never` poison (an errored struct construction,
+        // Assigning the `Never` poison (an errored struct construction,
         // pass 2) to an as-yet-`Unknown` variable must OVERWRITE it to `Never`,
         // NOT take the early-return below.  `is_equal(Unknown, Never)` is true,
         // so without this guard the poison is dropped, the variable stays
@@ -4429,7 +4506,7 @@ impl Function {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);
         }
-        // @PLN25 (N-Decl): `Optional(τ)` and `τ` share sentinel storage, so storing a
+        // @PLN25 `@FR-N-Decl`: `Optional(τ)` and `τ` share sentinel storage, so storing a
         // non-null `τ` into a nullable `τ?` slot is NOT a type change — accept and KEEP the
         // nullable slot type (do not narrow it to non-null). This is what makes nullable
         // LOCALS usable (`x: integer? = 5`); without it `change_var` rejected the assignment
@@ -4437,7 +4514,7 @@ impl Function {
         // target ← `τ?`) is the `(N-Store)` violation, caught at the store site before here.
         // Gate-OFF inert: the postfix `?` is a no-op so `var_tp` is never `Optional`.
         if let Type::Optional(inner) = var_tp
-            // @PLN25 (N-Idem): peel the SOURCE too — `Optional(τ) ← Optional(τ)` (e.g. a
+            // @PLN25 `@FR-N-Idem`: peel the SOURCE too — `Optional(τ) ← Optional(τ)` (e.g. a
             // `text?` local reassigned from a `text?`-typed if-join whose frame-deps differ)
             // is not a type change. Without `.base()` the source's `Optional` wrapper made
             // `inner.is_equal` fail and change_var wrongly rejected `text? ← text?`.
@@ -4446,7 +4523,7 @@ impl Function {
             self.depend_all(var_nr, type_def);
             return self.is_new(var_nr);
         }
-        // @PLN25 (N-Decl) composed with a TUPLE — element-wise (loft#1034).
+        // @PLN25 `@FR-N-Decl` composed with a TUPLE — element-wise (loft#1034).
         //
         // The rule above says storing a non-null `τ` into a `τ?` slot is not a type change.
         // It peels ONE `Optional`, at the top, so it never saw `(text?, integer) ← (text,
@@ -4560,7 +4637,7 @@ impl Function {
         // `@FR-N-Store`'s question and the assignment seam asks it through the store face
         // BEFORE the retype ever reaches here (`parse_assign_op_inner`).
         //
-        // Sound for the same reason `(N-Decl)`'s arm above is: `Optional(τ)` shares `τ`'s
+        // Sound for the same reason `@FR-N-Decl`'s arm above is: `Optional(τ)` shares `τ`'s
         // slot, so the binding's frame layout is unchanged and only the type record moves.
         // The join of two integer widths is the WIDER one, so `a = 2 as u8; a = v[i]` widens
         // to `integer?`, not `u8?` — a narrower slot would spend a value on the null.  A
@@ -4642,7 +4719,7 @@ impl Function {
             // work-buffer local (control.rs return-deps hoist) re-assigned from a
             // nullable call result; `Optional(τ)` shares `τ`'s sentinel storage, so the
             // buffer carries the null text without a type change.
-            // loft#1372 — and the other direction, `&τ? ← τ`: the link's SLOT is what a write
+            // And the other direction, `&τ? ← τ`: the link's SLOT is what a write
             // through it has to fit, and whether that slot may be absent is `@FR-N-Store`'s
             // question, asked where the value lands, not a RETYPE of the link.  Both sides
             // peel, so `&integer? = 7` and `&integer? = null` are admitted exactly as
@@ -4696,7 +4773,7 @@ impl Function {
                 other => other.base(),
             };
             // Through the RIGHT side's `?` too: a branch joining `null` with a variant is that
-            // variant, optional (`(N-Join)`, loft#1714), and whether it may be absent says no
+            // variant, optional (`@FR-N-Join`), and whether it may be absent says no
             // more about which enum it belongs to than the left side's `?` did.  A non-null
             // destination is still told by `(N-Store)` at the store.
             if let (Type::Enum(parent_d, true, _), Type::Reference(rhs_d, _)) =
@@ -4889,7 +4966,7 @@ impl Function {
     /// → `T`) `as` is the right instrument, which is what it was written for.
     fn reject_retype(&self, var_nr: u16, type_def: &Type, data: &Data, lexer: &mut Lexer) {
         let var_tp = &self.variables[var_nr as usize].type_def;
-        // `Never` is the POISON an already-reported expression leaves behind (@P376), not
+        // `Never` is the POISON an already-reported expression leaves behind, not
         // a type the author wrote — there is no source spelling for it, so "cannot change
         // type from integer to never; use a new variable name or cast with 'as'" advertises
         // a cure (`as never`) that cannot be written and buries the root error under it.
@@ -5027,13 +5104,22 @@ impl Function {
         swap_map_indices(&mut self.owner_witness, a, b);
     }
 
-    /// @PLAN59 (H1): drop a var from the argument set — used to retire the
+    /// Drop a var from the argument set — used to retire the
     /// signature-time `__retbuf` placeholder when `ref_return` promotes a
     /// real local into the buffer role (the promoted local takes the
     /// placeholder's attribute; `arguments()` then yields the promoted var
     /// in the same last position by number order).
     pub fn retire_argument(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].argument = false;
+    }
+
+    /// Take back [`Self::become_argument`]: the variable is a local again, with the two other
+    /// flags that call sets restored to what they held before it.
+    pub fn undo_become_argument(&mut self, var_nr: u16, defined: bool, stack_allocated: bool) {
+        let var = &mut self.variables[var_nr as usize];
+        var.argument = false;
+        var.defined = defined;
+        var.stack_allocated = stack_allocated;
     }
 
     /// The record a whole-value bind `v = src` COPIES (`@FR-B-Copy`), or `None` where it copies
@@ -5103,8 +5189,8 @@ impl Function {
     /// replace a place that OWNS its store, so the store it displaces is released?  A `&`
     /// parameter names its caller's place, which owns.  A local link writes the variable it
     /// names (`B-OutOfLine`), and only an owner's store is its to release: a link whose every
-    /// target borrows — a by-value parameter (`cur = &n` on `n: N`, `@FR-F-ParamRebind`), a
-    /// view (`v = h.next; c = &v`) — leaves the store it showed with its owner.  Every
+    /// target borrows — a view (`v = h.next; c = &v`) — leaves the store it showed with its
+    /// owner.  A by-value parameter is never linked whole (`@FR-B-Ref-Source`).  Every
     /// backend's write-back asks this.
     #[must_use]
     pub fn link_target_owns(&self, var: u16) -> bool {
@@ -5124,12 +5210,6 @@ impl Function {
             })
     }
 
-    /// `@FR-F-ParamRebind` — does a whole write through the link `v` release the store it
-    /// displaces?  Not when the link reaches a plain (by-value) parameter: replacing that
-    /// parameter's value only rebinds the callee's name, and the store it held is the
-    /// caller's, which the caller keeps (`cur = &n; cur = &cur.next` walks `n`).  A `&T`
-    /// parameter (`@FR-F-ParamRef`) or a local behind the link is released as before.  Asked
-    /// by all three writers, so they agree (`@FR-O-NoDiverge`).
     /// The variables `v` LINKS to: a `g = &e` local's type is a `RefVar` whose deps name its
     /// target, and a link to a link follows through.  Empty for a variable that is no link.
     #[must_use]
@@ -5150,20 +5230,13 @@ impl Function {
         out
     }
 
+    /// `@FR-B-Ref-Write` — does a whole write through the link `v` release the store it
+    /// displaces?  Only where the place the link names OWNS the store (`link_target_owns`: a
+    /// view behind the link borrows).  Asked by all three writers, so they agree
+    /// (`@FR-O-NoDiverge`).  A link never reaches a by-value parameter whole
+    /// (`@FR-B-Ref-Source`).
     #[must_use]
     pub fn link_write_releases(&self, v: u16) -> bool {
-        // …and only where the place the link names OWNS the store (`link_target_owns`: a view
-        // behind the link borrows): the two halves of one question, asked by every writer.
-        // A link reaching a plain parameter releases nothing — both halves say so, the first
-        // because such a parameter borrows — and `LOFT_LINK_PARAM_RELEASES=1` brings its
-        // release back whole, the defect `@FR-F-ParamRebind` cured.
-        let reaches_plain_param = self
-            .link_targets(v)
-            .iter()
-            .any(|&t| self.is_argument(t) && !matches!(self.tp(t).base(), Type::RefVar(_)));
-        if reaches_plain_param {
-            return crate::keys::link_param_releases();
-        }
         self.link_target_owns(v)
     }
 
@@ -5411,20 +5484,20 @@ impl Function {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].lazy_buffer
     }
 
-    /// @PLN198 — mark text loop variable `var_nr` as a view of its element
+    /// Mark text loop variable `var_nr` as a view of its element
     /// ([`Self::is_text_view`]).
     pub fn mark_text_view(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].text_view = true;
     }
 
-    /// Whether `var_nr` is a text loop variable that borrows its element (@PLN198).
+    /// Whether `var_nr` is a text loop variable that borrows its element.
     #[must_use]
     pub fn is_text_view(&self, var_nr: u16) -> bool {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].text_view
     }
 
     /// Does `var_nr`'s frame slot hold a 16-byte `Str` — a `text` parameter, or a text view
-    /// (@PLN198) — rather than a 24-byte `String`?  The one question every reader of a text
+    /// — rather than a 24-byte `String`?  The one question every reader of a text
     /// slot's LAYOUT asks; `is_argument` alone answered it until a local could be a view.
     #[must_use]
     pub fn holds_str(&self, var_nr: u16) -> bool {
@@ -5439,7 +5512,7 @@ impl Function {
     }
 
     /// Mark `var_nr` as bound with an explicit `&` at a struct-typed projection —
-    /// the author asked for a live link, not a view loft may quietly copy (@PLN130 F9).
+    /// the author asked for a live link, not a view loft may quietly copy.
     /// Mark `var_nr` as a `for` loop's iteration SOURCE holder — see the field's own doc.
     pub fn set_iteration_source(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].iteration_source = true;
@@ -5616,7 +5689,7 @@ impl Function {
         (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].captured
     }
 
-    /// @PLAN51 Cluster IV: mark this variable as a caller-side work-ref
+    /// Mark this variable as a caller-side work-ref
     /// synthesised by `add_defaults` for a callee's hidden return-buffer.
     /// Used by `parse_code`'s preamble null-init loop to ensure these
     /// work-refs receive a `Set(r, Null)` IR regardless of their typedef's
@@ -5658,7 +5731,7 @@ impl Function {
     /// variable names no storage at all.  Without this the orphan still gets a
     /// `Set(v, Null)` preamble and a scope-exit free; the presence of FREES then
     /// flips the tail-`If` emission into the discarded-statement + `Return(Null)`
-    /// shape that returns the null sentinel on native (the @P378 trap).
+    /// shape that returns the null sentinel on native.
     ///
     /// Dropping it from the registry is not the whole retirement, because a
     /// producer other than the bare-call site can have minted it: the `inline ref
@@ -5897,108 +5970,15 @@ impl Function {
                 .any(|a| !a.hidden && a.name == name)
     }
 
-    /// A parameter's last write that nothing reads afterwards — see `test_used`.
-    fn unread_last_write(var: &Variable) -> bool {
-        !var.caller_hidden_buf
-            && !matches!(var.type_def.base(), Type::RefVar(_))
-            && var.write_source != (0, 0)
-            && var.reads() == var.uses_at_write
-            && !var.captured
-            && !var.observed
-    }
-
-    /// @C194 (`@FR-I-Item`) — a loop variable's last write in its iteration that
-    /// nothing read since: the next item rebinds the name, so the write reaches no one, as a
-    /// parameter's last write reaches no one (`unread_last_write`).  Asked when the body ends,
-    /// before the loop restores the write state; a write in a branch was restored already, so
-    /// only one made at the body's own level is pending.  Reported once, on the final pass.
-    pub fn report_unread_loop_write(&self, lexer: &mut Lexer, v: u16) {
-        if v == u16::MAX || (v as usize) >= self.variables.len() {
-            return;
-        }
-        let var = &self.variables[v as usize];
-        // A name never read at all is `never-read`'s, which `test_used` reports.
-        if var.write_source == (0, 0)
-            || var.reads() == 0
-            || var.reads() != var.uses_at_write
-            || var.captured
-            || var.observed
-        {
-            return;
-        }
-        let here = lexer.at();
-        let spelled = self.written_name(v);
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and the next item rebinds it: a \
-             whole write to a loop variable gives the name a value of its own and leaves the \
-             collection as it was",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("write the fields, `{spelled}.f = …`, to change the item"),
-            condition: Some("the collection is meant to change".to_string()),
-            edit: None,
-            concept: "loop variable",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-        lexer.to(here);
-    }
-
-    fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
-        lexer.to(var.write_source);
-        diagnostic!(
-            lexer,
-            Level::Warning,
-            code = "dead-assignment",
-            "Dead assignment — '{}' is never read after this, and a parameter's \
-             assignment stays in this function",
-            spelled,
-        );
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("declare the parameter `{spelled}: &…`"),
-            condition: Some("the caller is meant to see the new value".to_string()),
-            edit: None,
-            concept: "reference",
-            concept_ref: "@F21",
-        });
-        lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "delete the assignment".to_string(),
-            condition: Some("nothing needs the new value".to_string()),
-            edit: None,
-            concept: "dead-code lint",
-            concept_ref: "@F100",
-        });
-    }
-
     pub fn test_used(&self, lexer: &mut Lexer, data: &Data, body: &Value, d_nr: u32) {
         for (nr, var) in self.variables.iter().enumerate() {
             // A `#` marks a name the compiler made (`i#index`), except the per-occurrence
             // binding `name#N` — a second `for i`, a pattern's `e` — which is the user's `i`
             // or `e` and is reported under that spelling.
             let spelled = self.written_name(u16::try_from(nr).unwrap_or(u16::MAX));
-            // A `text` parameter's promoted shadow carries the parameter's writes (its first one
-            // made it), so the parameter's last-write report is asked of the shadow, under the
-            // parameter's name; nothing else is (loft#1816).
+            // A `text` parameter's promoted shadow carries the parameter's writes, and a
+            // parameter is never the target of `=` (`@FR-F-ParamNoAssign`): nothing to report.
             if var.promoted_from != u16::MAX {
-                let name = self.lint_name(u16::try_from(nr).unwrap_or(u16::MAX));
-                if Self::declared_parameter(data, d_nr, name) && Self::unread_last_write(var) {
-                    Self::report_unread_last_write(lexer, var, name);
-                }
                 continue;
             }
             // C23-R12 — a leading `_` is the one meaning that spelling has to a program: "unused
@@ -6065,20 +6045,6 @@ impl Function {
                 && data.drop_hook_nr(*d) != u32::MAX
             {
                 continue;
-            }
-            // loft#1816 — a PARAMETER's last assignment that nothing reads afterwards.  A plain
-            // parameter is this function's own local (calls.md F-ParamRebind), so the value
-            // reaches no one: the dead store `track_write` reports between two writes, here
-            // between the last write and the end of the body.  Only a write made at the body's
-            // own level is still pending here — a branch or a loop restores the state it found
-            // (`restore_write_state`), so a write a later iteration may read is never one.  A
-            // promoted return buffer is the caller's place (calls.md F-Ret), never a dead store,
-            // and so is any argument the signature does not declare.
-            if var.argument
-                && Self::declared_parameter(data, d_nr, &var.name)
-                && Self::unread_last_write(var)
-            {
-                Self::report_unread_last_write(lexer, var, spelled);
             }
             // A method's receiver is exempt: the name `self` is what makes the function a
             // method, so the lint's cures (drop it, name it `_self`) both turn the method into
@@ -6424,7 +6390,7 @@ impl Function {
     ///
     /// So a name that resolves to an argument is STEPPED OVER rather than reused.
     /// Nothing needs that reuse: `__retbuf` is reserved at signature time, so
-    /// `ref_return` no longer re-finds the buffer by work-ref name (@PLAN59 H1), and a
+    /// `ref_return` no longer re-finds the buffer by work-ref name, and a
     /// return site handed a fresh local is delivered into the buffer by the same
     /// `Bind`/substitute leg that already serves every site whose numbering shifted.
     #[track_caller]
@@ -6654,7 +6620,7 @@ impl Function {
     }
 
     /// Record that the store `v` holds may still be NAMED by the work-ref that constructed
-    /// it — the @P378(a) adoption pairing (`Scopes::witness_buffer`), where an inner-scoped
+    /// it — the adoption pairing (`Scopes::witness_buffer`), where an inner-scoped
     /// binding adopts a literal built in a work-ref of an outer scope.
     ///
     /// Two names, one store.  The scope-exit free already asks about it at run time
@@ -6799,7 +6765,7 @@ impl Function {
         let Some(Value::Call(f, args)) = call else {
             return None;
         };
-        if (*f as usize) >= data.definitions.len() || *data.def(*f).code() == Value::Null {
+        if (*f as usize) >= data.definitions.len() || data.is_native_callee(*f) {
             return None;
         }
         data.def(*f)
@@ -6938,12 +6904,12 @@ impl Function {
     /// drop-cascade hook in `scopes.rs`, and the move-elision shortcut in `state/codegen.rs`
     /// — each of which had to be found and taught the veto separately. That is how the
     /// pre-`Set` free in a loop body came to read the proxy without it, landing on the next
-    /// iteration's store (@PLN155 phase 1).
+    /// iteration's store.
     ///
     /// ⚠ This is the PROXY, not the oracle. @FR-O-Oracle's independent derivation is
     /// `use_analysis::ownership_of`, which never consults `deps` — so the two can disagree,
     /// and 8.0 % of emitted frees rest on this predicate with the oracle having nothing to
-    /// say (`make licence-census`, @PLN155 phase 0).
+    /// say (`make licence-census`).
     ///
     /// ⚠ Three sites that free on `deps` do NOT ask this question, and each is marked at its
     /// own site. `Scopes::tuple_owned_elem_frees` reads the proxy off a tuple ELEMENT's type
@@ -7017,8 +6983,8 @@ impl Function {
     /// a never-free binding it made — `OpFreeRefIfDistinct(v, witness)`, which releases `v`'s
     /// store only when it is not the one the witness holds.  Four passes place one: the
     /// owner witness (`__own_<v>`, `@FR-O-Witness`), a rebind parameter (one with a
-    /// `__rbw_<v>` witness), the call-site snapshot of a local a `&` parameter may rebind (`__lift_N`,
-    /// loft#2195) and the write-back of a call's result into an out-of-line field
+    /// `__rbw_<v>` witness), the call-site snapshot of a local a `&` parameter may rebind (`__lift_N`)
+    /// and the write-back of a call's result into an out-of-line field
     /// (`_written_back_N`, `@FR-B-OutOfLine`).  Like [`Self::is_staged_text_temp`], the name
     /// says which pass made the binding and `skip_free` that the pass did mark it.
     #[must_use]
@@ -7213,7 +7179,7 @@ impl Function {
     #[must_use]
     /// Is `v` one of the compiler's own temporaries?  They are all `_`-prefixed, but a user's
     /// name may be too, so a variable a user identifier names is never one (loft#1834) — read
-    /// as one, `fn f(_b: Box)` lost F-ParamRebind and a `_x` literal reading `_x` read the
+    /// as one, `fn f(_b: Box)` was handled as a temporary and a `_x` literal reading `_x` read the
     /// record its re-init had cleared.  A value-struct parameter's shadow (`__tp_<n>`,
     /// `@FR-F-ParamValue`) is not one either: it IS the parameter's value under another name,
     /// a user's variable to every bind that reads it.
@@ -7399,8 +7365,8 @@ impl Function {
     /// slot and free it independently?
     ///
     /// ONE home for a fact three different derivations used to answer separately
-    /// (loft#664): an empty dep list, the `_elm` NAME prefix loft#660 had to match
-    /// on, and the structural "defined by `OpNewRecord`" scan.  Deps alone cannot
+    /// (loft#664): an empty dep list, an `_elm` NAME prefix match,
+    /// and the structural "defined by `OpNewRecord`" scan.  Deps alone cannot
     /// carry it — a dep names the borrow SOURCE, so a borrow with no source
     /// VARIABLE (a vector inside an enum payload is addressed by a field DbRef)
     /// came back with an empty list and read as OWNING, which is a wrong answer
@@ -7411,7 +7377,7 @@ impl Function {
     ///   non-owning slot (a vector-literal element, a lift temp, a rebind backing);
     /// - `skip_free` — the free-time half of the same fact;
     /// - otherwise a non-empty dep list means the value is a view of something
-    ///   else, and a lone SELF dep is the @P302 owned-keyed-local marker.
+    ///   else, and a lone SELF dep is the owned-keyed-local marker.
     #[must_use]
     pub fn owns_store(&self, v: u16) -> bool {
         // `u16::MAX` reaches here from a file-scope construction with no destination
@@ -7789,7 +7755,7 @@ pub fn size(tp: &Type, context: &Context) -> u16 {
 
 /// Stack alignment (in bytes) a value of type `tp` requires so that an
 /// `addr`/`addr_mut::<T>` into the eval stack / frame slot forms a sound,
-/// aligned reference (@PLAN53 cluster 2).
+/// aligned reference.
 ///
 /// Unlike [`size`], this is **not** context-dependent: stack `text` is
 /// either an align-8 `String` (Variable context) or an align-8 `Str`
@@ -7839,7 +7805,7 @@ pub use crate::call_frames::aligned_stack_step;
 mod align_tests {
     use super::*;
 
-    // S2 (@PLAN53 cluster 2): the stack-alignment table.  Text is align-8
+    // The stack-alignment table.  Text is align-8
     // (both `String` and `Str` hold a raw pointer); small types stay tight
     // (align 1/4) so they pack into the holes alignment leaves.
     #[test]
@@ -7852,7 +7818,7 @@ mod align_tests {
         assert_eq!(align(&crate::data::I64), 8);
     }
 
-    // S4 (@PLAN53 cluster 2): the eval-TOS step — every advance rounds up to
+    // The eval-TOS step — every advance rounds up to
     // the 8-byte max-alignment so typed writes always land on their boundary.
     #[test]
     fn aligned_stack_step_contract() {
@@ -7994,7 +7960,7 @@ mod loop_binding_dep_tests {
 /// One home because a coroutine asks it TWICE — which locals become struct fields that
 /// survive a resume, and which are pre-declared at method scope — and both sites spelled it
 /// as a bare `starts_with("__vdb")`.  A keyed literal could not reach a generator at all
-/// until loft#1130 gave `yield` its expected type, and the moment it could, the local it
+/// until `yield` was given its expected type, and the moment it could, the local it
 /// mints was declared inside one `match` arm and read from another (rustc E0425).
 #[must_use]
 pub fn owns_literal_backing_store(name: &str) -> bool {

@@ -78,7 +78,7 @@ impl Scopes<'_> {
     }
 
     /// `@FR-L-CapKeep` at a BUILD in a loop: the statements that hand the record the build is
-    /// about to rebuild to the fn-ref that still names it (loft#1636).
+    /// about to rebuild to the fn-ref that still names it.
     ///
     /// A record is rebuilt in place on every pass, which is right while nothing but the build's
     /// own target names it.  Where another fn-ref of the frame still holds it (a pass that was
@@ -214,7 +214,7 @@ impl Scopes<'_> {
     }
 
     /// `@FR-L-CapKeep` at the END OF A PASS: the statements that release what a loop body's
-    /// fn-ref holds where no other name kept it (loft#1636).
+    /// fn-ref holds where no other name kept it.
     ///
     /// A fn-ref every mention of which lies in this block is dead at its `}`, so the closure it
     /// holds is released there, hooks included, exactly as a record local of the block would
@@ -312,7 +312,7 @@ impl Scopes<'_> {
             // `@FR-H-FreeTwice` — the record's cascade below releases the store each capture
             // slot holds; a frame BACKING that still names that store (`__vdb_N` of a loop-body
             // `w = [...]`) lets go of it first, or the frame's own release of the backing frees
-            // it again (loft#1636's `c3`: the pass nobody kept, then `__vdb_1` at the end).
+            // it again (the pass nobody kept, then `__vdb_1` at the end).
             if crate::keys::pass_end_backing_detach() {
                 for (rec, off, x) in &self.closure_keep.captures {
                     if *rec != r {
@@ -394,8 +394,8 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Vec<Value> {
         // The caller's fn-refs behind the `&fn(…)` parameters are names too: a closure written
-        // out through one is the caller's (loft#1443's shape, which a sweep that asked only the
-        // frame's own names released under the caller).
+        // out through one is the caller's, which a sweep that asked only the frame's own names
+        // would release under the caller.
         let (link_pre, links, link_post) = self.closure_keep_links(function);
         let mut out = link_pre;
         out.extend(
@@ -431,7 +431,7 @@ impl Scopes<'_> {
         out
     }
 
-    /// `@FR-L-CapKeep` at the re-mint of a literal BACKING a record captures (loft#1636): the
+    /// `@FR-L-CapKeep` at the re-mint of a literal BACKING a record captures: the
     /// statements that let the frame's backing go where the record reading it was kept.
     ///
     /// The literal runs ahead of the build in the pass, so by the build the backing would
@@ -701,8 +701,8 @@ impl Scopes<'_> {
         (handover, track)
     }
 
-    /// `@FR-L-CapKeep` at a REBIND of an owning fn-ref local: `(before, after)` the statement
-    /// (loft#1636).  The displaced value is copied aside before, and released after only where
+    /// `@FR-L-CapKeep` at a REBIND of an owning fn-ref local: `(before, after)` the statement.
+    /// The displaced value is copied aside before, and released after only where
     /// no other name of the frame — the local's new value, another holder, a closure record —
     /// holds the same store.  Released, it runs the record's cascade (`OpDropFnRef`) and frees
     /// the store; the copy is then nulled so the sweep of the temp releases nothing.
@@ -912,10 +912,10 @@ impl Scopes<'_> {
     }
 }
 
-/// loft#1636, `@FR-L-CapKeep` — the closure records and the fn-ref locals of one frame whose
+/// `@FR-L-CapKeep` — the closure records and the fn-ref locals of one frame whose
 /// releases are decided by STORE IDENTITY at run time.
 ///
-/// `(L-CapScalar)` makes every build of a closure its own value, and `(L-CapOwn)` frees each
+/// `@FR-L-CapScalar` makes every build of a closure its own value, and `@FR-L-CapOwn` frees each
 /// record once.  A record built in a loop is rebuilt in place on the next pass, which is right
 /// while nothing else names it, and a fn-ref local kept from an earlier pass (`if i == 0 { g =
 /// f }`) is such a name.  Which pass was kept is a per-run fact, so where more than one name can
@@ -1098,7 +1098,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 Value::Var(x) if keep.holders.contains(x) => *shared = true,
                 // A holder set from a call that is handed a fn-ref may hold the record that
                 // fn-ref names: another holder (`g = pass(f)`), or a record built in the
-                // argument itself (`g = pass(fn(x) {…})`, loft#2512) — the two spellings of one
+                // argument itself (`g = pass(fn(x) {…})`) — the two spellings of one
                 // sharing, whose release is then decided by store identity (`@FR-L-CapKeep`).
                 Value::Call(d, args) if !data.def(*d).name().starts_with("Op") => {
                     if args.iter().any(|a| match a.unspan() {
@@ -1323,7 +1323,7 @@ pub(crate) fn pass_confined_records(
     walk.settle(data, function)
 }
 
-/// `@PLN239` P1c — what releasing one closure build has to decide (`RUNTIME_LIFETIME.md` R4).
+/// `@PLN239` P1c — what releasing one closure build has to decide (`RUNTIME_LIFETIME.md` M2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClosureClass {
     /// Every holder is a local of the scope the build is in, set only there, never read as a
@@ -1487,7 +1487,7 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
             "OpFreeRefIfDistinct",
             "OpConvBoolFromRef",
             "OpRefIsNull",
-            // The `(L-CapKeep)` store-identity tests and a fn-ref's own release (loft#1869):
+            // The `@FR-L-CapKeep` store-identity tests and a fn-ref's own release:
             // they compare or release what a local names and hand it nowhere.
             "OpDistinctStore",
             "OpFnRefDetachShared",
@@ -1533,8 +1533,10 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
         ) {
             HashSet::default()
         } else {
+            // A function placed from a header answers from its header's facts
+            // (`Data::closure_params_elsewhere`) where a parsed one answers from its body.
             (0..data.definitions())
-                .filter(|&d| data.def(d).is_loft_defined())
+                .filter(|&d| data.def(d).is_loft_defined() || data.bodied_elsewhere.contains(&d))
                 .collect()
         },
     }
@@ -1552,7 +1554,7 @@ struct ConfinementWalk {
     sets: HashMap<u16, HashSet<usize>>,
     /// Locals read as a VALUE somewhere that is not a release operand.
     read_as_value: HashSet<u16>,
-    /// `(fn-ref, record local)`: a build that captured the fn-ref's closure (loft#1869).
+    /// `(fn-ref, record local)`: a build that captured the fn-ref's closure.
     held_in: Vec<(u16, u16)>,
     /// `(record local, callee, argument index, loop id)`: a closure built as an ARGUMENT of a
     /// call to a loft function inside a loop — no local holds it, so it is released with the
@@ -1582,7 +1584,7 @@ struct ConfinementWalk {
     reads: HashMap<u16, usize>,
     returned: HashMap<u16, usize>,
     /// Per local, its non-null writes: a holder written twice is rebound, and which name lets
-    /// go of its record is then decided per run (`RUNTIME_LIFETIME.md` R4).
+    /// go of its record is then decided per run (`RUNTIME_LIFETIME.md` M2).
     writes: HashMap<u16, usize>,
 }
 
@@ -1627,7 +1629,7 @@ impl ConfinementWalk {
     }
 
     fn walk(&mut self, node: &Value, loop_id: usize) {
-        // loft#1869 — a closure build that captures fn-ref `f` (`OpSetDbRef(r, _,
+        // `@FR-L-CapHeap` — a closure build that captures fn-ref `f` (`OpSetDbRef(r, _,
         // OpFnRefClosure(f))`) hands `f`'s record to record `r`: an escape only where `r`'s own
         // record escapes, settled once every build is known.
         if let Value::Call(_, args) = node.unspan()
@@ -1653,7 +1655,7 @@ impl ConfinementWalk {
                 self.next_id += 1;
             }
             // A null write stores no record — the scope pass writes them at a head and after a
-            // loop, and the reading after it must agree with the one before (loft#1869).
+            // loop, and the reading after it must agree with the one before.
             Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Null) => return,
             // `g = callee(…, f, …)` or `g = callee(…, fn…, …)` in a loop (loft#2514): the
             // argument is a flow into `g`, judged in `confined`, not a value read of `f`.
@@ -1894,6 +1896,9 @@ fn returns_or_calls(
     let Ok(p) = u16::try_from(arg) else {
         return false;
     };
+    if data.bodied_elsewhere.contains(&callee) {
+        return placed_fact(data, callee, p, RETURNS_OR_CALLS);
+    }
     let def = data.def(callee);
     if !def.variables.is_argument(p) || !matches!(def.returned.base(), Type::Function(..)) {
         return false;
@@ -1949,8 +1954,59 @@ fn only_called_in(
     let Ok(p) = u16::try_from(arg) else {
         return false;
     };
+    if data.bodied_elsewhere.contains(&callee) {
+        return placed_fact(data, callee, p, ONLY_CALLED);
+    }
     let def = data.def(callee);
     def.variables.is_argument(p) && !escapes_in(&def.code, p, data, release, loft_fns, asked)
+}
+
+/// Bits of [`closure_param_facts`]: the body only calls the parameter ([`only_called_in`]).
+const ONLY_CALLED: u8 = 1;
+/// …the body hands it back or only calls it ([`returns_or_calls`]).
+const RETURNS_OR_CALLS: u8 = 2;
+
+/// What the header of placed function `callee` says its body does with parameter `p`: a
+/// parameter it does not name escapes, the reading that keeps every run-time test.
+fn placed_fact(data: &Data, callee: u32, p: u16, bit: u8) -> bool {
+    data.closure_params_elsewhere
+        .get(&(callee, p))
+        .is_some_and(|b| b & bit != 0)
+}
+
+/// @PLN249 — what function `d`'s body does with each parameter that can carry a closure, as
+/// [`ONLY_CALLED`] / [`RETURNS_OR_CALLS`] bits: the facts a caller's confinement reads of a
+/// callee's body, written into its file's header so a caller placed against it reads the same.
+/// A parameter with neither bit is left out.
+#[must_use]
+pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
+    let function = &data.def(d).variables;
+    let walk = confinement_walk(data, function);
+    let mut out = Vec::new();
+    for p in function.arguments() {
+        if !type_may_carry_fnref(function.tp(p), data, &mut HashSet::default()) {
+            continue;
+        }
+        let mut asked = HashSet::default();
+        let mut bits = 0;
+        if only_called_in(
+            data,
+            d,
+            usize::from(p),
+            &walk.release_ops,
+            &walk.loft_fns,
+            &mut asked,
+        ) {
+            bits |= ONLY_CALLED;
+        }
+        if returns_or_calls(data, d, usize::from(p), &walk.release_ops, &walk.loft_fns) {
+            bits |= RETURNS_OR_CALLS;
+        }
+        if bits != 0 {
+            out.push((p, bits));
+        }
+    }
+    out
 }
 
 /// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it

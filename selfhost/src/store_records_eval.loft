@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/eval.rs` transcribed: evaluating statements, expressions,
+// @PLN237 — the store records' walk of a body: evaluating statements, expressions,
 // assignments (first binds, rebinds, `&` link writes, stashed frees, call brackets), loops,
 // tuple member tracking, user call arguments, `shapes_shadow`, and return summaries.
 
@@ -36,7 +36,7 @@ struct ValSeqOut {
   vals: vector<Val>,
 }
 
-// port: eval.rs fn field_write_releases_displaced (loft#2884, `@FR-L-CapOwn`) — an assignment's
+// loft#2884, `@FR-L-CapOwn`: an assignment's
 // capturing write into a fn field rebuilds the record in the field's own slot; the record it
 // replaces is released by its cascade, bound first as `___oldrec_N`.  A rebuild with no such
 // bind leaves what that record owned unreleased; a release of a slot whose capture is a
@@ -94,6 +94,81 @@ fn find_var_idx(f: ir::Function, nm: text) -> integer {
 
 pub fn is_void_release(r: Run, op: ir::Node) -> boolean {
   lower::is_free(r.b, op)
+}
+
+// The statement a value answers through its blocks: a block's last statement that is not a void
+// call or a release (`Run::block_value`).
+pub fn block_value(r: Run, val: ir::Node) -> ir::Node {
+  v = binds::unspan_node(val);
+  more = true;
+  #ends "each step enters a nested block, or stops"
+  while more {
+    more = false;
+    match v {
+      NdBlock { block: bv } => {
+        ops = bv[0].operators;
+        i = len(ops) - 1;
+        found = false;
+        #ends "i falls each step"
+        while i >= 0 && !found {
+          op = ops[i]!;
+          if !(is_void_call(r, op) || is_void_release(r, op)) {
+            v = binds::unspan_node(op);
+            found = true;
+            more = true;
+          }
+          i -= 1;
+        }
+      },
+      _ => {}
+    }
+  }
+  v
+}
+
+// The variables whose references a bind of `val` holds: `k = h`, and a call answering an argument
+// or the buffer it fills (`Run`'s `carried_from`).
+fn carried_from(r: Run, val: ir::Node) -> vector<integer> {
+  match val {
+    NdVar { n: src } => [src],
+    NdCall { def_nr: c, args: a } => {
+      if c < 0 || c >= len(r.has_summary) || !r.has_summary[c]! {
+        return [];
+      }
+      sm = r.summaries[c]!;
+      idx: vector<integer> = [];
+      if sm.kind == SUM_ARG || sm.kind == SUM_BUF || sm.kind == SUM_JOIN {
+        idx = [sm.a];
+      } else if sm.kind == SUM_BUF_ARG {
+        idx = [sm.a, sm.b];
+      } else if sm.kind == SUM_ARGS {
+        idx = [for i in 0..32 if (sm.a & (1 << i)) != 0 { i }];
+      }
+      out: vector<integer> = [];
+      for i in idx {
+        if i < len(a) {
+          h = store_records_call::holder_root_of(r, a[i]!);
+          if h != null {
+            out += [h!];
+          }
+        }
+      }
+      out
+    },
+    _ => []
+  }
+}
+
+// The references `src` holds are held by `dst` too (`Run::carry_points`).
+pub fn carry_points(s: State, src: integer, dst: integer) {
+  sp = vpts_get(s.points, src);
+  if sp != null {
+    s.points = vpts_put(s.points, dst, pts_union(vpts_get(s.points, dst) ?? [], sp!));
+  }
+  sl = vpts_get(s.linked, src);
+  if sl != null {
+    s.linked = vpts_put(s.linked, dst, pts_union(vpts_get(s.linked, dst) ?? [], sl!));
+  }
 }
 
 pub fn is_void_call(r: Run, op: ir::Node) -> boolean {
@@ -301,7 +376,7 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
   }
   tail = bare;
   climbing = true;
-  #ends "inherited"
+  #ends "tail steps into the last operator of its block each round; the IR is a finite tree"
   while climbing && (tail is NdBlock) {
     match tail {
       NdBlock { block } => {
@@ -348,6 +423,67 @@ fn sr_collect_handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out:
   res
 }
 
+// `@FR-G-Own` — a yielded fn value naming what a parameter brought in (`yield p`) hands the
+// consumer the closure record the CALLER built: each advance answers it, and the consumer
+// releases it (`Run::yields_params`, loft#2909).  Only a generator of fn values: a yielded record
+// is copied for the consumer.  `LOFT_RECORDS_NO_PARAM_YIELD=1` records none.
+fn yields_params(r: Run, value: Val) {
+  if env_on("LOFT_RECORDS_NO_PARAM_YIELD") {
+    return;
+  }
+  fn_gen = match binds::base(r.b.data.definitions[r.d_nr]!.returned[0] ?? ir::TyVoid) {
+    TyIterator { step } => binds::base(step) is TyFunction,
+    _ => false,
+  };
+  if !fn_gen {
+    return;
+  }
+  for pt in value.pts {
+    if pt.kind == PT_PARAM {
+      for p in r.params {
+        if p == pt.param {
+          r.yields_out = iset_add(r.yields_out, p#index);
+        }
+      }
+    }
+  }
+}
+
+// Is the yielded value a call, its spans peeled?
+fn yield_is_call(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => yield_is_call(inner),
+    NdCall { def_nr: _, args: _ } => true,
+    _ => false,
+  }
+}
+
+// `@FR-G-Own` — what a yielded CALL of fn type hands the consumer (`Run::fn_yield_stores`): the
+// closure record it answers, never a store only another local holds (`mk(v, i)` names `v`'s
+// store, but the lambda captured a copy).
+fn fn_yield_stores(r: Run, st: State, value: Val, handed: vector<integer>) -> Val {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  out = value;
+  for k in stores_of(value.pts) {
+    other = false;
+    for vp in st.vars {
+      if !other && pts_has(vp.pts, pt_store(k)) && !iset_has(handed, vp.v) && vp.v >= 0 && vp.v < len(f.variables) {
+        other = match binds::base(f.variables[vp.v]!.type_def[0] ?? ir::TyVoid) {
+          TyFunction { args: _, result: _ } => false,
+          TyTuple { elems: _ } => false,
+          TyReference { n: rd, dep: _ } => !starts_with(r.b.data.definitions[rd]!.name, "__closure_"),
+          _ => true,
+        };
+      }
+    }
+    if other {
+      out.pts = pts_rem(out.pts, pt_store(k));
+      out.corr = iset_rem(out.corr, k);
+    }
+  }
+  out
+}
+
 fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<integer> {
   def = b.data.definitions[d]!;
   if len(def.returned) == 0 {
@@ -364,7 +500,7 @@ fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<i
   out = sr_collect_handed_temps(b, f, value, []);
   queue = out;
   qi = 0;
-  #ends "inherited"
+  #ends "each handed temporary enters queue once (out marks it), and qi steps through queue"
   while qi < len(queue) {
     cur = queue[qi]!;
     qi += 1;
@@ -486,6 +622,8 @@ pub fn consume_val(st: State, value: Val) {
   }
 }
 
+// A copy the code generator makes of a type that owns a droppable and declares no `OpCopy` —
+// one the program may not write (`@FR-H-Copy-Refuse`) — takes its source's lease per store.
 fn lease_copy(r: Run, st: State, node: ir::Node) {
   u = binds::unspan_node(node);
   match u {
@@ -572,6 +710,8 @@ pub fn copied_store(r: Run, st: State, node: ir::Node, node_nid: integer) -> Val
   Val { pts: [pt_store(nk)], corr: [nk] }
 }
 
+// A join whose witness is a tuple slot holds no store to compare, so a member the callee handed
+// back is adopted beside its holder and released twice (loft#2471).
 fn tuple_witness(r: Run, s: State, arm: FirstArmDec, value: Val) {
   if arm.arm != "F6" && arm.arm != "F9a" {
     return;
@@ -665,6 +805,9 @@ fn eval_bracketed(r: Run, val: ir::Node, val_nid: integer, st: State, pre: vecto
   out
 }
 
+// A copy's source-free releases what the call answered unless a witnessed argument names it;
+// the arguments are read after the call (`@FR-O-Move`: a `&` argument the callee re-points holds
+// another store than the one it answers).
 fn unprotected_source_free(r: Run, st: State, call: ir::Node, value: Val, pre: vector<integer>?) {
   protected: vector<integer> = if pre != null {
     pre!
@@ -691,10 +834,20 @@ fn unprotected_source_free(r: Run, st: State, call: ir::Node, value: Val, pre: v
   st.vars = vpts_rem(st.vars, COPY_SRC_NAME);
 }
 
-fn walk_link_install(b: ir::Bundle, node: ir::Node, link: integer, st_out: vector<integer>) {
+// Is variable `v` of function `d` a `&` parameter?
+fn amp_param(b: ir::Bundle, d: integer, v: integer?) -> boolean {
+  if v == null || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  f = b.data.definitions[d]!.variables;
+  v! >= 0 && v! < len(f.variables) && f.variables[v!]!.argument
+    && (binds::base(f.variables[v!]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
+}
+
+fn walk_link_install(b: ir::Bundle, d: integer, node: ir::Node, link: integer, st_out: vector<integer>) {
   // `st_out[0]` = target (-1 if none yet), `st_out[1]` = 1 if other seen.
   match node {
-    NdSpan { pos: _, inner } => { walk_link_install(b, inner, link, st_out); }
+    NdSpan { pos: _, inner } => { walk_link_install(b, d, inner, link, st_out); }
     NdSet { var: sv, inner: rhs } => {
       if sv == link {
         match binds::unspan_node(rhs) {
@@ -707,6 +860,14 @@ fn walk_link_install(b: ir::Bundle, node: ir::Node, link: integer, st_out: vecto
               } else {
                 st_out[1] = 1;
               }
+            } else if nm == "OpVarRef" && amp_param(b, d, first_var(args, 0)) && !env_on("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON") {
+              // `l = &p` of a `&` PARAMETER copies its pointer: the link names the caller's place.
+              vv = first_var(args, 0)!;
+              if st_out[0]! < 0 || st_out[0]! == vv {
+                st_out[0] = vv;
+              } else {
+                st_out[1] = 1;
+              }
             } else if nm == "OpVarRef" || nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" {
               st_out[1] = 1;
             }
@@ -714,29 +875,29 @@ fn walk_link_install(b: ir::Bundle, node: ir::Node, link: integer, st_out: vecto
           _ => {}
         }
       }
-      walk_link_install(b, rhs, link, st_out);
+      walk_link_install(b, d, rhs, link, st_out);
     }
-    NdCall { def_nr: _, args } => { for a in args { walk_link_install(b, a, link, st_out); } }
-    NdCallRef { var: _, args } => { for a in args { walk_link_install(b, a, link, st_out); } }
-    NdBlock { block } => { for op in block[0]!.operators { walk_link_install(b, op, link, st_out); } }
-    NdLoop { block } => { for op in block[0]!.operators { walk_link_install(b, op, link, st_out); } }
-    NdInsert { items } => { for it in items { walk_link_install(b, it, link, st_out); } }
-    NdTuple { items } => { for it in items { walk_link_install(b, it, link, st_out); } }
-    NdReturn { inner } => { walk_link_install(b, inner, link, st_out); }
-    NdDrop { inner } => { walk_link_install(b, inner, link, st_out); }
-    NdYield { inner } => { walk_link_install(b, inner, link, st_out); }
+    NdCall { def_nr: _, args } => { for a in args { walk_link_install(b, d, a, link, st_out); } }
+    NdCallRef { var: _, args } => { for a in args { walk_link_install(b, d, a, link, st_out); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_link_install(b, d, op, link, st_out); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_link_install(b, d, op, link, st_out); } }
+    NdInsert { items } => { for it in items { walk_link_install(b, d, it, link, st_out); } }
+    NdTuple { items } => { for it in items { walk_link_install(b, d, it, link, st_out); } }
+    NdReturn { inner } => { walk_link_install(b, d, inner, link, st_out); }
+    NdDrop { inner } => { walk_link_install(b, d, inner, link, st_out); }
+    NdYield { inner } => { walk_link_install(b, d, inner, link, st_out); }
     NdIf { cond, t, f } => {
-      walk_link_install(b, cond, link, st_out);
-      walk_link_install(b, t, link, st_out);
-      walk_link_install(b, f, link, st_out);
+      walk_link_install(b, d, cond, link, st_out);
+      walk_link_install(b, d, t, link, st_out);
+      walk_link_install(b, d, f, link, st_out);
     }
     NdIter { var: _, create, next, init } => {
-      walk_link_install(b, create, link, st_out);
-      walk_link_install(b, next, link, st_out);
-      walk_link_install(b, init, link, st_out);
+      walk_link_install(b, d, create, link, st_out);
+      walk_link_install(b, d, next, link, st_out);
+      walk_link_install(b, d, init, link, st_out);
     }
-    NdTuplePut { var: _, idx: _, inner } => { walk_link_install(b, inner, link, st_out); }
-    NdParallel { arms } => { for a in arms { walk_link_install(b, a, link, st_out); } }
+    NdTuplePut { var: _, idx: _, inner } => { walk_link_install(b, d, inner, link, st_out); }
+    NdParallel { arms } => { for a in arms { walk_link_install(b, d, a, link, st_out); } }
     _ => {}
   }
 }
@@ -762,7 +923,7 @@ fn link_install(r: Run, x: integer) -> integer? {
     return null;
   }
   st_out: vector<integer> = [-1, 0];
-  walk_link_install(r.b, def.code[0]!, x, st_out);
+  walk_link_install(r.b, r.d_nr, def.code[0]!, x, st_out);
   if st_out[1]! != 0 || st_out[0]! < 0 {
     null
   } else {
@@ -770,6 +931,8 @@ fn link_install(r: Run, x: integer) -> integer? {
   }
 }
 
+// A whole write `x = val` through the link `x` to `t`
+// (`@FR-B-Ref-Write`); a by-value parameter is never linked whole (`@FR-B-Ref-Source`).
 fn link_write(r: Run, x: integer, t: integer, val: ir::Node, val_nid: integer, st_in: State) -> StepOut? {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if x < 0 || x >= len(f.variables) {
@@ -820,6 +983,10 @@ fn link_write(r: Run, x: integer, t: integer, val: ir::Node, val_nid: integer, s
     _ => false,
   };
   if !releases {
+    // `@FR-F-ParamRef`: a link to a `&` PARAMETER writes the caller's place.
+    if t_refvar_arg && !env_on("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON") {
+      hand_on(s, value);
+    }
     bind_var(r, s, t, value);
     bind_var(r, s, x, value);
     return StepOut { st: s, val: val_null() };
@@ -905,6 +1072,8 @@ fn reassign_special(r: Run, node: ir::Node, node_nid: integer, x: integer, val: 
       _ => ir::TyVoid,
     };
     ib = binds::base(inner_tp);
+    // A record written whole through a `&` is the caller's binding from here, so it must be a
+    // store no other owner holds (`@FR-B-Copy`, `@FR-O-Owner`): another argument's store is not.
     if (own::heap_def_nr(inner_tp) != null || (ib is TyIterator))
         && !env_on("LOFT_RECORDS_NO_AMP_PARAM_STORE") {
       other_p = -1;
@@ -978,6 +1147,9 @@ fn witness_keeps(st: State, x: integer, w: integer) -> boolean {
   true
 }
 
+// `@FR-F-ParamHeap`: a visible parameter names the caller's
+// store and is never rebound (`@FR-F-ParamNoAssign`); a stash that still names it, rebound to a
+// value that cannot be that store, releases the caller's store.
 fn stashed_free(r: Run, s: State, x: integer, old: vector<Pt>, bound: Val) {
   if len(old) == 1 && old[0]!.kind == PT_PARAM {
     pv = old[0]!.param;
@@ -1227,6 +1399,7 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
   is_first = u_set_nid >= 0 && u_set_nid < len(r.first_sets) && r.first_sets[u_set_nid]!;
   if is_first {
     arm = first_arm_of(r, x, val);
+    // The proxy's ownership answer (`@FR-O-Proxy`), asked as an oracle: it drives no emission.
     if arm.arm == "F3" && arm.src >= 0 && arm.src < len(f.variables) {
       src = arm.src;
       if binds::uses(f, src) == 1
@@ -1247,8 +1420,14 @@ fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::No
     }
     s = ev!.st;
     value = ev!.val;
+    // (A copy of a fn PARAMETER, `q = p`, names the closure record the caller built, as `p`
+    // does: a yield of `q` hands it over, loft#2909.)
+    fn_param: vector<Pt> = match binds::unspan_node(val) {
+      NdVar { n: fpv } => if fpv >= 0 && fpv < len(f.variables) && f.variables[fpv]!.argument { [for p in value.pts if p.kind == PT_PARAM || p.kind == PT_NULL { p }] } else { [] },
+      _ => []
+    };
     bound = if arm.arm == "first-fn" {
-      if len(stores_of(value.pts)) > 0 { value } else { val_null() }
+      if len(stores_of(value.pts)) > 0 { value } else if len([for p in fn_param if p.kind == PT_PARAM { 1 }]) > 0 && !env_on("LOFT_RECORDS_NO_FN_PARAM_COPY") { Val { pts: fn_param, corr: [] } } else { val_null() }
     } else if arm.arm == "first-text" || arm.arm == "first-refvar" || arm.arm == "F1"
         || arm.arm == "first-iter-null" || arm.arm == "F10" || arm.arm == "first-tuple-null" {
       val_null()
@@ -1595,6 +1774,8 @@ fn clone_run_for_shadow(r: Run) -> Run {
     summaries: r.summaries,
     has_summary: r.has_summary,
     holds: r.holds,
+    yields: r.yields,
+    yields_out: [for y in r.yields_out { y }],
     d_nr: r.d_nr,
     sub_size: r.sub_size,
     site_of: [for x in r.site_of { x }],
@@ -1609,10 +1790,12 @@ fn clone_run_for_shadow(r: Run) -> Run {
         ends: [for e in sr.ends { e }],
         has_advances: sr.has_advances,
         advances: sr.advances,
-        closure_tp: sr.closure_tp
+        closure_tp: sr.closure_tp,
+        yields: [for y in sr.yields { y }]
       }
     }],
     findings: [for f in r.findings { f }],
+    points_found: [for f in r.points_found { f }],
     line: r.line,
     pending: [for p in r.pending { PendingEntry { pts: [for q in p.pts { q }] } }],
     end_lines: [for el in r.end_lines { el }],
@@ -1699,7 +1882,7 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
   for at in 0..len(sub.site_of) {
     site = sub.site_of[at]!;
     if site >= 0 && r.site_of[at]! < 0 && site >= len(r.sites) {
-      #ends "inherited"
+      #decreases site - len(r.sites)
       while len(r.sites) < site {
         r.sites += [SiteRec {
           origin_kind: OR_NONE,
@@ -1710,7 +1893,8 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
           ends: [],
           has_advances: false,
           advances: 0,
-          closure_tp: -1
+          closure_tp: -1,
+          yields: []
         }];
       }
       sr_sub = sub.sites[site]!;
@@ -1723,7 +1907,8 @@ fn shapes_shadow(r: Run, body: ir::Node, body_nid: integer, st: State) -> Shapes
         ends: [],
         has_advances: false,
         advances: 0,
-        closure_tp: sr_sub.closure_tp
+        closure_tp: sr_sub.closure_tp,
+        yields: []
       }];
       r.site_of[at] = site;
     }
@@ -1934,6 +2119,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         r.in_field_reset -= 1;
         return out;
       }
+      // @C180 — the release of an owner a closure may have taken over leaves this frame's hands.
       if (bl.name == "capture takeover" || bl.name == "capture takeover mint" || bl.name == "capture takeover clear") && env_variable("LOFT_RECORDS_NO_TAKEOVER") == null {
         s = clone_state(st_in);
         if bl.name == "capture takeover" && len(bl.operators) > 0 {
@@ -1964,6 +2150,8 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
         return StepOut { st: s, val: val_null() };
       }
+      // @PLN239 P5 S4 — a static escape move: the owner's store leaves this frame's hands to the
+      // closure record's owner slot.
       if bl.name == "capture escape move" {
         s = clone_state(st_in);
         hands_over = false;
@@ -2076,6 +2264,15 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         s.nonnull = iset_add(s.nonnull, x);
       }
       s.placed = [for pl in s.placed if pair_a(pl) != x { pl }];
+      // `@FR-H-RefHome` — `k = h`, or `k = id(h)` with a callee answering its argument (a block
+      // bound whole answers its value statement), holds the references `h` does (loft#2859).
+      if helper_links() {
+        for src in carried_from(r, block_value(r, val)) {
+          if src != x {
+            carry_points(s, src, x);
+          }
+        }
+      }
       match val_u {
         NdCall { def_nr: op, args: ca } => {
           op_nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
@@ -2395,8 +2592,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
     }
     NdYield { inner: y } => {
       ret_tp = binds::base(r.b.data.definitions[r.d_nr]!.returned[0] ?? ir::TyVoid);
+      // A fn value hands over the closure record it holds (loft#2909), as the temps
+      // `sr_yield_handed_temps` names read it.
       handed_yield = match ret_tp {
-        TyIterator { step } => sr_yield_handed_over(step),
+        TyIterator { step } => sr_yield_handed_over(step) || (binds::base(step) is TyFunction && !env_on("LOFT_RECORDS_NO_FN_YIELD")),
         _ => false,
       };
       if handed_yield {
@@ -2405,8 +2604,15 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           return null;
         }
         s = ev!.st;
-        hand_on(s, ev!.val);
-        for w in sr_yield_handed_temps(r.b, r.d_nr, y) {
+        handed = sr_yield_handed_temps(r.b, r.d_nr, y);
+        hval = ev!.val;
+        if yield_is_call(y) && match ret_tp { TyIterator { step } => binds::base(step) is TyFunction, _ => false } {
+          hval = fn_yield_stores(r, s, hval, handed);
+        }
+        yields_params(r, hval);
+        hand_on(s, hval);
+        store_records_shapes::shapes_forget(r, s, handed);
+        for w in handed {
           s.vars = vpts_rem(s.vars, w);
           store_records_pairs::forget_var(s, w);
           next_s: vector<SInfo> = [];
@@ -2476,7 +2682,7 @@ pub fn eval_expr(r: Run, v: ir::Node, nid: integer, st: State) -> StepOut? {
   StepOut { st: s, val: val }
 }
 
-// port: eval.rs fn share_closure_captures — `@FR-L-CapOwn`, `@FR-H-View-Drop`: a record copy
+// `@FR-L-CapOwn`, `@FR-H-View-Drop`: a record copy
 // copies a fn field's closure record with the slots it holds, so the copy's store holds what the
 // source's store holds for a callee's answer (`held_by_answer`) as well (loft#2879).
 fn share_closure_captures(r: Run, st: State, tp: ir::TypeT, source: Val, copy: Val) {

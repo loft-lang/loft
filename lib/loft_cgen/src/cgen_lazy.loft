@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-LazySplit` and `@FR-R-SplitTable` as `src/c/body.rs` writes them: a
+// @PLN91 strand 12 — `@FR-R-LazySplit` and `@FR-R-SplitTable` in the C: a
 // lazy loop's vector as an iterator over its text (`lazy_split_bind`, `lazy_split_op`), and a
 // bound split's local as a table of pieces (`split_tab_bind`, `split_tab_op`, the `loft_stab`
 // declaration and its free at every exit).

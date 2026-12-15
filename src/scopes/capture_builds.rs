@@ -115,10 +115,9 @@ fn call_delivered_pair_off() -> bool {
 /// halves share: a capture's store may be a `Vector` or a keyed collection, not only a
 /// `Reference`.
 ///
-/// ⚠ Restating this rule is how it drifts. loft#1308 was the free emitter and this mirror
-/// disagreeing on the shape test; the mirror then kept the `is_captured` half alone and a
-/// capturing closure over a local vector false-positived the leak assert. Three consumers
-/// now share it — those two and `ownership_cfg`'s leak oracle.
+/// ⚠ Restating this rule is how it drifts: the free emitter and a mirror that disagree on the
+/// shape test call a capturing closure over a local vector a leak. Three consumers share it —
+/// the free emitter, `check_ref_leaks` and `ownership_cfg`'s leak oracle.
 pub(crate) fn capture_adoption_owns_free(
     data: &Data,
     function: &Function,
@@ -129,11 +128,10 @@ pub(crate) fn capture_adoption_owns_free(
     // handover is only sound while the local still names that store.  A local assigned again
     // after the build names a different one, which nothing else frees: the record's cascade
     // reaches the adopted store and the frame's free was suppressed on the strength of the
-    // BINDING being captured.  loft#1324 closed this for the collection half, where the
-    // backing local is found through `built_with`; the direct half asked `is_captured` and
-    // kept suppressing whatever the local named LAST, so `s = S{…}; h = |i| { s.a + i };
-    // s = build(h)` leaked the store `s` ends up holding, on both backends, once per
-    // reassignment and once per pass of a loop (loft#1388).
+    // BINDING being captured.  Both halves ask it: the collection half, where the backing
+    // local is found through `built_with`, and the direct half, which asking `is_captured`
+    // alone kept suppressing whatever the local named LAST, so `s = S{…}; h = |i| { s.a + i };
+    // s = build(h)` leaked the store `s` ends up holding, once per reassignment.
     // A struct-enum is captured as an inline COPY (`OpCopyRecord` into the record's field — the
     // shared-reference encoding is a struct reference's alone), so no record adopts the store
     // the local names and the frame's release stands; suppressed, the local's store leaked
@@ -276,7 +274,7 @@ pub(super) fn escaping_record_holds(
 /// (loft#1446).  `@FR-O-Witness` is this same currency, store identity, for a mixed-ownership
 /// local.
 ///
-/// Both halves loft#1439 named are kept, per record.  The record must ADOPT the capture — one
+/// Both halves are kept, per record.  The record must ADOPT the capture — one
 /// that merely borrows leaves the frame's free as the store's only release, and suppressing it
 /// leaks — and its cascade must REACH the store, which is what
 /// [`capture_attr_is_cascade_relevant`] asks; a capture the cascade does not follow is freed by
@@ -321,7 +319,7 @@ pub(super) fn escaping_record_holds_buffer(
 /// different stores, and reading the type then aims the frame-exit suppression at the store the
 /// closure does NOT hold.  Both directions are wrong at once: the store the record adopted is
 /// freed by the frame as well (an escaping closure reads a released store), and the store the
-/// local now names is suppressed although nobody adopted it (it leaks) — loft#1324.
+/// local now names is suppressed although nobody adopted it (it leaks).
 ///
 /// The build is `OpSetDbRef(___clos_N, <offset>, <capture>)`, so walking the body in order and
 /// remembering each local's most recent backing root answers it directly.  [`Value::walk`] is
@@ -353,7 +351,7 @@ pub(crate) fn capture_build_backings(
     // How many times each local has been ASSIGNED so far in this walk.  Two records hold the
     // SAME store only if they adopted a local at the same generation: a local assigned between
     // two builds gives them different stores (@FR-O-Latest), which the capture NAME cannot say
-    // and which decides whether one of them may be made to borrow (@FR-L-CapOwn, loft#1440).
+    // and which decides whether one of them may be made to borrow (@FR-L-CapOwn).
     let mut generation: HashMap<u16, u32> = HashMap::default();
     // `@FR-L-CapOne` — a build over a NULL collection local first gives it a store
     // (`if OpRefIsNull(c) { c = <buffer field> }`, loft#1218).  Every build runs that step before
@@ -370,7 +368,14 @@ pub(crate) fn capture_build_backings(
     } else {
         HashMap::default()
     };
-    let mut out = CaptureBuilds::default();
+    let mut out = CaptureBuilds {
+        captured: Some(
+            (0..function.next_var())
+                .filter(|&c| function.is_captured(c))
+                .collect(),
+        ),
+        ..CaptureBuilds::default()
+    };
     // Only a body that builds a closure record asks which locals it assigns
     // (`record_adopts_capture`), so only such a body collects them: the set costs every other
     // function nothing (the front end's allocation pins).
@@ -440,7 +445,7 @@ pub(crate) fn capture_build_backings(
                     out.reassigned_after_build.insert(*v);
                 }
             }
-            // @FR-O-Latest, the OTHER half of loft#1324.  The record holds the store the
+            // @FR-O-Latest, the OTHER half.  The record holds the store the
             // capture named at the BUILD; a local assigned again after that names a different
             // one, and the frame is the only thing left to free it.
             if built.contains(v) {
@@ -802,7 +807,7 @@ fn captures_built_in(
         Value::Call(d, args) if *d == set_dbref => {
             // The RECORD is args[0] and the capture args[2].  Both are needed: which local a
             // record adopted decides ownership, and one local may be adopted by several
-            // records (@FR-L-CapOwn, loft#1440).
+            // records (@FR-L-CapOwn).
             if let (Some(Value::Var(record)), Some((c, fn_half))) = (
                 args.first().map(Value::unspan),
                 filled_capture(data, args.get(2)),
@@ -842,9 +847,12 @@ pub(super) fn join_capture_witness(
     built_with: &CaptureBuilds,
     v: u16,
 ) -> Option<u16> {
-    (0..function.next_var()).find(|&c| {
-        c != v
-            && function.is_captured(c)
+    built_with
+        .captured_locals(function)
+        .iter()
+        .copied()
+        .find(|&c| {
+            c != v
             && !built_with.rebuilt_in_loop.contains(&c)
             && !built_with.reassigned_after_build.contains(&c)
             // The arms read off the assignment at the build name a PROJECTION arm's root too
@@ -856,7 +864,7 @@ pub(super) fn join_capture_witness(
                     .get(&c)
                     .is_some_and(|arms| arms.contains(&v)))
             && capture_is_adopted(data, function, built_with, c)
-    })
+        })
 }
 
 /// Is captured local `w` released by the closure record that adopts it, so a literal work-ref
@@ -926,7 +934,7 @@ pub(super) fn lift_viewed_capture(
 /// lives (loft#1725).
 ///
 /// Applies only when a single closure record in the frame captures `c` (two records may
-/// hold different stores under one name, loft#1440), adopts it, and escapes the frame — an
+/// hold different stores under one name), adopts it, and escapes the frame — an
 /// in-frame record is released by the frame itself; the caller guards whether the build ran.
 pub(super) fn reassigned_join_capture_slot(
     data: &Data,
@@ -1153,9 +1161,8 @@ pub(crate) fn backs_an_adopted_capture(
     built_with: &CaptureBuilds,
     v: u16,
 ) -> bool {
-    (0..function.next_var()).any(|c| {
+    built_with.captured_locals(function).iter().any(|&c| {
         c != v
-            && function.is_captured(c)
             // loft#1869 — a captured FN-REF's store is its closure record, released through the
             // fn-ref itself; its type deps name what it viewed, never a store it backs.
             && !matches!(function.tp(c).base(), Type::Function(..))
@@ -1181,8 +1188,7 @@ pub(crate) fn backs_an_adopted_capture(
                 // aims the suppression at whatever the local names LAST, which for a capture
                 // reassigned after the build is a different store: the adopted one is then freed
                 // by the frame as well and an escaping closure reads a released store, while the
-                // one the local now names is suppressed although nobody adopted it and leaks
-                // (loft#1324).
+                // one the local now names is suppressed although nobody adopted it and leaks.
                 // A capture built more than once over different backings (`a` over `[9]`, the
                 // local reassigned, `b` over a new slot) has a record holding EACH of them, so
                 // each of those frees is the one a record takes over (loft#1715's
@@ -1266,10 +1272,10 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
 /// (loft#1487, one store per copy-bound capture, both backends).
 ///
 /// `binding.md` is what separates the two, and it separates them by the SHAPE of the
-/// right-hand side rather than by any fact about `v`: `(B-View)` makes a PROJECTION —
+/// right-hand side rather than by any fact about `v`: `@FR-B-View` makes a PROJECTION —
 /// `q = __vdb_1[…]`, `x = b.s`, an element read — name an interior place, so the root keeps
-/// holding the store; `(B-Copy)` makes a plain bind of a whole heap value COPY, so a bare
-/// local read leaves `v` owning a store of its own.  `(B-Ref-Alias)` is the one bare-name
+/// holding the store; `@FR-B-Copy` makes a plain bind of a whole heap value COPY, so a bare
+/// local read leaves `v` owning a store of its own.  `@FR-B-Ref-Alias` is the one bare-name
 /// exception, and it says so in the destination's type.
 ///
 /// ⚠ **Asked of `v`'s DEPS instead, this is the wrong currency and the reassignment cells
@@ -1295,7 +1301,7 @@ fn bind_views_root(function: &Function, v: u16, rhs: &Value, root: u16) -> bool 
         && (!rhs_is_a_bare_local_read(rhs) || matches!(dest, Type::RefVar(_)))
 }
 
-/// Is this right-hand side a bare read of another local — the `(B-Copy)` shape, as opposed
+/// Is this right-hand side a bare read of another local — the `@FR-B-Copy` shape, as opposed
 /// to a projection naming a place inside one?
 ///
 /// Peels the wrappers a right-hand side arrives in and nothing else: a `Span` is a source

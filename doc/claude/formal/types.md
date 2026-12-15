@@ -17,9 +17,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 - `Γ` — typing context (variable ⟼ type bindings).
 - `τ, σ` — types (the `Type` enum, `src/data.rs`).
 - `&τ` — a **reference type**: the type of a variable that is a live link to a τ-lvalue
-  (read/write-through). A type constructor; its introduction and link semantics live in
-  [binding.md](binding.md). In *this* doc it appears only in the conversion relation —
-  it reads through to its referent (`C-Ref`).
+  (read/write-through): a type constructor and one of the four bindings (binding.md `B-Bound`),
+  introduced with its link semantics in [binding.md](binding.md).  In *this* doc it appears only
+  in the conversion relation — it reads through to its referent (`C-Ref`).
 - `Integer[a,b]` — an integer type with closed value range `[a, b]` (the `IntegerSpec`
   min/max). `integer` = `Integer[i64::MIN+1, i64::MAX]` outside the 32-bit regime and
   `Integer[i32::MIN+1, i32::MAX]` inside it (`(W-Name)`, § The 32-bit regime) (symmetric — the reserved null
@@ -225,9 +225,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                    `variant-field-unchecked` on any field declared by every variant in that set;
                    null is none of them, so it also proves a `v: τ?` local, `&` link or `&`
                    parameter present, and `&v.f` names the field of the record `v` holds;
-                 · `assert(t, …)` proves t after it: checked in every build, a failed one HALTS
-                   a development or test run (operational.md); `--production` reports it and
-                   goes on (@C66), t then possibly false.  (`debug_assert` proves nothing.)
+                 · `assert(t, …)` proves t after it: a failed one HALTS a development or test
+                   run; `--production` goes on (@C66), `--ship` does not check it (@C202), t then
+                   possibly false and each read it proves still checked.  (`debug_assert`: none.)
                  · `if t₁ || … || tₙ { S }`, with S as above, proves every ¬tᵢ after it: the
                    fall-through is where each test failed;
                  · the right operand of `t && b` runs only where t holds, and of `t || b`

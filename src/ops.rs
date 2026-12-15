@@ -21,7 +21,7 @@ use std::cmp::Ordering;
 mod number_text;
 pub use number_text::{shortest_f32, shortest_f64};
 
-// ── the `--dev-soft-halt` overflow report (loft#1265) ────────────────────────────────────
+// ── the `--dev-soft-halt` overflow report ────────────────────────────────────────────────
 //
 // `(E-Report)` promises the flag surfaces the recoverable faults uniformly -- div0, overflow,
 // OOB -- and overflow was the one it missed.  A dropped write has its own report and an
@@ -200,7 +200,7 @@ pub fn to_char(val: i32) -> char {
 
 #[inline]
 pub fn format_text(s: &mut String, val: &str, width: i64, dir: i8, token: u8) {
-    // @PLN10 — render the null text as `null`, mirroring `format_long`'s `i64::MIN → null`,
+    // Render the null text as `null`, mirroring `format_long`'s `i64::MIN → null`,
     // so the substitution is consistent with `??` / `!`.  The interpreter's `OpFormatText`
     // routes text interpolation through this fn.
     let val = if crate::text_null::is_null(val) {
@@ -299,7 +299,7 @@ pub fn op_conv_bool_from_long(val: i64) -> bool {
     val != i64::MIN
 }
 
-/// @PLN204 — `OpNarrow32`: the 32-bit regime's overflow.  A value outside
+/// `OpNarrow32`: the 32-bit regime's overflow.  A value outside
 /// `i32::MIN + 1 ..= i32::MAX` (where `i32::MIN` is the 32-bit null) reads null, as a 64-bit
 /// overflow does; a null stays null.  The runtime half of `@FR-W-Op` and `@FR-W-Call`.
 #[inline]
@@ -721,7 +721,7 @@ pub fn op_exclusive_or_int(v1: i64, v2: i64) -> i64 {
 ///
 /// `@FR-E-NullArg` — ordering places `null` at the LOW extreme for every ordered type, `text`
 /// included: `null < v` is true, `v < null` false, `null < null` false — `null < ""` too, which a
-/// byte compare cannot say (loft#1924).  Asked here, the one home both backends call, rather
+/// byte compare cannot say.  Asked here, the one home both backends call, rather
 /// than at each operator site.
 #[inline]
 #[must_use]
@@ -751,7 +751,7 @@ pub fn op_le_text<A: AsRef<str>, B: AsRef<str>>(a: A, b: B) -> bool {
 /// Text concatenation's append step, `dst += src`, on both backends — `@FR-E-NullArg`: a null
 /// operand makes the concatenation null.  A null `dst` (an accumulator that already met a null)
 /// stays null, and a null `src` turns `dst` null — appending the sentinel's NUL byte made
-/// `"a" + t` the two-byte `"a\0"`, a present text no null test sees (loft#1924).
+/// `"a" + t` the two-byte `"a\0"`, a present text no null test sees.
 #[inline]
 pub fn append_text(dst: &mut String, src: &str) {
     if crate::text_null::is_null(dst) {
@@ -995,7 +995,7 @@ pub fn format_float(
     let dir = if dir == 2 { 1 } else { dir };
     // The number is rendered in place; only a field wider than it takes it back out to pad.
     let start = s.len();
-    // @PLN10 — NaN is the float null sentinel (`??` / `!` treat it as null) and
+    // NaN is the float null sentinel (`??` / `!` treat it as null) and
     // is not a JSON value; render it as `null`, mirroring text "\0" and integer
     // i64::MIN.  `inf`/`-inf` are real (non-null) values and render normally.
     if val.is_nan() {
@@ -1028,7 +1028,7 @@ pub fn format_single(
     let dir = if dir == 2 { 1 } else { dir };
     // The number is rendered in place; only a field wider than it takes it back out to pad.
     let start = s.len();
-    // @PLN10 — NaN is the float null sentinel (`??` / `!` treat it as null) and
+    // NaN is the float null sentinel (`??` / `!` treat it as null) and
     // is not a JSON value; render it as `null`, mirroring text "\0" and integer
     // i64::MIN.  `inf`/`-inf` are real (non-null) values and render normally.
     if val.is_nan() {

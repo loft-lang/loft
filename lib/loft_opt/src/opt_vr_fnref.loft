@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the dispatch ARMS of a fn-ref call as `src/fnref.rs` answers them, with the
-// native generator's Rust spelling of a type (`src/rust_spelling.rs::rust_type`), which is what
+// @PLN91 strand 12 — the dispatch ARMS of a fn-ref call, with the
+// native generator's Rust spelling of a type (`rust_type`, `@I68`), which is what
 // it compares: `@FR-R-ValueRecord`'s gate declines every arm of a dispatch whose ABI would
 // change, so it asks the arms exactly as the native emitter builds its `match`.
 
@@ -42,7 +42,9 @@ fn is_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
-// `native_narrow_int`: the narrow Rust type a value of this range fits unencoded, "" none.
+// `native_narrow_int`: the narrow Rust type a value of this range fits unencoded, "" none.  The
+// VALUES the range holds decide, never its span: the offset encoding is a storage fact
+// (`@FR-L-Narrow-Decode`), and a value in flight is its plain number.
 fn native_narrow_int(s: ir::IntegerSpec) -> text {
   if s.min >= 0 && s.max <= 255 {
     "u8"
@@ -57,7 +59,8 @@ fn native_narrow_int(s: ir::IntegerSpec) -> text {
   }
 }
 
-// `link_base_type`: the Rust type behind a scalar `&τ` pointer.
+// `link_base_type`: the Rust type behind a scalar `&τ` pointer — a narrow integer's storage width,
+// so one pointer names a linked local and a field alike (`@PLN167`).
 fn link_base_type(inner: ir::TypeT) -> text {
   slot = narrow::local_slot(inner);
   if slot != null {
@@ -66,7 +69,10 @@ fn link_base_type(inner: ir::TypeT) -> text {
   rust_type(cgen_types::base(inner), CX_VARIABLE)
 }
 
-// `rust_spelling::rust_type`: the native generator's Rust spelling of type `t` in `context`.
+// The native generator's Rust spelling of type `t` in `context`.  A `&τ` is a raw pointer, which
+// may alias as two `&` parameters to one place do (`@FR-B-Ref-Alias`); every heap value is one
+// `DbRef` (`@FR-O-One-Kind`, `@C125`); a boolean is the tri-state byte in every context this asks
+// (`@PLN17`); a nullable integer is carried full-width and any other `τ?` as its `τ` (`@PLN25`).
 pub fn rust_type(t: ir::TypeT, context: integer) -> text {
   if context == CX_REFERENCE {
     return "&{rust_type(t, CX_ARGUMENT)}";
@@ -118,7 +124,9 @@ pub fn rust_type(t: ir::TypeT, context: integer) -> text {
   }
 }
 
-// `visible_fnref_attrs`: the attributes a fn-ref call's visible arguments bind, in order.
+// `visible_fnref_attrs`: the attributes a fn-ref call's visible arguments bind, in order.  A
+// user's own `&text` parameter is visible; a text-return work buffer is told from it by its
+// position after every user parameter, never by its type (loft#1656).
 fn visible_attrs(d: ir::Definition, user_args: integer) -> vector<ir::Attribute> {
   out: vector<ir::Attribute> = [];
   for a in d.attributes {
@@ -152,6 +160,11 @@ fn placeholder_instance(b: ir::Bundle, d: ir::Definition) -> boolean {
 
 // `dispatch_arms`: the arms a call through a value of `fn_type` with `n_args` arguments can
 // dispatch to (`reachable` empty: every definition); `ok` false when it is no function type.
+// The one home both the emitter and the value-record gate ask (@PLN157 § V-ah stage 1).  The
+// count compared is the fn-ref type's, since a text-returning call appends one or more work
+// buffers (loft#1116); a placeholder instance is never emitted, so it is no arm (@FR-G-Mono);
+// and an arm returning another record type is dropped, since it would keep the dispatch off
+// the tuple road (@FR-R-FnRefValue).
 pub fn dispatch_arms(b: ir::Bundle, fn_type: ir::TypeT, n_args: integer, ok: &boolean) -> vector<Arm> {
   out: vector<Arm> = [];
   ok = false;
@@ -238,7 +251,8 @@ fn upcall_scalar(t: ir::TypeT) -> boolean {
 }
 
 // `upcall_carries`: can a call through a value of `fn_type` made in a compiled library reach a
-// callee by calling back into the interpreter?
+// callee by calling back into the interpreter (@PLN199 C2)?  Each type is read through its
+// base, since `τ?` rides τ's layout (@FR-N-Shape).
 pub fn upcall_carries(fn_type: ir::TypeT) -> boolean {
   match cgen_types::base(fn_type) {
     TyFunction { args, result, dep: _, consts: _ } => {

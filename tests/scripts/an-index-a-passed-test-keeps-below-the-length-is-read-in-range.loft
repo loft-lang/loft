@@ -35,7 +35,6 @@ fn g1() -> integer {
   n = len(vals);
   s = 0;
   i = 0;
-  #ends "inherited"
   while i < n {
     a = vals[i] ?? 0;
     b = if i + 1 < n { vals[i + 1] ?? 0 } else { 0 };

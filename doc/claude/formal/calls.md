@@ -189,9 +189,6 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    to a part stay (F-ParamHeap, F-ParamGrow, operators.md Op-Compound): the
                    distinction is mutate-through (visible) vs replace, and replace is the one
                    thing `&` adds.
-  (F-ParamRebind)  a plain heap parameter handed to a `&` parameter the callee writes whole is
-                   replaced in the FORWARDER only: the caller two frames up keeps its value, and
-                   the forwarder reads the new one for the rest of its body (@C188; below).
   (F-ParamTuple)   a by-value TUPLE parameter is bound to the argument's VALUE, every member
                    included: a tuple is a value (tuples.md `T-Record` is its layout), so a write
                    to a member (`t.1 = v`, `t.0 = r`) and a write THROUGH a heap member
@@ -247,26 +244,14 @@ the parameter `&T` ([binding.md](binding.md)) — the one explicit channel that 
 are refused, `v: &vector` gives the caller `[9,9]`.)
 
 **A plain parameter handed to a `&` parameter.** `(F-ParamNoAssign)` refuses the whole write in
-the body; a plain heap parameter handed to a `&` parameter is replaced by the CALLEE's
-write-back instead (`(F-ParamRebind)`) — the caller two frames up keeps its value, and the frame
-the write-back landed in sees the fresh one for the rest of its body.  Under
-`(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
-plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
-at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
-copy is the rule's answer only where nothing can tell it from the caller's record: the callee's
-whole write comes first on every path through it, and after the copy point no path that skipped
-the hand-off writes through the parameter, or reads it after a call that writes a record another
-name could share.  Every other such hand-off is refused at the call.
+the body, and `(B-Ref-Source)` refuses the hand-off that would let a callee make it: a plain
+parameter is not handed to a `&` parameter that can write it, so the caller's record is replaced
+only through a chain of `&` parameters, each of which says so.  A `&const` parameter takes it,
+since it cannot write the record.
 
     fn replace(b: &B)      { b = B { items: [9, 9] }; }
-    fn forward(b: B)       { replace(b); }              // b rebinds LOCALLY
-    fn main() { a = B { items: [1,2,3] }; forward(a); }  // a is still [1,2,3]
-
-That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts ownership on the
-LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
-the binding stopped naming was released by the callee, which cannot see that a plain heap
-parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
-`heap.md` H-Free's fourth discipline).
+    fn forward(b: B)       { replace(b); }              // refused: `b` is not `&`
+    fn forward2(b: &B)     { replace(b); }              // the caller's record is replaced
 
 **A PARAMETER is not a BIND, and reading one as the other is what put the opposite claim into two
 shipped documents.** `binding.md` `(B-Copy)` says a plain bind COPIES — `c = b; c += [4]` leaves
@@ -464,10 +449,12 @@ DESIGN_DECISIONS.md @C123.
   (F-Test)    a TEST is a zero-parameter function written `#test` on the line before its
               definition (C23-R10).  `loft --tests` runs a file's tests, and a program
               without `main` is run as its tests — the same functions on every backend
-              (C23-D1).  A name means nothing: a helper named `test_data` is a helper, and a
-              file that marks no test runs every zero-parameter function, a `test_*` among
-              them.  `#test` before anything else, or before a function with parameters, is
-              refused.
+              (C23-D1).  A test's name selecting it to run is not one of its arguments:
+              `arguments()` inside a test lists only what follows the selector, `[]` under
+              `loft --tests`.  A name means nothing: a helper named `test_data` is a helper,
+              and a file that marks no test runs every zero-parameter function, a `test_*`
+              among them.  `#test` before anything else, or before a function with
+              parameters, is refused.
 
   (F-Mark)    a DEVIATION MARKER says, with its reason, that a routine or a loop departs
               from the coding standard on purpose (@C199).  On the lines before a
@@ -475,29 +462,72 @@ DESIGN_DECISIONS.md @C123.
               `#recursive "<what bounds the depth>"`, `#recursive unbounded "<why>"`,
               `#long "<why>"`, `#unmeasured "<why>"`, `#allocates "<why>"`.  At the start
               of a statement, on the line before the `for` or `while` it speaks for:
-              `#ends "<why>"`, `#bound <expression>`, `#endless "<why>"`.  A marker
-              changes no answer but a `#bound` the loop runs past (F-Bound); it is kept
-              with its routine.  Refused: a marker with no
+              `#ends "<why>"`, `#bound <expression>`, `#decreases <expression>`,
+              `#endless "<why>"`.  A marker changes no answer but a `#bound` the loop runs
+              past (F-Bound) or a `#decreases` measure that does not fall (F-Decreases); it
+              is kept with its routine.  In a shipped build (`--ship`) a marker's
+              expression is an assertion's (E-Assert, @C202): it is evaluated only when it
+              has an effect, and checks nothing.  Refused: a marker with no
               text, or an empty one, where a text is asked; a routine marker before
               anything but a function; a loop marker before anything but a `for` or a
               `while`; an unknown word after a `#` at a statement's start.
 
   (F-Ends)    a LOOP WITH NO END OF ITS OWN — a `while`, a `for` over an open range, over
               the program's own iterator or over its own generator — says what ends it:
-              one with none of `#ends`, `#bound`, `#endless` (F-Mark) is warned
-              (`loop-without-end`, @C199).  A `for` over a closed range or a collection
-              ends of its own.  It gates under deny-warnings; the standard library and a
-              package whose floor predates the coding standard are not measured, as
-              (F-Long).
+              one with none of `#ends`, `#bound`, `#decreases`, `#endless` (F-Mark) is
+              warned (`loop-without-end`, @C199), unless the compiler proves it ends
+              (F-Counted).  So does a `for` over a vector, a `sorted` or an
+              `index` collection, or a slice or key range of one, whose BODY ADDS to the
+              collection it walks — itself, or through a call handed the collection or a
+              record that holds it, closed over the call graph (B-Disturb's map), or a call
+              through a function value handed it: an element added ahead of the walk is
+              given in its turn (I-Position), so what the body adds decides the end.  The
+              place is the walked container without the element's index: a body that adds
+              to `vv[1]` grows the walk of `vv[0]`.  What the body adds after REPLACING
+              the collection, in the block of the replace, fills the replacement, which
+              the walk never sees (I-Replace): it is not counted (a `clear` is no
+              replace); so is what a block adds as it LEAVES the walk, ending in a
+              `return` or a `break` of the walk itself.  A walk whose body is refused gets
+              no verdict.  Every other `for` ENDS OF ITS OWN — a
+              closed range, an enum's values, a text, a hash, radix or trie (walked as a
+              snapshot), `#fields`, a `par` loop, a collection no body can name (a
+              literal), or one its body does not add to — and a marker over it is warned
+              (`stale-loop-mark`), as is a marker over a `while` the compiler proves ends
+              (F-Counted).  A `for` over a standard-library cursor is neither warned nor
+              stale.  Both gate under deny-warnings; the
+              standard library and a package whose floor predates the coding standard are
+              not measured, as (F-Long).
 
   (F-Bound)   `#bound e` above a loop is CHECKED (@C199): `e`, an integer, is read once,
               before the loop's header, and a round is counted each time the body is
               entered — a `continue` ends a counted round, the test that ends a `while` is
               none.  The round past `e` fails as `assert(false, …)` does, at the loop's
               line (E-Assert): a development run halts and names the loop, `--production`
-              logs it and goes on.  A shipped build (`--ship`) carries no check: its code
-              is the unmarked loop's.  `e` of another type is refused, an `integer?`
+              logs it and goes on.  A shipped build (`--ship`) carries no check (F-Mark).
+              `e` of another type is refused, an `integer?`
               among them: a null bound bounds nothing.
+
+  (F-Decreases) `#decreases e` above a loop is a CHECKED PROGRESS ASSERTION (@C203): `e`, an
+              integer, is read where each round's body starts; below 0, or not below its
+              value where the round before started, the round fails as `assert(false, …)`
+              does, at the loop's line (E-Assert): a development run halts and names the
+              loop, `--production` logs it and goes on.  So a loop that passes its checks
+              runs at most its first measure plus one rounds.  A `continue` ends a round; the
+              test that ends a `while` is none.  `e` of another type is refused, an
+              `integer?` among them.  A sub-rule may hold it, though no other check (WF-Pure).
+              A loop INVARIANT is an `assert` that starts the body:
+              it is checked where each round starts, and costs a shipped build nothing
+              (E-Assert).
+
+  (F-Counted) a `while` ENDS OF ITS OWN (@C203) when its condition tests an integer
+              COUNTER against a fixed BOUND — `c < b`, `c <= b`, `b < c` or `b <= c`, alone
+              or as a conjunct of `&&` — where the bound is a literal or a variable the body
+              never writes, and every write of the counter in the body is a statement of the
+              body itself (not inside a branch or a nested block) stepping it toward the
+              bound by a positive constant, at least one of them.  A reference taken to a
+              variable (a `&` argument) counts as a write of it; a body with a `continue`
+              anywhere, or a condition that writes anything, is never proved.  The same
+              proof admits a sandboxed `while` (@PLN86).
 
   (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
               that ends its body.  One over 100 lines carries `#long "<why it is one
@@ -730,8 +760,9 @@ measurement that closed it — is the companion [calls-history.md](calls-history
   crossed with the type: {caller-reachable parameter, callee local, field} × {`hash`, `sorted`,
   `index`, `spatial`, `trie`, struct, struct-enum}, with a minting CALL (already correct — its
   buffer is a temp nothing else names, the transfer `(O-Move)` describes), the `vector` kind
-  (whose in-place refill is already `(B-Copy)` and has no displaced store), a plain forwarder
-  (`F-ParamRebind` — the write-back must still stop there) and a repeated call as controls.
+  (whose in-place refill is already `(B-Copy)` and has no displaced store), a `&` forwarded
+  into a `&` and a repeated call as controls (a plain forwarder is refused, binding.md
+  `B-Ref-Source`).
   `x = x` has no cell: the language refuses that spelling, and excluding it from the
   materialisation is what keeps the refusal (loft#1303).
 - **Return independence (`F-Ret`)** — `a = mk(); a[0]=99; b = mk()` leaves `b[0]==1`.  The

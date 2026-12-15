@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/join_rewrite.rs` `write_out_joined_copies` transcribed: a JOIN copied
+// @PLN91 — `write_out_joined_copies`: a JOIN copied
 // into a container (`OpCopyRecord(<branch>, dest, tp)`) gives every bare minting call arm the
 // owner block the parser gives it in a view-typed join (`{ __ref_N = call; __ref_N }`), before
 // any analysis reads the function; the copy that HANDS a release over (into a place a
@@ -20,7 +20,6 @@ use opt_names;
 
 JOIN_ARM_OWNER = "join-arm-owner";
 
-// port: join_rewrite.rs fn write_out_joined_copies
 pub fn write_out_joined_copies(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   copy_d = scope_fn::def_nr(b, "OpCopyRecord");
   if copy_d < 0 {
@@ -92,7 +91,6 @@ fn copy_site(b: ir::Bundle, node: ir::Node, copy_d: integer, f: ir::Function) ->
   }
 }
 
-// port: join_rewrite.rs fn writable
 fn writable(tail: ir::Node) -> boolean {
   match scope_fn::unspan(tail) {
     NdVar => true,
@@ -156,10 +154,9 @@ fn arm_block(arm: ir::Node) -> ir::Node {
   }
 }
 
-// port: handoff.rs fn copy_hands_off
 fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
-  #ends "inherited"
+  #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
   while true {
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
@@ -178,7 +175,7 @@ fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: handoff.rs fn appends_to_element — `_elm_N` of a record type that owns a droppable
+// `_elm_N` of a record type that owns a droppable
 // (`Data::owns_droppable`): the collection's cascade releases it.
 fn appends_to_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(dest) {
@@ -297,7 +294,7 @@ struct Operand {
   tmp: integer
 }
 
-// port: join_rewrite.rs fn operands — the operands of a hoisted `??` chain, in order; false
+// The operands of a hoisted `??` chain, in order; false
 // where `val` is not one.
 fn operands(c: Chain, val: ir::Node, out: vector<Operand>) -> boolean {
   match scope_fn::unspan(val) {
@@ -344,12 +341,11 @@ fn operands(c: Chain, val: ir::Node, out: vector<Operand>) -> boolean {
   }
 }
 
-// port: join_rewrite.rs fn right_assoc — the chain written right-associated.
+// The chain written right-associated.
 fn right_assoc(c: Chain, ops: vector<Operand>, tp: ir::TypeT, f: ir::Function) -> ir::Node {
   k = len(ops);
   acc = ops[k - 1]!.node;
   i = k - 2;
-  #ends "inherited"
   while i >= 0 {
     o = ops[i]!;
     match scope_fn::unspan(o.node) {
@@ -428,8 +424,9 @@ fn reassoc_walk(c: Chain, n: ir::Node, f: ir::Function) -> ir::Node {
   if r != null { r! } else { node }
 }
 
-// port: join_rewrite.rs fn reassociate_coalesce_chains — a `??` chain the author grouped,
-// rewritten right-associated before any analysis reads the function.  Adds its temps to `f`.
+// A `??` chain the author grouped,
+// rewritten right-associated before any analysis reads the function.  Adds its temps to `f`.  A
+// flat chain the parser right-associates already (`@FR-G-Assoc`) and never reaches here.
 pub fn reassociate_coalesce_chains(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   c = Chain { present: scope_fn::def_nr(b, "OpConvBoolFromRef"), not_op: scope_fn::def_nr(b, "OpNot"), vec_null: scope_fn::def_nr(b, "OpVectorIsNull"), counter: 0 };
   if c.present < 0 {

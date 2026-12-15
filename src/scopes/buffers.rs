@@ -161,6 +161,11 @@ pub(super) fn reuse_record_buffers(
     };
     let db_nr = data.def_nr("OpDatabase");
     let clear_nr = data.def_nr("OpClear");
+    let uses = if guarded.is_empty() || ungated {
+        BufferUses::default()
+    } else {
+        BufferUses::of(&bl.operators, data)
+    };
     // Emitted in variable order so identical source compiles to identical IR.
     let mut eager: Vec<(u16, Value, Option<Value>)> = Vec::new();
     let mut lazy: Vec<(u16, Value, Option<Value>)> = Vec::new();
@@ -209,14 +214,14 @@ pub(super) fn reuse_record_buffers(
             decline(av, "the record type has no layout");
             continue;
         }
-        if !ungated && buffer_call_uses(&bl.operators, av, data) != 1 {
+        if !ungated && uses.call_uses(av) != 1 {
             // A work-ref the parser handed to a SECOND call has one guarded use and one
             // this has not looked at; `witness_buffer` names the guarded one either way.
             decline(av, "handed to more than one call");
             continue;
         }
         if !ungated
-            && buffer_feeds_optional_answer(&bl.operators, av, data)
+            && uses.optional_answer.contains(&av)
             && data.drop_cascade_nr(td) != u32::MAX
             && !crate::env_once!(std::env::var_os("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED").is_some())
         {
@@ -224,7 +229,7 @@ pub(super) fn reuse_record_buffers(
             // one.  A call answering an optional record may answer null and leave the buffer
             // untouched; its exit releases what the buffer holds wherever it answers something
             // else, which on that path is the pool's placeholder, so `OpDrop` ran on a record
-            // nobody built (loft#2742).  Unpooled, the buffer stays null and the callee mints.
+            // nobody built.  Unpooled, the buffer stays null and the callee mints.
             // Only a record with a release has a hook to run: the placeholder's store is freed
             // once either way, so a record with none keeps its pooled buffer.
             // `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it anyway.
@@ -239,7 +244,7 @@ pub(super) fn reuse_record_buffers(
         {
             // The result local is reassigned somewhere: its set lowering frees the store
             // it displaces, which would be this buffer's.  A local whose rebind keeps what
-            // it displaces (the loft#1522 veto) releases nothing there.
+            // it displaces (the `@FR-O-Buffer` veto) releases nothing there.
             decline(av, "its result local is assigned more than once");
             continue;
         }
@@ -250,7 +255,7 @@ pub(super) fn reuse_record_buffers(
         {
             // A `&` heap argument is a second assignment the caller does not write: the
             // callee's whole-value write-back re-points the local and releases the store it
-            // displaced (`@FR-B-Ref-Write`), which under reuse is this buffer's (loft#2145).
+            // displaced (`@FR-B-Ref-Write`), which under reuse is this buffer's.
             decline(
                 av,
                 "its result local is handed to a `&` parameter that can rebind it",
@@ -273,13 +278,9 @@ pub(super) fn reuse_record_buffers(
         }
         if !ungated
             && !crate::env_once!(std::env::var_os("LOFT_POOL_UNGUARDED_FREE_OK").is_some())
-            && fed_locals.get(&av).is_some_and(|vs| {
-                vs.iter().any(|&v| {
-                    bl.operators
-                        .iter()
-                        .any(|op| frees_unguarded(op, v, av, data))
-                })
-            })
+            && fed_locals
+                .get(&av)
+                .is_some_and(|vs| vs.iter().any(|&v| uses.frees_unguarded(v, av)))
         {
             // A free of the result local that does not ask this buffer — an early `return`
             // the scan placed before the bind that registered the guard (`tuple_match`'s
@@ -295,13 +296,10 @@ pub(super) fn reuse_record_buffers(
         }
         if !ungated
             && !crate::env_once!(std::env::var_os("LOFT_POOL_UNGUARDED_FREE_OK").is_some())
-            && call_result_locals(&bl.operators, av, data)
+            && uses
+                .result_locals(av)
                 .iter()
-                .any(|&v| {
-                    bl.operators
-                        .iter()
-                        .any(|op| frees_unguarded(op, v, av, data))
-                })
+                .any(|&v| uses.frees_unguarded(v, av))
         {
             // `@FR-H-FreeTwice` — the same question of the local the buffer's CALL is bound to,
             // which need not be the result local above: a join arm's call lifted into a
@@ -427,7 +425,7 @@ fn releases_what_it_held(data: &Data, tp: &Type) -> bool {
 
 /// The ops that name a store only to release it or to compare its identity: a buffer
 /// mentioned in nothing else is never read, so it needs no store.
-fn free_ops(data: &Data) -> Vec<u32> {
+pub(crate) fn free_ops(data: &Data) -> Vec<u32> {
     [
         "OpFreeRef",
         "OpFreeRefIfDistinct",
@@ -631,109 +629,183 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
     }
 }
 
-/// How many USER calls in `ops` are handed `av` as an argument.
-///
-/// The buffer's other mentions are its null-init and the frees the scan just emitted
-/// (`OpFreeRefIfDistinct(v, av)` is itself one of them), so a raw occurrence count answers a
-/// different question.  Only a loft-defined callee takes a hidden buffer at all, which is
-/// what `is_loft_defined` is the one home for.
-/// The locals a call handed buffer `av` is bound to — `Set(x, Call(f, [.., av, ..]))` anywhere
-/// in `ops`.  Any other use of the buffer binds no local: a call in argument or tail position
-/// hands its answer to an expression, whose own binding is the result local the witness map
-/// already names.
-fn call_result_locals(ops: &[Value], av: u16, data: &Data) -> Vec<u16> {
-    let mut out: Vec<u16> = Vec::new();
-    for op in ops {
-        op.walk(&mut |v| {
-            if let Value::Set(x, rhs) = v
-                && let Value::Call(d_nr, args) = rhs.unspan()
-                && data.def(*d_nr).is_loft_defined()
-                && args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(b) if *b == av))
-                && !out.contains(x)
-            {
-                out.push(*x);
-            }
-        });
-    }
-    out
+/// What [`reuse_record_buffers`] asks of the body about each buffer, found in one walk of it
+/// rather than one walk per buffer per question: a body holds a buffer per call answering a
+/// record, so the walks per buffer made the pass quadratic in the size of a function.
+#[derive(Default)]
+struct BufferUses {
+    /// How many USER calls are handed the buffer as an argument.  The buffer's other mentions
+    /// are its null-init and the frees the scan just emitted (`OpFreeRefIfDistinct(v, av)` is
+    /// itself one of them), so a raw occurrence count answers a different question.  Only a
+    /// loft-defined callee takes a hidden buffer at all, which is what `is_loft_defined` is
+    /// the one home for.
+    calls: HashMap<u16, usize>,
+    /// The buffers handed to a call that answers an OPTIONAL record (`-> R?`), which may
+    /// answer null without writing it.
+    optional_answer: HashSet<u16>,
+    /// The locals a call handed the buffer is bound to — `Set(x, Call(f, [.., av, ..]))`.  Any
+    /// other use of the buffer binds no local: a call in argument or tail position hands its
+    /// answer to an expression, whose own binding is the result local the witness map
+    /// already names.
+    result_locals: HashMap<u16, Vec<u16>>,
+    /// Per local, every free of it, with what would make it ask a buffer ([`gather_frees`]).
+    frees: HashMap<u16, Vec<FreeSite>>,
 }
 
-/// Is buffer `av` handed to a call that answers an OPTIONAL record (`-> R?`), which may answer
-/// null without writing it?
-fn buffer_feeds_optional_answer(ops: &[Value], av: u16, data: &Data) -> bool {
-    let mut found = false;
-    for op in ops {
-        op.walk(&mut |v| {
-            if let Value::Call(d_nr, args) = v
-                && data.def(*d_nr).is_loft_defined()
-                && data.def(*d_nr).returned().peel_optional().1
-                && args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == av))
-            {
-                found = true;
-            }
-        });
-    }
-    found
+/// One free of a local: `OpFreeRefIfDistinct(local, w)` names `witness`, a plain `OpFreeRef`
+/// none; `guards` are the operands of each `if OpDistinctStore(…)` whose THEN arm holds the
+/// free.  It releases the local without asking whether the local still names buffer `b`'s
+/// store unless its witness is `b` or one of its guards names both.
+struct FreeSite {
+    witness: Option<u16>,
+    guards: Vec<Vec<u16>>,
 }
 
-fn buffer_call_uses(ops: &[Value], av: u16, data: &Data) -> usize {
-    let mut n = 0;
-    for op in ops {
-        op.walk(&mut |v| {
-            if let Value::Call(d_nr, args) = v
-                && data.def(*d_nr).is_loft_defined()
-                && args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == av))
-            {
-                n += 1;
-            }
-        });
+impl FreeSite {
+    /// Does this free release `local` without asking whether it still names `buffer`'s store?
+    fn unguarded(&self, local: u16, buffer: u16) -> bool {
+        self.witness != Some(buffer)
+            && !self
+                .guards
+                .iter()
+                .any(|g| g.contains(&local) && g.contains(&buffer))
     }
-    n
 }
 
-/// Does `op` free `v` without asking whether `v` still names buffer `av`'s store — a plain
-/// `OpFreeRef(v)`, or `OpFreeRefIfDistinct(v, w)` with `w` another witness?  A free inside
-/// `if OpDistinctStore(v, av)` asks; so does `OpFreeRefIfDistinct(v, av)`.  Any other node is
-/// searched through: a free buried in a statement is still a free of `v`.
-fn frees_unguarded(op: &Value, local: u16, buffer: u16, data: &Data) -> bool {
-    let is_var = |val: &Value, nr: u16| matches!(val.unspan(), Value::Var(n) if *n == nr);
+/// Every free in `op`, by the local it frees, with the `OpDistinctStore` guard of each THEN arm
+/// on the way.  A free buried in a statement is still a free of its local, so the walk goes
+/// through a call's arguments, an `if`'s arms (not its condition), a list's statements and a
+/// `Set`'s, `return`'s or drop's value.
+fn gather_frees(
+    op: &Value,
+    data: &Data,
+    guards: &mut Vec<Vec<u16>>,
+    out: &mut HashMap<u16, Vec<FreeSite>>,
+) {
+    let var = |val: &Value| match val.unspan() {
+        Value::Var(n) => Some(*n),
+        _ => None,
+    };
     match op.unspan() {
         Value::Call(def, args) => {
             let name = data.def(*def).name();
-            let first_is_local = args.first().is_some_and(|first| is_var(first, local));
-            if first_is_local && name == "OpFreeRef" {
-                return true;
+            if let Some(local) = args.first().and_then(var)
+                && (name == "OpFreeRef" || name == "OpFreeRefIfDistinct")
+            {
+                let witness = if name == "OpFreeRefIfDistinct" {
+                    // A witness that is no variable asks no buffer: `u16::MAX` names none.
+                    Some(args.get(1).and_then(var).unwrap_or(u16::MAX))
+                } else {
+                    None
+                };
+                out.entry(local).or_default().push(FreeSite {
+                    witness,
+                    guards: guards.clone(),
+                });
+                return;
             }
-            if first_is_local && name == "OpFreeRefIfDistinct" {
-                return !args.get(1).is_some_and(|wit| is_var(wit, buffer));
+            for arg in args {
+                gather_frees(arg, data, guards, out);
             }
-            args.iter()
-                .any(|arg| frees_unguarded(arg, local, buffer, data))
         }
         Value::If(cond, then, other) => {
-            let asks_buffer = matches!(cond.unspan(), Value::Call(def, args)
-                if data.def(*def).name() == "OpDistinctStore"
-                    && args.iter().any(|arg| is_var(arg, local))
-                    && args.iter().any(|arg| is_var(arg, buffer)));
-            (!asks_buffer && frees_unguarded(then, local, buffer, data))
-                || frees_unguarded(other, local, buffer, data)
+            let asked = match cond.unspan() {
+                Value::Call(def, args) if data.def(*def).name() == "OpDistinctStore" => {
+                    Some(args.iter().filter_map(var).collect::<Vec<u16>>())
+                }
+                _ => None,
+            };
+            let pushed = asked.is_some();
+            if let Some(g) = asked {
+                guards.push(g);
+            }
+            gather_frees(then, data, guards, out);
+            if pushed {
+                guards.pop();
+            }
+            gather_frees(other, data, guards, out);
         }
-        Value::Block(bl) | Value::Loop(bl) => bl
-            .operators
-            .iter()
-            .any(|stmt| frees_unguarded(stmt, local, buffer, data)),
-        Value::Insert(ops) => ops
-            .iter()
-            .any(|stmt| frees_unguarded(stmt, local, buffer, data)),
+        Value::Block(bl) | Value::Loop(bl) => {
+            for stmt in &bl.operators {
+                gather_frees(stmt, data, guards, out);
+            }
+        }
+        Value::Insert(ops) => {
+            for stmt in ops {
+                gather_frees(stmt, data, guards, out);
+            }
+        }
         Value::Set(_, inner) | Value::Return(inner) | Value::Drop(inner) => {
-            frees_unguarded(inner, local, buffer, data)
+            gather_frees(inner, data, guards, out);
         }
-        _ => false,
+        _ => {}
+    }
+}
+
+impl BufferUses {
+    fn of(ops: &[Value], data: &Data) -> BufferUses {
+        let mut u = BufferUses::default();
+        let mut guards = Vec::new();
+        for op in ops {
+            gather_frees(op, data, &mut guards, &mut u.frees);
+        }
+        // Each argument variable once per call, as the per-buffer `any` counted it.
+        let mut handed: Vec<u16> = Vec::new();
+        for op in ops {
+            op.walk(&mut |v| {
+                if let Value::Set(x, rhs) = v
+                    && let Value::Call(d_nr, args) = rhs.unspan()
+                    && data.loft_defined(*d_nr)
+                {
+                    for a in args {
+                        if let Value::Var(b) = a.unspan() {
+                            let list = u.result_locals.entry(*b).or_default();
+                            if !list.contains(x) {
+                                list.push(*x);
+                            }
+                        }
+                    }
+                }
+                let Value::Call(d_nr, args) = v else {
+                    return;
+                };
+                if !data.loft_defined(*d_nr) {
+                    return;
+                }
+                handed.clear();
+                for a in args {
+                    if let Value::Var(x) = a.unspan()
+                        && !handed.contains(x)
+                    {
+                        handed.push(*x);
+                    }
+                }
+                let optional = data.def(*d_nr).returned().peel_optional().1;
+                for &x in &handed {
+                    *u.calls.entry(x).or_default() += 1;
+                    if optional {
+                        u.optional_answer.insert(x);
+                    }
+                }
+            });
+        }
+        u
+    }
+
+    fn call_uses(&self, av: u16) -> usize {
+        self.calls.get(&av).copied().unwrap_or(0)
+    }
+
+    fn result_locals(&self, av: u16) -> &[u16] {
+        self.result_locals.get(&av).map_or(&[], Vec::as_slice)
+    }
+
+    /// Does some free of `local` release it without asking whether it still names `buffer`'s
+    /// store — a plain `OpFreeRef(local)`, or `OpFreeRefIfDistinct(local, w)` with `w` another
+    /// witness, outside every `if OpDistinctStore(local, buffer)`?
+    fn frees_unguarded(&self, local: u16, buffer: u16) -> bool {
+        self.frees
+            .get(&local)
+            .is_some_and(|sites| sites.iter().any(|s| s.unguarded(local, buffer)))
     }
 }

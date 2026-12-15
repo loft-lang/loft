@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `LOFT_STATE_TRACE=1` (src/parser/state_trace.rs): the scoped state at the points the Rust
+// `LOFT_STATE_TRACE=1`: the scoped state at the points the Rust
 // front end prints it, in its line format, so a diff of the two traces names the first point and
 // channel where the elaborator's state differs from the parser's.  Each channel is the port's
 // mirror of a `Parser` field (`doc/claude/plans/91-self-host/parser-state.md`); one the port
 // carries only at one node prints only there.
+// Part of the parser (`@I58`), mirrored for the self-host (`@PLN91`).
 use ir;
 use lex::*;
 use el;
@@ -147,6 +148,7 @@ pub fn route(e: el::El, name: text) {
 // `named`): its matching `]` or `}`, or -1.
 pub fn literal_end(e: el::El, at: integer, named: boolean) -> integer {
   i = at;
+  #decreases len(e.p.src) - i
   while named && i >= 0 && i < len(e.p.src) && !(e.p.src[i] is LBracket || e.p.src[i] is LBrace) {
     i += 1;
   }
@@ -154,6 +156,7 @@ pub fn literal_end(e: el::El, at: integer, named: boolean) -> integer {
     return -1;
   }
   depth = 0;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LBracket || e.p.src[i] is LBrace {
       depth += 1;
@@ -176,10 +179,12 @@ pub fn route_after_literal(e: el::El, at: integer, name: text) {
     return;
   }
   i = at;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) && !(e.p.src[i] is LBrace) {
     i += 1;
   }
   depth = 0;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     // (A string segment that opens a hole holds the hole's `{`; its `}` is a token of its own.)
     if e.p.src[i] is LBrace || e.p.src[i] is StrHole {
@@ -227,10 +232,24 @@ fn shape(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
-// `LOFT_TRACE_RETPROMO=1` (src/parser/control.rs `classify_ret_promotion`): the return-buffer
+// `LOFT_TRACE_RETPROMO=1` (`classify_ret_promotion`): the return-buffer
 // decision this port takes for candidate `v` — `Rename` (the local becomes the buffer) or `Bind`
 // (it keeps its store and is copied in) — in the Rust line's shape, so `elab_probe.py one` sets
 // the two side by side.
+// `literal_exits_into_buffer`'s line (`LOFT_TRACE_RETPROMO`), as Rust words it: how many
+// mid-body literal exits were built into the buffer `buf`, or that one exit declined them all.
+pub fn literal_exits(e: el::El, vars: el_vars::Vars, count: integer, buf: integer) {
+  if len(env_variable("LOFT_TRACE_RETPROMO")) == 0 || e.source == el::STD_SOURCE {
+    return;
+  }
+  name = el::def(e, e.context).name;
+  if buf < 0 {
+    eprintln("[retpromo] literal-exits fn={name} DECLINED: an exit is not a fresh literal");
+  } else {
+    eprintln("[retpromo] literal-exits fn={name} {count} mid-body exit(s) built into `{el_vars::name_of(vars, buf)}`");
+  }
+}
+
 pub fn retpromo(e: el::El, vars: el_vars::Vars, v: integer, verdict: text) {
   if e.first_pass && (verdict == "Bind" || verdict == "Rename") && !e.p1_bind.contains(e.context) {
     e.p1_bind += [e.context];

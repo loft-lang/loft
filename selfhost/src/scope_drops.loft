@@ -2,12 +2,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/drops.rs` transcribed (scope-pass-port.md steps 2, 14 and 15): the hook a
+// @PLN91 — the hook a
 // record's or a collection's release runs, the release a reassignment owes for what it
 // displaces (a record's snapshot, a vector's displaced literal backings, a call-delivered
 // vector, a promoted vector's refill), and the in-place rebuild.  A closure record's rebuild
 // (`rebuild_releases_displaced`) and `adopted_backing_detach` act on a frame's own closure
-// records, which the phase refuses; a keyed collection's generator walk refuses by name.
+// records, which the phase refuses; a keyed collection's generator walk refuses by name.  Part
+// of the scope and lifetime tracker (@I60).
 
 use ir;
 use own;
@@ -16,8 +17,10 @@ use scope_scan;
 use scope_backings;
 use opt_names;
 
-// port: drops.rs fn drop_hook — the scope-end hook `v`'s type declares, as a guarded call on
-// `v`, or null.
+// The scope-end hook `v`'s type declares, as a guarded call on
+// `v`, or null.  The hook is the type's drop CASCADE (@PLN139): its own hook, then what it owns.
+// A collection a call answers is moved into the author's local (`@FR-H-Move`), so its cascade
+// runs over that binding.
 pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> ir::Node? {
   t = scope_fn::base(scope_fn::tp(f, v));
   nr = opt_names::NONE;
@@ -39,8 +42,9 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       return ir::NdIf { cond: live, t: ir::NdCall { def_nr: cnr, args: [ir::NdVar { n: subject }] }, f: ir::NdNull };
     },
     _ => {
-      // loft#1601 — a keyed collection whose records hold a generator releases their frames
-      // through its type's walk; any other keyed type has no hook.
+      // loft#1601, `@FR-G-Hold` — a keyed collection whose records hold a generator releases their
+      // frames through its type's walk; its records run no hook (`@FR-H-Drop-Not`), and any other
+      // keyed type has none.
       if keyed_holds_generator(b, t) {
         nr = keyed_frames_walk_nr(b, t);
       } else {
@@ -55,7 +59,7 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   ir::NdIf { cond: live, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
 }
 
-// port: drops.rs fn scope_hook_var — the variable whose scope-end hook `op` is (-1 for none).
+// The variable whose scope-end hook `op` is (-1 for none).
 pub fn scope_hook_var(s: scope_scan::Scopes, b: ir::Bundle, op: ir::Node) -> integer {
   hook_var(s.ops, b, op)
 }
@@ -98,7 +102,7 @@ pub fn hook_var(ops: scope_scan::Ops, b: ir::Bundle, op: ir::Node) -> integer {
   }
 }
 
-// port: data.rs fn keyed_frames_name — `__frames_<Type::name>` for a keyed collection type.
+// `__frames_<Type::name>` for a keyed collection type.
 pub fn keyed_frames_walk_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
   kn = match scope_fn::base(t) {
     TySorted { n, keys } => "sorted<{b.data.definitions[n]!.name},[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]>",
@@ -111,7 +115,7 @@ pub fn keyed_frames_walk_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
   if kn == "" { -1 } else { opt_names::image_def_nr(b, "__frames_{kn}") }
 }
 
-// port: data.rs fn keyed_holds_generator — a keyed type whose records hold a generator handle.
+// A keyed type whose records hold a generator handle.
 pub fn keyed_holds_generator(b: ir::Bundle, t: ir::TypeT) -> boolean {
   if !scope_fn::is_keyed(t) {
     return false;
@@ -120,7 +124,8 @@ pub fn keyed_holds_generator(b: ir::Bundle, t: ir::TypeT) -> boolean {
   type_holds_generator(b, scope_fn::base(t), path)
 }
 
-// port: data.rs fn type_holds_generator, its walk.
+// Does a value of type `t` hold a generator, itself or in a member?  `path` holds the
+// definitions already walked.
 fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> boolean {
   d = match t {
     TyIterator => { return true; },
@@ -154,7 +159,7 @@ fn type_holds_generator(b: ir::Bundle, t: ir::TypeT, path: vector<integer>) -> b
   false
 }
 
-// port: drops.rs fn witness_hook — the hook a release through witness `w` runs for witnessed
+// The hook a release through witness `w` runs for witnessed
 // local `v`: the cascade over the record `w` names, unless a copy off a parameter (`v`'s
 // `__hoff_` flag) made that record's release the caller's.
 // Spelled so the hook local is never returned on one path and copied into a field on another:
@@ -171,8 +176,9 @@ pub fn witness_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: in
   ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: hook! }
 }
 
-// port: drops.rs fn scope_end_drop — the hook unless a move-copy took it; guarded on the
-// per-path hand-off flag.
+// The hook unless a move-copy took it; guarded on the
+// per-path hand-off flag, so the release runs on exactly the paths the copy did not move it
+// (`@FR-H-Spent`).
 pub fn scope_end_drop(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> ir::Node? {
   if scope_fn::has(s.drop_transferred, v) {
     return null;
@@ -189,8 +195,8 @@ pub fn scope_end_drop(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: 
   ir::NdIf { cond: ir::NdVar { n: flag }, t: ir::NdNull, f: d! }
 }
 
-// port: drops.rs fn scope_end_hook — `arm_dropped` is the per-arm hook placement of a returned
-// join, empty for the returns this transcription carries.
+// The scope-end hook of `v`.  `arm_dropped` is the per-arm hook placement of a returned
+// join (`@FR-H-Spent`: the arm is the path), empty for the returns this transcription carries.
 pub fn scope_end_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, arm_dropped: vector<integer>) -> ir::Node? {
   if scope_fn::has(arm_dropped, v) {
     return null;
@@ -198,8 +204,8 @@ pub fn scope_end_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: 
   scope_end_drop(s, b, f, v)
 }
 
-// port: drops.rs fn lift_viewer_guard, applied: `inner` runs only where `v` names the store of
-// none of the lift temps it views.
+// `inner`, guarded so it runs only where `v` names the store of
+// none of the lift temps it views, each of which releases its own (`@FR-H-FreeTwice`).
 pub fn lift_viewer_guard(s: scope_scan::Scopes, v: integer, inner: ir::Node) -> ir::Node {
   out = inner;
   for l in scope_scan::list_of(s.lift_viewers, v) {
@@ -228,8 +234,8 @@ pub fn no_pre_post() -> PrePost {
   PrePost { some: false, pre: [], post: [], waits: false }
 }
 
-// port: free_vars.rs fn is_promoted_ret_buffer / handoff.rs fn promoted_ret_buffer — a local
-// renamed onto the function's hidden return buffer.
+// Is `v` a local
+// renamed onto the function's hidden return buffer?
 pub fn is_promoted_ret_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   nm = scope_fn::name(f, v);
   if scope_fn::fn_label(f, v) == "__retbuf" {
@@ -244,7 +250,7 @@ pub fn is_promoted_ret_buffer(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   false
 }
 
-// port: drops.rs fn closure_cascade_has_hooks — does the drop cascade of closure record `d`
+// Does the drop cascade of closure record `d`
 // do more than release (a call outside the release ops, or a loop)?
 fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
   cascade = opt_names::drop_cascade_nr(b, d);
@@ -259,7 +265,9 @@ fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
   len(code) > 0 && runs_hooks(code[0]!, release_only)
 }
 
-// port: drops.rs fn rebuild_releases_displaced
+// Does rebuilding record local `v` release what
+// the record it displaces held?  A closure record's adopted stores are the rebuild prefix's to
+// release (`@FR-L-CapRebind`), so it snapshots only where its cascade has hooks to run.
 pub fn rebuild_releases_displaced(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   d = own::heap_def_nr(scope_fn::tp(f, v));
   if d == null || opt_names::drop_cascade_nr(b, d!) == opt_names::NONE {
@@ -283,8 +291,13 @@ fn runs_hooks(n: ir::Node, release_only: vector<integer>) -> boolean {
   false
 }
 
-// port: drops.rs fn displaced_drop — the snapshot and release of the droppable record `v`
+// The snapshot and release of the droppable record `v`
 // displaces.  Without a cascade there is nothing to release; with one the function is refused.
+// A reassignment is the death of the displaced record's owner, when `OpDrop` runs
+// (INTERFACES.md; @C111: a rebind releases what it displaces).  The owner predicate is the
+// transition free's: the empty dep list says `v` owns (`@FR-O-Proxy`, with its `@FR-O-Override`
+// veto asked in the same question), and a copy that ran on this path took the record
+// (`@FR-H-Spent`, read off the hand-off flag before the statement).
 pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owned: boolean, f: ir::Function) -> PrePost {
   depth = scope_scan::get(s.owned_refs, v);
   owned_here = depth >= 0 && (depth == len(s.loops) || rhs_owned);
@@ -341,8 +354,10 @@ pub fn displaced_drop(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs_owne
   PrePost { some: true, pre: [scope_fn::v_set(disp, ir::NdNull), take], post: post, waits: false }
 }
 
-// port: drops.rs fn in_place_rebuild — `OpDatabase(v, tp)` on a local already in scope (also
-// behind the promoted buffer's `if <kept> { null } else { … }` guard) owns what it builds.
+// `OpDatabase(v, tp)` on a local already in scope (also
+// behind the promoted buffer's `if <kept> { null } else { … }` guard, @PLN157 DESIGN.md § V-d)
+// owns what it builds.  What it built is the latest assignment's record (`@FR-O-Latest`), so
+// the next rebind displaces a record this frame owns, and its hand-off flag is cleared.
 pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {
   st = scope_fn::unspan(stmt);
   match st {
@@ -382,7 +397,7 @@ pub fn in_place_rebuild(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f:
   ops
 }
 
-// port: data.rs fn collection_def_nr, then `drop_cascade_nr`: the cascade of the `vector<T>`
+// The cascade of the `vector<T>`
 // definition of element type `elem` — matched by the element type the definition was minted for
 // (`vector_def` keys it by that type's name) among the vector definitions with a cascade.
 pub fn collection_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, elem: ir::TypeT) -> integer {
@@ -406,8 +421,9 @@ fn vector_cascade_nr(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   }
 }
 
-// port: drops.rs fn delivered_binding — the one vector local whose type borrows return buffer
-// `buffer` (`__ref…`), -1 unless there is exactly one.
+// The one vector local whose type borrows return buffer
+// `buffer` (`__ref…`), -1 unless there is exactly one: the owner `@FR-H-Move` places a fresh
+// call result in.
 pub fn delivered_binding(f: ir::Function, buffer: integer) -> integer {
   if !scope_fn::fn_label(f, buffer).starts_with("__ref") {
     return -1;
@@ -425,7 +441,7 @@ pub fn delivered_binding(f: ir::Function, buffer: integer) -> integer {
   found
 }
 
-// port: drops.rs fn vector_rebind_release — `@FR-H-Drop`, the reassignment clause for a VECTOR
+// `@FR-H-Drop`, the reassignment clause for a VECTOR
 // local: the literal backings a rebind of `v` displaces, each released through its hook, freed
 // and set to the sentinel.  Empty where the statement is no such rebind.
 pub fn vector_rebind_release(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> vector<ir::Node> {
@@ -463,7 +479,7 @@ pub fn vector_rebind_release(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
   out
 }
 
-// port: drops.rs fn vector_call_rebind — `@FR-H-Drop` for a vector local that may hold a CALL's
+// `@FR-H-Drop` for a vector local that may hold a CALL's
 // result: the displaced temp and its release around the statement.  A vector whose element has
 // no cascade answers none; one with a cascade is refused by the phase, and here by name.
 pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {
@@ -526,8 +542,9 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   PrePost { some: true, pre: pre, post: post, waits: false }
 }
 
-// port: drops.rs fn promoted_vector_refill — `@FR-H-Drop` for a vector local promoted onto the
-// RETURN BUFFER: the snapshot of the elements a refill displaces.  The first statement to reach
+// `@FR-H-Drop` for a vector local promoted onto the
+// RETURN BUFFER: the snapshot of the elements a refill displaces, as the refill itself lets them
+// go with no hook (`@FR-H-Drop-Not`).  The first statement to reach
 // the buffer displaces nothing; a vector whose element has no cascade answers none.  `waits` is
 // set where the statement is a clear its literal fills after.
 pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> PrePost {

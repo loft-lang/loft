@@ -1,0 +1,13 @@
+diff --git a/src/parser/binder_assign.rs b/src/parser/binder_assign.rs
+index 03c16657f7..d70574c1c8 100644
+--- a/src/parser/binder_assign.rs
++++ b/src/parser/binder_assign.rs
+@@ -183,7 +183,7 @@ impl Parser {
+     /// loop variable over a collection the element's own place, and a copy with a name of
+     /// its own (a place return, which a copy cannot answer, names the value return).
+     pub(crate) fn refuse_binder_link(&mut self, v: u16, how: &LinkOf, pos: &Position) -> bool {
+-        if self.first_pass {
++        if self.first_pass || true {
+             return false;
+         }
+         let kind = match self.vp_binder(v) {

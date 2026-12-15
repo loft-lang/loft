@@ -4492,6 +4492,12 @@ fn vector_shift_sites_notify_active_walks() {
 /// catch-up batch lowers the pin of the register it worked on
 /// (`doc/claude/plans/246-port-rule-citations/README.md` § The register).
 ///
+/// The same check pins how many port comment lines still name a `.rs` file
+/// (`selfhost/citations/rs_names.pin`, P4): the port says what its own function does, never
+/// which Rust file it came from, so that count only falls, to zero.  And it pins how many
+/// register lines say `the port owes it:` (`selfhost/citations/owed.pin`): a gap the port
+/// answers differently is measured and routed there, and the count only falls as each is fixed.
+///
 /// `scripts/port_citations.py check` is the command a person runs, so the gate and the tool
 /// cannot drift; `selftest` plants each failure the check reports in a copy of the tree and
 /// fails when one is not reported, so this test cannot pass on a check gone blind.
@@ -4505,6 +4511,10 @@ fn vector_shift_sites_notify_active_walks() {
 ///   a new `src/planted_new.rs` → "no register and no line".  (A rule the file already cites
 ///   moves no count: the first plant must be a new one.)
 ///   HOLDS: 277 registers, the pinned counts, on the tree as committed.
+///   P4's pin: `selftest` plants `// as src/selftest_planted.rs does` in a port file →
+///   "2426 port comment lines name a `.rs` file, pinned at 2425".
+///   The owed pin: `selftest` re-words one kept line as owed → "281 register lines say `the
+///   port owes it:`, pinned at 280".
 #[test]
 fn every_rust_file_is_accounted_for_in_the_port_citations() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -4547,7 +4557,7 @@ fn every_rust_file_is_accounted_for_in_the_port_citations() {
 fn loft_in_loft_fails_tsv_only_shrinks() {
     // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
     // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
-    const MAX_LIL_FAILS: usize = 527;
+    const MAX_LIL_FAILS: usize = 358;
 
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");

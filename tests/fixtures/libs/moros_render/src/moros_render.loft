@@ -824,7 +824,7 @@ fn emit_to_material(meshes: vector<Mesh>, mat: integer, q: integer, r: integer, 
   mat_name = "{mat}";
   for em in meshes {
     if em.name == mat_name {
-      emit_hex_surface(em, q, r, height);
+      emit_hex_surface(meshes[em#index], q, r, height);
       return;
     }
   }
@@ -980,7 +980,7 @@ fn emit_stair_hex(
   sh_mat_name = "{mat}";
   for sh_em in meshes {
     if sh_em.name == sh_mat_name {
-      emit_stair_into(sh_em, map, q, r, cy, h);
+      emit_stair_into(meshes[sh_em#index], map, q, r, cy, h);
       return;
     }
   }

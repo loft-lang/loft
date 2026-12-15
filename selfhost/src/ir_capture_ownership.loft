@@ -67,7 +67,7 @@ fn borrow_field(b: ir::Bundle, tp: integer, name: text) {
   }
 }
 
-// port: typedef.rs fn sync_capture_ownership.
+// Lays out every closure record's borrowed-share capture field as a borrowed `DbRef`.
 pub fn rewrite_program(b: ir::Bundle) {
   for d in b.data.definitions {
     if !ir::def_label(d).starts_with("__closure_") {

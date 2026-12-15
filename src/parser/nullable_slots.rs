@@ -510,7 +510,7 @@ impl Parser {
         let first = args.first()?;
         if let Value::Call(c, _) = first.unspan()
             && !crate::use_analysis::is_projection_op(&self.data, *c)
-            && self.data.def(*c).is_loft_defined()
+            && self.data.loft_defined(*c)
         {
             let ret = self.data.def(*c).returned().clone();
             let ret = self.boxed_tuple_return(ret).without_deps();

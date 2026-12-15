@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-N-Index`'s length locals (src/parser/length_locals.rs): is `n = len(v)` still `len(v)` where
+// `@FR-N-Index`'s length locals, the strict-index bound a `len`
+// local carries as the inline `len` does (@PLN110): is `n = len(v)` still `len(v)` where
 // `v[n - k]` reads it?  The Rust answers off pass 1's whole body: `n` assigned once, by that `len`,
 // and nothing that can run after it (the rest of each enclosing statement list, a loop around it
 // whole) writing `v` or a view of it.  The first pass here does not keep loop bodies, so the
@@ -10,6 +11,7 @@
 // UNDECIDED — refused by name by the caller — when the answer turns on what the Rust's IR knows
 // and the tree does not (a call or a closure that may write it, a write through another local
 // that may view it, a second binding of the name).
+// Part of the parser (`@I58`).
 use syntax::*;
 use el;
 use el_vars;

@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Disp-Exhaustive (@PLN162) — a call reaching @F20's dispatcher holds its receiver at the
+// ENUM, so it is the `match` the dispatcher stands for: a variant with no implementation is
+// that match missing an arm, and implementations returning different types are refused — the
+// dispatcher is one function with one return type.  Rust: `refuse_uncovered_variants`
+// (src/parser/definitions.rs), asked at `call_nr`.  The loft-in-loft port answered `a=null`
+// for the uncovered Rect, and Circle's `1` for a Rect's text method (plan 246 W23).
+enum Shape { Circle { r: integer }, Rect { w: integer } }
+fn area(self: Circle) -> integer { self.r * 3 }
+fn m(self: Circle) -> integer { 1 }
+fn m(self: Rect) -> text { "r" }
+
+// @EXPECT_ERROR: call of `area` on `Shape` is not exhaustive — missing: Rect
+#test
+fn test_an_uncovered_variant() {
+  s: Shape = Rect { w: 2 };
+  assert(s.area() == 6, "unreached");
+}
+
+// @EXPECT_ERROR: call of `m` on `Shape` is decided by the runtime variant, but its implementations return different types
+#test
+fn test_mixed_returns() {
+  s: Shape = Rect { w: 2 };
+  assert("{s.m()}" == "r", "unreached");
+}

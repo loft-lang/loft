@@ -152,7 +152,10 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         // `unique_elm_var`, borrowing what the place borrows, the outer vector's root — and
         // `is_field` suppresses its free: it is a reference into the element's store.)
         evr = place_root(e, el_ir::unspan(eva[0]!));
-        evelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: if evr >= 0 { [evr] } else { [] } });
+        // (Typed by `unique_elm_var`'s `was`: the def of the outer vector's content, the element
+        // itself — `ref(vector)`.)
+        evwas = el_ex_base::type_def_nr(e, el_types::without_deps(p.tp));
+        evelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwas > 0 { evwas } else { 0 }, dep: if evr >= 0 { [evr] } else { [] } });
         el_vars::set_skip_free(vars, evelm, "parse_vector_inner");
         evals: vector<Ex> = [for evx2 in ev_items { el_ex_assign::expression(e, vars, evx2) }];
         if e.first_pass {
@@ -288,7 +291,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   if len(items) > 0 {
     // (A record element's temp is typed by its record on both passes — `ref(S)["h"]` — a
     // scalar's by the placeholder.)
-    elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if heap_def(inner) >= 0 { heap_def(inner) } else { 0 }, dep: [rec] });
+    // (…an element named by a forward reference by the record it became, once declared.)
+    elm_inner = el_types::adopted(e, inner);
+    // (It borrows the place's root; a first-pass place with no code yet, what its type borrows —
+    // `parent_tp.depend()`.)
+    elm_dep: vector<integer> = if rec >= 0 { [rec] } else { el_types::deps(p.tp) };
+    elm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if heap_def(elm_inner) >= 0 { heap_def(elm_inner) } else { 0 }, dep: elm_dep });
     // (`parse_vector`'s `is_field` — the place is a field read (`OpGetField`): the element is a
     // reference INTO the field's store, which the owning record frees, its own free suppressed.
     // Another place — an element, a local viewing a vector — keeps the element's free.)
@@ -314,9 +322,9 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       match e.p.nodes[it] {
         SStructLit { name: fln, fields: flf } => {
           if fvl && el::def_nr(e, fln) >= 0 {
-            el_ex_literal::first_pass_fields(e, vars, el::def_nr(e, fln), flf);
+            el_ex_literal::first_pass_fields(e, vars, el::def_nr(e, fln), flf, holder: elm);
           } else if fsd >= 0 {
-            el_ex_literal::literal_field_exprs(e, vars, it);
+            el_ex_literal::literal_field_exprs(e, vars, it, holder: elm);
           } else {
             _ = el_ex_assign::expression(e, vars, it);
           }
@@ -413,7 +421,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         return ex(ir::NdNull, ir::TyVoid);
       }
       if e.first_pass {
-        el_ex_literal::literal_field_exprs(e, vars, it);
+        el_ex_literal::literal_field_exprs(e, vars, it, holder: elm);
         continue;
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: sd, dep: [rec] });

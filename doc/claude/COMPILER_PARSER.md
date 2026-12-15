@@ -615,6 +615,8 @@ The key implementation detail: a `&vector<T>` parameter is passed via `OpCreateS
 
 `find_written_vars` already recognises `OpAppendVector` as a write (via a pre-existing check on the opcode name), so the "Parameter 'v' has & but is never modified; remove the &" error is suppressed correctly.
 
+Which ops write their FIRST argument is one list, `writes_its_first_argument`, read by the mutation walks, the lost-write lint and the view write-back.  It carries `OpReplaceVector` (`vector_replace(&r, &other, tp)` delivers into the NRVO return buffer), although every site that emits it today also writes that slot another way — a `__retbuf = call(…)` Set, or the block tail's `OpClearVector` — so a list that dropped it would pass every test: the masking is incidental, not by design.
+
 ---
 
 ### Function references — `parse_fn_ref`

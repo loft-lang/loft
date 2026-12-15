@@ -6,7 +6,7 @@
 //!
 //! Walks a native [`crate::data::Value`] tree and writes it into store `Node`
 //! records through the [`crate::data_store`] handle layer.  This is the
-//! @PLAN28 `ir_schema::data_to_json` walk with its JSON sink swapped for a
+//! `ir_schema::data_to_json` walk with its JSON sink swapped for a
 //! store-writer sink — exactly the convergence the plan describes
 //! (`plans/11-data-as-store` § arc B).
 //!
@@ -428,6 +428,7 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
             f.const_views.contains(&(i as u16)),
         );
         r.set_field_bool(stores, ds::VAR_MADE, f.made(i as u16));
+        r.set_field_bool(stores, ds::VAR_JOIN_MOVED, f.is_join_moved(i as u16));
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -454,7 +455,7 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
 }
 
 /// Write one native `Definition` into the already-allocated record `r` (the
-/// 23-field store subset — the same set the @PLAN28 codec serialises).
+/// 23-field store subset — the same set the IR's JSON codec serialises).
 fn write_definition(
     stores: &mut Stores,
     r: &Record,

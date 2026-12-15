@@ -63,15 +63,20 @@ gating `warning` (a diagnostic gates if and only if ignoring it can produce a wr
 ## The assertions of the NASA standard are the markers
 
 [@PLN244](../244-steady-state-allocation-reuse/coding-standard.md) holds JPL's ten rules against loft as
-annotated deviations and asks for a validation that points out where an annotation is
-missing.  It evaluates Rule 3 by measurement and leaves the static rules open.  This plan is
-that validation for three of them:
+annotated deviations, written in the source as markers the compiler parses and checks for
+staleness.  It evaluates Rule 3 by measurement, and builds the static rules it can decide as
+compiler diagnostics in both compilers
+([coding-standard-build.md](../244-steady-state-allocation-reuse/coding-standard-build.md)):
+a loop with no end of its own (`loop-without-end`, `#ends`, `#bound`, `#endless`), a routine
+over 100 lines (`#long`), a dropped result (`dropped-result`).  This plan reads those markers
+as facts and adds no second marker for the same rule; it is the validation for the rest of
+rules 2, 5 and 7:
 
 | JPL rule | Here |
 |---|---|
 | 5 — assertions, two a function on average | An assertion is a **marker**: `assert(n != 0, …)` ahead of `t / n` states what excludes the fault, and the image holds its condition as code (`n_assert(OpNeInt(n, 0), …)`), so `P3` reads it as a fact.  The listing then says where an assertion is WANTED: a function with unguarded sites and no marker.  A count of assertions a function says nothing about what they protect; a count of unmarked sites does |
-| 7 — a caller checks every return value, a callee its parameters | The discarded failure answer (`P2`), and a parameter that reaches an unguarded site with no assertion on it (`P3`) |
-| 2 — every loop has a bound | A loop invariant or a progress assertion is the marker for a `while` whose bound the analyzer cannot read off its condition (`P3`; the float-bounded loop of `FLP30-C` is one case) |
+| 7 — a caller checks every return value, a callee its parameters | The caller's half is the compiler's: `dropped-result` warns a statement that drops an answer (`ERR33-C`'s discarded `FileResult` among them) and `never-read` a local bound and never read.  Here: the callee's half, a parameter that reaches an unguarded site with no assertion on it (`P3`) |
+| 2 — every loop has a bound | The compiler requires a loop with no end of its own to say what ends it (`#ends`, `#bound`, `#endless`; a `while` counted in floats, `FLP30-C`, is one), and checks `#bound` as the program runs.  A reason alone makes no loop safer: @PLN244's step 3d proposes the checked forms, `#decreases e` (a progress assertion: a measure that falls each round, checked in development) and `#invariant c`.  `P3` reads them as the loop's facts, and the analyzer keeps no loop marker of its own |
 
 A marker is checked twice: the analyzer reads it as a fact, and the run checks it, because an
 assertion that fails halts.  So a wrong marker cannot quietly hide a site: it stops the
@@ -87,8 +92,8 @@ written, and the listing says where first.
 |---|---|---|---|
 | **P0** — the probe | A 40-line loft program over an image lists a fixture's unguarded sites with positions | the hand count of the fixture | Done |
 | **P1** — the listing | [`listing.loft`](../../../../tools/analyze/listing.loft): every call of an operator that has a `Nullable` twin, as `file:line:column kind`; [`analyze_listing.py`](../../../../scripts/analyze_listing.py) counts them over a tree, with `--max` as the ceiling | `the_listing_names_every_unguarded_site_and_no_guarded_one` (`tests/exit_codes.rs`): the fixture's lines and kinds by hand, and every position `--dev-soft-halt` reports in a run is a line of the listing | **Built**; first count in [listing.md](listing.md) |
-| **P2** — the sites with no twin | Shift, power, the casts that answer null or `inf`, a field read through an absent record, and a discarded `FileResult` or `boolean` of a file call (`ERR33-C`, JPL 7) | per kind, a fixture whose run-time null is a listed line; the discarded-failure count against the pattern search of CERT_C.md (33), each difference explained | Open |
-| **P3** — the markers | The facts that move a site from unguarded to marked: an enclosing test (`if b != 0`), a loop range over the same vector, a literal index into a literal, an assertion.  Output gains the state, and a per-function line: unguarded sites, markers | soundness against the run: over the suite under `--dev-soft-halt`, no reported position is a site a fact marked; and the count before and after, by fact | Open |
+| **P2** — the sites with no twin | Shift, power, the casts that answer null or `inf`, a field read through an absent record.  A discarded answer is not listed here: `dropped-result` warns it in both compilers (@PLN244) | per kind, a fixture whose run-time null is a listed line | Open |
+| **P3** — the markers | The facts that move a site from unguarded to marked: an enclosing test (`if b != 0`), a loop range over the same vector, a literal index into a literal, an assertion, and @PLN244's markers read from the image (`#invariant`, `#decreases`, `#bound` on a loop; `#recursive` on a routine).  Needs the image to carry them (`Q2`).  Output gains the state, and a per-function line: unguarded sites, markers | soundness against the run: over the suite under `--dev-soft-halt`, no reported position is a site a fact marked; and the count before and after, by fact | Open |
 | **P4** — outside data | Sources, cleaners and restricted sinks (below), and the listing of flows from a source to a sink through no cleaner | fixture pairs, the same flow with and without its cleaner; the cleaners' own robustness is [@PLN245](../245-reader-robustness.md)'s | Open |
 | **P5** — the order of effects | An expression whose value changes when two of its operands are evaluated the other way round: one writes what the other reads, or both have an effect | fixture pairs: an expression whose operands, swapped by hand, give another answer is listed; one whose operands commute is not | Open |
 | **P6** — what gates | The ceiling on loft's own source in CI; `loft analyze` as a command; the checks whose count allows it become diagnostics, in both compilers | the ceiling fails on a seeded site; each diagnostic's own guard | Open |
@@ -134,19 +139,25 @@ known; the phase opens with that count.
 2. **`Q2` — where a source, a cleaner and a sink are marked.**  At the definition
    (`#source`, `#cleans`, `#sink`, as `#impure` is today), which needs the image to carry the
    mark, or in a table the analyzer holds.  The definition is the one home; the table is the
-   probe that says whether the marks are worth a schema change.
+   probe that says whether the marks are worth a schema change.  The schema change is owed
+   anyway: @PLN244's markers live on the compiler's `Function` (a routine's deviations, a
+   loop's marks) and the image carries none of them, so `P3` cannot read them until it does
+   (@PLN244 step 11).  The source, cleaner and sink marks take the same route.
 3. **`Q3` — `??` on a shift.**  `a << b ?? 0` is still reported by `--dev-soft-halt`: a shift
    has no `Nullable` twin, so `??` reads its answer and the site is not guarded.
    `@FR-E-Report` names divide, remainder and the index read.  Either the rule is extended to
    the shift or the report is the defect; settle it from the formal text in `P2`.
-4. **`Q4` — what a marker may be.**  An assertion is one; whether a comment form
-   (`@PLN244`'s annotated deviation, with its mitigation text) marks a site the analyzer
-   cannot prove is the owner's call, when `P3` shows how many sites are left.
+4. **`Q4` — what a marker may be.**  An assertion is one, and so is each of `@PLN244`'s
+   markers for the rule it names.  Whether a site the analyzer cannot prove takes a marker
+   with a mitigation text of its own, in that form, is the owner's call, when `P3` shows how
+   many sites are left.
 
 ## Cross-arc dependencies
 
 - [@PLN244](../244-steady-state-allocation-reuse/coding-standard.md) — the JPL rules as annotated deviations;
-  this plan is the validation for rules 2, 5 and 7.
+  the compiler checks rule 2 and rule 7's caller half there, and this plan reads its markers
+  (they reach the image in its step 11) and is the validation for rule 5 and rule 7's callee
+  half.
 - [@PLN245](../245-reader-robustness.md) — the cleaners' robustness and their memory bound.
 - [@PLN91](../91-self-host/README.md) — `lib/loft_ir` and the image the analyzer reads.
 
@@ -158,8 +169,8 @@ known; the phase opens with that count.
 - [DIAGNOSTICS.md](../../DIAGNOSTICS.md) and [WARNING_FIXES.md](../../WARNING_FIXES.md) — each
   check that becomes a diagnostic (`P6`).
 - [formal/operational.md](../../formal/operational.md) — `(E-Report)`, if `Q3` extends it.
-- [@PLN244](../244-steady-state-allocation-reuse/coding-standard.md)'s rule table — rules 2, 5 and 7 point
-  here.
+- [@PLN244](../244-steady-state-allocation-reuse/coding-standard.md)'s rule table — rule 5 and rule 7's
+  callee half point here; rule 2 and rule 7's caller half point at its own checks.
 - [TESTING.md](../../TESTING.md) — where a fixture of the analyzer goes.
 - `CHANGELOG.md` — the command, when it ships.
 - the `loft-write` skill — the marker idiom (`assert` ahead of the site), when `P3` lands.

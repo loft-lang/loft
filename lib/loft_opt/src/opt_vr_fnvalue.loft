@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // The function-value facts `@FR-B-Ref-Reshape`'s callee half reads (@C187, @C193): which named
-// functions a function-value PARAMETER can hold (`src/scopes/fn_param_targets.rs`), whether a
-// callee can end a place inside a value of a type (`reshape_refusals.rs` fn
-// `may_be_disturbed`), and a closure's body with each capture read turned into a variable of
-// its own (`disturbance.rs` fn `capture_view`).
+// functions a function-value PARAMETER can hold (`fn_param_targets`), whether a callee can
+// end a place inside a value of a type (`may_be_disturbed`), and a closure's body with each
+// capture read turned into a variable of its own (`capture_view`).  The first is part of the
+// scope and lifetime tracker (`@I60`).
 
 use ir;
 use loop_shape;
@@ -90,7 +90,7 @@ fn fields_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
   false
 }
 
-// port: reshape_refusals.rs fn may_be_disturbed — can a callee end a place inside a value of
+// Can a callee end a place inside a value of
 // type `t`?  Only by growing or removing from a collection, or by releasing or overwriting a
 // record or struct-enum held in a field.
 pub fn may_be_disturbed(b: ir::Bundle, t: ir::TypeT) -> boolean {
@@ -105,7 +105,7 @@ pub fn may_be_disturbed(b: ir::Bundle, t: ir::TypeT) -> boolean {
   }
 }
 
-// ── fn_param_targets.rs ──
+// ── the targets of function-value parameters ──
 
 // Every call of the program, compacted: per call its callee, caller and where its argument
 // codes start in `codes`; an argument code is a named function (>= 0), a variable `v` of the
@@ -241,7 +241,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
   todo: vector<integer> = [d * 65536 + p];
   out: vector<integer> = [];
   why = "";
-  #ends "inherited"
+  #ends "each (definition, parameter) pair is expanded once (seen): a round pops one and pushes only callers' parameters, finitely many pairs"
   while len(todo) > 0 && why == "" {
     x = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];
@@ -345,7 +345,7 @@ fn cap_rewrite(n: ir::Node, clos: integer, getdb: integer, first: integer, offs:
   opt_decode_view::with_children(n, [for c in kids { cap_rewrite(c, clos, getdb, first, offs) }])
 }
 
-// port: disturbance.rs fn capture_view — null for a definition that reads no capture.
+// Null for a definition that reads no capture.
 pub fn capture_view(b: ir::Bundle, d: integer) -> CapView? {
   def = b.data.definitions[d]!;
   clos = -1;

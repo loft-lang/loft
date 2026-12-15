@@ -1985,12 +1985,17 @@ fn OpNeBool(v1: boolean, v2: boolean) -> boolean;
 #loft"v1 != v2"
 // --- Output and Diagnostics ---
 /// Panics with message if test is false. Use to verify invariants during development.
-/// In production mode (--production), logs an error instead of aborting.
+/// In production mode (--production), logs an error instead of aborting.  A shipped build
+/// (--ship) does not check it: one whose condition has no effect is gone there.
 /// The file and line are injected by the compiler; do not pass them manually.
 /// Safe to call from `par` workers: failures write to the log/stderr sink,
 /// which the host serialises across threads.
 pub fn assert(test: boolean, message: text, file: text, line: integer);
 #impure(host_io)
+/// A loop marker's check (`#decreases`, `#bound`): `assert` under another name, which the
+/// compiler writes and a program does not call.  It fails only when the loop that ran made no
+/// progress, so a cursor `match` may try a sub-rule holding one (`@FR-WF-Pure`, @C203).
+fn __loop_check(test: boolean, message: text, file: text, line: integer);
 /// Immediately terminates execution with message. Use for unrecoverable error states.
 /// In production mode (--production), logs a fatal entry and execution continues.
 /// The file and line are injected by the compiler; do not pass them manually.

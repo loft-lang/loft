@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/body/par.rs`: `par` as C.  A `for x in v par(r = f(x), n)`
+// @PLN91 strand 12 U-1 — `par` as C.  A `for x in v par(r = f(x), n)`
 // loop's queue call runs the worker over the rows into the buffer stack of `loft_keyed.h`,
 // which the loop reads by row and pops — on threads (`loft_par_run`) when the worker's result
 // is a scalar, a text, a record or nothing and its extras are scalars, else one row after
 // another.  A row of tuples is not carried yet.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use binds;
@@ -402,8 +403,9 @@ fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   E { code: n, kind: K_INT }
 }
 
-// `par_threaded`: the site's operands in a context struct, its loop over a row range in a
-// body function (both written before the unit's functions), and the site a `loft_par_run`.
+// `par_threaded`: the site's operands in a context struct, its loop over a row range in a body
+// function (both written before the unit's functions), and the site a `loft_par_run`.  Threads for
+// `par` in the C (`@PLN203` C4).
 fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir::Node, d: integer, shapes: vector<text>, extra: vector<text>, texts: vector<text>, shape: text, kt: integer, size: integer, ind: integer) -> E {
   x.threads = true;
   id = x.par_sites;

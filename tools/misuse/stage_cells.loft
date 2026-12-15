@@ -1,0 +1,328 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The stage library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `stage_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window
+// is opened: the GL path's window is on `gpu_record` (`open_window_on`), the backend that draws
+// nothing and writes down each call it receives, so a `gl_render` cell answers the draw calls
+// it counted, then the passes, scissors and draws the backend received, then what the window's
+// `refusals()` gained.
+use stage;
+use graphics;
+use gpu;
+use gpu_record;
+
+fn box(x: float, y: float, w: float, h: float) -> stage::Place {
+  stage::Place { pl_x: x, pl_y: y, pl_w: w, pl_h: h }
+}
+
+fn pt(p: const stage::P2) -> text { "{p.p_x} {p.p_y}" }
+
+// ── the tree and its transforms ──────────────────────────────────────────────
+fn tree() {
+  st = stage::stage_new();
+  root = st.node_add(-1, box(10.0, 20.0, 4.0, 4.0));
+  child = st.node_add(root, box(3.0, 4.0, 2.0, 2.0));
+  st.compose();
+  println("ctl_node_add|{root} {child} ; {pt(st.world_point(child, 1.0, 1.0))}");
+  forward = stage::stage_new();
+  refused = forward.node_add(1, box(3.0, 4.0, 2.0, 2.0));
+  println("node_add_parent_not_yet_there|{refused} ; {forward.node_count()}");
+  raw = stage::stage_new();
+  r2 = raw.node_add(-1, box(10.0, 20.0, 4.0, 4.0));
+  c2 = raw.node_add(r2, box(3.0, 4.0, 2.0, 2.0));
+  println("world_point_before_compose|{pt(raw.world_point(c2, 1.0, 1.0))}");
+  // the depth cue: a node at the far plane is drawn at half its size
+  cued = stage::stage_new();
+  near = cued.node_add(-1, stage::Place { pl_w: 10.0, pl_h: 10.0, pl_depth: 0.0 });
+  far = cued.node_add(-1, stage::Place { pl_w: 10.0, pl_h: 10.0, pl_depth: 100.0 });
+  cued.depth_cue(0.0, 100.0, 0.5, 0.8, 0x808080);
+  cued.compose();
+  println("ctl_depth_cue|{pt(cued.world_point(near, 10.0, 10.0))} ; {pt(cued.world_point(far, 10.0, 10.0))}");
+  cued.depth_cue(100.0, 0.0, 0.5, 0.8, 0x808080);
+  cued.compose();
+  println("depth_cue_near_far_swapped|{pt(cued.world_point(near, 10.0, 10.0))} ; {pt(cued.world_point(far, 10.0, 10.0))}");
+}
+
+// ── picking and masks ────────────────────────────────────────────────────────
+fn picking() {
+  st = stage::stage_new();
+  under = st.node_add(-1, box(0.0, 0.0, 20.0, 20.0));
+  over = st.node_add(-1, box(10.0, 10.0, 20.0, 20.0));
+  st.compose();
+  println("ctl_pick|{under} {over} ; {st.pick(5.0, 5.0)} {st.pick(15.0, 15.0)} {st.pick(50.0, 50.0)}");
+  raw = stage::stage_new();
+  _ = raw.node_add(-1, box(0.0, 0.0, 20.0, 20.0));
+  println("pick_before_compose|{raw.pick(5.0, 5.0)}");
+  placed = stage::stage_new();
+  n = placed.node_add(-1, box(100.0, 100.0, 20.0, 20.0));
+  early = "{placed.hits(n, 5.0, 5.0)} {placed.hits(n, 105.0, 105.0)}";
+  placed.compose();
+  println("ctl_hits|{placed.hits(n, 5.0, 5.0)} {placed.hits(n, 105.0, 105.0)}");
+  println("hits_before_compose|{early}");
+  // a 2x2 mask whose bottom-right quarter is a hole, on the node in front
+  ms = stage::stage_new();
+  behind = ms.node_add(-1, box(0.0, 0.0, 40.0, 40.0));
+  holed = ms.add_mask(2, 2, [255, 255, 255, 0]);
+  front = ms.node_add(-1, stage::Place { pl_w: 40.0, pl_h: 40.0, pl_mask: holed });
+  ms.compose();
+  println("ctl_add_mask|{holed} ; {behind} {front} ; {ms.pick(5.0, 5.0)} {ms.pick(35.0, 5.0)} {ms.pick(5.0, 35.0)} {ms.pick(35.0, 35.0)}");
+  m2 = stage::stage_new();
+  _ = m2.node_add(-1, box(0.0, 0.0, 40.0, 40.0));
+  short = m2.add_mask(2, 2, [255]);
+  _ = m2.node_add(-1, stage::Place { pl_w: 40.0, pl_h: 40.0, pl_mask: short });
+  m2.compose();
+  println("add_mask_too_few_bytes|{short} ; {m2.pick(5.0, 5.0)} {m2.pick(35.0, 5.0)} {m2.pick(5.0, 35.0)} {m2.pick(35.0, 35.0)}");
+  m3 = stage::stage_new();
+  _ = m3.node_add(-1, box(0.0, 0.0, 40.0, 40.0));
+  zero = m3.add_mask(0, 0, [255, 255, 255, 0]);
+  _ = m3.node_add(-1, stage::Place { pl_w: 40.0, pl_h: 40.0, pl_mask: zero });
+  m3.compose();
+  println("add_mask_size_zero|{zero} ; {m3.pick(5.0, 5.0)} {m3.pick(35.0, 5.0)} {m3.pick(5.0, 35.0)} {m3.pick(35.0, 35.0)}");
+}
+
+// ── presses, widget states, focus and fields ─────────────────────────────────
+fn routing() {
+  st = stage::stage_new();
+  btn = st.node_add(-1, box(0.0, 0.0, 20.0, 20.0));
+  st.compose();
+  pressed = st.press(5.0, 5.0);
+  fired = st.click(6.0, 6.0);
+  println("ctl_click|{btn} ; {pressed} {fired} {st.capture()}");
+  println("release_without_press|{st.release(5.0, 5.0)}");
+  p2 = st.press(5.0, 5.0);
+  r2 = st.release(5.0, 5.0);
+  c2 = st.click(5.0, 5.0);
+  println("click_after_release|{p2} {r2} {c2}");
+  st.set_enabled(4, false);
+  println("set_enabled_node_not_there|{st.enabled(btn)} {st.enabled(4)} {st.node_count()}");
+  st.set_enabled(btn, false);
+  p3 = st.press(5.0, 5.0);
+  c3 = st.click(5.0, 5.0);
+  println("ctl_set_enabled|{st.enabled(btn)} ; {p3} {c3} {st.ui_state(btn)}");
+}
+
+fn fields() {
+  st = stage::stage_new();
+  a = st.node_add(-1, box(0.0, 0.0, 20.0, 20.0));
+  b = st.node_add(-1, box(30.0, 0.0, 20.0, 20.0));
+  st.compose();
+  st.set_focusable(a, true);
+  st.set_focusable(b, true);
+  st.focus_next();
+  first = st.focused();
+  st.key_event(graphics::KEY_TAB, 0);
+  second = st.focused();
+  st.key_event(graphics::KEY_TAB, graphics::MOD_SHIFT);
+  println("ctl_key_event|{a} {b} ; {first} {second} {st.focused()}");
+  st.key_event(graphics::MOD_SHIFT, graphics::KEY_TAB);
+  println("key_event_key_mods_swapped|{st.focused()}");
+  st.set_focusable(5, true);
+  st.set_focus(5);
+  println("set_focusable_node_not_there|{st.focusable(5)} {st.focused()}");
+  st.set_field(a, "hello");
+  st.set_focus(a);
+  st.field_place_caret(a, 2, false);
+  st.text_event("XY");
+  println("ctl_field_place_caret|{st.field_text(a)} {st.field_caret(a)} {st.field_mark(a)}");
+  st.field_place_caret(a, 99, false);
+  println("field_place_caret_past_the_end|{st.field_caret(a)} {st.field_mark(a)}");
+  st.field_place_caret(b, 2, false);
+  println("field_place_caret_not_a_field|{st.is_field(b)} {st.field_caret(b)}");
+}
+
+// ── sequences ────────────────────────────────────────────────────────────────
+
+// The cell a node shows after each of five steps of 100 ms.
+fn frames(first: integer, count: integer, fps: float, mode: integer) -> text {
+  st = stage::stage_new();
+  q = st.add_sequence(first, count, fps, mode);
+  n = st.node_add(-1, stage::Place { pl_w: 8.0, pl_h: 8.0, pl_seq: q });
+  out = "";
+  for _ in 0..5 {
+    st.advance(100000);
+    out += " {st.frame_of(n)}";
+  }
+  out.trim()
+}
+
+fn sequences() {
+  println("ctl_add_sequence|{frames(4, 3, 10.0, stage::LOOP)}");
+  println("ctl_add_sequence_once|{frames(4, 3, 10.0, stage::ONCE)}");
+  println("add_sequence_first_count_swapped|{frames(3, 4, 10.0, stage::LOOP)}");
+  println("add_sequence_fps_negative|{frames(4, 3, -10.0, stage::LOOP)}");
+  println("add_sequence_mode_7|{frames(4, 3, 10.0, 7)}");
+  // side-on: a mob facing west borrows its east walk, mirrored
+  sd = stage::stage_new();
+  sd.set_projection(stage::SIDE_ON);
+  walk = sd.add_named_sequence("orc_walk_e", 10, 4, 8.0, stage::LOOP);
+  idle = sd.add_named_sequence("orc", 0, 2, 8.0, stage::LOOP);
+  orc = sd.node_add(-1, stage::Place { pl_w: 8.0, pl_h: 8.0, pl_key: "orc", pl_seq: idle });
+  sd.set_action(orc, "walk");
+  sd.face(orc, 3.14159);
+  println("ctl_add_named_sequence|{walk} {idle} ; {sd.frame_of(orc)} {sd.mirrored(orc)}");
+  twice = stage::stage_new();
+  twice.set_projection(stage::SIDE_ON);
+  one = twice.add_named_sequence("orc", 10, 4, 8.0, stage::LOOP);
+  two = twice.add_named_sequence("orc", 20, 4, 8.0, stage::LOOP);
+  mob = twice.node_add(-1, stage::Place { pl_w: 8.0, pl_h: 8.0, pl_key: "orc" });
+  twice.face(mob, 0.0);
+  println("add_named_sequence_same_name_twice|{one} {two} ; {twice.frame_of(mob)}");
+}
+
+// ── views ────────────────────────────────────────────────────────────────────
+fn views() {
+  st = stage::stage_new();
+  n = st.node_add(-1, box(10.0, 10.0, 20.0, 20.0));
+  st.compose();
+  v = st.add_view(100, 0, 50, 40);
+  st.set_view_camera(v, 5.0, 0.0);
+  println("ctl_add_view|{n} {v} ; {pt(st.view_offset(v, 0))} ; {st.pick_in(v, 110.0, 15.0)} {st.pick_in(v, 15.0, 15.0)} {st.hits_in(v, n, 110.0, 15.0)}");
+  println("view_offset_view_layer_swapped|{pt(st.view_offset(0, v))}");
+  println("pick_in_view_not_there|{st.pick_in(5, 15.0, 15.0)} {st.pick_in(5, 9000.0, 15.0)}");
+  println("hits_in_view_node_swapped|{st.hits_in(n, v, 110.0, 15.0)}");
+  st.set_view_camera(5, 9.0, 9.0);
+  println("set_view_camera_view_not_there|{st.view_count()} ; {st.view_camera_x(5)} {st.view_camera_x(v)}");
+  st.set_view_rect(5, 0, 0, 10, 10);
+  println("set_view_rect_view_not_there|{st.view_count()} ; {st.in_view_rect(5, 9000.0, 9000.0)}");
+  s = st.add_view(50, 40, 100, 0);
+  println("add_view_position_size_swapped|{s} ; {st.in_view_rect(s, 5.0, 5.0)} {st.in_view_rect(s, 9000.0, 9000.0)}");
+}
+
+// ── lights ───────────────────────────────────────────────────────────────────
+
+// The level at 5 and at 20 from a white light at the origin, over an ambient level.
+fn lit(ambient: float, radius: float, power: float) -> text {
+  st = stage::stage_new();
+  st.set_ambient(ambient);
+  _ = st.add_light(0.0, 0.0, radius, 0xffffff, power);
+  "{st.light_level_at(0.5, 0.0)} {st.light_level_at(5.0, 0.0)} {st.light_level_at(20.0, 0.0)}"
+}
+
+fn lights() {
+  println("ctl_add_light|{lit(0.0, 10.0, 1.0)}");
+  println("add_light_radius_power_swapped|{lit(0.0, 1.0, 10.0)}");
+  println("add_light_power_negative|{lit(0.6, 10.0, -1.0)}");
+  st = stage::stage_new();
+  st.set_ambient(0.0);
+  l = st.add_light(0.0, 0.0, 10.0, 0xffffff, 1.0);
+  st.move_light(l, 10.0, 0.0);
+  println("ctl_move_light|{l} ; {st.light_level_at(5.0, 0.0)} {st.light_level_at(10.0, 0.0)}");
+  st.move_light(3, 0.0, 0.0);
+  println("move_light_not_there|{st.light_count()} ; {st.light_level_at(5.0, 0.0)} {st.light_level_at(10.0, 0.0)}");
+  println("ctl_light_reach|{stage::light_reach(stage::StageLight { lt_x: 0.0, lt_y: 0.0, lt_r: 10.0, lt_colour: 0xffffff, lt_power: 2.0 }, 5.0, 0.0)}");
+  println("light_reach_radius_negative|{stage::light_reach(stage::StageLight { lt_x: 0.0, lt_y: 0.0, lt_r: -10.0, lt_colour: 0xffffff, lt_power: 2.0 }, 5.0, 0.0)}");
+}
+
+// ── layers and the blur ──────────────────────────────────────────────────────
+fn hex(cv: const graphics::Canvas) -> text {
+  out = "";
+  for v in cv.data { out += "{v:x} "; }
+  out.trim()
+}
+
+// A row of three pixels, the middle one white.
+fn row(colour: u32) -> graphics::Canvas {
+  cv = graphics::canvas(3, 1, colour);
+  cv.set_pixel(1, 0, 0xffffffff);
+  cv
+}
+
+fn layers() {
+  st = stage::stage_new();
+  st.set_layer_blur(1, 3);
+  println("ctl_set_layer_blur|{st.layer_blur(1)} {st.layer_blur(3)}");
+  swapped = stage::stage_new();
+  swapped.set_layer_blur(3, 1);
+  println("set_layer_blur_layer_radius_swapped|{swapped.layer_blur(1)} {swapped.layer_blur(3)}");
+  swapped.set_layer_blur(1, -4);
+  println("set_layer_blur_radius_negative|{swapped.layer_blur(1)}");
+  cv = row(0xff000000);
+  stage::blur_region(cv, 0, 0, 3, 1, 1);
+  println("ctl_blur_region|{hex(cv)}");
+  c2 = row(0xff000000);
+  stage::blur_region(c2, 3, 1, 0, 0, 1);
+  println("blur_region_corners_swapped|{hex(c2)}");
+  c3 = row(0xffffffff);
+  stage::blur_region(c3, 0, 0, 6, 1, 1);
+  println("blur_region_past_the_canvas|{hex(c3)}");
+}
+
+// ── the GL path, on the backend that writes its calls down ───────────────────
+
+// The passes, scissors and draws the backend received after `mark`, joined by " / ".
+fn drawn(mark: text) -> text {
+  out: vector<text> = [];
+  for l in gpu_record::log()[mark.size()..].split('\n') {
+    t = l.trim();
+    if t.starts_with("begin ") || t.starts_with("scissor ") || t.starts_with("draw ") || t == "end" { out += [t]; }
+  }
+  if len(out) == 0 { "nothing" } else { out.join(" / ") }
+}
+
+// What `w` refuses now that `before` does not hold: the first such line and how many follow.
+fn told(w: const graphics::Window, before: const vector<text>) -> text {
+  left = before;
+  fresh: vector<text> = [];
+  for r in w.refusals() {
+    at = -1;
+    for l in left { if at < 0 && l == r { at = l#index; } }
+    if at < 0 { fresh += [r]; } else { left[at] = ""; }
+  }
+  if len(fresh) == 0 { "no refusal" } else if len(fresh) == 1 { fresh[0] } else { "{fresh[0]} +{len(fresh) - 1}" }
+}
+
+// Two rectangles on one atlas, in a view of 32 x 40 pixels at the screen's top left.
+fn scene() -> stage::Stage {
+  st = stage::stage_new();
+  _ = st.node_add(-1, stage::Place { pl_x: 2.0, pl_y: 2.0, pl_w: 20.0, pl_h: 10.0, pl_colour: 0x00ff00 });
+  _ = st.node_add(-1, stage::Place { pl_x: 12.0, pl_y: 6.0, pl_w: 20.0, pl_h: 10.0, pl_colour: 0xff0000 });
+  st.set_view_rect(0, 0, 0, 32, 40);
+  st
+}
+
+fn gl() {
+  w = graphics::open_window_on(gpu_record::table(), 64, 48, "cells")!;
+  g = stage::gl_stage(w)!;
+  st = scene();
+  st.compose();
+  had = w.refusals();
+  mark = gpu_record::log();
+  calls = st.gl_render(g, w, 64.0, 48.0);
+  println("ctl_gl_render|{calls} ; {drawn(mark)} ; {told(w, had)}");
+  raw = scene();
+  mark = gpu_record::log();
+  calls = raw.gl_render(g, w, 64.0, 48.0);
+  println("gl_render_before_compose|{calls} ; {drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  calls = st.gl_render(g, w, 48.0, 64.0);
+  println("gl_render_width_height_swapped|{calls} ; {drawn(mark)} ; {told(w, had)}");
+  mark = gpu_record::log();
+  held = w.pass(0xFF202020);
+  calls = st.gl_render(g, w, 64.0, 48.0);
+  println("gl_render_inside_a_pass|{calls} ; {drawn(mark)} ; {told(w, had)}");
+  other = graphics::open_window_on(gpu_record::table(), 32, 32, "other")!;
+  had_other = other.refusals();
+  mark = gpu_record::log();
+  calls = st.gl_render(g, other, 64.0, 48.0);
+  println("gl_render_stage_of_another_window|{calls} ; {drawn(mark)} ; {told(other, had_other)}");
+  other.close();
+  had = w.refusals();
+  w.close();
+  mark = gpu_record::log();
+  calls = st.gl_render(g, w, 64.0, 48.0);
+  println("gl_render_after_close|{calls} ; {drawn(mark)} ; {told(w, had)}");
+}
+
+fn main() {
+  tree();
+  picking();
+  routing();
+  fields();
+  sequences();
+  views();
+  lights();
+  layers();
+  gl();
+}

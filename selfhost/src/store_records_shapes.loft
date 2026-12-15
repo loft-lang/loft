@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/shapes.rs` transcribed: canonical heap graphs, widen/join,
-// narrowing, bind/call/walk/return/exit transfers, and `Story` fact hooks.
+// @PLN237 — the store records' canonical heap graphs, widen/join,
+// narrowing, bind/call/walk/return/exit transfers, and `Story` fact hooks.  Part of the scope
+// and dependency/lifetime tracker (`@I60`).
 
 use ir;
 use own;
@@ -178,7 +179,7 @@ pub fn graph_canon(g: Graph) -> Graph {
     }
   }
   qi = 0;
-  #ends "inherited"
+  #ends "each node enters ord_n once (map marks it), and qi steps through ord_n"
   while qi < len(ord_n) {
     n = ord_n[qi]!;
     depth = ord_d[qi]!;
@@ -335,17 +336,17 @@ fn sort_graph_idx(gs: vector<Graph>) -> vector<integer> {
   }
   tmp: vector<integer> = [for _ in 0..n { 0 }];
   width = 1;
-  #ends "inherited"
+  #decreases n - width
   while width < n {
     lo = 0;
-    #ends "inherited"
+    #decreases n - lo
     while lo < n {
       mid = if lo + width < n { lo + width } else { n };
       hi = if lo + 2 * width < n { lo + 2 * width } else { n };
       ia = lo;
       ib = mid;
       k = lo;
-      #ends "inherited"
+      #decreases mid - ia + hi - ib
       while ia < mid && ib < hi {
         va = idx[ia]!;
         vb = idx[ib]!;
@@ -358,13 +359,11 @@ fn sort_graph_idx(gs: vector<Graph>) -> vector<integer> {
         }
         k += 1;
       }
-      #ends "inherited"
       while ia < mid {
         tmp[k] = idx[ia]!;
         ia += 1;
         k += 1;
       }
-      #ends "inherited"
       while ib < hi {
         tmp[k] = idx[ib]!;
         ib += 1;
@@ -499,12 +498,12 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
   kidx = sort_graph_idx(keys);
   merged: vector<Graph> = [];
   i = 0;
-  #ends "inherited"
+  #decreases n_in - i
   while i < n_in {
     first_gi = kidx[i]!;
     mg = clone_graph(gs[first_gi]!);
     j = i + 1;
-    #ends "inherited"
+    #decreases n_in - j
     while j < n_in && graph_eq(keys[first_gi]!, keys[kidx[j]!]!) {
       gb_g = gs[kidx[j]!]!;
       for ni in 0..len(mg.nodes) {
@@ -523,7 +522,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
   if env_on("LOFT_RECORDS_SHAPES_NO_FORGET") {
     return out;
   }
-  #ends "inherited"
+  #decreases len(out) - SHAPE_CAP
   while len(out) > SHAPE_CAP {
     vkeys: vector<integer> = [];
     for g in out {
@@ -676,7 +675,7 @@ pub fn join_shapes(a: Shapes, b: Shapes, forgot_flag: vector<boolean>) -> Shapes
   ib = 0;
   na = len(a.gs);
   nb = len(b.gs);
-  #ends "inherited"
+  #decreases na - ia + nb - ib
   while ia < na && ib < nb {
     ga = a.gs[ia]!;
     gb = b.gs[ib]!;
@@ -693,12 +692,10 @@ pub fn join_shapes(a: Shapes, b: Shapes, forgot_flag: vector<boolean>) -> Shapes
       ib += 1;
     }
   }
-  #ends "inherited"
   while ia < na {
     out += [clone_graph(a.gs[ia]!)];
     ia += 1;
   }
-  #ends "inherited"
   while ib < nb {
     out += [clone_graph(b.gs[ib]!)];
     ib += 1;
@@ -819,6 +816,8 @@ pub fn param_alone(pts: vector<Pt>) -> integer? {
   }
 }
 
+// A parameter the source wrote and passes by value (`@FR-F-ParamHeap`): not a hidden buffer, not
+// a `&` parameter — the one whose stashed free the records judge.
 pub fn visible_param(r: Run, p: integer) -> boolean {
   attrs = r.b.data.definitions[r.d_nr]!.attributes;
   for i in 0..len(r.params) {
@@ -1018,6 +1017,10 @@ fn facts_bind(r: Run, g: Graph, x: integer, t: integer, old: integer) {
   }
 }
 
+// How a bind's local `x` holds the store `t` in the rules' terms.  The lowering shares its
+// source's store where a source local or parameter names it, or another source local does (a
+// walk's element through its iterator, `@FR-I-Item`) — not where only temps hold it (a copy kept
+// in `__vdb_N`, `@FR-H-Materialise`, which the local owns).
 fn bind_hold_of(r: Run, g: Graph, x: integer, t: integer, has_verdict: boolean, verdict: own::Own, minted_here: boolean, view_type: boolean) -> integer {
   if minted_here || !has_verdict || (verdict is Owned) {
     return HOLD_OWNS;
@@ -1081,7 +1084,7 @@ fn minted_at_nid(r: Run, st: State, x: integer, nid: integer, before: vector<Min
 fn tail_nid_of(r: Run, val: ir::Node, val_nid: integer) -> integer {
   cur = binds::unspan_node(val);
   id = unspan_nid(val, val_nid);
-  #ends "inherited"
+  #ends "cur steps into the last operator of its block each round; the IR is a finite tree"
   while cur is NdBlock {
     match cur {
       NdBlock { block } => {
@@ -1142,6 +1145,10 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
   } else {
     null
   };
+  // The own-or-borrow oracle's verdict on the value (`@FR-O-Oracle`; none for a fn-ref), and
+  // whether `x` is a view where it names its source's store: a struct record (`@FR-B-View`) or a
+  // `&` link (`@FR-B-Ref-Intro`).  A fresh answer that may be null (`@FR-G-Own`'s exhausted
+  // advance) splits each graph so a test of `x` reaches both arms.
   has_verdict = !is_fn && r.facts_enabled;
   verdict = if has_verdict { own::ownership_of(r.b, r.ops.own_ops, r.d_nr, val) } else { own::Own.Owned };
   view_type = (tp_x is TyReference) || (tp_x is TyRefVar);
@@ -1247,6 +1254,24 @@ pub fn shapes_scope_ends(r: Run, st: State, scope: integer) {
           g_left_put(g, tv, v, false);
         }
       }
+      g_rem(g, v);
+      g_hold_rem(g, v);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+// `@FR-G-Own` — a yield handed the temps `handed` to the consumer (`Run::shapes_forget`): the
+// graphs forget them as the records do.
+pub fn shapes_forget(r: Run, st: State, handed: vector<integer>) {
+  if st.shapes.mode != SHAPES_SET || len(handed) == 0 {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    for v in handed {
       g_rem(g, v);
       g_hold_rem(g, v);
     }
@@ -1748,13 +1773,13 @@ pub fn shapes_split(r: Run, cond: ir::Node, sh: Shapes) -> SplitArms {
   SplitArms { t_all: ta, t_sure: ts, f_all: fa, f_sure: fs }
 }
 
-// ── Walks, calls, returns, and exits (`shapes.rs:1679..2387`) ──
+// ── Walks, calls, returns, and exits ──
 
 fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
   f = r.b.data.definitions[r.d_nr]!.variables;
   todo_v: vector<integer> = [c];
   todo_d: vector<integer> = [0];
-  #ends "inherited"
+  #ends "a depth-bounded walk: each push is one level deeper and nothing is pushed past depth 3"
   while len(todo_v) > 0 {
     n = len(todo_v) - 1;
     v = todo_v[n]!;
@@ -1773,6 +1798,36 @@ fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
     }
   }
   TGT_UNKNOWN
+}
+
+// `@FR-I-Replace`: is `w` a part BELOW a collection a walk keeps in node `t` (a place other than
+// that collection's local whose type views it)?  Replacing it writes in place; the walk goes on.
+fn below_walked(r: Run, g: Graph, w: integer, t: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for h in g.holds {
+    if h.tgt == t && h.c != w {
+      todo_v: vector<integer> = [w];
+      todo_d: vector<integer> = [0];
+      #ends "a depth-bounded walk: each push is one level deeper and nothing is pushed past depth 3"
+      while len(todo_v) > 0 {
+        n = len(todo_v) - 1;
+        v = todo_v[n]!;
+        depth = todo_d[n]!;
+        todo_v = todo_v[0..n];
+        todo_d = todo_d[0..n];
+        if v != w && v == h.c {
+          return true;
+        }
+        if depth < 3 && v >= 0 && v < len(f.variables) {
+          for dep in own::tp_depend(f, v) {
+            todo_v += [dep];
+            todo_d += [depth + 1];
+          }
+        }
+      }
+    }
+  }
+  false
 }
 
 fn replace_walked(r: Run, g: Graph, t: integer, cause: text) {
@@ -1890,6 +1945,8 @@ pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
   shapes_finish(r, st, out);
 }
 
+// A read through a walk's hold or iteration state: where the collection was replaced since the
+// walk began, or freed, the walk reads what it did not start with (`@FR-I-Replace`).
 fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET {
     return;
@@ -1918,6 +1975,8 @@ fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
   }
 }
 
+// A call that may write back through a `&` argument (`@FR-F-ParamRef`) rebinds it where the
+// graphs do not follow: the store it named is one they cannot vouch for (`lost`).
 fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
     return;
@@ -1942,7 +2001,9 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
                 r.shape.lost = iset_add(r.shape.lost, g.nodes[gt]!.site);
               }
               wt = walk_node_of(r, g, w);
-              replace_walked(r, g, wt, cause);
+              if !below_walked(r, g, w, wt) {
+                replace_walked(r, g, wt, cause);
+              }
               out += [g];
             }
             shapes_finish(r, st, out);
@@ -2287,6 +2348,8 @@ pub fn shapes_call(r: Run, st: State, call_nid: integer, d: integer, args: vecto
   r.shape.has_subject = false;
 }
 
+// A store minted into the hidden return buffer goes back only through the answer: on a path whose
+// answer neither is it nor reaches it, nobody releases it (loft#2727).
 fn shape_buffer_left(r: Run, g: Graph, answer: integer) {
   if answer == TGT_UNKNOWN || env_on("LOFT_RECORDS_NO_BUFFER_LEFT") {
     return;
@@ -2333,7 +2396,7 @@ pub fn shapes_return(r: Run, st: State) {
     }
     seen: vector<integer> = [];
     todo: vector<integer> = [t];
-    #ends "inherited"
+    #ends "each node is expanded once: seen marks it, and targets past len(g.nodes) are skipped"
     while len(todo) > 0 {
       nxt = todo[len(todo) - 1]!;
       todo = todo[0..len(todo) - 1];

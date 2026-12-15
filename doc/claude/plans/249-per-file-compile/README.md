@@ -27,7 +27,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` are open)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10`, `Q12` and `Q13` are open, `Q11` is answered)
 
 ## The design in one rule
 
@@ -237,6 +237,53 @@ bodies are 95 % of a used file — so the plan does not count on it.
     every edit.
     Inside the compiler a definition keeps its dense number: the key is looked up once for
     each outside name a header holds.
+
+11. **`Q11` — a hidden parameter is a fact of the whole program.**  The work buffers a
+    function takes (`__ref_<n>`) differ between two lil stages compiling the same file
+    ([probe.md](probe.md#a-header-read-by-another-stage)).  The cause is one rule: a result
+    buffer becomes a parameter only when `runs_again` (`src/parser/result_buffer.rs`) finds a
+    call of the function inside a loop, anywhere in the program (`LOFT_TRACE_WORK_BUFFER=1`:
+    "keeps its mint: no call of this function stands in a loop" in one stage, promoted in the
+    other).
+    **Answer (built, `Data::per_file`):** a function another file can call (`pub`, or in a
+    `#package` file) is taken to run again; a function only its own file can call is decided
+    from that file's calls, which are all of its calls, so exactly as today.  The shipped
+    build, compiled whole, keeps today's rule.  The rules measured on lil
+    ([probe.md](probe.md#which-rule-decides-a-hidden-parameter)):
+
+    | rule | buffers promoted | cost against today |
+    |---|---|---|
+    | today, the whole program's loops | 214 | a file's signature depends on the files that use it |
+    | the file's own loops only | 142, a subset | a mint per call where the loop is in another file: +7 % per call interpreted, +5 % native |
+    | always, when the buffer qualifies | 230, a superset | 16 buffers a caller holds until it returns |
+    | **the answer** | 230, the same set | as above; a file-private function keeps today's answer |
+    | never | 0 | every one minted per call |
+    | today's, carried in the header | 214 | a loop added in a using file rebuilds the used file and its users |
+
+    No file of lil takes a function of another file as a value, the other fact a hidden
+    parameter reads from outside its file (`address_taken_defs`, `src/parser/work_buffer.rs`).
+
+12. **`Q12` — a whole-program build's buffers depend on the order it reaches files.**  A
+    caller parsed before its callee's declaration (pass 1 cannot see the callee's return
+    buffer) takes the buffer on pass 2: its own return buffer becomes an argument with a late
+    number, and every result buffer numbered before it is declined ("numbered before an
+    argument", `admit_result_ref`, `src/parser/result_buffer.rs`).  `lil_middle` reaches
+    `scope_handles` before `scope_witness` and `lil_elab` after, so `run_scan_phase` promotes
+    one buffer more in `lil_middle`, and `owner_witness_locals` numbers its buffers in
+    another order.  A per-file build has one order — a used file's header is read before the
+    file that uses it — so this is the whole-program build's loss, not the header's.  Open: whether
+    pass 1 should see every callee's return buffer, so that the whole-program build promotes
+    as the per-file one does.  The transitive clause no longer depends on the order: it runs
+    callees first (design.md § B5, `callee_first_groups`).
+13. **`Q13` — an interpreted run builds every library's unit before it starts.**  A plain
+    `loft --interpret prog.loft` compiles each library it loads from the package's own tree
+    into a C unit and links it (`native_artifact::adopt_for_session`,
+    `c::hosted::build_artifact`); on an empty cache that is the whole cost of the run
+    (`hex_ground`'s guide: 40 s cold, 1.65 s without the units, about four minutes on CI),
+    while the test runner's `--interpret --tests` on the same libraries takes 9–10 s.  B12
+    makes a rebuild after an edit cheap; it does not remove the first build.  Open: why the
+    test runner does not pay it, and whether an interpreted run should build units lazily, in
+    the background, or not at all.
 
 ## Cross-arc dependencies
 

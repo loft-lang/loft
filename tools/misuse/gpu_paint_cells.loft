@@ -1,0 +1,158 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The gpu_paint library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `gpu_paint_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No GPU is
+// opened: every device is on `gpu_record`, the backend that draws nothing and writes down each
+// call it receives.  A painter's calls answer nothing, so a cell's answer is what the backend
+// received (`nothing` when no call arrived) and, after ` ; `, what `dev.refusals()` gained: its
+// first new line and how many followed.  Of a block the backend writes its first and last float:
+// a rectangle's are its width times 2 / 64 and its alpha, a sprite's last is its cell's lower edge.
+use gpu;
+use gpu_paint;
+use gpu_record;
+
+fn made(there: boolean) -> text {
+  if there { "made" } else { "null" }
+}
+
+// What the backend received after `mark`, its lines joined by " / ".
+fn since(mark: text) -> text {
+  rest = gpu_record::log()[mark.size()..];
+  out = "";
+  for l in rest.split('\n') {
+    if len(l.trim()) > 0 {
+      if len(out) > 0 { out += " / "; }
+      out += l.trim();
+    }
+  }
+  if len(out) == 0 { "nothing" } else { out }
+}
+
+// What the backend received after `mark`, and what `dev` refused after its first `had` refusals.
+fn seen(dev: const gpu::Device, mark: text, had: integer) -> text {
+  r = dev.refusals();
+  n = len(r) - had;
+  told = if n <= 0 { "no refusal" } else if n == 1 { r[had] ?? "" } else { "{r[had] ?? ""} +{n - 1}" };
+  "{since(mark)} ; {told}"
+}
+
+// The calls the backend received after `mark`, by name: for a cell whose numbers are not finite.
+fn calls(mark: text) -> text {
+  rest = gpu_record::log()[mark.size()..];
+  out = "";
+  for l in rest.split('\n') {
+    if len(l.trim()) > 0 {
+      if len(out) > 0 { out += " "; }
+      out += l.trim().split(' ')[0] ?? "";
+    }
+  }
+  if len(out) == 0 { "nothing" } else { out }
+}
+
+fn white(count: integer) -> vector<u32> {
+  [for _ in 0..count { 0xFFFFFFFF as u32 }]
+}
+
+// Rectangles and images of a painter for the window, 64 x 48.
+fn painting() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  p = gpu_paint::painter(dev, gpu::INTO_WINDOW)!;
+  picture = dev.texture_from(white(2), 2, 1);
+  mark = gpu_record::log();
+  p.rect(dev, 8.0, 4.0, 16.0, 10.0, 1.0, 0.0, 0.0, 0.25);
+  println("rect_outside_a_pass|{seen(dev, mark, 0)}");
+  had = len(dev.refusals());
+  dev.begin_window(gpu::KEEP, 0);
+  mark = gpu_record::log();
+  p.rect(dev, 8.0, 4.0, 16.0, 10.0, 1.0, 0.0, 0.0, 0.25);
+  println("ctl_rect|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.rect(dev, 16.0, 10.0, 8.0, 4.0, 1.0, 0.0, 0.0, 0.25);
+  println("rect_position_size_swapped|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.rect(dev, 8.0, 4.0, -16.0, -10.0, 1.0, 0.0, 0.0, 0.25);
+  println("rect_size_negative|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.rect(dev, 8.0, 4.0, 16.0, 10.0, 255.0, 0.0, 0.0, 255.0);
+  println("rect_colour_in_bytes|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.image(dev, picture, 0.0, 0.0, 64.0, 48.0);
+  println("ctl_image|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.image(dev, picture, 64.0, 48.0, 0.0, 0.0);
+  println("image_position_size_swapped|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.resize(32, 24);
+  p.rect(dev, 8.0, 4.0, 16.0, 10.0, 1.0, 0.0, 0.0, 0.25);
+  println("ctl_resize|{seen(dev, mark, had)}");
+  mark = gpu_record::log();
+  p.resize(0, 0);
+  p.rect(dev, 8.0, 4.0, 16.0, 10.0, 1.0, 0.0, 0.0, 0.25);
+  println("resize_zero|{calls(mark)} ; {len(dev.refusals()) - had} refused");
+  dev.end();
+}
+
+// A painter made for another kind of target than it draws into, and one of a closed device.
+fn painters() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  for_texture = gpu_paint::painter(dev, gpu::INTO_COLOUR)!;
+  dev.begin_window(gpu::KEEP, 0);
+  mark = gpu_record::log();
+  for_texture.rect(dev, 8.0, 4.0, 16.0, 10.0, 1.0, 0.0, 0.0, 0.25);
+  println("rect_painter_of_another_target|{seen(dev, mark, 0)}");
+  dev.end();
+  dev.close();
+  late = gpu_paint::painter(dev, gpu::INTO_WINDOW);
+  println("painter_after_close|{made(late != null)} {gpu_record::live()}");
+}
+
+// A sheet of four sprites in a row, 8 x 1 pixels.
+fn sheets() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  p = gpu_paint::painter(dev, gpu::INTO_WINDOW)!;
+  sheet = gpu_paint::sprites(dev, white(8), 8, 1, 4, 1, gpu::INTO_WINDOW)!;
+  dev.begin_window(gpu::KEEP, 0);
+  mark = gpu_record::log();
+  p.sprite(dev, sheet, 0.0, 0.0, 16.0, 16.0, 2);
+  println("ctl_sprite|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  p.sprite(dev, sheet, 0.0, 0.0, 16.0, 16.0, 7);
+  println("sprite_index_past_the_end|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  p.sprite(dev, sheet, 0.0, 0.0, 16.0, 16.0, -5);
+  println("sprite_index_negative|{seen(dev, mark, 0)}");
+  turned = gpu_paint::sprites(dev, white(8), 8, 1, 1, 4, gpu::INTO_WINDOW)!;
+  mark = gpu_record::log();
+  p.sprite(dev, turned, 0.0, 0.0, 16.0, 16.0, 2);
+  println("sprites_cols_rows_swapped|{turned.cols} {turned.rows} ; {seen(dev, mark, 0)}");
+  empty = gpu_paint::sprites(dev, white(8), 8, 1, 0, 0, gpu::INTO_WINDOW)!;
+  println("sprites_no_cells|{empty.cols} {empty.rows}");
+  mark = gpu_record::log();
+  p.sprite(dev, empty, 0.0, 0.0, 16.0, 16.0, 0);
+  println("sprite_of_a_sheet_with_no_cells|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  few = gpu_paint::sprites(dev, white(2), 8, 8, 4, 4, gpu::INTO_WINDOW);
+  println("sprites_too_few_pixels|{made(few != null)} ; {since(mark)}");
+  mark = gpu_record::log();
+  sheet.draw(dev, [for i in 0..16 { if i % 5 == 0 { 3.0 } else { 0.0 } }], 2);
+  println("ctl_draw|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  sheet.draw(dev, [for i in 0..12 { if i % 5 == 0 { 3.0 } else { 0.0 } }], 2);
+  println("draw_matrix_too_short|{seen(dev, mark, 0)}");
+  had = len(dev.refusals());
+  mark = gpu_record::log();
+  sheet.draw(dev, [for i in 0..16 { if i % 5 == 0 { 3.0 } else { 0.0 } }], 2);
+  println("draw_after_a_refused_draw|{seen(dev, mark, had)}");
+  dev.end();
+}
+
+fn main() {
+  painting();
+  painters();
+  sheets();
+}

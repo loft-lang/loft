@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B5 — callers of `w`'s work-buffer functions: the buffer climbs to the frame that
+// loops, whether `w` was parsed or placed from its header.  Prints `4950 3 abc`.
+use w;
+
+fn total(m: integer) -> integer {
+  t = 0;
+  for k in 0..m { t += w::count(k); }
+  t
+}
+
+fn one(s: text) -> text {
+  a = w::parse(s);
+  "{a.n} {a.name}"
+}
+
+fn main() {
+  println("{total(100)} {one("abc")}");
+}

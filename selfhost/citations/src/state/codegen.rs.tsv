@@ -1,4 +1,4 @@
-uncarried	125
+uncarried	0
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_bgen/src/bgen_loop.loft
 port	lib/loft_bgen/src/bgen_set.loft
@@ -11,3 +11,24 @@ port	lib/loft_ir/src/own.loft
 port	lib/loft_ir/src/ret_adopt.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN198	no plan file in the repo (R2): the port cites @FR-R-TextBorrow, the rule the plan built
+registered	@FR-R-FrameHeadroom	The port's bytecode runner grows the stack by a fixed `FRAME_HEADROOM` at each frame entry (`lib/loft_vm/src/state.loft`), so the port's writer records no frame height.
+registered	@PLN11	The port reads its IR in one form, the `ir::Bundle`, so the store-backed lowering through the `IrNode` handle the plan built has no twin.
+registered	loft#2311	The port writes no variable table for a debugger or `introspect --show-slots` to read, so the write-back of the arguments' positions has no twin.
+registered	@PLN120	The port records no store spans for a debugger's paused frame, so the span recording and its check have no twin.
+registered	tests/scripts	A measurement over the Rust test corpus that explains the Rust's span check, which the port does not have (see @PLN120).
+registered	loft#1032	The port knows every function's start before it writes a call (`starts`, from its first pass), so it patches no forward call.
+registered	loft#2111	The port records a line per pc (`note_line`), not a source span per construct, so it keeps no span table to nest.
+registered	@FR-R-InlineLeaf	An example in the Rust's span-table comment; the port records a line per pc (`note_line`) and keeps no span table.
+registered	@FR-G-Own	The temps a yield hands over are forgotten in the port's `bgen_yield` (`forget`, `handed_temps`), which cites the rule.	lib/loft_bgen/src/bgen_yield.loft
+registered	loft#1676	A temp declared inside the yielded value is skipped in the port's `bgen_yield` (`scopes_in`, `forget`), which cites the issue.	lib/loft_bgen/src/bgen_yield.loft
+registered	loft#1262	The port records a line per pc (`note_line`), not a source span with its end per construct, so no span range is closed after the inner node.
+registered	@PLN206	The port writes no table of loop heads for a compiled routine or a debugger to continue at, so `loop_sites` has no twin.
+registered	loft#1309	The port writes `OpCoroutineExhausted` through its ordinary operator path, which pushes the generator once; it has no special arm that could push it twice.
+registered	@FR-G-Hold	The port refuses a write through a `&iterator` link: `set_link`'s catch-all stops the writer ("not written yet: a write through a link to …"), so the displaced hold's release has no twin.
+registered	tests/trace_switches.rs	The port keeps its bind rows in memory (`lower.loft`'s `binds`) and writes no trace file, so the arming convention that test checks has no twin.
+registered	@FR-I-Peek	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Peek/a-peeked-item-stays-in-the-cursor.loft shows it
+registered	@FR-G-Mono	an internal assert that no call names a generic template, reached only on a front-end defect; the port needs no twin
+registered	@FR-H-FreeNull	the port owes it: the kept free against the null sentinel written as a plain free and its reset; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@PLN114	a debug-build assert that a tuple call argument lands at its packed offsets; the port needs no twin
+registered	loft#1178	an internal-consistency stop comparing a call's argument slots with the callee's attributes, reached only on a compiler defect; the port needs no twin
+registered	loft#1188	an internal-consistency stop comparing a call's argument slots with the callee's attributes, reached only on a compiler defect; the port needs no twin

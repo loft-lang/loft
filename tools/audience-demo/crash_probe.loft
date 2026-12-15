@@ -56,13 +56,13 @@ fn main() {
   if good == null { println("crash-probe: FAIL — good client ws_handler null"); return; }
   web::sleep_ms(300);
   // drain any connect-time replay
-  #ends "inherited"
+  #ends "drains what is already queued: the first empty try_recv (null) breaks"
   while true { m = good.try_recv(); if m == null { break; } }
 
   _ = good.send("1:7,7,4");
   got = false;
   guard = 0;
-  #ends "inherited"
+  #decreases 400 - guard
   while !got && guard < 400 {     // ~2 s ceiling
     m = good.try_recv();
     if m != null && m.starts_with("4:7,7,4") {

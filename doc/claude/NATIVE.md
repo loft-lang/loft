@@ -39,7 +39,8 @@ source.  The tier's flags are part of the binary's cache key (`c_driver::cc_flag
 binary by default, `--native-wasm`, `--html` or `--native-android`.  Each gets reachable-only
 emission and the shipped tier; `--html` keeps its named frames.  Native libraries are linked
 INTO the program unless `--dynamic` or the program's `#link dynamic` says otherwise
-(`native_utils::link_static_unless_named`).  Every fault check stays.  `--ship` is refused
+(`native_utils::link_static_unless_named`).  Every fault check stays; no assertion does
+(`@FR-E-Assert`, @C202): the shipped C is the program's without its assertions.  `--ship` is refused
 where nothing is built: with `--interpret`, `--tests`, `--emit-c` (C source only) and an
 `--html --debug` page.
 
@@ -189,6 +190,20 @@ change what this one dispatches to.  A fallback is reported once per library wit
 the program's results are unchanged, only slower; under `LOFT_REQUIRE_NATIVE=1` it is a hard
 error.  Guards: `tests/n3_use_native.rs::an_unwirable_cdylib_interprets_instead_of_panicking`
 and `::a_partially_exporting_cdylib_marks_only_what_resolves`.
+
+**A text call that may cross is given a temporary when it is parsed.**  A function that
+returns its text over the shared store writes the result into a destination its caller hands
+over, so in value position the call needs a temporary to write into.  The marking above runs
+after the WHOLE program is parsed — for a `use`d library's functions
+(`probe_and_mark_exports`) and for the standard library's compiled bodies alike — so when the
+call is parsed the function's `native` name is still empty, and asking that alone answers
+"interpreted".  `Parser::crosses_text_bridge` therefore also answers yes for a function that
+WILL cross: a bufferless text function with no native or `#c` body that is a compiled stdlib
+body, or a public function of a library queued for a native compile.  A buffered text
+function needs no temporary; it already writes into the call's own work buffer.  When the
+function ends up interpreted after all, the temporary costs one copy.  Left unwrapped, a
+function whose text it does not own (a field read, a literal, `"/a/b".basename()`) answers
+`""` in every value position.
 
 **The artifact sweep owns one family, not the directory.**  `prune_artifacts` bounds
 `native-auto/` at `KEEP_ARTIFACTS` (eight) by mtime, and takes only the family it built

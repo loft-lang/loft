@@ -7,8 +7,10 @@
 // the settled IR.  What the elaboration does not carry yet is recorded in `El.refused`.
 
 use ir;
+use el_loop_walk;
 use lex;
 use syntax;
+use diagnostics;
 use el;
 use el_definitions;
 use el_expressions;
@@ -19,6 +21,7 @@ use el_store_text;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_drop;
 use el_upgrade;
 
@@ -54,6 +57,11 @@ fn elab_source(e: el::El, f: text) -> boolean {
   el_definitions::elab_file(e, tree!);
   el_definitions::resolve_adopted_stubs(e);
   el_definitions::reserve_late_return_buffers(e);
+  // A first pass that met an error reads no bodies: they would be read against definitions
+  // the error left unsettled, and answer for it a second time (`parse_file`'s level check).
+  if diagnostics::has_errors(e.diags) {
+    return true;
+  }
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
@@ -66,6 +74,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // text-return promotion and the work buffers, then the stored-reference checks and the
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
+  el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
@@ -73,6 +82,7 @@ fn settle(e: el::El) {
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);

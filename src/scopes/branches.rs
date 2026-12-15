@@ -10,6 +10,7 @@ use super::backings::bind_backing_of;
 use super::disturbance::ViewCause;
 use crate::data::{Data, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
+use crate::fxhash::FxHashSet as HashSet;
 use crate::variables::Function;
 
 /// Does the VALUE `val` yields name `v` — the tail of a value block, of either arm of a value
@@ -30,18 +31,6 @@ fn leaves_as_value(val: &Value, v: u16) -> bool {
     }
 }
 
-/// Does a `return` inside `node` name `v`?
-fn returned_in(node: &Value, v: u16) -> bool {
-    if let Value::Return(value) = node.unspan()
-        && mentions_of(value, v) > 0
-    {
-        return true;
-    }
-    let mut found = false;
-    node.for_each_child(&mut |c| found = found || returned_in(c, v));
-    found
-}
-
 /// How many nodes of `node` name `v` — [`var_mentions_in`]'s count for one variable.
 fn mentions_of(node: &Value, v: u16) -> usize {
     let named = match node.unspan() {
@@ -58,6 +47,65 @@ fn mentions_of(node: &Value, v: u16) -> usize {
     let mut n = usize::from(named);
     node.for_each_child(&mut |c| n += mentions_of(c, v));
     n
+}
+
+/// What [`Scopes::confined_to_one_arm`] asks of one arm, for every local in one walk:
+/// [`mentions_of`] per local, and the locals named inside a `return`'s value.  Asked per local, the two walks made a judgement over an `if`'s
+/// pre-inits cost locals × arm size, and again at every `else if` below it.
+#[derive(Default)]
+pub(super) struct ArmFacts {
+    mentions: HashMap<u16, usize>,
+    returned: HashSet<u16>,
+}
+
+impl ArmFacts {
+    fn of(node: &Value) -> ArmFacts {
+        fn walk(node: &Value, in_return: bool, f: &mut ArmFacts) {
+            let named = match node.unspan() {
+                Value::Var(x)
+                | Value::Set(x, _)
+                | Value::TupleGet(x, _)
+                | Value::TuplePut(x, _, _)
+                | Value::FnRefDnr(x)
+                | Value::CallRef(x, _)
+                | Value::Iter(x, _, _, _) => Some(*x),
+                Value::FnRef(_, x, _) if *x != u16::MAX => Some(*x),
+                _ => None,
+            };
+            if let Some(x) = named {
+                *f.mentions.entry(x).or_default() += 1;
+                if in_return {
+                    f.returned.insert(x);
+                }
+            }
+            let in_return = in_return || matches!(node.unspan(), Value::Return(_));
+            node.for_each_child(&mut |c| walk(c, in_return, f));
+        }
+        let mut f = ArmFacts::default();
+        walk(node, false, &mut f);
+        f
+    }
+
+    fn mentions(&self, v: u16) -> usize {
+        self.mentions.get(&v).copied().unwrap_or(0)
+    }
+}
+
+/// The [`ArmFacts`] of the arms one `if`'s judgement reads, each walked once: keyed by the
+/// arm's node, which no judgement changes.
+#[derive(Default)]
+pub(super) struct ArmFactsCache(std::cell::RefCell<HashMap<*const Value, std::rc::Rc<ArmFacts>>>);
+
+impl ArmFactsCache {
+    fn of(&self, node: &Value) -> std::rc::Rc<ArmFacts> {
+        let key = std::ptr::from_ref(node);
+        if let Some(f) = self.0.borrow().get(&key) {
+            return f.clone();
+        }
+        let f = std::rc::Rc::new(ArmFacts::of(node));
+        self.0.borrow_mut().insert(key, f.clone());
+        f
+    }
 }
 
 /// Does `node` read variable `v` anywhere?
@@ -125,7 +173,7 @@ fn arm_bind_backing(arm: &Value, v: u16, function: &Function, data: &Data) -> Op
 impl Scopes<'_> {
     /// A new variable for a later binding of `ov` (`(B-Scope)`: the earlier one's scope has
     /// ended).  The view walk ran on the body BEFORE any split and judged the NAME, so a copy it
-    /// ordered for `ov` (`(B-View)`'s materialise clause, `@FR-B-Disturb`) is the split's too:
+    /// ordered for `ov` (`@FR-B-View`'s materialise clause, `@FR-B-Disturb`) is the split's too:
     /// two loops binding `e` to elements of `a` and then of `b`, where `b` grows, are one `e`
     /// to the walk, and the copy landed on the first loop's bind only — the second kept a plain
     /// view and read its fields after the growth moved them.  A disturbance (`(B-Disturb)`)
@@ -188,8 +236,9 @@ impl Scopes<'_> {
         // there is a FIRST bind on every path — the adoption below offers it the same.
         let mut arm_scoped: Vec<u16> = Vec::new();
         if crate::keys::arm_scope_enabled() {
+            let arms = ArmFactsCache::default();
             pre_inits.retain(|&v| {
-                let confined = self.confined_to_one_arm(v, t_val, f_val, function, data);
+                let confined = self.confined_to_one_arm(v, t_val, f_val, function, data, &arms);
                 if confined {
                     arm_scoped.push(v);
                 }
@@ -403,6 +452,7 @@ impl Scopes<'_> {
         f_val: &Value,
         function: &Function,
         data: &Data,
+        arms: &ArmFactsCache,
     ) -> bool {
         let total = self.mentions.get(&v).copied().unwrap_or(0);
         if total == 0
@@ -416,7 +466,8 @@ impl Scopes<'_> {
         // Every mention inside the two arms.  Bound in BOTH, the local is each arm's own — but a
         // collection or a tuple releases through the backing its type names, one for the
         // variable, so the arm that bound another backing would release the wrong one.
-        let (in_t, in_f) = (mentions_of(t_val, v), mentions_of(f_val, v));
+        let (t_facts, f_facts) = (arms.of(t_val), arms.of(f_val));
+        let (in_t, in_f) = (t_facts.mentions(v), f_facts.mentions(v));
         let collection = matches!(function.tp(v).base(), Type::Vector(_, _) | Type::Tuple(_));
         // A VECTOR bound in both arms is each arm's own when each arm's bind names the backing it
         // fills (`bind_backing`, loft#1607): the arm's release then reads that one.
@@ -431,8 +482,8 @@ impl Scopes<'_> {
         // position only that arm reaches, while the release sits at the scope's end on every
         // path — the exit freed a slot nothing wrote when another arm ran (loft#2759).
         if crate::keys::arm_scope_needs_a_scope()
-            && ((in_t > 0 && !self.arm_opens_scope(v, t_val, function, data))
-                || (in_f > 0 && !self.arm_opens_scope(v, f_val, function, data)))
+            && ((in_t > 0 && !self.arm_opens_scope(v, t_val, function, data, arms))
+                || (in_f > 0 && !self.arm_opens_scope(v, f_val, function, data, arms)))
         {
             return false;
         }
@@ -440,8 +491,8 @@ impl Scopes<'_> {
         // through a `return` — leaves the arm, so the arm's end is not its owner's death.
         if leaves_as_value(t_val, v)
             || leaves_as_value(f_val, v)
-            || returned_in(t_val, v)
-            || returned_in(f_val, v)
+            || t_facts.returned.contains(&v)
+            || f_facts.returned.contains(&v)
         {
             return false;
         }
@@ -451,18 +502,25 @@ impl Scopes<'_> {
                 || self
                     .mentions
                     .get(&x)
-                    .is_none_or(|&n| mentions_of(t_val, x) + mentions_of(f_val, x) == n)
+                    .is_none_or(|&n| t_facts.mentions(x) + f_facts.mentions(x) == n)
         })
     }
 
     /// Whether `arm` gives a local confined to it a scope of its own: a block does, and a bare
     /// `else if` does when its own `if` confines the local to arms that do — that `if`'s scan
     /// then declares it there.  Anything else declares it at the enclosing `if`'s scope.
-    fn arm_opens_scope(&self, v: u16, arm: &Value, function: &Function, data: &Data) -> bool {
+    fn arm_opens_scope(
+        &self,
+        v: u16,
+        arm: &Value,
+        function: &Function,
+        data: &Data,
+        arms: &ArmFactsCache,
+    ) -> bool {
         match arm.unspan() {
             Value::Block(_) => true,
             Value::If(test, t, f) => {
-                mentions_of(test, v) == 0 && self.confined_to_one_arm(v, t, f, function, data)
+                mentions_of(test, v) == 0 && self.confined_to_one_arm(v, t, f, function, data, arms)
             }
             _ => false,
         }
@@ -561,9 +619,21 @@ impl Scopes<'_> {
                 // the arm that first bound it — `@FR-B-Scope` puts it at the statement — so a
                 // `for` loop after the `if` took its slot and the arm's value read back empty
                 // (loft#2636).
-                let deps_ready = function.tp(resolved).depend().iter().all(|d| {
-                    *d == resolved || self.var_scope.contains_key(d) || result.contains(d)
-                });
+                // A vector's null-init reads no dep: it mints the local's own store or writes
+                // the null sentinel (`gen_set_first_vector_null`, the nullable twin).  A dep
+                // still to come — the subject temp of a later `x = alt(x) ?? x` that `x` may
+                // adopt — refused it all the same, so the local was homed in the arm that
+                // first bound it, and the binds after the `if` split it into a fresh variable
+                // read before any bind (`@FR-B-Scope`: the slot reads empty or poisoned).
+                // `LOFT_NO_VECTOR_PREINIT_ANY_DEP=1` refuses it again.
+                let reads_no_dep = matches!(function.tp(resolved).base(), Type::Vector(_, _))
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_NO_VECTOR_PREINIT_ANY_DEP").is_some()
+                    );
+                let deps_ready = reads_no_dep
+                    || function.tp(resolved).depend().iter().all(|d| {
+                        *d == resolved || self.var_scope.contains_key(d) || result.contains(d)
+                    });
                 if !self.var_scope.contains_key(&resolved)
                     && needs_pre_init(function.tp(resolved))
                     && deps_ready
@@ -579,7 +649,7 @@ impl Scopes<'_> {
             }
             // A nested `if`'s TEST is part of this branch too: a path that skips the branch
             // skips the test, so a name the test binds first — a guarded match arm's bindings,
-            // `if (cmp && { bindings; guard })` (`(M-Once)`) — is pre-inited here like one its
+            // `if (cmp && { bindings; guard })` (`@FR-M-Once`) — is pre-inited here like one its
             // arms bind.  Left out, its init landed in the test and its free at the scope's
             // end ran on the path that never reached the test: a free of whatever the slot
             // held (`OpFreeText`, a stale text of an earlier call).

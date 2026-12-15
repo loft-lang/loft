@@ -27,7 +27,7 @@ impl Parser {
     /// `@FR-F-ParamText` — a `text` parameter is bound to the argument's VALUE at the call.  An
     /// argument that is a view of a store (`f(w, w.rs[0].name)`) would follow that store: a
     /// callee growing it moves the bytes under the view, and the parameter reads garbage or
-    /// freed memory (loft#2203).  So the argument is spelled as a copy into a work text here,
+    /// freed memory.  So the argument is spelled as a copy into a work text here,
     /// and `opt::arg_copy` drops the copy again wherever nothing the call runs can write a
     /// store, which keeps a read-only callee as fast as the view.
     fn copy_store_text_args(&mut self, d_nr: u32, actual: &mut [Value]) {
@@ -124,7 +124,7 @@ impl Parser {
                         return Type::Unknown(0);
                     }
                     self.report_selection(name, &routed, &sel, Some(name_pos));
-                    // @P376 — a reported expression is poisoned to `never`, so the call it is
+                    // A reported expression is poisoned to `never`, so the call it is
                     // an argument of does not report it a second time as "missing".
                     return Type::Never;
                 }
@@ -211,8 +211,8 @@ impl Parser {
         // skip generic templates — they are not callable directly.  A METHOD template the
         // bare lookup found (`fn head<T>(self: vector<T>)` for `head(a)`) is kept aside and
         // instantiated: a bare call reaches a method template exactly as it reaches a concrete
-        // `self` method ((F-Recv)), and a free template of that name on that receiver type
-        // cannot also exist ((F-OneBody)) (loft#1539).  So is a template that SELECTION chose
+        // `self` method (`@FR-F-Recv`), and a free template of that name on that receiver type
+        // cannot also exist (`@FR-F-OneBody`).  So is a template that SELECTION chose
         // from its name's overload set (@PLN165 B3, `D-Rank`): the set is what named it, so
         // no lookup by the bare name can find it again.
         let mut method_template = u32::MAX;
@@ -613,7 +613,7 @@ impl Parser {
         } else if types.iter().any(|t| matches!(t.base(), Type::Never))
             && self.lexer.diagnostics().error_count() > 0
         {
-            // An argument poisoned by a reported error (@P376): the error named the cause,
+            // An argument poisoned by a reported error: the error named the cause,
             // and no overload can be judged against a value that is not there — "Unknown
             // function len" for `len(<a binding that failed>)` would name a second one.
             // Guarded on the report, so a diverging argument alone never hides a real
@@ -656,7 +656,7 @@ impl Parser {
                     "generic type {tv_name}: method call requires a concrete type",
                 );
             } else {
-                // QUALITY-history.md 6c (follow-on): when a free call fails but a method
+                // When a free call fails but a method
                 // `t_<LEN><Type>_<name>` exists on some other type, tell the
                 // user to call it as a method.  Mirror image of the
                 // field-access hint that covers the method→free direction.
@@ -675,7 +675,7 @@ impl Parser {
                     let sel = crate::parser::dispatch::Selection::NoneApplicable;
                     self.report_selection_with(name, &routed, &sel, Some(name_pos), list);
                 } else if method_types.is_empty() {
-                    // @PLN13 phase 6 (diagnostics slice): the name may simply be
+                    // The name may simply be
                     // unimported rather than wrong.  An EXACT hit in a published
                     // package outranks the fuzzy same-name guess below — `rand`
                     // is not a misspelling of a local function, it lives in
@@ -755,7 +755,7 @@ impl Parser {
                     let declared_by = if from_stdlib {
                         format!("stdlib declared `{name}` as a method")
                     } else {
-                        // A method answers the bare spelling too ((F-Recv)) — for a receiver of
+                        // A method answers the bare spelling too (`@FR-F-Recv`) — for a receiver of
                         // its type, once the name is in scope — so "not a free function" was
                         // wrong for every method, and pointed away from the import it needed.
                         format!(
@@ -809,8 +809,8 @@ impl Parser {
 
     /// Is `code` a top-level vector constant's use site — a view of the write-locked constant
     /// store, bound to its skip-free `_const_view_N` anchor (`Parser::parse_var`'s constant
-    /// arm, loft#1936)?  The one test for the shape, so the copy decisions that must treat it
-    /// as a whole-value read (`(B-Copy)`, loft#1686 and loft#1729) cannot drift from it.
+    /// arm)?  The one test for the shape, so the copy decisions that must treat it as a
+    /// whole-value read (`@FR-B-Copy`, loft#1729) cannot drift from it.
     pub(crate) fn is_const_view(&self, code: &Value) -> bool {
         let op = self.data.def_nr("OpConstRef");
         match code.unspan() {
@@ -853,7 +853,8 @@ impl Parser {
             return false;
         }
         let def = self.data.def(callee);
-        if !def.is_loft_defined() || def.attributes().get(nr).is_none_or(|a| a.value_const) {
+        if !self.data.loft_defined(callee) || def.attributes().get(nr).is_none_or(|a| a.value_const)
+        {
             return false;
         }
         if callee >= self.context {
@@ -1156,7 +1157,7 @@ impl Parser {
         let mut sets: Vec<Value> = Vec::new();
         let mut checks: Vec<(u16, Type)> = Vec::new();
         if let Value::Call(_d, args) = code.unspan_mut() {
-            // `(F-Args)` — the hoisted arguments run before the call, so an argument AHEAD of
+            // `@FR-F-Args` — the hoisted arguments run before the call, so an argument AHEAD of
             // the last nullable one is hoisted too, in its place in the order: left in the call,
             // `ox(c)[h.ones[at(c, 0)]..]` ran the bound before the text it slices.  A variable or
             // a literal reads the same either way and stays.
@@ -1236,7 +1237,7 @@ impl Parser {
         let tp = self.call_with_named_inner(
             code, d_nr, positional, pos_types, named, is_method, arg_pos, name_pos,
         );
-        // @PLN187 — recorded AFTER: a generic's instance parses its body in here, and the
+        // Recorded AFTER: a generic's instance parses its body in here, and the
         // calls in that body are not this one.
         self.last_called = d_nr;
         tp
@@ -1582,7 +1583,7 @@ impl Parser {
                 // "Change to `Y`" quick-fix (step B).  Without a name position (method /
                 // operator path) keep the cursor caret and no suggestion — a quick-fix
                 // there could replace the wrong token.
-                // ADVICE on both paths (loft#785-era audit, @PLN131). This used to be
+                // ADVICE on both paths (@PLN131). This used to be
                 // Advice with a name position and Warning without one — the same condition
                 // at two levels, decided by whether the compiler happened to know where the
                 // call name sat, which is an implementation detail and not a property of

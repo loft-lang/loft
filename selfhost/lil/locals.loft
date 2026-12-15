@@ -8,7 +8,7 @@
 
 fn nested(n: integer) -> integer { t = 0; for i in 0..n { for j in 0..i { t += i * j; } } t }
 fn incl(n: integer) -> integer { t = 0; for i in 1..=n { t += i; } t }
-fn wh(n: integer) -> integer { i = 0; t = 0; #ends "inherited" while i < n { t += i; i += 1; } t }
+fn wh(n: integer) -> integer { i = 0; t = 0; while i < n { t += i; i += 1; } t }
 fn brk(n: integer) -> integer { t = 0; for i in 0..n { if i > 5 { break; } t += i; } t }
 fn after(n: integer) -> integer { t = 0; for _ in 0..n { t += 1; } u = t * 2; u }
 fn narrow(n: integer) -> integer { a = true; b = 'q'; d = n > 3; e = 7; if a && d && b == 'q' { e } else { 0 } }

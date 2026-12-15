@@ -1,10 +1,49 @@
-uncarried	178
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_format.loft
+port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
+registered	loft#1692	A nullable narrow element is read with its declared nullability in the port's shared element read.	selfhost/src/el_ex_base.loft
+registered	loft#1225	The port refuses a keyed write whose collection is no plain local, a tuple element among them (`el_ex_place`: "a keyed write into a field or a nullable keyed local").
+registered	@C179	The port refuses `x#lock` with its other attributes (`el_ex_null::var_attr`: "a variable attribute: #lock").
+registered	BOTH_BACKEND_SWITCHES.md	Names the home of the `LOFT_NO_HOLE_SUBJECT_BORROWS` switch, which the port does not have.
+registered	loft#1950	The port refuses a loop over a struct with a plain `fn next` before its body is read (`el_ex_loop::for_expr`), so the body raises no type error of its own.
+registered	loft#2630	A loop variable's spelling and the ended binding it gives back are the port's loop binding (`ended_spelling`, `restore_loop_spelling`).	selfhost/src/el_ex_base.loft
+registered	loft#762	A `_` loop binding gets a fresh `___N` slot per loop in the port's `loop_var`.	selfhost/src/el_ex_base.loft
+registered	@C130	The port refuses a `for` filter that is no boolean (`el_ex_for::loop_filter`: "a `for` filter that is not a boolean") rather than coercing it as a condition.
+registered	@FR-R-LiteralWalk	A `for` over a short scalar literal is walked through its temps in the port's `literal_walk`.	selfhost/src/el_ex_for.loft
+registered	@PLN115	The port records no resolution index: recording a loop binder's declaration is host tooling it does not replace.
+registered	loft#808	The port refuses a `par` worker answering a type with no lane, a tuple among them (`el_par::par_for`: "a `par` worker answering this type: …"), so no worker's answer is boxed into a `__tuple` record.
+registered	loft#1298	The port refuses a `par` loop over a keyed element (`element_size` answers -1: "a `par` loop over this element: …").
+registered	loft#1115	The port refuses a combinator over a function VALUE whose callback answers a text (`el_ex_loop::map_call`: "a `map` over or to an element of this kind: …"), so no `CallRef` takes a hidden text buffer.
+registered	loft#1116	The port refuses a combinator over a function VALUE whose callback answers a text (`el_ex_loop::map_call`: "a `map` over or to an element of this kind: …"), so no buffer count is read for one.
+registered	loft#662	The port mints no pass-2-only caller text buffer for a combinator's `CallRef`: a function-value callback answering a text is refused (`el_ex_loop::map_call`: "a `map` over or to an element of this kind: …").
+registered	@PLN85	The per-field copy of an owned text local in a `#fields` walk is the port's `field_iteration` (`copy_variable` per field).	selfhost/src/el_ex_for.loft
+registered	@FR-O-Override	The Rust names it only to say the per-field copy of a `#fields` walk is no override question; the port's walk owes it nothing.
+registered	@PLN22	The `FieldValue` reflection variants a `#fields` walk builds are resolved in the port's `field_iteration` (`el::variant_of`).	selfhost/src/el_ex_for.loft
+registered	@PLN104	Renumbering a frame variable through the IR and the type deps it carries is the port's tree pass (`renumber_type`); the Rust here only forwards to `Value::renumber_frame_var`.	selfhost/src/ir_pass_tree.loft
+registered	loft#568	Renumbering a frame variable's type deps with its references is the port's tree pass (`renumber_type`).	selfhost/src/ir_pass_tree.loft
+registered	loft#739	Whether a vector of a type is laid out by reference is the port's `linked_record`, read off the type's definition without minting one.	selfhost/src/el_ex_base.loft
+registered	@FR-E-NullArg	A nullable element is the standard library's `sort` to sort, by `<`'s order, in the port's `sorts_itself`.	selfhost/src/el_ex_builtin.loft
+registered	@FR-G-Select	Which declaration a call selects is the port's dispatch.	selfhost/src/el_dispatch.loft
+registered	loft#1537	An `insert` over a type variable's element is stamped (`tvinsert`) and lowered by each instance in the port's `insert_call`.	selfhost/src/el_ex_store.loft
+registered	loft#1670	The port refuses an `insert` into a vector member of a linked group (`el_ex_object::vector_insert`: "an `insert` into a vector member of a linked collection group").
+registered	@FR-F-Args	The port refuses an `insert` whose element reads the vector it goes into (`vector_insert` declines it; `insert_call`: "an `insert` into this collection or of this element: …").
+registered	loft#1548	The port refuses an `insert` whose element reads the vector it goes into (`insert_call`: "an `insert` into this collection or of this element: …"), so nothing is staged.
+registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft
+registered	@FR-D-Json	the port owes it: the loft-in-loft holdout loft-suite/rules/types/D-Json/2557-a-jsonvalue-given-no-value-holds-jnull-wherever-the-null-is-written.loft shows it
+registered	loft#1367	the port owes it: the loft-in-loft holdout loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no-keyed-view.loft shows it
+registered	loft#1868	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft shows it
+registered	@FR-I-LoopWord	the port owes it: a missing error recovery (`x#first = e` is refused with a cascade, not one error); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-O-Proxy	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
+registered	tests/docs/24-json.loft	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)
+registered	INCONSISTENCIES.md	the port owes it: it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)

@@ -96,13 +96,10 @@ impl Scopes<'_> {
     /// One home because it was written three times inside [`free_vars`](Self::free_vars) —
     /// once for a record source, once for a keyed one, once for the arm that disagrees
     /// about ownership — and each copy had to be extended on its own when a new shape
-    /// arrived (loft#688, then loft#1022, then loft#1078 restating the same carve-out a
-    /// third time). The keyed copy never gained the promoted-buffer half at all.
+    /// arrived. The keyed copy never gained the promoted-buffer half at all.
     ///
-    /// The override consult is new here and is a GUARD rather than a fix: measured across
-    /// `tests/scripts` and `tests/docs`, no `skip_free` binding currently reaches any of
-    /// these sites, so today the obligation holds by accident. It now holds by
-    /// construction.
+    /// The override consult is a GUARD rather than a fix: the obligation holds by
+    /// construction, not by no `skip_free` binding reaching these sites.
     /// @FR-O-Proxy asks free — this IS the free question, asked once for every caller.
     fn owns_freeable_store(
         &self,
@@ -239,7 +236,7 @@ impl Scopes<'_> {
         } else {
             expr
         };
-        // D-heap-7, `(H-Move)` — a return that COPIES a whole local of this frame onto the return
+        // D-heap-7, `@FR-H-Move` — a return that COPIES a whole local of this frame onto the return
         // buffer (`return b` after an earlier `return a` took the buffer) moves that local's
         // release to the copy, exactly as a copied member's does (`return_copy_out`).  Its own
         // scope-end hook released it a second time, once here and once at the caller.
@@ -248,7 +245,7 @@ impl Scopes<'_> {
         {
             arm_dropped.insert(v);
         }
-        // loft#1623, `(H-Move)` — the same move one indirection down.  Where the returned value
+        // loft#1623, `@FR-H-Move` — the same move one indirection down.  Where the returned value
         // is a joined binding that BORROWS its arms' temps, it is those temps the return hands
         // out, so their hook belongs to the caller and not to this exit.
         if is_return {
@@ -330,7 +327,7 @@ impl Scopes<'_> {
                 // conditional free is inert on both paths.  Inert but not harmless — `a`
                 // lives in the match block while this free is emitted at the RETURN, so
                 // native scoped the Rust `let` to the block and refused the program it had
-                // just generated (E0425, loft#1415).  The interpreter never saw it: frame
+                // just generated (loft#1415).  The interpreter never saw it: frame
                 // slots have no block scope.
                 //
                 // The answer is the same for `τ` and `τ?` (@FR-N-Road): a nullable local bound
@@ -355,13 +352,13 @@ impl Scopes<'_> {
                 // `Optional(Reference)`, not `Reference`.  It got no conditional free, and
                 // nobody else frees a return source (`get_free_vars` skips them all), so
                 // every store the minting path handed up was owned by nobody: one record per
-                // call, unbounded (loft#1422).  The dense spelling beside it was always
+                // call, unbounded.  The dense spelling beside it was always
                 // freed, which is what hid it.
                 // The free lands where the RETURN is, so it may only name a variable that is
                 // live there.  A match-arm binding lives in the arm's block while the return
                 // sits outside it, and the interpreter tolerated the mismatch — frame slots
                 // have no block scope — while native scopes the Rust `let` to the block and
-                // refused the program (E0425, loft#1415).  `variables(to_scope)` is the
+                // refused the program (loft#1415).  `variables(to_scope)` is the
                 // existing one home for *which variables are live at this scope*, so ask it
                 // rather than restate the scope walk.
                 let live_here = self.variables(to_scope);
@@ -436,7 +433,7 @@ impl Scopes<'_> {
                     // `t?` source owns its store as `t` does.  Asked bare, `rep: Node?` renamed
                     // onto the buffer and joined with a construction (`if c { W { xs: [rep!] } }
                     // else { rep! }`) got no conditional free, and the run that copied it left
-                    // its store owned by nobody (loft#2727).
+                    // its store owned by nobody.
                     if joins_as_record(function.tp(v))
                         && self.owns_freeable_store(function, data, v)
                         && !null_arm_record_sources.contains(&v)
@@ -444,7 +441,7 @@ impl Scopes<'_> {
                         null_arm_record_sources.push(v);
                     }
                 }
-                // loft#2671, `(O-Complete)` — a source that owns nothing but VIEWS stores this
+                // loft#2671, `@FR-O-Complete` — a source that owns nothing but VIEWS stores this
                 // frame owns: a local bound from a join (`node = if c { f(n) } else { n }`)
                 // names the temps its arms were lifted into, and each of those owns the store
                 // the arm produced (the call's, or the copy the borrowed arm took).
@@ -536,7 +533,7 @@ impl Scopes<'_> {
             for v in 0..function.count() {
                 // Through `base()` (`@FR-L-Null`): a `-> S` local declared `S?` and renamed onto
                 // the buffer owns what it minted as its dense twin does, so an early `return` of
-                // another store frees it (loft#2727).
+                // another store frees it.
                 if function.is_argument(v)
                     && !sources.contains(&v)
                     && !null_arm_record_sources.contains(&v)
@@ -655,10 +652,9 @@ impl Scopes<'_> {
         } else {
             HashSet::default()
         };
-        // `(F-ParamRebind)`, loft#1871 — a rebound record parameter this return MAY hand out:
+        // `@FR-O-Buffer`, loft#1871 — a rebound buffer parameter this return MAY hand out:
         // `get_free_vars` leaves it to this leg, which releases it on the runs where the value
-        // returned is another store.  `r(p, n - 1)` after `p = S { … }` returns `p`'s own store
-        // from the deepest frame and a fresh one from every other, so the answer is per run.
+        // returned is another store, so the answer is per run.
         let rebound_sources: Vec<(u16, u16)> = if is_return && to_scope == 1 {
             function
                 .rebind_params()
@@ -743,8 +739,8 @@ impl Scopes<'_> {
         }
         // The B5-L3 wrap (Set(__ret_N, expr); free ops; Return(Var(__ret_N)))
         // must not fire when `expr` is already a `Return` or contains one
-        // at its tail — otherwise we'd emit `let _ret = return …` (E0308 in
-        // native).  Recurse through `Insert` (which scopes wraps Return in
+        // at its tail — otherwise we'd emit `let _ret = return …` on
+        // native.  Recurse through `Insert` (which scopes wraps Return in
         // for free-vars cleanup) and `Block`.
         let expr_is_terminal = expr_ends_in_return(expr);
         // @PLN85 P4-records — a null-arm record return: hoist the value to a
@@ -812,7 +808,7 @@ impl Scopes<'_> {
             // first, the witness read null and a local freed the store being returned
             // (loft#2194, `@FR-O-Buffer`).
             //
-            // loft#2295, `(O-Derived)` — and any record-typed local's store may BE the value
+            // loft#2295, `@FR-O-Derived` — and any record-typed local's store may BE the value
             // returned, as the `ret_var` leg above already says: a hoisted call argument
             // (`__lift_N`) handed to a callee that answers that argument (`join(a, c) -> Own["a"]`)
             // comes back as the return value.  The sweep freed it unconditionally, so the
@@ -833,7 +829,7 @@ impl Scopes<'_> {
                         *op = Value::Call(free_distinct, vec![Value::Var(*w), Value::Var(tmp)]);
                     }
                 }
-                // loft#2671, `(O-Buffer)` + `(O-Move)` — a buffer the sweep keeps where a
+                // loft#2671, `@FR-O-Buffer` + `@FR-O-Move` — a buffer the sweep keeps where a
                 // source that owns nothing still names it declines for the CALLER, which is
                 // right only on the run that hands that source out.  Keyed on the value
                 // returned instead, it declines on exactly that run and is released on the
@@ -956,7 +952,7 @@ impl Scopes<'_> {
         // (@FR-F-Ret / @FR-F-Call).  The bare-Var fast path below returns the local's slot
         // as-is, which is right for a scalar and for the buffer itself, and hands up a
         // view of an orphan for a `String` nothing frees — a lambda whose one buffer went
-        // to `tb` returned `ta` that way, one orphan per call (loft#1357).
+        // to `tb` returned `ta` that way, one orphan per call.
         if is_return
             && let Value::Var(v) = expr.unspan()
             && !function.is_argument(*v)
@@ -1020,7 +1016,7 @@ impl Scopes<'_> {
             // `value` bytes, but native codegen produced `let _ = expr; ...;
             // return 0` and dropped the function's actual return value.
             // Skip when expr is already a `Value::Return(...)` — wrapping
-            // would generate `let _ret = return …` (E0308 in native).
+            // would generate `let _ret = return …` on native.
             self.ret_temp_counter += 1;
             let name = format!("__ret_{}", self.ret_temp_counter);
             let tmp = function.add_temp_var(&name, tp);
@@ -1145,8 +1141,8 @@ impl Scopes<'_> {
             // already writes that buffer (`text_return` promotes it); an EARLY
             // `return <call>` / `return <view>` / `return a ?? b` used to reach the
             // `__ret_N` hoist below instead, which copied the value into a frame-local
-            // `String` that nothing freed — one orphan per call, unbounded in a loop
-            // (loft#1338).  Write each arm of the value into the buffer this function
+            // `String` that nothing freed — one orphan per call, unbounded in a loop.
+            // Write each arm of the value into the buffer this function
             // already holds from its caller (per arm, so native's arm types stay
             // uniform), free the frame-local temps the copy drained, run the scope-exit
             // frees, and return the buffer.  The buffer is one the value does not
@@ -1169,8 +1165,8 @@ impl Scopes<'_> {
             // the promoted buffer; a `match` arm that yields the work text), so it cannot be
             // written into one directly — clearing the buffer first would destroy what is
             // being rendered.  STAGE it: copy into a frame-local temp, move the temp's bytes
-            // into the buffer, free the temp, run the frees, return the buffer.  Before this
-            // the temp itself was returned and orphaned, one `String` per call (loft#1357).
+            // into the buffer, free the temp, run the frees, return the buffer.  Unstaged,
+            // the temp itself was returned and orphaned, one `String` per call.
             self.ret_temp_counter += 1;
             let name = format!("__ret_{}", self.ret_temp_counter);
             let tmp = function.add_temp_var(&name, tp);
@@ -1223,7 +1219,7 @@ impl Scopes<'_> {
             && let Value::Tuple(orig_elems) = expr.unspan()
             && orig_elems.len() == elems.len()
         {
-            // @P329: tuple-of-text return — when an element is a non-literal
+            // A tuple-of-text return — when an element is a non-literal
             // expression (typically a Call returning text that borrows from
             // a local), hoist it to a `__ret_text_N` temp before running
             // scope frees.  `Set(__ret_text_N, elem)` lowers to OpAppendText
@@ -1241,7 +1237,7 @@ impl Scopes<'_> {
             // returns a tuple whose element 0 Str points into the caller's
             // (function-local) __work_1 buffer; the scope's OpFreeText runs
             // BEFORE the Return, invalidating the Str — the caller reads
-            // empty / garbage bytes.  See PROBLEMS.md @P329.
+            // empty / garbage bytes.
             let mut new_elems = Vec::with_capacity(orig_elems.len());
             let mut pre_ops = Vec::new();
             for (elem_expr, elem_type) in orig_elems.iter().zip(elems.iter()) {
@@ -1277,14 +1273,14 @@ impl Scopes<'_> {
                     if ops.first().is_some_and(|o| matches!(o,
                         Value::Set(v, _) if function.label(*v).starts_with("__lift_")))))
         {
-            // @P378(b) — a heap-returning tail `If` whose CONDITION lifted a
+            // A heap-returning tail `If` whose CONDITION lifted a
             // ref-temp (`__lift_N = call()`; the branches were not unified to a
             // shared work-ref, so `ret_var == u16::MAX`) and which has frees to
             // run before returning.  The fall-through (below) inserts the If as
             // a discarded statement + `Return(Null)`: interpret reads the value
             // off eval-stack-top, but native returns the null DbRef sentinel
             // (keys.rs:251 OOB in the caller).  A `Set(var, If)` save-to-temp
-            // does NOT work (native voids the if/else branches → E0308); only
+            // does NOT work (native voids the if/else branches); only
             // `Return(If(...))` value-emits them.  So PRESERVE the Return(If):
             // pull the condition's lift-preamble out, evaluate the boolean to a
             // value-typed temp, run the frees (the lift's OpFreeRef), then
@@ -1395,7 +1391,7 @@ impl Scopes<'_> {
                 // arrives alive from the caller — so on the null path `Var(v)` is a
                 // live, populated vector.  `f(-1) == null` answered FALSE while
                 // `len(f(-1))` answered 2, with no diagnostic: @FR-E-Null says the
-                // sentinel is a real observable value, and calls.md's `(F-Return)` says
+                // sentinel is a real observable value, and `@FR-F-Return` says
                 // a body ending in an expression returns THAT expression — here the
                 // expression was demoted to a statement and its value dropped.
                 //
@@ -1583,8 +1579,7 @@ fn has_return_buffer(d_nr: u32, data: &Data) -> bool {
 /// `OpConv<T>FromNull` family.  For those `Return(Null)` is exactly right, and
 /// hoisting one is actively wrong: a `-> StructEnum?` fall-through null is
 /// `OpConvEnumFromNull`, whose native form is the `255u8` discriminator
-/// sentinel, so binding it to a `DbRef`-typed temp emitted `255u8 as DbRef`
-/// (E0605).
+/// sentinel, so binding it to a `DbRef`-typed temp emitted `255u8 as DbRef`.
 fn tail_is_value_call(expr: &Value, data: &Data) -> bool {
     match expr.tail().unspan() {
         Value::Call(d, _) => {
@@ -1804,7 +1799,7 @@ impl Scopes<'_> {
     /// up was a view of the lifted temp.  Where an arm's callee may hand back a caller's store
     /// the branch is written out per arm (`sink_set_into_arms`, the spelling a parser-level
     /// `r = if …` already takes), so each arm's bind IS the call bind that copies a borrowed
-    /// result — `(O-Complete)`: the fact per binding and per path.  A branch no arm of which
+    /// result — `@FR-O-Complete`: the fact per binding and per path.  A branch no arm of which
     /// borrows keeps the whole-value bind it had.
     fn bind_return_temp(
         &self,
@@ -1883,7 +1878,7 @@ fn branch_arm_borrows_a_frame_local(
             .is_some_and(|l| branch_arm_borrows_a_frame_local(l, d_nr, function, data)),
         Value::Call(fn_nr, _) => {
             let def = data.def(*fn_nr);
-            def.is_loft_defined()
+            data.loft_defined(*fn_nr)
                 && matches!(
                     def.returned().peel_optional().0,
                     Type::Reference(_, _) | Type::Enum(_, true, _)
@@ -2210,7 +2205,7 @@ fn hooks_follow_returned_frees(ls: &mut [Value], ret: u16, data: &Data) {
 }
 
 /// Does a join of `tp` own a record the free must reach — a struct or a struct-enum, and its
-/// `t?` as `t` (`@FR-L-Null`, loft#2727)?  `LOFT_NO_NULLABLE_JOIN_SOURCE=1` asks a `t?` bare
+/// `t?` as `t` (`@FR-L-Null`)?  `LOFT_NO_NULLABLE_JOIN_SOURCE=1` asks a `t?` bare
 /// again, so it owns none.
 fn joins_as_record(tp: &Type) -> bool {
     matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))

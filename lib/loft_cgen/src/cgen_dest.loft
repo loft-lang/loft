@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Destination` as `src/c/body.rs` writes it: the caller half
+// @PLN91 strand 12 — `@FR-R-Destination` in the C: the caller half
 // (`destination_site`, `destination_level`, `destination_names`) and the `__d` twin's half
 // (`destination`, `ds_decls`, `dest_scalar_set`, `dest_return`).
 
@@ -118,9 +118,11 @@ fn names_block(w: W, bl: ir::Block, names: vector<text>, shapes: vector<text>) -
 }
 
 // `destination_site`: the element's mint, hoisted above the chain, then each call into its
-// destination — the callee's `__d` twin writing the moved field into the element and answering
-// its scalars — and its `ok` arm with the moves gone; each destination filled so far released on
-// a failing path.  The index of the window's last statement, or -1 where `ops[i]` opens none.
+// destination — the callee's `__d` twin writing the moved field into the element and answering its
+// scalars — and its `ok` arm with the moves gone; each destination filled so far released on a
+// failing path.  The index of the window's last statement, or -1 where `ops[i]` opens none.  The
+// mint comes before the first call and the element is finished only where the plain form moved: an
+// element minted and not finished is no member (`@FR-R-PushRec`).
 pub fn destination_site(x: Cx, w: W, ops: vector<ir::Node>, i: integer, ind: integer) -> integer {
   if !opt_destination::enabled() || w.gen_elem != "" || cgen_transient::lean(w) {
     return -1;

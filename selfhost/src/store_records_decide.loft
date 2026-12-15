@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/decide.rs` transcribed: branch condition narrowing (`decide`,
+// @PLN237 — the store records' branch condition narrowing (`decide`,
 // `null_test`, `live_test`, `decide_distinct`, `slot_present_test`, `copied_from`, `equate`).
+// Part of the scope and dependency/lifetime tracker (`@I60`).
 
 use ir;
 use binds;
@@ -167,6 +168,8 @@ pub fn null_test(x: integer, st: State) -> ArmPair {
   ArmPair { t_st: null_arm, f_st: store_arm }
 }
 
+// `OpStoreLive(x)`, the guard of `@FR-L-CapOwn`'s release: is the store `x` names still
+// allocated?  A store handed on keeps both answers.
 pub fn live_test(x: integer, st: State) -> ArmPair {
   pts = state_pts(st, x);
   followed = true;
@@ -253,6 +256,7 @@ pub fn copied_from(r: Run, val: ir::Node) -> integer? {
         if sum.kind == SUM_ARG || sum.kind == SUM_BUF {
           return first_var(args, sum.a);
         }
+        // `@FR-R-HostStore`: a callee handed a store buffer answers in that store.
         if sum.kind == SUM_JOIN && sum.a >= 0 && sum.a < len(args) {
           match binds::unspan_node(args[sum.a]!) {
             NdCall { def_nr: sb, args: sa } => {
@@ -368,6 +372,8 @@ fn narrow_one_decide(st: State, x: integer, from_pts: vector<Pt>, to: vector<Pt>
 fn distinct_operand_pts(r: Run, st: State, v: ir::Node) -> vector<Pt>? {
   match binds::unspan_node(v) {
     NdVar { n: x } => state_pts(st, x),
+    // A member with no name of its own yet is its tuple's: a tuple bound to null holds null in
+    // every member (loft#2576).
     NdTupleGet { var, idx: _ } => {
       nv = named_var(st, v);
       if nv != null {
@@ -433,6 +439,8 @@ fn distinct_narrowed(r: Run, args: vector<ir::Node>, x: integer, a: vector<Pt>, 
   }
   has_w_keep = false;
   w_keep: vector<Pt> = [];
+  // A store `x` and the witness both name on every path where it is live is named by neither
+  // where they are distinct (loft#2477).
   if w != null && w! != x && !env_on("LOFT_RECORDS_NO_DISTINCT_WITNESS_NARROW")
       && len(args) > 1 && (first_var(args, 1) ?? -1) == w! {
     wp = state_pts(st, w!);
@@ -710,6 +718,8 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
         }
         return ArmPair { t_st: dist_st, f_st: same_st };
       }
+      // `@FR-G-Own` — an exhausted cursor's latest advance answered null: on the true arm a local
+      // holding what an advance of `g` answered holds nothing.
       if op == r.ops.coro_exhausted {
         gv = first_var(a, 0);
         if gv != null {
@@ -776,6 +786,7 @@ pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
         if op == r.ops.ref_is_null {
           return null_test(xv!, st);
         }
+        // A collection a call answered is null only as the null sentinel (loft#1150).
         if op == r.ops.vector_is_null && (only_null || only_call_answers(r, st, xv!)) {
           return null_test(xv!, st);
         }

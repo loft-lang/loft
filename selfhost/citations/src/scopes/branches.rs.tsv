@@ -1,3 +1,4 @@
-uncarried	9
+uncarried	0
 port	selfhost/src/scope_branches.loft
 port	selfhost/src/scope_phase.loft
+registered	@FR-B-Copy	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft shows it

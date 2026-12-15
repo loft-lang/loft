@@ -3724,9 +3724,12 @@ impl ReplSession {
     /// unchanged) on a parse error, or [`Eval::Ran`] when the statement parsed
     /// and executed.
     ///
-    /// A binding (`x = 1`) is recorded but not executed now — an unused
-    /// binding's slot is elided by the allocator, so even compiling it would
-    /// panic; its value is realised when a later input observes it.  Any other
+    /// A binding (`x = 1`) runs its right-hand side once and keeps the value
+    /// as a literal, so a side effect in it does not repeat.  A value that
+    /// cannot be snapshotted is kept as source instead, checked by parsing
+    /// only — an unused binding's slot is elided by the allocator, so
+    /// generating code for it would panic — and runs when a later input
+    /// observes it.  Any other
     /// input is an *observing* statement: it is wrapped as `println("{<input>}")`
     /// so a bare expression's value is shown in loft's native rendering, with a
     /// fall back to running it plain when it is a void statement (`assert`,

@@ -280,6 +280,9 @@ impl Parser {
             crate::timeout::checkpoint_phase("parse/running-world");
             self.check_running_world();
         }
+        // `@FR-E-Assert` (@C202) — a shipped build carries no assertion: after every check that reads
+        // them, and before the scope pass lifts a call out of a condition.
+        self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
         self.diagnostics.fill(self.lexer.diagnostics());
@@ -369,6 +372,8 @@ impl Parser {
             }
             returns_read = self.return_protocols();
             self.lexer.rewind_diagnostics(diagnostics_at_pass2);
+            // The walks pass 2 recorded are recorded again by the repeat, as its diagnostics are.
+            self.loop_walks.clear();
             if self.state_trace_on() {
                 eprintln!("state pass3-begin");
                 // The `var` point prints what changed since this pass last printed a function;
@@ -483,6 +488,11 @@ impl Parser {
         types: &[Type],
         ret: &Type,
     ) {
+        // A call pass 1 could not type builds nothing pass 2 will: a bind of its answer is
+        // lowered on pass 2 alone (`note_pass1_unresolved`).
+        if c == u32::MAX && ret.is_unknown() {
+            self.note_pass1_unresolved();
+        }
         if !self.first_pass
             || self.context == u32::MAX
             || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
@@ -514,6 +524,31 @@ impl Parser {
         });
         if unsettled && local_ref {
             self.unsettled_calls += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — pass 1 met a construct it cannot lower because a type is not
+    /// declared yet (a call to a function declared below, a `match` over a subject typed by an
+    /// enum declared below): what pass 1 builds for it is a placeholder, so a bind of its value
+    /// is one pass 2 alone lowers (`pass1_unresolved_binds`).
+    pub(super) fn note_pass1_unresolved(&mut self) {
+        if self.first_pass {
+            self.pass1_unresolved += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — on pass 1, the bind of local `v` read a value pass 1 could not
+    /// lower when `pass1_unresolved` moved past `mark` (`pass1_unresolved_binds`).  The local is then never renamed onto
+    /// the return buffer on pass 1: the rename rests on every bind building into the buffer in
+    /// place, which only pass 2's body can show (loft#2912).  `LOFT_NO_UNRESOLVED_BIND=1`
+    /// records none.
+    pub(super) fn note_unresolved_bind(&mut self, v: u16, mark: u32) {
+        if self.first_pass
+            && self.pass1_unresolved > mark
+            && self.context != u32::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNRESOLVED_BIND").is_some())
+        {
+            self.pass1_unresolved_binds.insert((self.context, v));
         }
     }
 
@@ -930,6 +965,10 @@ impl Parser {
     /// to the promoted defs and never drained, and promoting a def twice would give it two
     /// buffers.
     pub(crate) fn after_pass2(&mut self) {
+        // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
+        // its callee's parameters are read before any promotion renumbers them.
+        crate::timeout::checkpoint_phase("parse/loop-walks");
+        self.decide_loop_walks();
         crate::timeout::checkpoint_phase("parse/tret-promotion");
         self.force_tret.clear();
         self.report_tret_promotions();
@@ -1035,6 +1074,29 @@ impl Parser {
         }
     }
 
+    /// @PLN249 — every placed file's declaration values read again now that the program has
+    /// a type for each (`headers::read_values_again`).
+    #[cfg_attr(
+        not(feature = "mmap"),
+        expect(
+            clippy::unused_self,
+            reason = "without `mmap` no file is placed from its header, so there is nothing to read again"
+        )
+    )]
+    fn read_placed_values_again(&mut self) {
+        #[cfg(feature = "mmap")]
+        for p in std::mem::take(&mut self.placed_headers) {
+            if let Err(why) = crate::headers::read_values_again(&mut self.data, &self.database, &p)
+            {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Could not place a library from its header: {why}"
+                );
+            }
+        }
+    }
+
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
@@ -1044,6 +1106,7 @@ impl Parser {
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);
         }
+        self.read_placed_values_again();
         self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser
@@ -1473,7 +1536,7 @@ impl Parser {
             // not, and the difference is a fact about the two legs rather than an omission: a
             // `-> S` return DELIVERS a copy (#306 materialises the view into the buffer), while
             // `-> vector<…> { q.xs }` hands back the capture's own store and has nothing to
-            // place (loft#1182, `formal/closures.md` D-clo-14).
+            // place (loft#1182, `formal/closures-history.md` D-clo-14).
             //
             // A lambda pass 1 already served carries a hidden heap attribute and is skipped by
             // the guard below, so this cannot mint a second buffer.

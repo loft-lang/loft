@@ -34,7 +34,6 @@ fn free_blocks_digits(report: text) -> integer {
 fn main() {
   v: vector<integer> = [];
   i = 0;
-  #ends "inherited"
   while i < 12000 {
     v += [i * 3]; i += 1;
   }

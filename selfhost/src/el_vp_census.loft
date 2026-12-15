@@ -3,7 +3,7 @@
 // @F21 — References `&T`: the value-or-place census, the front end's sites
 //
 // @PLN236 — the value or the place: the census by the compiler (value-or-place-build.md step 0),
-// the self-host's half of `src/vp_census.rs` and `src/parser/vp_census.rs`.  Off, it costs one
+// the self-host's half.  Off, it costs one
 // env read per site; on (`LOFT_VP_CENSUS` set) each site prints one line to stderr in the Rust
 // census's format, so the two compilers' reports diff by kind, function, name and line:
 //
@@ -11,7 +11,7 @@
 //
 // The line format and the author's spelling are `vp_census.loft`'s, shared with the scope pass,
 // which says `disturbed-write` (`scope_view_walk::vp_census_views`).  The kinds, and where each
-// is said, are `src/vp_census.rs`'s table.  `amp-same:*` is not said
+// is said: @PLN236 (`value-or-place.md` § Every kind, by the census in the compiler).  `amp-same:*` is not said
 // here: the self-host has neither `slow-reference-parameter` nor the "has & but is never
 // modified" refusal it rides on.
 use ir;
@@ -73,7 +73,7 @@ pub fn binder(e: el::El, vars: el_vars::Vars, v_in: integer) -> text {
     return "";
   }
   v = declared(vars, v_in);
-  if vars.pattern_captures.contains(v) {
+  if vars.pattern_captures.contains(v) || vars.is_captures.contains(v) {
     return "capture";
   }
   if el_vars::is_compiler_generated(vars, v) {

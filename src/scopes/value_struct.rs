@@ -387,7 +387,7 @@ fn vs_copy_walk(
                 // source "does nothing at all" (its own documented behaviour), so the
                 // destination was left ALLOCATED and zeroed and every downstream null test
                 // answered present.  A `??` on the copied view then never ran its default and an
-                // absent value read back as a zero record, on both backends (loft#1472).
+                // absent value read back as a zero record, on both backends.
                 //
                 // A copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`), so the
                 // allocate-and-copy moves under a presence test.  The source is bound to its own

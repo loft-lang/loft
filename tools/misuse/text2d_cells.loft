@@ -1,0 +1,133 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The text2d library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `text2d_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  The face is
+// the built-in one, five pixels by seven: `-` is one row of five pixels, the fourth row down,
+// and `.` is four pixels.  A colour and a scale the wrong way round have no cell: the colour is
+// read as a scale of four thousand million and the call does not come back.
+use canvas;
+use text2d;
+
+// How many pixels of `cv` have any red in them: the cells draw in white on black.
+fn lit(cv: const canvas::Canvas) -> integer {
+  n = 0;
+  for y in 0..cv.height {
+    for x in 0..cv.width {
+      if canvas::color_r(cv.get_pixel(x, y)) > 0 { n += 1; }
+    }
+  }
+  n
+}
+
+fn is_lit(cv: const canvas::Canvas, x: integer, y: integer) -> boolean {
+  canvas::color_r(cv.get_pixel(x, y)) > 0
+}
+
+fn fresh() -> canvas::Canvas {
+  canvas::canvas(16, 9, canvas::rgb(0, 0, 0))
+}
+
+fn joined(lines: const vector<text>) -> text {
+  out = "";
+  for l in lines {
+    if out != "" { out += "/"; }
+    out += l;
+  }
+  out
+}
+
+fn drawing() {
+  white = canvas::rgb(255, 255, 255);
+  println("ctl_text_width|{text2d::text_width("AB", 2)} {text2d::line_height(2)}");
+  println("text_width_scale_zero|{text2d::text_width("AB", 0)} {text2d::line_height(0)}");
+  a = fresh();
+  wa = text2d::write_text(a, "-", 2, 1, white, 1);
+  println("ctl_write_text|{wa} {lit(a)} {is_lit(a, 2, 4)}");
+  b = fresh();
+  wb = text2d::write_text(b, "-", 1, 2, white, 1);
+  println("write_text_x_y_swapped|{wb} {lit(b)} {is_lit(b, 2, 4)}");
+  c = fresh();
+  wc = text2d::write_text(c, "~", 2, 1, white, 1);
+  println("write_text_no_such_glyph|{wc} {lit(c)}");
+  d = fresh();
+  text2d::blit_glyph(d, 45, 2, 1, white, 1);
+  println("ctl_blit_glyph|{lit(d)} {is_lit(d, 2, 4)}");
+  e = fresh();
+  text2d::blit_glyph(e, 45, 2, 1, white, 0);
+  println("blit_glyph_scale_zero|{lit(e)}");
+  f = fresh();
+  text2d::blit_glyph(f, 2, 1, 45, white, 1);
+  println("blit_glyph_code_last|{lit(f)}");
+  g = fresh();
+  wg = text2d::write_centred(g, "-", 0, 0, 16, 9, white, 1);
+  println("ctl_write_centred|{wg} {lit(g)} {is_lit(g, 5, 4)}");
+  h = fresh();
+  wh = text2d::write_centred(h, "-", 16, 9, 0, 0, white, 1);
+  println("write_centred_size_before_position|{wh} {lit(h)}");
+}
+
+fn atlases() {
+  white = canvas::rgb(255, 255, 255);
+  a = text2d::atlas_new(1, 4);
+  println("ctl_atlas_cell|{text2d::atlas_cell(a, 65)} {text2d::atlas_cell(a, 66)} {text2d::atlas_cell(a, 65)} {text2d::atlas_glyph_count(a)}");
+  println("atlas_cell_no_such_glyph|{text2d::atlas_cell(a, 126)} {text2d::atlas_glyph_count(a)}");
+  small = text2d::atlas_new(1, 2);
+  text2d::atlas_cell(small, 65);
+  text2d::atlas_cell(small, 66);
+  println("atlas_cell_sheet_full|{text2d::atlas_cell(small, 67)}");
+  none = text2d::atlas_new(1, 0);
+  println("atlas_new_capacity_zero|{text2d::atlas_cell(none, 65)} {text2d::atlas_cell(none, 66)}");
+  // meant as scale 2 with room for 64 glyphs
+  turned = text2d::atlas_new(64, 2);
+  text2d::atlas_cell(turned, 65);
+  text2d::atlas_cell(turned, 66);
+  println("atlas_new_scale_capacity_swapped|{text2d::atlas_cell(turned, 67)}");
+  b = text2d::atlas_new(1, 4);
+  quads = text2d::layout(b, "-A", 10, 20);
+  println("ctl_layout|{len(quads)} {quads[1].q_x} {quads[1].q_y} {quads[1].q_cell}");
+  swapped = text2d::layout(b, "-A", 20, 10);
+  println("layout_x_y_swapped|{len(swapped)} {swapped[1].q_x} {swapped[1].q_y} {swapped[1].q_cell}");
+  over = text2d::layout(small, "-", 0, 0);
+  println("layout_sheet_full|{len(over)} {over[0].q_cell}");
+  dash = text2d::layout(b, "-", 2, 1);
+  c = fresh();
+  text2d::draw_quads(c, b, dash, white);
+  println("ctl_draw_quads|{lit(c)} {is_lit(c, 2, 4)}");
+  other = text2d::atlas_new(1, 4);
+  text2d::atlas_cell(other, 46);
+  d = fresh();
+  text2d::draw_quads(d, other, dash, white);
+  println("draw_quads_of_another_atlas|{lit(d)} {is_lit(d, 2, 4)}");
+  empty = text2d::atlas_new(1, 4);
+  e = fresh();
+  text2d::draw_quads(e, empty, dash, white);
+  println("draw_quads_atlas_never_filled|{lit(e)}");
+}
+
+fn measuring() {
+  m = text2d::metrics_builtin(2);
+  println("ctl_metrics_builtin|{text2d::advance(m)} {text2d::height(m)} {text2d::width(m, "AB")}");
+  z = text2d::metrics_builtin(0);
+  println("metrics_builtin_scale_zero|{text2d::advance(z)} {text2d::height(z)} {text2d::width(z, "AB")} {text2d::text_width("AB", 0)}");
+  r = text2d::metrics_measured(60.0, 60.0, 10, 14);
+  println("ctl_metrics_measured|{text2d::advance(r)} {text2d::height(r)} {text2d::is_mono(r)}");
+  n0 = text2d::metrics_measured(60.0, 60.0, 0, 14);
+  println("metrics_measured_no_characters|{text2d::advance(n0)} {text2d::is_mono(n0)} {text2d::width(n0, "AB")}");
+  t = text2d::metrics_measured(60.0, 60.0, 14, 10);
+  println("metrics_measured_n_height_swapped|{text2d::advance(t)} {text2d::height(t)}");
+  one = text2d::metrics_builtin(1);
+  println("ctl_fit_text|{text2d::fit_text(one, "HELLO WORLD", 48)}");
+  println("fit_text_width_negative|[{text2d::fit_text(one, "HELLO WORLD", -48)}]");
+  println("ctl_wrap|{joined(text2d::wrap(one, "AB CD", 18))}");
+  println("wrap_width_zero|{joined(text2d::wrap(one, "AB CD", 0))}");
+  println("ctl_align_x|{text2d::align_x(one, "AB", 10, 100, text2d::ALIGN_RIGHT)}");
+  println("align_x_no_such_align|{text2d::align_x(one, "AB", 10, 100, 7)}");
+}
+
+fn main() {
+  drawing();
+  atlases();
+  measuring();
+}

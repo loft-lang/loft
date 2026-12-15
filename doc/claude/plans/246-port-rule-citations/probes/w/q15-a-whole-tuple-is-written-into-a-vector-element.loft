@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-T-Cons, loft#821 — a stack tuple written whole into a `vector<(…)>` element is copied
+// member by member into the slot: `v[0] = t` and `v[0] = (8, 9)`, of plain members and of a
+// text member.  A later change of `t` does not reach the element.
+//
+// Plan 246 Q15 (members.rs:2272): the self-hosted front end refused the write ("an assignment
+// to a place that is not a plain local: OpGetVector").
+//
+// CHANNEL: the asserts.
+
+#test
+fn test_a_tuple_local_into_an_element() {
+  v: vector<(integer, integer)> = [(1, 2), (3, 4)];
+  t = (5, 6);
+  v[0] = t;
+  t.0 = 40;
+  v[1] = (8, 9);
+  assert(v[0].0 == 5 && v[0].1 == 6 && v[1].0 == 8 && v[1].1 == 9 && len(v) == 2, "{v[0].0} {v[0].1} {v[1].0} {v[1].1}");
+}
+
+#test
+fn test_a_tuple_with_a_text_member_into_an_element() {
+  u: vector<(integer, text)> = [(1, "a")];
+  p = (3, "zz");
+  u[0] = p;
+  p.1 = "q";
+  assert(u[0].0 == 3 && u[0].1 == "zz" && len(u) == 1, "{u[0].0} {u[0].1}");
+}

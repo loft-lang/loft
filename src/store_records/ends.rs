@@ -7,9 +7,9 @@
 //! the function's exit leaves live.
 
 use super::{
-    ABSENT, BTreeSet, ENDED, FREED_NAME, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey, State, Val,
-    Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of, maybe_stale,
-    normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
+    ABSENT, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey,
+    State, Val, Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of,
+    maybe_stale, normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
 };
 
 impl Run<'_> {
@@ -507,13 +507,20 @@ impl Run<'_> {
                 self.data.def_nr("OpFreeRef"),
                 self.data.def_nr("OpGetDbRef"),
             );
+            // A captured generator handle is released by the iterator's own cascade on the
+            // field (`t_8iterator_OpDropAll(OpGetField(self, off, _))`, `@FR-G-Hold`): the
+            // same slot free, spelled through the handle's field rather than a stored reference.
+            let (iter_drop, get_field) = (
+                self.data.def_nr("t_8iterator_OpDropAll"),
+                self.data.def_nr("OpGetField"),
+            );
             self.data.def(drop).code.walk(&mut |n| {
                 if let Value::Call(op, a) = n.unspan()
-                    && *op == free
+                    && (*op == free || (*op == iter_drop && iter_drop != u32::MAX))
                     && let [inner] = a.as_slice()
                     && let Value::Call(g, b) = inner.unspan()
-                    && *g == get
-                    && let [_, off] = b.as_slice()
+                    && ((*op == free && *g == get) || (*op == iter_drop && *g == get_field))
+                    && let [_, off, ..] = b.as_slice()
                     && let Value::Int(o) = off.unspan()
                 {
                     offs.insert(*o);
@@ -732,8 +739,7 @@ impl Run<'_> {
                 let offs = self.cascade_frees(r);
                 // `@FR-L-CapOwn` — a store is released ONCE.  The cascade frees each slot it
                 // names, so a store two of those slots hold — a capture that is a view of
-                // another capture's store, taken as an owner (loft#2523) — is freed once per
-                // slot.  Counted only where a slot names that one store: a slot that MAY hold
+                // another capture's store, taken as an owner — is freed once per slot.  Counted only where a slot names that one store: a slot that MAY hold
                 // several (a join) says nothing definite.
                 let mut sole: Vec<(SKey, Vec<i32>)> = Vec::new();
                 for (o, v) in m {
@@ -1158,22 +1164,50 @@ impl Run<'_> {
     /// A holder that outlives the frame — a parameter, the return buffer among them, or the
     /// variable handed back — keeps the references written into it: one naming a record whose
     /// store this frame ended on every path is read after its end by the caller
-    /// (`@FR-H-RefHome`, loft#2612).
+    /// (`@FR-H-RefHome`).
     fn leaving_points(&mut self, s: &State, answer: Option<u16>) {
+        // The callee half: the references of a parameter copied into another parameter, which
+        // the caller reads as a copy between the two arguments (`Run::carries`).
+        for (to, &p) in self.params.iter().enumerate() {
+            for &q in s.carried.get(&p).into_iter().flatten() {
+                if q != p
+                    && let Some(from) = self.params.iter().position(|&x| x == q)
+                    && let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to))
+                {
+                    self.carries_out.insert((from, to));
+                }
+            }
+        }
+        // …and a parameter's own record a reference in another parameter names: the caller
+        // reads it as a link between the two arguments (`Carries::links`).
+        if super::helper_links() {
+            for (to, &h) in self.params.iter().enumerate() {
+                for &q in s.linked.get(&h).into_iter().flatten() {
+                    if q != h
+                        && let Some(from) = self.params.iter().position(|&x| x == q)
+                        && let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to))
+                    {
+                        self.links_out.insert((from, to));
+                    }
+                }
+            }
+        }
         let holders: Vec<u16> = self.params.iter().copied().chain(answer).collect();
         for h in holders {
             for k in Self::stores_of(&s.points.get(&h).cloned().unwrap_or_default()) {
                 let info = info_of(s, k);
                 if info.has(ENDED) && !info.has(LIVE) && !info.has(HANDED) {
                     let name = self.var_name(h);
-                    self.find(
-                        "use-after-end",
-                        k.site,
-                        format!(
-                            "`{name}` leaves the function with a reference to a record whose \
-                             store this frame released: the caller reads it after its end"
-                        ),
+                    let detail = format!(
+                        "`{name}` leaves the function with a reference to a record whose \
+                         store this frame released: the caller reads it after its end"
                     );
+                    self.points_found.insert(Finding {
+                        kind: "use-after-end",
+                        site: k.site,
+                        detail: detail.clone(),
+                    });
+                    self.find("use-after-end", k.site, detail);
                 }
             }
         }

@@ -1,0 +1,9 @@
+// @FR-G-Gen — a type variable is inferred from the call's arguments, so each one the header
+// declares must appear in some parameter (@C126, `D-Every-Var`), and a generic with no
+// parameter infers nothing.
+// @falsified-at: none — plan 246 W27: the port compiled both, `p=3`.
+// @EXPECT_ERROR: Generic function must have at least one parameter of type T
+// @EXPECT_ERROR: type variable U of `pick` appears in no parameter
+fn make<T>() -> integer { 1 }
+fn pick<T, U>(x: T) -> T { x }
+fn main() { assert(pick(3) == 3, "pick"); }

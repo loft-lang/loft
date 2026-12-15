@@ -1,3 +1,81 @@
-uncarried	99
+uncarried	0
 port	lib/loft_ir/src/types.loft
 port	selfhost/src/sidecars.loft
+registered	@C178	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@C80	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Copy	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Group-Dup	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Inline	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Len	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Lookup	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Trie	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Unordered	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-F-Render-Child	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-G-Arg-Rebind	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Claim	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-ClearRelease	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-DropOnce	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Exact	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Free	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-FreeAll	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-FreeAny	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-FreeNull	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-FreeStack	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-FreeTwice	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Handle	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-KeepRoom	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-LongRef	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Removed	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-SwapRebind	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Write-Else	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-WriteOOB	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-I-For	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-I-Snapshot	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-L-CapOwn	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-L-Null-Text	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-L-OutOfLine	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-L-Ref-Slot	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Apart	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Cold	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-FieldAppend	Stores::zero_default's answer, which the port gives in ptypes.loft's zero_default for the C runtime's type rows.	lib/loft_ir/src/ptypes.loft
+registered	@FR-R-FlatCopy	The port asks whether a record is flat inline in the C generator's flat copy, over types::owns_heap, and cites the rule there.	lib/loft_cgen/src/cgen_ref.loft
+registered	@FR-R-HandOver	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Place	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Reuse	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Frame	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Gate	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Guard	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Image	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Inline	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Paged	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Pair	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-S-Sound	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Slice-Box	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Slice-Cap	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Slice-Open	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	@PLN101	The live-store count the plan's allocation harness reads is kept by the store runtime, which the port runs on the shared C runtime.
+registered	@PLN133	The stores a lazy driver creates are tracked by the store runtime, which the port runs on the shared C runtime.
+registered	ARC.md	The worker slot dispenser of a parallel run is store runtime code, which the port runs on the shared C runtime.
+registered	CODEGEN_METHOD.md	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	DATABASE_INDEXES.md	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	STORE_RECORDS.md	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1064	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1150	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1185	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1287	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1405	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1710	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#1713	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#2178	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#710	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#727	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#729	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#730	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#752	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#782	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#783	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#790	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#796	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#917	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	loft#920	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
+registered	tests/scripts/129-lazy-bind.loft	The guard of a lazy binding's recorded faults, a store runtime path the port runs on the shared C runtime.

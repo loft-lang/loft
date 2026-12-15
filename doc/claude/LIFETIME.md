@@ -53,6 +53,29 @@ is about to be reclaimed, so the text buffer must be released.
 
 The dep list on Text is used for **type compatibility checking**, not for free decisions.
 
+**A `??` over text frees its temporary once, where it is consumed.**  `a ?? b` lowers to an
+`ncc` block that stages the subject in a `__ncc_N` text temp, and the statement consuming that
+block frees the temp in place (`ncc_text_frees`, which reads `collect_consumed_ncc_text`):
+
+- Only the REAL subject assignment is collected — a call, a field read, a nested block, a
+  producer of an owned text.  A right-nested `a ?? (b ?? c)` also hoists a pre-declaration
+  `__ncc_N = ""` into the OUTER block while the real assignment lives in the inner one;
+  that literal init is never collected, or the temp is freed twice.  A subject is never a
+  bare literal.
+- The walk does not descend into an `ncc` block: a chained `a ?? b ?? c` lowers to an `ncc`
+  block whose value is another `ncc` block, and the inner block is converted, and frees its
+  own temp, on its own.  Other structures (call arguments, `if` arms) are descended through,
+  so each `ncc` block is reached exactly once.  Nor does it enter any other block or loop,
+  which converts and frees its own temps.
+- A temp assigned inside only one arm of a conditional (`n > 0 && f(v[n - 1] ?? "")`) gets
+  the same `__ncc_N = ""` init before the statement, because the free after it runs on every
+  path.
+
+**A format accumulator is function-scoped** (`Function::work_format`, `__fmt_N`), like the
+work-ref a keyed collection literal builds into (`work_keyed`): the accumulator IS the value
+the expression produces, so no wrapper record backs its store, and a block-local temp in an
+argument position would be left unfreed.
+
 #### References, Vectors, Struct-Enums (`Type::Reference(_, dep)` etc.)
 ```rust
 let emit = dep.is_empty()                    // (1) I am the owner
@@ -161,6 +184,16 @@ as current open work.
 Plan-15 phase 06 will trim the legacy "Implementation path" section once
 the matrix is complete; the C2 cells in `tests/closure_matrix.rs` plus the
 leak guards above are the canonical regression record for this surface.
+
+#### A variable that handed its value off drops nothing, and still frees
+
+A variable whose value an `OpCopyRecord` handed off — with the source-free bit (`0x8000`,
+the move an element append makes of a value dead after the copy), or into a FIELD
+destination (a droppable moved into a container, `(H-Move)`) — gets no scope-exit DROP
+(`collect_drop_transferred`).  Only the drop is suppressed: in the first case the store is
+already freed, in the second the variable keeps its own copy, and the ordinary sweep's free
+is null-tolerant either way.  Only a plain `Var` source is marked; any other expression
+names no slot that could carry a drop.
 
 ---
 

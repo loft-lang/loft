@@ -1,2 +1,3 @@
-uncarried	6
+uncarried	0
 port	lib/loft_opt/src/opt_writes.loft
+registered	@FR-R-DeferredCopy	the port has no separate deferred-copy memo slot: its deferred copy asks the shared store-write memo, and the rule is kept in the C writer's port	lib/loft_cgen/src/cgen_deferred.loft

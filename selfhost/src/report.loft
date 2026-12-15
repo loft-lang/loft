@@ -10,8 +10,7 @@ use ir;
 use types;
 use frame;
 
-// ── schema: `LOFT_DUMP_TYPES` (`Stores::dump_types`, `show_type(tp, true)`,
-// `src/database/types.rs`) ──
+// ── schema: `LOFT_DUMP_TYPES` (`Stores::dump_types`, `show_type(tp, true)`) ──
 
 // The derived `parents` of every type, as `Stores::rebuild_parents` derives them for a schema read
 // back from an image: an enum's variants name the enum, and a record field whose content is a
@@ -70,7 +69,7 @@ fn link(out: vector<vector<integer>>, n: integer, child: integer, parent: intege
   }
   ps = out[child]!;
   at = 0;
-  #ends "inherited"
+  #decreases len(ps) - at
   while at < len(ps) && (ps[at] ?? 0) < parent {
     at += 1;
   }
@@ -210,7 +209,7 @@ pub fn schema_from(b: ir::Bundle, from: integer) -> text {
 }
 
 // ── ir: `loft introspect`'s IR of each function (`compile::show_code`, `Definition::header`,
-// `Data::show_code`, `Type::show`, `Type::argument`, `src/compile.rs`, `src/data.rs`) ──
+// `Data::show_code`, `Type::show`, `Type::argument`) ──
 
 // `Function::name`: a variable out of range reads `??`.
 fn var_name(f: ir::Function, v: integer) -> text {
@@ -241,7 +240,7 @@ fn dep_var(f: ir::Function, dep: vector<integer>) -> text {
   for d in dep {
     n = var_name(f, d);
     at = 0;
-    #ends "inherited"
+    #decreases len(names) - at
     while at < len(names) && (names[at] ?? "") < n {
       at += 1;
     }
@@ -302,8 +301,8 @@ fn one_debug(ts: vector<ir::TypeT>) -> text {
   type_debug(ts[0]!)
 }
 
-// The derived `Debug for Type` (`src/data.rs`), with `IntegerSpec`'s own form (`min, max,
-// not_null`, then `, size(n)`; `src/narrow.rs`).
+// The derived `Debug for Type`, with `IntegerSpec`'s own form (`min, max, not_null`, then
+// `, size(n)`).
 fn type_debug(t: ir::TypeT) -> text {
   match t {
     TyUnknown { n } => "Unknown({n})",
@@ -407,7 +406,7 @@ fn dep_att(d: ir::Definition, dep: vector<integer>) -> vector<text> {
     a = d.attributes[x];
     n = if a == null { "#{x}" } else { a.name };
     at = 0;
-    #ends "inherited"
+    #decreases len(names) - at
     while at < len(names) && (names[at] ?? "") < n {
       at += 1;
     }
@@ -623,13 +622,7 @@ fn is_line(n: ir::Node) -> boolean {
 
 // Is `file` a standard-library source: a directory named `default` on its path?
 pub fn is_stdlib(file: text) -> boolean {
-  parts = file.split('/');
-  for p in parts {
-    if p#index < len(parts) - 1 && p == "default" {
-      return true;
-    }
-  }
-  false
+  ir::is_stdlib_source(file)
 }
 
 // Is `file`'s function left out of a report: a standard-library one, unless

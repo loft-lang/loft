@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/mod.rs`'s unit assembly (`emit_unit_for`, `function`'s frame
+// @PLN91 strand 12 U-1 — the unit's assembly (`emit_unit_for`, `function`'s frame
 // wrapper `framed`, `resolve_hot_helpers`, `unit_defines`): the functions a program's `main`
 // reaches, each as its body (`__fr`) and its frame wrapper, in the Rust order — the bodies'
 // declarations, the wrappers' declarations, the bodies, the wrappers, the tables' binding.
 // What a unit needs that this file does not carry yet is refused by name, so the survey ranks
 // it: a table the bodies name (the copy table, the defaults, the keys …), a define a reached
 // library needs.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;
@@ -100,6 +101,8 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
     push += "    size_t fm = cx->nfnrefs;\n";
     release = "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n";
   }
+  // A frame that registers a walk raises the depth, so a callee's walk never ends its
+  // caller's walks (`@FR-I-Position`).
   if wr.text.contains("loft_walk_begin(") {
     push += "    uint32_t wm = ++cx->walk_depth;\n";
     release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
@@ -151,7 +154,7 @@ fn hot_helpers(x: Cx, candidates: vector<integer>) -> vector<boolean> {
     }
   }
   seen: vector<boolean> = [for _ in 0..count { false }];
-  #ends "inherited"
+  #ends "each definition is walked once (seen): a round pops one entry and a walk pushes only candidate definitions below count"
   while len(work) > 0 {
     f = work[len(work) - 1]!;
     work = work[0..len(work) - 1];
@@ -236,9 +239,14 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       fetches = true;
     }
     if n == "n_file_map" {
-      // `file_map` is the one producer of a foreign store, and a mapped file is read-only.
+      // `file_map` is the one producer of a foreign store (@PLN174), and a mapped file is
+      // read-only.
       foreign = true;
     } else if d.position.file.ends_with("02_files.loft") && !n.starts_with("Op") && !n.contains("#") {
+      // `@FR-Path-Case`: a unit that reaches the file library's functions compares a name with
+      // its directory's entries through the full lowercase mapping, so it carries the case
+      // table.  An `Op…` and a type's own `operator to_text` (`@C177` reaches every override)
+      // are no file access.
       fold = true;
     } else if n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" {
       json_tree = true;
@@ -293,6 +301,8 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if reflects {
     json += "#define LOFT_REFLECT 1\n";
   }
+  // A lazy driver's fault is contained and the program goes on, so its frames' texts are
+  // released at the jump (`LOFT_HOLD`, loft#2198).
   if lazy {
     json += "#define LOFT_LAZY 1\n#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n";
   }
@@ -359,6 +369,25 @@ struct Pieces {
   bodies: text,
 }
 
+// `proto_of`: a prototype's parameter list, each parameter named by its place (`a<i>`) and the
+// context `cx` as it is — a prototype names nothing of the body (@PLN249 B8).
+fn proto_list(list: text) -> text {
+  out: vector<text> = [];
+  for raw in list.split(',') {
+    i = raw#index;
+    p = raw.trim();
+    if p == "loft_cx *cx" || p == "void" || p == "" {
+      out += [p];
+      continue;
+    }
+    sp = p.rfind(" ") ?? -1;
+    st = p.rfind("*") ?? -1;
+    at = if sp > st { sp } else { st };
+    out += [if at < 0 { p } else { "{p[0..at + 1]}a{i}" }];
+  }
+  out.join(", ")
+}
+
 // One function or twin written into `p`, or why not.
 fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>) -> text {
   // A `#c` binding (@PLN24): the C function itself, called through its declared signature —
@@ -369,7 +398,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
     if cb.refused != "" {
       return "{x.b.data.definitions[t.d]!.name}: {cb.refused}";
     }
-    p.protos += "{cb.storage} {cb.ret} {cb.name}({cb.list});\n";
+    p.protos += "{cb.storage} {cb.ret} {cb.name}({proto_list(cb.list)});\n";
     p.bodies += "\n{cb.storage} {cb.ret} {cb.name}({cb.list}) {{\n{cb.text}}}\n";
     return "";
   }
@@ -382,7 +411,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   if wr.generator {
     x.gen_decls += wr.gen_decls;
     x.gen_bodies += wr.gen_bodies;
-    p.protos += "static loft_ref {wr.name}({wr.list});\n";
+    p.protos += "static loft_ref {wr.name}({proto_list(wr.list)});\n";
     p.bodies += "\nstatic loft_ref {wr.name}({wr.list}) {{\n{wr.text}}}\n";
     return "";
   }
@@ -392,7 +421,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   // A split body keeps the wrapper's storage: its parts are not one unit with it.
   // A split body, and one on a call cycle, keep the wrapper's storage (`on_call_cycle`).
   x.gen_decls += "{if wr.split || cgen::on_call_cycle(x, t.d) { wr.storage } else { body_storage(wr.storage) }} {wr.ret} {wr.name}__fr({wr.list});\n";
-  p.protos += "{wr.storage} {wr.ret} {wr.name}({wr.list});\n";
+  p.protos += "{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n";
   x.gen_bodies += "\n{wr.text}";
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
   dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.definitions[t.d]!.variables.variables[dv_root]!.name, dv_root) };
@@ -458,7 +487,7 @@ pub fn assemble_roots(b: ir::Bundle, roots_in: vector<integer>, head: text, name
   }
   // The twins the bodies asked for, and the ones those ask for in turn (`write_twins`).
   done = 0;
-  #ends "inherited"
+  #ends "done advances once per round; request_twin adds only a twin not asked for before, from a finite set of (definition, variant) pairs"
   while done < len(x.twins) {
     why = write_one(x, cgen_names::copy_twin(x.twins[done]!), pieces, candidates);
     if why != "" {
@@ -543,7 +572,7 @@ fn def_named(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
-// `src/c/reflect.rs` — build `loft_rtypes[]`, `loft_rnone` and `loft_rlay` directly from `b.types`
+// Build `loft_rtypes[]`, `loft_rnone` and `loft_rlay` directly from `b.types`
 // when the front end (`run_front --emit-image`) did not pre-bake `b.reflect`.
 #long "inherited"
 fn reflect_table(b: ir::Bundle) -> text {
@@ -650,7 +679,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       efields = types::record_fields(ts, elem!);
       whole = true;
       ki2 = 0;
-      #ends "inherited"
+      #decreases len(keys) - (ki2 + 1)
       while ki2 + 1 < len(keys) {
         if efields[keys[ki2] ?? -1] == null {
           whole = false;
@@ -660,7 +689,7 @@ fn reflect_table(b: ir::Bundle) -> text {
       if whole {
         k_items: vector<text> = [];
         ki2 = 0;
-        #ends "inherited"
+        #decreases len(keys) - (ki2 + 1)
         while ki2 + 1 < len(keys) {
           ef = efields[keys[ki2]!]!;
           k_items += ["{{ {cgen::c_string(ef.name)}, {ef.position}, {keys[ki2 + 1]!} }}"];

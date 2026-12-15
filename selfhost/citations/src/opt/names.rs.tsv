@@ -1,3 +1,5 @@
-uncarried	18
+uncarried	0
 port	lib/loft_cgen/src/cgen_names.loft
 port	lib/loft_opt/src/opt_names.loft
+registered	loft#2180	`library_bridge_ident` names a hosted library artifact's bridge symbol, asked only by the host tooling (`src/c/hosted.rs`, `src/native_adopt.rs`); the port writes no hosted artifact.
+registered	loft#2507	`library_bridge_ident` names a hosted library artifact's bridge symbol, asked only by the host tooling (`src/c/hosted.rs`, `src/native_adopt.rs`); the port writes no hosted artifact.

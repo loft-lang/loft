@@ -34,6 +34,7 @@ otherwise fails the census, and `--bless` records it as a `skip` with its last e
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,7 @@ def programs():
         if rel.startswith("selfhost/front/cells/") or not path.is_file():
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        if any(line.startswith("fn main") for line in text.splitlines()):
+        if any(re.match(r"fn main\s*\(", line) for line in text.splitlines()):
             found.append(rel)
     return sorted(found, key=lambda p: -(ROOT / p).stat().st_size)
 

@@ -11,11 +11,12 @@ prints two numbers: what `e.x` reads after the write, and what the place holds a
 The place held 10 and the write holds 90, so a cell answers one of
 
     90 90   WRITES  the whole write went to the place
-    90 10   REBINDS the name has the new value, the place is untouched
+    REFUSED         the compiler refuses the write, naming the binder and its cure
 
-and anything else is wrong.  The rule (owner, 2026-12-07; p4-record-update.md § The whole
-write to a view): a plain name REBINDS — a loop variable, a capture, a parameter — and only
-a `&` name, a link or a `&` parameter, WRITES its place.  The last line counts the cells
+and anything else is wrong.  The rule (@C194, value-or-place-build.md VP-R1): a plain name
+that views a place — a loop variable, a capture, a parameter — is not assigned
+(`@FR-I-LoopNoAssign`, `@FR-P-CapNoAssign`, `@FR-F-ParamNoAssign`), and only a `&` name, a
+link or a `&` parameter, WRITES its place.  The last line counts the cells
 that answer as ruled; the exit code is 1 while any does not.
 """
 import os, subprocess, sys, tempfile
@@ -34,8 +35,8 @@ EXPRS = {  # name -> (prelude in the scope of the write, expression)
     "call-self": ("", lambda lit: "mk(e.k)"),
 }
 VIEWS = ["loop-vector", "loop-hash", "capture", "parameter", "link", "ref-parameter"]
-MUST = {"link": "WRITES", "ref-parameter": "WRITES", "parameter": "REBINDS",
-        "loop-vector": "REBINDS", "loop-hash": "REBINDS", "capture": "REBINDS"}
+MUST = {"link": "WRITES", "ref-parameter": "WRITES", "parameter": "REFUSED",
+        "loop-vector": "REFUSED", "loop-hash": "REFUSED", "capture": "REFUSED"}
 
 
 def program(view, expr, rec):
@@ -76,17 +77,17 @@ def run(view, expr, rec, native):
             r = subprocess.run([loft, "--native" if native else "--interpret", f], cwd=d, env=env,
                                capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
-            return "", "timeout"
+            return "", "timeout", 1
         out = [l for l in r.stdout.splitlines() if l.strip()]
         err = [l for l in r.stderr.splitlines() if l.startswith(("error", "warning", "advice")) or "panicked" in l]
         return (out[-1] if out else ""), (err[0][:110] if err else ""), r.returncode
 
 
-def classify(view, last, rc):
+def classify(view, last, rc, diag=""):
     if rc != 0:
-        return "FAILS"
-    kind = {"90 90": "WRITES", "90 10": "REBINDS"}.get(last, "WRONG")
-    if kind in ("WRITES", "REBINDS") and kind != MUST[view]:
+        return "REFUSED" if diag.startswith("error") and "is not assigned" in diag else "FAILS"
+    kind = {"90 90": "WRITES"}.get(last, "WRONG")
+    if kind == "WRITES" and kind != MUST[view]:
         return kind + ", ruled " + MUST[view]
     return kind
 
@@ -105,7 +106,7 @@ def main():
         for expr in EXPRS:
             for rec in RECS:
                 last, diag, rc = run(view, expr, rec, native)
-                kind = classify(view, last, rc)
+                kind = classify(view, last, rc, diag)
                 tally[kind] = tally.get(kind, 0) + 1
                 cells += 1
                 right += kind == MUST[view]

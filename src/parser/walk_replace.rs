@@ -1782,9 +1782,9 @@ fn record_param_or_capture_replace(
         let Some(pos) = vars.arguments().iter().position(|&a| a == place.root) else {
             return false;
         };
-        // `@FR-F-ParamRebind` — a whole-variable `=` on a non-`&` parameter rebinds only the
-        // callee's local slot; only a `&` parameter (`x = …`) or a field/subplace write inside a
-        // heap parameter (`b.nums = …`) reaches the caller's value.
+        // `@FR-F-ParamNoAssign` — a non-`&` parameter is never the target of `=`; only a `&`
+        // parameter (`x = …`) or a field/subplace write inside a heap parameter (`b.nums = …`)
+        // reaches the caller's value.
         if place.steps.is_empty() && !matches!(vars.tp(place.root).base(), Type::RefVar(_)) {
             return false;
         }

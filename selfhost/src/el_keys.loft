@@ -1,0 +1,130 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A keyed collection's key fields, judged for their TYPE once the file's second pass has read
+// every declaration: `type_of` queues each key it meets (`el::queue_key_check`), and
+// `run_key_checks` reports them at the type that named them.
+// Part of the parser (`@I58`).
+use ir;
+use el;
+use el_types;
+use el_convert;
+
+// Every key `type_of` queued this pass, judged and cleared.
+pub fn run_key_checks(e: el::El) {
+  for k in e.key_checks {
+    if k.text_key {
+      check_key_is_text(e, k.at, k.content, k.field, k.kind == "trie");
+    } else {
+      check_key_is_value(e, k.at, k.content, k.field, k.kind);
+    }
+  }
+  e.key_checks = [];
+}
+
+// The type of field `field` of keyed element `content`, or null for a name it lacks (the layout
+// pass reports that one).
+fn key_field_type(e: el::El, content: integer, field: text) -> ir::TypeT? {
+  for a in el::def(e, el_types::key_bearing_def(e, content)).attributes {
+    if a.name == field {
+      return a.typedef[0];
+    }
+  }
+  null
+}
+
+// port: check_key_is_text — a `spatial` / `trie` key field of the wrong TYPE for
+// its kind is refused at DECLARATION, naming the kind that does key on it (`@FR-Col-Spatial`,
+// `@FR-Col-Trie`).  The KIND question peels a `?` (`@FR-L-Null`: a `text?` is a text), and
+// nullability is a spatial axis' own refusal: an absent coordinate has no position on the curve.
+// Pass 2 only: pass 1 has an incomplete definition table (`@FR-F-Order`).
+fn check_key_is_text(e: el::El, at: integer, content: integer, field: text, want_text: boolean) {
+  if e.first_pass {
+    return;
+  }
+  ft = key_field_type(e, content, field);
+  if ft == null {
+    return;
+  }
+  tp = ft!;
+  is_text = el_types::base(tp) is TyText;
+  if !want_text && tp is TyOptional {
+    el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, and the axis `{field}` is `{el_convert::source_type_name(e, tp)}` — an absent coordinate has no position on the curve; declare it `integer`, or key on the VALUE with `sorted` / `index`, which order an absent key before every present one");
+    return;
+  }
+  if !want_text && !is_text && !(el_types::base(tp) is TyInteger) {
+    el::diag_error(e, at, "a spatial index interleaves integer coordinates into a Morton code, and the axis `{field}` is `{el_convert::source_type_name(e, tp)}` — store the coordinate as an integer in a unit fine enough for it (millimetres, not metres), or key on the VALUE with `sorted` / `index`");
+    return;
+  }
+  if is_text == want_text {
+    return;
+  }
+  if want_text {
+    if tp is TyTuple {
+      el::diag_error(e, at, "a trie keys on the BYTES of ONE text field, and `{field}` is {el_convert::source_type_name(e, tp)} — a tuple key needs `sorted<…>` / `index<…>` (ordered lexicographically, element by element) or `hash<…>` (exact lookup)");
+      return;
+    }
+    el::diag_error(e, at, "a trie keys on the BYTES of a text field, and `{field}` is {el_convert::source_type_name(e, tp)} — use `spatial<…>` for coordinates, or `sorted<…>` / `index<…>` to order on a number");
+  } else {
+    el::diag_error(e, at, "a spatial index interleaves its axes into a Morton code, which needs numbers, and `{field}` is text — use `trie<{el::def(e, content).name}[{field}]>`, which keys on text and answers a prefix");
+  }
+}
+
+// port: mutable_key_part — the part of a key type that is not an immutable value,
+// or "" when the whole of it is one: a scalar, a plain enum, a tuple of those, or `?` of one.
+fn mutable_key_part(e: el::El, tp: ir::TypeT) -> text {
+  match tp {
+    TyOptional { inner } => mutable_key_part(e, inner),
+    TyInteger { spec: _ } => "",
+    TyBoolean => "",
+    TyFloat => "",
+    TySingle => "",
+    TyCharacter => "",
+    TyText { dep: _ } => "",
+    TyUnknown { n: _ } => "",
+    TyEnum { is_ref } => if is_ref { key_type_name(e, tp) } else { "" },
+    TyTuple { elems } => {
+      for m in elems {
+        p = mutable_key_part(e, m);
+        if p != "" {
+          return p;
+        }
+      }
+      ""
+    },
+    _ => key_type_name(e, tp)
+  }
+}
+
+// port: key_type_name — a nullable struct is `S?`, never its `__nullable<S>`.
+fn key_type_name(e: el::El, tp: ir::TypeT) -> text {
+  match tp {
+    TyEnum { n } => if starts_with(el::def(e, n).name, "__nullable<") {
+      kd = el_types::key_bearing_def(e, n);
+      if kd != n { return "{el::def(e, kd).name}?"; }
+    },
+    _ => {}
+  }
+  el_convert::source_type_name(e, tp)
+}
+
+// port: check_key_is_value — @FR-Col-Key: a key field of a `hash` / `sorted` /
+// `index` has an immutable VALUE type, refused at the declaration otherwise.  Pass 2 only.
+fn check_key_is_value(e: el::El, at: integer, content: integer, field: text, kind: text) {
+  if e.first_pass {
+    return;
+  }
+  ft = key_field_type(e, content, field);
+  if ft == null {
+    return;
+  }
+  part = mutable_key_part(e, ft!);
+  if part == "" {
+    return;
+  }
+  shown = key_type_name(e, ft!);
+  whole = if part == shown { "" } else { " (its `{part}` part)" };
+  rec = el::def(e, content).name;
+  el::diag_error(e, at, "the key field `{field}` of `{kind}<{rec}[…]>` is `{shown}`{whole}, and a key must be an immutable value — structs are mutable and keys are not.\n  fix: key on a scalar field the record carries — `{kind}<{rec}[ms]>` looked up by `d.ms` rather than by `d`; a key may be a scalar, a plain enum, a tuple of those, or `?` of one — and `?` of a refused type is refused with it (`Dt?` is a struct)");
+}
+

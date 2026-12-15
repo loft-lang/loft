@@ -65,7 +65,7 @@ fn run_tier(port: integer, n: integer, paints: integer, y_base: integer) {
   //    toward the paint-phase fan-out.
   replay = 0;
   for h in clients {
-    #ends "inherited"
+    #ends "drains what has already arrived: the first empty try_recv (null) breaks"
     while true { m = h.try_recv(); if m == null { break; } replay = replay + 1; }
   }
   connect_ms = (ticks() - t_connect0) / 1000;
@@ -95,7 +95,7 @@ fn run_tier(port: integer, n: integer, paints: integer, y_base: integer) {
     }
     // Drain via group poll — one non-blocking scan finds ready sockets
     // instead of blocking on each empty one in turn.
-    #ends "inherited"
+    #ends "drains what has already arrived: the first empty poll (handle < 0) breaks"
     while true {
       ev = group.poll();
       if ev.handle < 0 { break; }
@@ -109,10 +109,9 @@ fn run_tier(port: integer, n: integer, paints: integer, y_base: integer) {
   expected = sent * connected;
   quiet = 0;
   guard = 0;
-  #ends "inherited"
   while received < expected && quiet < 150 && guard < 10000 {
     got = 0;
-    #ends "inherited"
+    #ends "drains what has already arrived: the first empty poll (handle < 0) breaks"
     while true {
       ev = group.poll();
       if ev.handle < 0 { break; }

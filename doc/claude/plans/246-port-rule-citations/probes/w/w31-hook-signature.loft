@@ -1,0 +1,9 @@
+// @FR-Op-Hook — the compiler calls `operator drop` and `operator copy` on its own, so neither
+// answers a value and each takes `self` alone (@PLN125, @C80).
+// @falsified-at: none — plan 246 W31: the port compiled both, `n=5`.
+// @EXPECT_ERROR: `operator drop` cannot return
+// @EXPECT_ERROR: `operator copy` takes only `self`
+struct T { n: integer }
+operator drop(self: T) -> boolean { true }
+operator copy(self: T, x: integer) { }
+fn main() { t = T { n: 5 }; println("n={t.n}"); }

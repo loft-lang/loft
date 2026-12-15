@@ -15,6 +15,7 @@ use el;
 use el_definitions;
 use el_expressions;
 use el_ex_call;
+use el_loop_walk;
 use report;
 use load;
 use el_buffers;
@@ -25,6 +26,7 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_contract;
 
 fn main() {
@@ -133,6 +135,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
   el_definitions::finish_deferred_imports(e);
+  el_loop_walk::decide(e);
   // `resolve_deferred_unknowns`: the instances made above their template are filled now.
   el_ex_call::rebuild_stale(e);
   // After the second pass, on the settled IR (`Parser::after_pass2`): the text-return
@@ -144,6 +147,8 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   el_walk_position::register_moved_vector_walks(e);
   // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
+  el_refhome::check_later_fresh_binds(e);
   // `synth_drop_cascades` makes the copy cascades first (`synth_copy_cascades`).
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);

@@ -401,7 +401,6 @@ fn f_read(bf: File) -> integer { bf#read(2) as i16 as integer }
 fn f1_mk(bf: File, n: integer) -> vector<integer> {
   out: vector<integer> = [];
   i = 0;
-  #ends "inherited"
   while i < n { out += [f_read(bf)]; i = i + 1; }
   out
 }
@@ -413,7 +412,6 @@ fn f1() {
 fn f2_mk(bf: File, n: integer) -> vector<integer> {
   out: vector<integer> = [];
   i = 0;
-  #ends "inherited"
   while i < n { x = f_read(bf); out += [x * 1000 + bf#after]; i = i + 1; }
   out
 }
@@ -437,7 +435,6 @@ struct FPt { fx: integer, fk: integer }
 fn f3_mk(bf: File, n: integer) -> vector<FPt> {
   out: vector<FPt> = [];
   i = 0;
-  #ends "inherited"
   while i < n { out += [FPt { fx: f_read(bf), fk: i }]; i = i + 1; }
   out
 }

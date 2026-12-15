@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 — the bytecode writer in loft (1b-frame.md F-2): a port of the Rust interpreter's
-// writer (`src/state/codegen.rs`, `State::def_code`), from the stored IR (`ir.loft`'s
-// `Bundle`) to the bytes the bytecode runner executes.  The gate is the bytes themselves:
+// @PLN91 — the bytecode writer in loft (1b-frame.md F-2), the bytecode code generator (@I65):
+// it turns the stored IR (`ir.loft`'s `Bundle`) into the bytes the bytecode runner executes,
+// the bytes the Rust writer's `State::def_code` writes.  The gate is the bytes themselves:
 // each function must be written byte for byte as Rust writes it
 // (`selfhost/bench/bgen_check.loft`).  What is not ported yet is answered as null — a function
 // this writer does not write — never as bytes that differ.
@@ -30,8 +30,8 @@ pub struct Out {
   pub code: vector<u8>,
 }
 
-// Whole-image state for `OpConstStoreText` (`src/state/codegen.rs::gen_text`,
-// `src/ir_store.rs::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`),
+// Whole-image state for `OpConstStoreText` (`State::gen_text`,
+// `ir_store::run_image_consts`): `mode` 0 refuses per-function (`bgen_check`),
 // 1 counts record numbers on pass 1, 2 writes the constant-store bytes on pass 2.
 pub struct ConstTexts {
   pub mode: integer,
@@ -101,7 +101,7 @@ fn arguments_size(def: ir::Definition) -> integer {
   total
 }
 
-// One function while it is written (`Stack` and the writer's own state in `codegen.rs`).
+// One function while it is written (`Stack` and the Rust writer's own state).
 // `position` is the evaluation position: the bytes of frame and pending values under the next
 // push.  `slots` holds each variable's frame position (65535: none).  `why` names what stopped
 // the writer, "" while the function is still being written whole.
@@ -229,7 +229,7 @@ fn known_type_of(b: ir::Bundle, tp: ir::TypeT) -> integer {
   }
 }
 
-// `codegen.rs:5749-5764`: `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
+// `OpVarVector` over a keyed collection notes `Stores::vector(u16::MAX)`
 // (`"vector"`), minting that `PtVector` row in `b.types` if no earlier vector created it.
 fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   bt = base(tp);
@@ -255,7 +255,7 @@ fn var_debug_type(b: ir::Bundle, tp: ir::TypeT) -> integer {
   known_type_of(b, tp)
 }
 
-// `data.def(data.type_def_nr(tp)).known_type` (`src/data.rs:15922`).
+// `data.def(data.type_def_nr(tp)).known_type`.
 fn type_def_known(b: ir::Bundle, tp: ir::TypeT) -> integer {
   match tp {
     TyRewritten { inner } => type_def_known(b, inner),
@@ -522,7 +522,11 @@ fn push_sentinel(g: Gen) {
   put_u16(g.o, 16);
 }
 
-// `emit_typed_null`: the null of a type pushed.
+// `emit_typed_null`: the null of a type pushed, asked of its base — a `τ?`'s null is `τ`'s
+// (@PLN25 slice (b)), so an omitted `integer? = null` parameter discharges to `@FR-D-Scalar`'s 0,
+// not a reference sentinel.  A reference's null is the sentinel, which claims no store
+// (loft#725); a character's is codepoint 0 in its 4-byte slot (loft#1014); a boolean's is the
+// tri-state byte's 255 (@PLN17).
 fn typed_null(g: Gen, tp: ir::TypeT) {
   match base(tp) {
     TyText { dep: _ } => add_op(g, "OpConvTextFromNull"),
@@ -811,7 +815,11 @@ fn if_test(g: Gen, test: ir::Node) -> integer {
   at
 }
 
-// `State::gen_if`.
+// `State::gen_if`: an `if` written as its test, its arms and their join.  An expression `if`
+// whose else is a bare null pushes its type's null on the false path, asked by the stack delta
+// rather than the type (@P356, @PLN85); a false arm that pushes no value gets that null too
+// (@PLN90 P4); arms that leave their value at different heights join at the shorter, the
+// taller freeing its excess in stepped bytes (@PLN85 P2).
 fn branch(g: Gen, test: ir::Node, t_val: ir::Node, f_val: ir::Node) -> ir::TypeT {
   step_at = if_test(g, test);
   true_pos = len(g.o.code);
@@ -912,6 +920,9 @@ fn add_const(g: Gen, tp: ir::TypeT, p: ir::Node, before: integer) {
         _ => { known = false; }
       }
       wide = spec.forced_size != 4 && !(spec.min == 0 && spec.max == 255) && !(spec.min == -128 && spec.max == 127) && !(spec.min == 0 && spec.max == 65535) && !(spec.min == -32768 && spec.max == 32767);
+      // A `size(4)` alias — `i32`, `u32`, the `min` bias of every narrow field op — is written
+      // in the four bytes it is reserved at, asked before the ranges below (loft#654,
+      // loft#1620).
       if spec.forced_size == 4 {
         if known {
           put_i32(g.o, (v ?? 0) & 4294967295);
@@ -974,6 +985,8 @@ fn add_const(g: Gen, tp: ir::TypeT, p: ir::Node, before: integer) {
           for k in keys {
             put_u8(g.o, k.type_nr & 255);
             put_u16(g.o, k.position);
+            // The shift travels with the descriptor, so a ranged scan compares against the
+            // record side's decode (loft#812).
             put_i32(g.o, k.start & 4294967295);
           }
         }
@@ -987,7 +1000,7 @@ fn add_const(g: Gen, tp: ir::TypeT, p: ir::Node, before: integer) {
 
 // `State::code_add_str`: a text's byte count and its bytes.
 // A text's bytes, length first, as the Rust writer puts them.  The text null IS a text of one
-// NUL byte (`STRING_NULL`, src/store.rs: nullity is read from the content), so a constant
+// NUL byte (`STRING_NULL`: nullity is read from the content), so a constant
 // `"\0"` reaches here as the null text, whose `size()` is 0: its bytes are that one NUL.
 fn put_str(o: Out, s: text) {
   if s == null {
@@ -1072,7 +1085,8 @@ fn no_prefill_lists(fact: text, tag: character, n: integer) -> boolean {
 }
 
 // `refvar_text_stack_variant`: a text operator whose destination is a link to a text writes
-// through the link, by its stack twin.
+// through the link, by its stack twin — on the operator-call path too, where a work text
+// promoted to a hidden `&text` argument reaches `OpAppendText` and `OpClearText` (@P283).
 fn stack_variant(g: Gen, op: integer, args: vector<ir::Node>) -> integer {
   v = if len(args) > 0 { plain_var(args[0]!) } else { -1 };
   if v < 0 {
@@ -1225,12 +1239,17 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
       add_op(g, "OpFreeRef");
       return true;
     }
+    // A free resets the variable to the sentinel, as the C backend does after every free
+    // (`@FR-O-NoDiverge`): left naming its freed slot, a loop's next pre-build free freed it
+    // again (@PLN118).
     _ = generate(g, args[0]!, false);
     add_op(g, "OpFreeRef");
     add_op(g, "OpInitRefSentinel");
     put_u16(g.o, at);
     return true;
   }
+  // Each names the fn-ref VARIABLE, read in place: only its distance is written (loft#1609,
+  // loft#1636).
   if (name == "OpDropFnRef" || name == "OpFnRefClosure") && first >= 0 {
     at = var_pos(g, first);
     add_op(g, name);
@@ -1248,7 +1267,8 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   if name == "OpFreeRefIfDistinct" && len(args) == 2 && first >= 0 {
     w = plain_var(args[1]!);
     if own::label_of(var_of(g, first)).starts_with("__lift_") || own::has(g.owned_reassigned, first) {
-      // A lifted call's temp: released unless it is the buffer's store, and reset either way.
+      // A lifted call's temp: released unless it is the buffer's store, and reset either way —
+      // its rebind re-inits the slot's store in place (loft#2385).
       at = var_pos(g, first);
       _ = generate(g, args[0]!, false);
       _ = generate(g, args[1]!, false);
@@ -1272,6 +1292,8 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
     }
     return false;
   }
+  // `value_size` packs the yielded value's byte size in its low byte and the native channel
+  // tag above it; only the size moves the position (@P327).
   if name == "OpCoroutineNext" && len(args) >= 2 {
     _ = generate(g, args[0]!, false);
     size = match args[1]! {
@@ -1332,7 +1354,6 @@ fn gather_key(g: Gen, args: vector<ir::Node>, from: integer) {
     _ => 0,
   };
   k = 0;
-  #ends "inherited"
   while k < keys {
     _ = generate(g, args[keys + from - k] ?? ir::NdNull, false);
     k += 1;
@@ -1427,7 +1448,8 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     }
   }
   // A `par` call's arguments past the declared ones are written after them, and when there
-  // are extra context arguments the trailing count carries `(real_extra_bytes << 32) | n_extra`.
+  // are extra context arguments the trailing count carries `(real_extra_bytes << 32) | n_extra`
+  // (`@PLN234` P3), so the queue native pops extras of any width.
   par_call = def.name == "n_parallel_for" || def.name == "n_parallel_for_light" || def.name == "n_parallel_discard"
     || def.name == "n_parallel_queue" || def.name == "n_parallel_queue_text" || def.name == "n_parallel_queue_ref"
     || def.name == "n_parallel_queue_narrow" || def.name == "n_parallel_queue_fn" || def.name == "n_parallel_fold";
@@ -1460,6 +1482,8 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
       was = g.position;
       gather_key(g, args, 2);
     } else if def.name == "OpSetKeyed" {
+      // The subscript's keys trail the declared operands as `OpGetRecord`'s do; the op answers
+      // nothing, so the position ends below `coll, value` (loft#1716).
       was = g.position - 32;
       gather_key(g, args, 3);
     } else if def.name == "OpStart" {
@@ -1662,7 +1686,7 @@ fn format_only_walk(n: ir::Node, v: integer) -> boolean {
   true
 }
 
-// `State::mark_text_views` (`src/state/codegen.rs:1958`, `@FR-R-TextBorrow`, `@FR-R-SliceBorrow`).
+// `State::mark_text_views` (`@FR-R-TextBorrow`, `@FR-R-SliceBorrow`).
 fn mark_text_views(b: ir::Bundle, d: integer) -> vector<boolean> {
   def = b.data.definitions[d]!;
   vars = def.variables.variables;
@@ -1740,6 +1764,8 @@ fn assign_text(g: Gen, v: integer, value: ir::Node) {
   if !is_view && bgen_text::set_text_call(g, v, value, "") {
     return;
   }
+  // Appending the empty literal to the just-cleared text is no write, and so no push either
+  // (loft#908).
   if !is_view {
     empty = match value {
       NdText { s: t } => t == "",
@@ -1751,6 +1777,7 @@ fn assign_text(g: Gen, v: integer, value: ir::Node) {
   }
   before = g.position;
   _ = generate(g, value, false);
+  // A bare null pushes nothing; the put pops a text, so it gets the text's null (loft#1026).
   if g.position == before {
     match unspan(value) {
       NdNull => typed_null(g, ir::TyText { dep: [] }),
@@ -1814,7 +1841,9 @@ fn owned_vector_store(g: Gen, v: integer) {
 }
 
 // `gen_keyed_null`: a keyed collection's null — its own empty store, unless it borrows an
-// outer one or is overwritten by its view (`keyed_null_mints`).
+// outer one or is overwritten by its view (`keyed_null_mints`): a match binding the arm
+// overwrites with its projection allocates nothing to orphan (loft#1155).  A reassignment
+// (`s = []`) emits `OpDatabase` alone, which empties the store the slot already holds (@P302).
 fn keyed_null(g: Gen, v: integer, first: boolean) {
   f = def_of(g, g.d).variables;
   if first {
@@ -1841,12 +1870,14 @@ fn keyed_null(g: Gen, v: integer, first: boolean) {
 }
 
 // A record local copied into `v` (`OpBindOrCopy`): `v` nulled, the source and its witness
-// pushed, and the copy made unless the two are one store.
+// pushed, and the copy made unless the two are one store.  The source is tested whatever it is
+// typed: a dense slot can hold the null it was handed (`@FR-N-Store`, `@FR-N-Road`).
 fn var_copy(g: Gen, v: integer, src: integer, rec: integer) {
   reserve_ref_slot(g, v);
   init_slot(g, v, "OpInitRef");
   _ = generate(g, ir::NdVar { n: src }, false);
-  // `push_copy_witness`: a link's is the record it names, any other local's its own slot.
+  // `push_copy_witness`: a link's is the record it names, one deref past its stack cell
+  // (`@FR-C-Ref`), any other local's its own slot.
   link = match base(var_of(g, src).type_def[0] ?? ir::TyVoid) {
     TyRefVar { inner: _ } => true,
     _ => false,
@@ -1927,7 +1958,9 @@ fn copy_answer_freeing_unless_held(g: Gen, v: integer, tp: integer, free: boolea
   patch_i32(g.o, end, len(g.o.code) - end - 4);
 }
 
-// The call's arguments that are the caller's own hidden buffers, `v` itself left out.
+// The call's arguments that are the caller's own hidden buffers, `v` itself left out: each is
+// released after the copy and its slot reset (the finished hidden-buffer-aliasing plan, cluster
+// II step 2).
 fn caller_hidden_args(g: Gen, v: integer, value: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   match unspan(value) {
@@ -1948,7 +1981,8 @@ fn caller_hidden_args(g: Gen, v: integer, value: ir::Node) -> vector<integer> {
 }
 
 // `release_caller_hidden_arg`: a buffer the call was handed released — an argument's unless
-// it is its entry's store — and its slot reset.
+// it is its entry's store, so a forwarded caller's buffer is left to the caller (loft#1706) —
+// and its slot reset.
 fn release_hidden(g: Gen, av: integer) {
   f = def_of(g, g.d).variables;
   if var_of(g, av).argument {
@@ -1988,7 +2022,8 @@ fn call_copy(g: Gen, v: integer, value: ir::Node, rec: integer) {
 }
 
 // `gen_set_first_ref_elem_copy`: a record read out of a container copied into `v`'s own
-// record (`OpCopyRefOrNull`); the value first where evaluating it may leave.
+// record (`OpCopyRefOrNull`, which binds the null where the element is absent, loft#823); the
+// value first where evaluating it may leave.
 fn elem_copy(g: Gen, v: integer, value: ir::Node, rec: integer, value_first: boolean) {
   known = def_of(g, rec).known_type;
   reserve_ref_slot(g, v);
@@ -2010,7 +2045,9 @@ fn elem_copy(g: Gen, v: integer, value: ir::Node, rec: integer, value_first: boo
 }
 
 // `gen_set_first_ref_fnref`: the record a call through an opaque function value answers,
-// bound into `v` (`OpBindFnRefResult`).
+// bound into `v` (`OpBindFnRefResult`), on a first bind and a reassignment alike (loft#1659).
+// The slot takes the sentinel after the call, so a copy mints a fresh store; no source-free
+// bracket is written (@P290): the op never frees its source.
 fn fnref_bind(g: Gen, v: integer, value: ir::Node, rec: integer) {
   _ = generate(g, value, false);
   init_slot(g, v, "OpInitRefSentinel");
@@ -2046,7 +2083,9 @@ fn join_witness_members(g: Gen, base_var: integer) -> vector<integer> {
 
 // A value that may be one of its arguments' stores bound into `v`: adopted where it is a
 // store of its own, copied where it is the witness's (`OpBindOrCopy`), each further member
-// of a tuple base rechecked the same way.  `sentinel` for a slot that holds nothing yet.
+// of a tuple base rechecked the same way.  `sentinel` for a slot that holds nothing yet.  It
+// frees nothing: the displaced store went in the witnessed free before it, and a second,
+// unwitnessed free released the caller's pooled buffer the callee then wrote into (loft#1884).
 fn join_bind(g: Gen, v: integer, value: ir::Node, rec: integer, base_var: integer, sentinel: boolean) {
   known = def_of(g, rec).known_type;
   _ = generate(g, value, false);
@@ -2086,7 +2125,11 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   null_value = raw_null(value);
   u = unspan(value);
   if record_like(bs) && null_value {
-    // `gen_set_first_ref_null`: an owner starts null, anything else as the sentinel.
+    // `gen_set_first_ref_null`: an owner starts null, anything else as the sentinel.  A
+    // `__vdb` backing allocates at its build site, so no store is made here that no binding's
+    // fact names (`@FR-O-Derived`); nor for a `skip_free` local, whose store is freed elsewhere
+    // (@PLN85 t2); a borrowed reference holds the sentinel, so a liveness test on it answers
+    // null as on every backend (loft#2354).
     reserve_ref_slot(g, v);
     deps = match tp {
       TyReference { n: _, dep } => len(dep),
@@ -2124,7 +2167,8 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     sd = own::record_copy_source(g.b, f, v, src);
     if sd != null && own::copies_as(g.b, hd!, sd!) {
       // `gen_set_first_ref_var_copy`: a source read once that owns its store hands it over
-      // and is never freed; any other is copied unless it is the same store.
+      // and is never freed — never a view, which owns no store to give (loft#823); any other
+      // is copied unless it is the same store.
       if binds::uses(f, src) == 1 && binds::proxy_says_owned(f, src) && !var_of(g, src).argument && !binds::is_captured(f, src) {
         reserve_ref_slot(g, v);
         init_slot(g, src, "OpVarRef");
@@ -2222,6 +2266,9 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     TyVector { inner: _, dep: _ } => true,
     _ => false,
   };
+  // A nullable vector starts absent, the sentinel; a keyed one is not routed here: it allocates
+  // its own store (`keyed_null`), and what absence means for it is the null model's question
+  // (@PLN153).
   if null_value && optional && vector_base {
     reserve_ref_slot(g, v);
     init_slot(g, v, "OpInitRefSentinel");
@@ -2232,7 +2279,9 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     _ => -1,
   };
   if null_value && vector_dep >= 0 {
-    // `gen_set_first_vector_null`: an owner gets its own wrapper record, its one field zero.
+    // `gen_set_first_vector_null`: an owner gets its own wrapper record, its one field zero; a
+    // borrowing local, a lift temporary or a lazy buffer that mints at its first use
+    // (`@FR-O-LazyBuffer`) takes the sentinel and no store.
     reserve_ref_slot(g, v);
     if vector_dep == 0 && !((g.skip_free[v] ?? var.skip_free) || binds::is_inline_ref(f, v) || var.lazy_buffer) {
       init_slot(g, v, "OpInitRef");
@@ -2279,6 +2328,8 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
     TyIndex { n: _, keys: _, dep: _ } => true,
     TyRadix { n: _, names: _, dep: _ } => true,
     TyTrie { n: _, key: _, dep: _ } => true,
+    // A `&` link's first bind (`b = &a` is `OpCreateStack(a)`): the stack cell's reference
+    // stored raw, every read and write of `b` then through the cell (@PLN87 L1).
     TyRefVar { inner: _ } => true,
     _ => false,
   };
@@ -2343,6 +2394,8 @@ fn assign(g: Gen, v: integer, value: ir::Node) {
   if bgen_loop::walk_step(g, v, value) || bgen_loop::loop_slot(g, v, value) {
     return;
   }
+  // A text local's shape is asked with its `?` peeled, so a `text?` reaches the `_dest` route a
+  // `_dest`-only native needs (loft#2317).
   text = match base(tp) {
     TyText { dep: _ } => true,
     _ => false,
@@ -2549,7 +2602,9 @@ fn drop_value(g: Gen, n: ir::Node) {
 // `gen_parallel`: `parallel { arm; … }` — `OpParallelBegin` with the arm count, an
 // `OpParallelArm` per arm (its offset from the join, patched), `OpParallelJoin`, a jump over the
 // arms for the thread that waits, then each arm as a void function of its own: the arm's value
-// dropped and a return that discards the enclosing frame as the function's own does.
+// dropped and a return that discards the enclosing frame as the function's own does, so it
+// reads the stop address the worker set in that frame's slot, not the first argument
+// (loft#2112).
 fn parallel_block(g: Gen, arms: vector<ir::Node>) {
   add_op(g, "OpParallelBegin");
   put_u8(g.o, len(arms));
@@ -2645,7 +2700,11 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
   match tp {
     TyRefVar { inner } => {
       // `@PLN167`: a link to a NARROW integer place reads its field encoding through the
-      // kind's own operator, which takes the `min` after the field offset.
+      // kind's own operator, which takes the `min` after the field offset.  The kind is asked
+      // of the base: a `&τ?` reads as its `&τ` twin (loft#1372).  A `&boolean` reads as a
+      // boolean through `OpGetBoolean`, not as a raw byte (loft#655); a `&fn(…)` as its
+      // 20-byte pair (`@FR-B-Ref-Intro`); every store-backed collection (`@FR-Col-Store`)
+      // through the stack reference.
       link_sl = narrow::local_slot(inner);
       through = match base(inner) {
         TyInteger { spec: _ } => if link_sl != null { narrow::get_op(link_sl!.kind) } else { "OpGetInt" },
@@ -2830,7 +2889,7 @@ fn vec_wrapper_field_pos(b: ir::Bundle, tp: integer) -> integer {
   }
 }
 
-// `clear_before_mint` (`src/state/codegen.rs:5913`): `OpClearVector(x)` followed immediately
+// `clear_before_mint`: `OpClearVector(x)` followed immediately
 // (past line markers) by `OpDatabase(x, wrapper_tp)`.
 fn block_clear_before_mint(g: Gen, ops: vector<ir::Node>, k: integer) -> boolean {
   no_drop = env_variable("LOFT_NO_PROLOGUE_CLEAR_DROP") ?? "";
@@ -2863,7 +2922,7 @@ fn block_clear_before_mint(g: Gen, ops: vector<ir::Node>, k: integer) -> boolean
   false
 }
 
-// `@FR-H-KeepRoom` (`src/state/codegen.rs:5934`): elide `OpSetInt4(w, off, 0)` right after
+// `@FR-H-KeepRoom`: elide `OpSetInt4(w, off, 0)` right after
 // `OpDatabase(w, wrapper_tp)` (with only line markers and `v = OpGetField(w, ...)` between).
 fn keep_room_step(g: Gen, n: ir::Node, room_vars: &vector<integer>, room_tps: &vector<integer>) -> boolean {
   match n {
@@ -3116,6 +3175,8 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
     NdFnRef { def_nr, var, t } => {
       add_op(g, "OpConstInt");
       put_i64(g.o, def_nr);
+      // A non-capturing closure has no closure variable: the null handle goes in its place
+      // (@P328).
       if var == 65535 {
         add_op(g, "OpNullRefSentinel");
       } else {
@@ -3150,8 +3211,9 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
       }
       value_tp = match base(t) {
         TyRefVar { inner: under } => under,
-        // A function value's node answers no type of its own (`NdFnRef` below): the yielded
-        // value is the generator's element.
+        // A function value's node answers no type of its own (`NdFnRef` below), and a value the
+        // scope pass wrapped with its preamble answers `Void` as its statements do: the yielded
+        // value is the generator's element, the type the parser converted it to (`@FR-G-Yield`).
         TyVoid => step,
         _ => t,
       };
@@ -3173,7 +3235,9 @@ fn generate(g: Gen, node: ir::Node, top: boolean) -> ir::TypeT {
 }
 
 // `gen_fn_ref_value_node`: a function value written whole — its definition and its closure
-// slot — through an `if` arm by arm.
+// slot — through an `if` arm by arm.  A library's text function takes the ordinary call path
+// (only a standard-library `_dest` native is a destination call), so its `fn(…)` argument is
+// topped up to the whole pair here (loft#2842).
 fn fn_ref_value(g: Gen, n: ir::Node) {
   match unspan(n) {
     NdIf { cond, t, f } => {
@@ -3211,7 +3275,7 @@ fn put_fn_ref(g: Gen, v: integer) {
 
 // `State::generate_call_ref`: a call through a function value, skipped — its arguments
 // dropped and the null of its result pushed — where the value is absent.
-// src/data.rs fn store_text_mask — the positions among `params` where a `&text` parameter is
+// The positions among `params` where a `&text` parameter is
 // handed the STORE kind of a text link (`is_store_text_arg`: a call answering a reference that
 // is not `OpCreateStack` — a place in a record), as a bit mask; 0 when every one is the stack kind.
 fn store_text_mask(g: Gen, params: vector<ir::TypeT>, args: vector<ir::Node>) -> integer {
@@ -3233,7 +3297,8 @@ fn store_text_mask(g: Gen, params: vector<ir::TypeT>, args: vector<ir::Node>) ->
   mask
 }
 
-// src/data.rs fn is_store_text_arg.
+// Is `arg` the STORE kind of a text link: a call answering a reference that is not
+// `OpCreateStack`?
 fn is_store_text_arg(g: Gen, arg: ir::Node) -> boolean {
   match unspan(arg) {
     NdCall { def_nr, args: _ } => {
@@ -3247,6 +3312,11 @@ fn is_store_text_arg(g: Gen, arg: ir::Node) -> boolean {
   }
 }
 
+// `generate_call_ref`: a call through a function value.  A `fn(…)` parameter takes the whole
+// pair, topped up from a bare definition (loft#1285); a `&` binding handed to a `&` parameter
+// passes its link on, as a direct call binds it (`@FR-L-Apply`).  An absent function value is
+// callable: its arguments are evaluated and dropped and the call answers the return type's
+// null (`@FR-L-FnAbsent`, @C80).
 fn call_ref(g: Gen, v: integer, args: vector<ir::Node>) -> ir::TypeT {
   params: vector<ir::TypeT> = [];
   ret = ir::TyVoid;
@@ -3454,6 +3524,8 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
   tviews = mark_text_views(b, d);
   g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], why: "" };
   if !body_null(def) {
+    // The ownership oracle's whole-function walk, done once for the body rather than once per
+    // question the writer asks (loft#1697).
     g.defs = own::function_defs(b, d, ops);
     if def.code[0] != null {
       bgen_tuple::linked_members(g, def.code[0]!, g.linked);
@@ -3495,14 +3567,16 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     };
     if empty {
       // `def_code`'s empty stub (loft#1254): no frame is reserved; a body answering a value
-      // pushes its type's default first — `to_default`, or the null sentinel for a heap
-      // return.  The port carries the scalars, the text, a plain enum and the collections;
+      // pushes its type's default first — `to_default` (`@FR-D-Scalar` and its siblings), or
+      // the null sentinel for a heap return — never the bytes the frame happened to hold, the
+      // one answer `formal/operational.md` forbids.  The port carries the scalars, the text, a plain enum and the collections;
       // a reference, an optional, a tuple or a function value keeps a refusal.
       ret_t = def.returned[0] ?? ir::TyVoid;
       // 0: nothing to push, 1: `dflt`, 2: the null sentinel, -1: not carried.
       kind = -1;
       dflt = ir::NdNull;
-      // A type with no default (`Data::has_default`) pushes nothing: the stub returns as it is.
+      // A type with no default (`Data::has_default`, `@FR-D-NoRef`) pushes nothing: the stub
+      // returns as it is.
       if !has_default(g, ret_t) {
         kind = 0;
       }
@@ -3595,7 +3669,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     for s in g.text_strs {
       nb = s.size();
       at = r * 8;
-      #ends "inherited"
+      #decreases at + 4 - len(texts.bytes)
       while len(texts.bytes) < at + 4 {
         texts.bytes += [0 as u8];
       }

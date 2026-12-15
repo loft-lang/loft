@@ -56,7 +56,6 @@ fn read_one(bf: File) -> integer { bf#read(2) as i16 as integer }
 fn read_all(bf: File, n: integer) -> vector<integer> {
   out: vector<integer> = [];
   i = 0;
-  #ends "inherited"
   while i < n { out += [read_one(bf)]; i = i + 1; }
   out
 }
@@ -383,7 +382,7 @@ fn h25() {
   p = path("h25");
   write_i16(p, -50);
   out: vector<integer> = [];
-  #ends "inherited"
+  #ends "row_sums yields once per row in 0..3: three values"
   for s in row_sums(p) { out += [s]; }
   println("h25 {out}");
   assert("{out}" == "[-97,-85,-73]", "h25");

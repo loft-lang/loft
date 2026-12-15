@@ -284,8 +284,8 @@ fn exclusive(cx: &Cx, t: u16) -> bool {
 /// Is `t` a vector no other name can reach: a local, or the frame's hidden return or work
 /// buffer (whose caller hands it a store of its own), every binding of which is `OpGetField`
 /// of a store minted in this frame — a work buffer's lazy mint is one, and so is a record
-/// `(R-Place)` claimed for it in another store (`OpPlaceRecord` claims a fresh record)?
-/// `(R-VecCopy)` and `(R-ByteCopy)`'s vector clause ask the same question.
+/// `@FR-R-Place` claimed for it in another store (`OpPlaceRecord` claims a fresh record)?
+/// `@FR-R-VecCopy` and `@FR-R-ByteCopy`'s vector clause ask the same question.
 pub(crate) fn exclusive_vector(data: &Data, d_nr: u32, whole: &Value, t: u16) -> bool {
     let get_field = data.def_nr("OpGetField");
     let place_record = data.def_nr("OpPlaceRecord");

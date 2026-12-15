@@ -1,3 +1,5 @@
-uncarried	8
+uncarried	0
 port	selfhost/src/el_walk_position.loft
 port	selfhost/src/el_walk_replace.loft
+registered	@FR-Col-Group	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft shows it
+registered	@FR-B-Ref-Alias	the port owes it: a `&` bind at a collection read as the same vector when a mover is matched to the walked one (it then keeps the walk's table instead of the plain step); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

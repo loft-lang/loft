@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/fnval.rs`: function values in C.  A call through a value goes
-// to the dispatcher of its signature, `loft_call{n}`, which switches on the definition number;
+// @PLN91 strand 12 U-1 — function values in C.  A call through a value goes
+// to the dispatcher of its signature, `loft_call_<code>` (`sig_code`), which switches on the definition number;
 // its arms are every function the unit uses as a value whose visible parameters and result have
 // the signature's shapes.  `loft_drop_closure` releases a value's closure record through its
 // drop cascade.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use binds;
@@ -63,6 +64,17 @@ fn sig_params(key: text) -> vector<SigParam> {
 fn sig_ret(key: text) -> text {
   arrow = key.find("->") ?? return "void";
   key[arrow + 2..key.size()]
+}
+
+// `Cx::sig_code`: the code the dispatcher of signature `key` is named by (`loft_call_<code>`,
+// its up-call `loft_up_<code>`) — each parameter's passing mode and shape, then the result's —
+// so a unit names the same dispatcher whatever other units call (@PLN249 B8).
+pub fn sig_code(x: Cx, key: text) -> text {
+  out = "";
+  for p in sig_params(key) {
+    out += "{p.mode}{shape_code(x, p.shape)}";
+  }
+  "{out}_{shape_code(x, sig_ret(key))}"
 }
 
 // `value_signature`: `d`'s visible parameters as `shape:link` and its result, as a key the
@@ -147,7 +159,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     if a.name == "__closure" {
       args += ["f.clos"];
     } else if !a.hidden {
-      if places[visible] ?? false {
+      // (`value_signature`'s bound: a mask names parameters 0..62, `1 << 63` being null.)
+      if a#index < 63 && (places[visible] ?? false) {
         mask = mask | (1 << a#index);
       }
       args += ["a{visible}"];
@@ -177,7 +190,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
   // place twin, asked for here.
   text_bits = 0;
   for a in def.attributes {
-    if mask & (1 << a#index) != 0 && (match binds::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
+    if a#index < 63 && mask & (1 << a#index) != 0 && (match binds::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
       text_bits = text_bits | (1 << a#index);
     }
   }
@@ -212,6 +225,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     out += " uint64_t sn = cx->stores_allocated;";
   }
   vec_tp = if uses_vec_buf && ret == "ref" { vec_buf } else { -1 };
+  // A vector return hands the callee a store made for the call, kept when the result is it and
+  // freed otherwise (loft#1179).
   if vec_tp >= 0 {
     // The wrapper is made through the unit's type table, which a unit writes only for the
     // types it registers: one whose only use of the table is this call wrote none.
@@ -237,7 +252,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
 }
 
 // `dispatch_code`: every dispatcher, after the prototypes of `fns`, the functions the unit
-// writes — and beside one a kept binding calls with its store, its `loft_call{n}b` variant
+// writes — and beside one a kept binding calls with its store, its `loft_call_<code>b` variant
 // (`@FR-R-FnRefBuffer`: the caller's store, handed to a target's record buffer).
 pub fn dispatch_code(x: Cx, fns: vector<integer>) -> Dispatch {
   out = "";
@@ -276,6 +291,7 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
   {
     ps = sig_params(key);
     ret = sig_ret(key);
+    code = sig_code(x, key);
     list: vector<text> = ["loft_fn f"];
     for p in ps {
       i = p#index;
@@ -285,16 +301,16 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
       list += ["loft_ref rb"];
     }
     // `@PLN206` — in a hosted unit, a function value the interpreter handed in names the
-    // program's function: the call goes back to the interpreter (`loft_up{id}`).
+    // program's function: the call goes back to the interpreter (`loft_up_<code>`).
     up = upcall_shapes(ps, ret);
     if up && !buf {
       proto: vector<text> = ["loft_fn f"];
       for p in ps {
         proto += ["{passed(p.shape)} a{p#index}"];
       }
-      out += "\n#ifdef LOFT_HOSTED\nstatic {held(ret)} loft_up{id}(loft_cx *cx, {proto.join(", ")});\n#endif\n";
+      out += "\n#ifdef LOFT_HOSTED\nstatic {held(ret)} loft_up_{code}(loft_cx *cx, {proto.join(", ")});\n#endif\n";
     }
-    out += "\nstatic {held(ret)} loft_call{id}{if buf { "b" } else { "" }}({cx_params(list)}) {{\n";
+    out += "\nstatic {held(ret)} loft_call_{code}{if buf { "b" } else { "" }}({cx_params(list)}) {{\n";
     // A hosted unit's value carries the interpreter's number: the unit's own function is found
     // by it, any other is the program's, called in the interpreter.
     out += "#ifdef LOFT_HOSTED\n    int64_t loft_ud = loft_funit(cx, f.d);\n";
@@ -304,7 +320,7 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
         args += ["a{p#index}"];
       }
       // A record answer the interpreter made is the caller's, as an arm's minted one.
-      call = "loft_up{id}({cx_args(args)})";
+      call = "loft_up_{code}({cx_args(args)})";
       body = if ret == "void" { "{call}; return;" } else if ret == "ref" && !buf { "uint64_t sn = cx->stores_allocated; loft_ref r = {call}; loft_fnref_mint(cx, r, sn, f.clos); return r;" } else { "return {call};" };
       out += "    if (loft_ud < 0 && f.d >= 0 && f.d != LOFT_NULL) {{ {body} }}\n";
     }

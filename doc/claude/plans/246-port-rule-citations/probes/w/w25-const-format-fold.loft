@@ -1,0 +1,13 @@
+// @FR-R-Const — a text constant whose initialiser is all literal is ONE literal, folded at the
+// declaration: a format string over other text constants (`"{A}c"`) folds as `A + "c"` does
+// (loft#1090, `fold_text_block`), so it is pasted at each use with no work buffer.
+// @falsified-at: none — plan 246 W25: the port refused it (`a constant of this kind: TyText`).
+const A = "ab";
+const B = "{A}c";
+const C = A + "c";
+
+fn main() {
+  assert_eq(B, "abc", "format constant");
+  assert_eq("[{B}]", "[abc]", "format constant inside a format");
+  assert_eq(C, B, "two spellings of one fold");
+}

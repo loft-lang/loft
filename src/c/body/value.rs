@@ -286,8 +286,7 @@ impl FnWriter<'_> {
                 // A copy into a field of an element being built writes its default instead.
                 let null_arm = self.fresh_null_arm(args, &d).unwrap_or_else(|| {
                     format!(
-                        "loft_copy_record(cx, loft_types, {tp}, loft_ref_null(cx), {d}, {flags});"
-                    )
+                        "loft_copy_record(cx, loft_types, {tp_c}, loft_ref_null(cx), {d}, {flags});", tp_c = self.cx.type_number(tp))
                 });
                 self.line(ind + 1, &null_arm);
                 self.line(ind, "}");
@@ -371,7 +370,10 @@ impl FnWriter<'_> {
                 self.line(ind, &format!("loft_set_int4(cx, {d}, {at}, INT64_C(0));"));
                 self.line(
                     ind,
-                    &format!("{add}(cx, loft_types, {elem}, loft_field(cx, {d}, {at}), {s}.f{i});"),
+                    &format!(
+                        "{add}(cx, loft_types, {elem_c}, loft_field(cx, {d}, {at}), {s}.f{i});",
+                        elem_c = self.cx.type_number(elem),
+                    ),
                 );
                 continue;
             }
@@ -1099,7 +1101,8 @@ impl FnWriter<'_> {
         self.line(
             ind,
             &format!(
-                "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {tp});"
+                "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {});",
+                self.cx.type_number(tp)
             ),
         );
         self.vr_write_fields(callee_key, &b, &t, 0, i64::MAX, None, ind)?;

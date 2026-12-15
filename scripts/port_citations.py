@@ -29,8 +29,10 @@ A `.loft` path is a port file no Rust file stands behind, its reason free text.
     scripts/port_citations.py table [N]       # the uncarried count per register, largest first
     scripts/port_citations.py file <rust>     # one Rust file's uncarried citations, with hints
     scripts/port_citations.py pin [rust …]    # write the measured counts (a raise needs --raise)
+    scripts/port_citations.py rsnames         # the port comment lines still naming a `.rs` file
     scripts/port_citations.py selftest        # each failure planted in a copy of the tree
-    scripts/port_citations.py check --against REF   # also: no pin rose since REF
+    scripts/port_citations.py check --against REF   # also: no pin rose since REF, and no `.rs`
+                                              # name left a file whose register is not caught up
 
 `check` fails on: a count that differs from its pin; a `registered` line with no reason, or
 one whose citation the Rust file no longer carries or a port file now carries; a link to a
@@ -38,7 +40,7 @@ port file that is not in the tree; a port file nothing links to and `NONE.tsv` d
 a Rust file with neither a register nor a line, or with both; a register or a line for a Rust
 file that is gone; a `.rs` reason that is not one of the three; a `@PLN<n>` in the port with no
 plan file in the repo (R2); an old spelling in the port — `(Rule)`, a bare `#<n>`, a bare
-`P<n>` (P2).
+`P<n>` (P2); more port comment lines naming a `.rs` file than `rs_names.pin` holds (P4).
 """
 import collections
 import os
@@ -54,6 +56,9 @@ PORT_DIRS = ["selfhost/src", "lib/loft_syntax", "lib/loft_ir", "lib/loft_opt", "
              "lib/loft_vm", "lib/loft_cgen"]
 REG_DIR = "selfhost/citations"
 NONE = REG_DIR + "/NONE.tsv"
+RS_PIN = REG_DIR + "/rs_names.pin"      # P4: the port comment lines still naming a `.rs` file
+OWED_PIN = REG_DIR + "/owed.pin"        # the register lines whose reason is a gap the port owes
+OWED = "the port owes it:"
 RS_REASONS = ("runtime", "host", "not ported")
 
 COMMENT = re.compile(r"//.*")
@@ -67,6 +72,12 @@ OLD_PISSUE = re.compile(r"(?<![@\w-])P(\d{2,4})\b")
 # reads it: a bare `P<n>` with no row points at nothing and is left, never prefixed.
 PROBLEM_ROW = re.compile(r"^\| (?:~~)?(\d+)(?:~~)? \|", re.M)
 RS_NAME = re.compile(r"[A-Za-z_0-9/]+\.rs\b")
+
+
+def names_rs(comment):
+    """Does a port comment name a Rust source file?  A path under `tests/` names the guard a
+    comment cites, not where the code came from, so it is not counted (plan 246 P4)."""
+    return any(not m.startswith("tests/") for m in RS_NAME.findall(comment))
 # Each kind of citation, and how one is read and keyed.  A `LOFT_*` switch name is no
 # citation (plan 246 § What counts, and what goes) and is not read.
 RULE = re.compile(r"@FR-([A-Z][A-Za-z0-9-]{1,40})(?![-A-Za-z0-9])")
@@ -156,8 +167,46 @@ class Tree:
                     self.regs[rel[:-4]] = read(full)
         none = os.path.join(root, NONE)
         self.none = read(none) if os.path.exists(none) else ""
+        rs_pin = os.path.join(root, RS_PIN)
+        self.rs_pin = int(read(rs_pin).strip()) if os.path.exists(rs_pin) else None
+        owed_pin = os.path.join(root, OWED_PIN)
+        self.owed_pin = int(read(owed_pin).strip()) if os.path.exists(owed_pin) else None
         problems = os.path.join(root, "doc/claude/PROBLEMS.md")
         self.pids = set(PROBLEM_ROW.findall(read(problems))) if os.path.exists(problems) else set()
+
+
+def owed_lines(regs):
+    """How many register lines say the port owes the citation: a gap measured and routed, never
+    carried yet.  Only falls: a new gap is fixed, not registered (plan 246)."""
+    return sum(1 for text in regs.values() for line in text.split("\n")
+               if line.startswith("registered\t") and len(line.split("\t")) > 2
+               and line.split("\t")[2].startswith(OWED))
+
+
+def rs_name_lines(text):
+    """How many of a port file's lines name a `.rs` file in their comment (plan 246 P4)."""
+    return sum(1 for line in text.split("\n") if names_rs(comments(line)))
+
+
+def rs_names_removed_early(tree, result, ref):
+    """Port files whose `.rs` names fell since REF while a register they answer for still has
+    citations to judge: a marker is how a file is matched to its Rust, so it goes only once the
+    file is caught up (plan 246 P4)."""
+    changed = subprocess.run(["git", "-C", tree.root, "diff", "--name-only", ref, "--"]
+                             + PORT_DIRS, capture_output=True, text=True, check=True).stdout.split()
+    out = []
+    for p in changed:
+        if p not in tree.port:
+            continue
+        was = subprocess.run(["git", "-C", tree.root, "show", f"{ref}:{p}"],
+                             capture_output=True, text=True)
+        if was.returncode != 0 or rs_name_lines(was.stdout) <= rs_name_lines(tree.port[p]):
+            continue
+        open_regs = [rs for rs, r in result.items() if p in r[3] and r[1] > 0]
+        if open_regs:
+            out.append(f"{p}: a `.rs` name was removed while {open_regs[0]} still has "
+                       f"{result[open_regs[0]][1]} citations to judge: catch the register up first")
+    return out
 
 
 def parse_register(text):
@@ -248,6 +297,22 @@ def measure(tree, rules):
             for o in old:
                 problems.append(f"{p}:{n}: `{o}` is an old spelling: the port writes "
                                 "`@FR-<Rule>`, `loft#<n>`, `@P<n>` (plan 246 P2)")
+    rs_lines = sum(rs_name_lines(text) for text in tree.port.values())
+    if tree.rs_pin is None or rs_lines > tree.rs_pin:
+        problems.append(f"{RS_PIN}: {rs_lines} port comment lines name a `.rs` file, pinned at "
+                        f"{tree.rs_pin}: the port says what its own function does, never which "
+                        "Rust file it came from (plan 246 P4); `rsnames` lists them")
+    elif rs_lines < tree.rs_pin:
+        problems.append(f"{RS_PIN}: {rs_lines} port comment lines name a `.rs` file, pinned at "
+                        f"{tree.rs_pin}: lower the pin (`scripts/port_citations.py pin`)")
+    owed = owed_lines(tree.regs)
+    if tree.owed_pin is None or owed > tree.owed_pin:
+        problems.append(f"{OWED_PIN}: {owed} register lines say `{OWED}`, pinned at "
+                        f"{tree.owed_pin}: a gap the port answers differently is fixed, not "
+                        "registered (plan 246); `grep -rh '" + OWED + "' selfhost/citations` lists them")
+    elif owed < tree.owed_pin:
+        problems.append(f"{OWED_PIN}: {owed} register lines say `{OWED}`, pinned at "
+                        f"{tree.owed_pin}: lower the pin (`scripts/port_citations.py pin`)")
     for p, text in sorted(tree.port.items()):    # R2: a plan tag cites the plan's file
         for n, line in enumerate(text.split("\n"), 1):
             for num in PLAN_TAG.findall(comments(line)):
@@ -360,7 +425,9 @@ def show_file(tree, rules, rs):
     print(f"{rs}: {n} uncarried (pin {pin}); port files: {', '.join(ports) or 'none'}")
     lines = tree.rust[rs].split("\n")
     for cite in sorted(left):
-        at = [i + 1 for i, line in enumerate(lines) if cite.split("-", 1)[-1] in comments(line)]
+        # The lines whose citations, read as `check` reads them, include this one: a substring
+        # test would place `@PLN16` on a line holding only `@PLN164`.
+        at = [i + 1 for i, line in enumerate(lines) if cite in citations(line, rules)]
         print(f"  {cite:<28} lines {','.join(map(str, at[:6]))}{' …' if len(at) > 6 else ''}"
               f"  {hint(cite, rules)}")
 
@@ -376,6 +443,13 @@ def selftest(tree, rules):
     rs = max(base_result, key=lambda r: len(base_result[r][3]))
     port = base_result[rs][3][0]
     absent = "@FR-Selftest-Absent"          # a plant: no rule of that name exists
+    # A register line kept for another reason, re-worded as owed: the owed count rises by one.
+    owed_rs, owed_line = next((r, line) for r, text in sorted(tree.regs.items())
+                              for line in text.split("\n")
+                              if line.startswith("registered\t") and len(line.split("\t")) > 2
+                              and not line.split("\t")[2].startswith(OWED))
+    cite = owed_line.split("\t")
+    owed_planted = "\t".join(cite[:2] + [f"{OWED} planted"] + cite[3:])
     plants = [
         ("a rule citation planted in a Rust file raises its count",
          lambda t: t.rust.__setitem__(rs, t.rust[rs] + "\n// @FR-Selftest-Planted\n")),
@@ -391,6 +465,11 @@ def selftest(tree, rules):
          lambda t: t.port.__setitem__(port, t.port[port] + "\n// @" + "PLN" + "99999\n")),
         ("an old spelling of a rule in the port",
          lambda t: t.port.__setitem__(port, t.port[port] + "\n// (B-Copy)\n")),
+        ("a `.rs` name written in a port comment",
+         lambda t: t.port.__setitem__(port, t.port[port] + "\n// as src/selftest_planted.rs does\n")),
+        ("a gap registered as owed",
+         lambda t: t.regs.__setitem__(owed_rs, t.regs[owed_rs].replace(
+             owed_line, owed_planted, 1))),
         ("a port file nothing links to",
          lambda t: t.port.__setitem__("selfhost/src/selftest_planted.loft", "// planted\n")),
     ]
@@ -430,6 +509,7 @@ def main():
                 if pin is not None and rs in before and pin > before[rs]:
                     problems.append(f"{REG_DIR}/{rs}.tsv: the pin rose from {before[rs]} to "
                                     f"{pin} since {against}: it only falls")
+            problems += rs_names_removed_early(tree, result, against)
         for p in problems:
             print(p)
         total = sum(r[1] for r in result.values())
@@ -437,7 +517,8 @@ def main():
             print(f"\n{len(problems)} problem(s); `scripts/port_citations.py check` reproduces")
             sys.exit(1)
         if "-q" not in argv:
-            print(f"{len(result)} registers, {total} citations left to judge")
+            print(f"{len(result)} registers, {total} citations left to judge, "
+                  f"{tree.rs_pin} port comment lines naming a `.rs` file")
     elif cmd == "table":
         show = int(argv[1]) if len(argv) > 1 else 30
         result, _ = measure(tree, rules)
@@ -447,8 +528,28 @@ def main():
             print(f"{n:6}  {rs}  ({len(ports)} port files)")
     elif cmd == "file":
         show_file(tree, rules, argv[1])
+    elif cmd == "rsnames":
+        for p, text in sorted(tree.port.items()):
+            for n, line in enumerate(text.split("\n"), 1):
+                if names_rs(comments(line)):
+                    print(f"{p}:{n}: {line.strip()}")
     elif cmd == "pin":
         result, _ = measure(tree, rules)
+        if not argv[1:]:
+            n = sum(rs_name_lines(text) for text in tree.port.values())
+            if tree.rs_pin is not None and n > tree.rs_pin and not raise_ok:
+                sys.exit(f"{RS_PIN}: {n} > pin {tree.rs_pin}: a pin only falls (--raise to override)")
+            if n != tree.rs_pin:
+                with open(os.path.join(root, RS_PIN), "w", encoding="utf-8") as f:
+                    f.write(f"{n}\n")
+                print(f"{RS_PIN}: {tree.rs_pin} -> {n}")
+            n = owed_lines(tree.regs)
+            if tree.owed_pin is not None and n > tree.owed_pin and not raise_ok:
+                sys.exit(f"{OWED_PIN}: {n} > pin {tree.owed_pin}: a pin only falls (--raise to override)")
+            if n != tree.owed_pin:
+                with open(os.path.join(root, OWED_PIN), "w", encoding="utf-8") as f:
+                    f.write(f"{n}\n")
+                print(f"{OWED_PIN}: {tree.owed_pin} -> {n}")
         which = argv[1:] or sorted(result)
         for rs in which:
             pin, n = result[rs][0], result[rs][1]

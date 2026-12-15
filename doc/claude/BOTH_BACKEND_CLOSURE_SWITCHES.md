@@ -36,13 +36,6 @@ closure record that owns a capture through its owner slot (`<capture>__own`) rel
 cascade — with it off (`scopes/owner_handover.rs`), a record released while another live record
 captures the same store hands the ownership over.  The bisect step for a closure that reads a
 store an earlier sibling closure released.
-**`LOFT_NO_CAPTURED_PARAM_HANDOVER=1`** (`@FR-F-ParamRebind`, `@FR-L-CapHeap`, the scope pass,
-BOTH backends) leaves a heap parameter that a closure captures and the body rebinds released by
-its own guards alone — with it off (`Scopes::handed_param_stash`), a build hands the store the
-parameter minted to the record's owner slot (`<capture>__own`) and points the parameter's entry
-stash at it, a buffer the parameter was bound from is reset, and the record's next mint releases
-what its slot holds.  The bisect step for a closure over a rebound parameter that reads a freed
-store or a later rebind's value.
 **`LOFT_NO_CAPTURED_RETURN_COPY=1`** (`@FR-O-Buffer`, `@FR-L-CapHeap`, the parser's return
 promotion, BOTH backends) still renames a returned record local that a closure built in the
 function captures onto the hidden return buffer.  With it off (`Parser::classify_ret_promotion`

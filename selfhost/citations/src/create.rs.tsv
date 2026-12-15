@@ -1,2 +1,5 @@
-uncarried	6
+uncarried	0
 port	selfhost/src/create.loft
+registered	@FR-R-FastTable	the port owes it: the operator bodies spelled for the fast table's access mode, so the loft runner has one table only; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-R-HotInline	the port owes it: the lean loop that runs each `#hot` operator inline on the loop's registers (the port orders the `#hot` operators first, no more); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	tests/issues.rs	the port owes it: a freshness guard that the checked-in `fill.loft` is what `create.loft` writes from `default/` today; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

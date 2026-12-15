@@ -41,10 +41,11 @@ impl FnWriter<'_> {
         let (tag, val) = self.two("OpDeliver", &[tag, val], ind)?;
         Ok(E::new(
             format!(
-                "loft_deliver(cx, {}, {}, {f}, {}, {tp}, {desc}, {flat})",
+                "loft_deliver(cx, {}, {}, {f}, {}, {tp_c}, {desc}, {flat})",
                 as_int(tag)?,
                 super::c_string(&name),
-                as_ref(val)?
+                as_ref(val)?,
+                tp_c = self.cx.type_number(tp)
             ),
             K::Void,
         ))
@@ -64,7 +65,10 @@ impl FnWriter<'_> {
             .map_err(|_| "a type number out of range".to_string())?;
         let (desc, flat) = self.cx.deliver_page(tp);
         Ok(E::new(
-            format!("loft_expose(cx, {tag}, {val}, {tp}, {desc}, {flat})"),
+            format!(
+                "loft_expose(cx, {tag}, {val}, {tp_c}, {desc}, {flat})",
+                tp_c = self.cx.type_number(tp)
+            ),
             K::Void,
         ))
     }

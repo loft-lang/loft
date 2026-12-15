@@ -69,7 +69,7 @@ fn kind_of(name: text) -> text {
 
 fn listed(l: Listing, file: text) -> boolean {
   if len(l.paths) == 0 {
-    return !file.contains("default/0");
+    return !ir::is_stdlib_source(file);
   }
   for p in l.paths {
     if file.ends_with(p) {

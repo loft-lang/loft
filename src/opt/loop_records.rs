@@ -41,8 +41,7 @@ pub const IN_PLACE_SET_OPS: [&str; 12] = [
 /// [`IN_PLACE_SET_OPS`], except an `OpSetInt4` whose slot is no 4-byte number.  The same op
 /// zeroes a COLLECTION field's header in place — a record literal primes `v: []` with
 /// `OpSetInt4(<record>, <pos>, 0)` — which changes that vector's length, so a header or push
-/// handle a loop holds goes stale (loft#2569: `for i in 0..3 { b.inner = Vf { v: [], n: i };
-/// b.inner.v += [i] }` answered `[]` on both compiled backends).  The slot is read from the
+/// handle a loop holds goes stale (`@FR-R-InPlace`'s slot clause).  The slot is read from the
 /// receiver's record type; one this cannot type stays a writer, the allow-list's direction.
 pub fn in_place_set(
     data: &Data,

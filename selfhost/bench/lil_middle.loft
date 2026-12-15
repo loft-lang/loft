@@ -94,7 +94,8 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   }
   def_port = if legacy { "0" } else { "1" };
   port = (env_variable("LOFT_SCOPE_PORT") ?? def_port) != "0";
-  sr = if port { scope_check::check(b!, upto) } else { scope::scope_bundle(b!) };
+  seed_ivs: vector<scope::Intervals> = [];
+  sr = if port { scope_check::check_with_ivs(b!, upto, seed_ivs) } else { scope::scope_bundle(b!) };
   if len(sr) > 0 {
     if legacy {
       for r in sr {
@@ -106,7 +107,7 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
     exit(5);
   }
   live_txt = "";
-  pr = ir_passes::close_program_live(b!, upto, live_txt);
+  pr = ir_passes::close_program_live(b!, upto, live_txt, seed_ivs);
   if len(pr) > 0 {
     if legacy {
       for r in pr {

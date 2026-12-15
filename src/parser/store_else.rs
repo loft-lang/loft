@@ -221,8 +221,9 @@ impl Parser {
     fn store_shape(&self, steps: &[Value]) -> Option<StoreShape> {
         let mut target: Option<Value> = None;
         let mut writes = Vec::new();
-        // loft#2549 — an APPEND (`xs += [v]`, `hs += [E { … }]`) is a store too: its target is
-        // the collection it claims in, argument 0 of the claim, the push or the filing.  The
+        // An APPEND (`xs += [v]`, `hs += [E { … }]`) is a store too (`@FR-H-Write-Else`): its
+        // target is the collection it claims in, argument 0 of the claim, the push or the
+        // filing.  The
         // field writes into the claimed element (`_elm = OpNewRecord(…)`, then `OpSet…(_elm, …)`)
         // follow from the claim — redirected to a null collection it answers a null element,
         // whose writes skip (`@FR-H-WriteNull`) — so they are not a second target.
@@ -280,7 +281,7 @@ impl Parser {
     }
 
     /// Is operator `op` an APPEND's step — a claim in, a push onto or a filing into the
-    /// collection its argument 0 names (loft#2549)?  Every one of them lands nowhere through a
+    /// collection its argument 0 names (`@FR-H-Write-Else`)?  Every one of them lands nowhere through a
     /// null collection (`@FR-H-WriteNull`): a push and a vector append test it, a claim answers
     /// the null element and a filing of it files nothing (`Stores::record_new`, `record_finish`,
     /// `keyed_entry*`).  Any op not named here is not an append, and a statement made of it is
@@ -405,7 +406,7 @@ fn take_in(n: &mut Value, to: &Value, taken: &mut Option<Value>) {
 }
 
 /// The arguments of the call a store's step makes — a bare call (`OpSetInt(t, …)`, a push) or
-/// the call a step binds (`_elm = OpNewRecord(t, …)`, loft#2549) — so the target's argument can
+/// the call a step binds (`_elm = OpNewRecord(t, …)`) — so the target's argument can
 /// be redirected in either.  `None` for any other step: it holds no write to redirect.
 fn step_call_args(step: &mut Value) -> Option<&mut Vec<Value>> {
     match step.unspan_mut() {

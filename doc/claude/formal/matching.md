@@ -182,7 +182,9 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              binding is a POINT pattern over one value (today's M-Unit/M-Variant/M-Wild lifted into
              ⇓).  A struct / variant FIELD may itself be a pattern (nested) — the recursion this
              extension adds — whether the field holds its record inline or points at it
-             (`reference<T>`): the pattern asks the record either way.
+             (`reference<T>`): the pattern asks the record either way.  A library's struct is
+             named as anywhere else (F-Surface): `lib::S { f… }` after a bare `use lib;`, or `S`
+             once the name is imported; a bare `S` the file does not import names nothing.
   (P-Range)  a RANGE pattern over a SCALAR value v (a non-enum subject — integer / character):
              `a..=b` (inclusive) matches iff a ≤ v ≤ b; `a..b` (half-open) matches iff a ≤ v < b —
              the upper bound is EXCLUSIVE.  A POINT pattern (one value, no extra cursor advance);
@@ -242,7 +244,12 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              source's length.
   (WF-Pure)  a sub-rule is PURE — it advances the cursor and builds what it answers, and reaches no
              I/O, host state or randomness — because an arm that fails after it ran is undone by
-             resetting pos alone.  An impure sub-rule is a STATIC error.
+             resetting pos alone.  An impure sub-rule is a STATIC error.  So is a check that
+             can halt it (`assert`, `!`, `panic`): a sub-rule runs whenever its arm is TRIED,
+             on input the arm may then reject, where a check stating the arm's own premise
+             is false.  Except a loop marker's (F-Decreases, F-Bound, @C203): it states a fact
+             of the loop that ran, true or false on any input that loop runs on, so it fails
+             only where that loop really made no progress.
   (P-Multi)  a MULTI-PATTERN arm `pat_a | pat_b => body` (or `pat_a, pat_b`, the same arm): try
              pat_a from ⟨0,v⟩ (whole-match); else pat_b; the FIRST whole-match commits.  (P-Alt at
              arm granularity — no new cursor work.)  P-Alt holds at EVERY pattern position: the

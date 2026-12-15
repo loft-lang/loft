@@ -11,7 +11,8 @@
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: a `&`
 // cursor, a write read back, read by the loop head, returned, passed on, read after a `break`,
-// read after a `continue`, a read through a `&` link, and a fresh literal.
+// read after a `continue`, a read through a `&` link, and a fresh literal.  The `&` cursor starts
+// at a `&` parameter: a by-value one is never linked whole (`@FR-B-Ref-Source`).
 //
 // @falsified-at: b8db68cc4 — BY HAND, because `make falsify` cannot see a warning: 0 path
 //   `lost-write` reports there, 5 here (bk_c cu_c rb_c vc_v vw_c), on both backends;
@@ -34,7 +35,7 @@ fn size(t: Tree?) -> integer {
 // @EXPECT_WARNING: 'cu_c' holds a COPY, and nothing reads it after this write
 fn cursor(t: Tree, k: integer) {
   cu_c: Tree? = t;
-  #ends "inherited"
+  #ends "cu_c descends one level of the finite tree each round, and returns once it hangs the leaf on a null child"
   while cu_c != null {
     if k < cu_c.k {
       if cu_c.left == null { cu_c.left = leaf(k); return; }
@@ -73,9 +74,9 @@ fn vector_copy(s: S) -> integer {
 
 // ------------------------------------------------------------------ the write is observed
 
-fn linked(t: Tree, k: integer) {
+fn linked(t: &Tree, k: integer) {
   lk_c = &t;
-  #ends "inherited"
+  #ends "lk_c descends one level of the finite tree each round, and returns once it hangs the leaf on a null child"
   while true {
     if k < lk_c.k {
       if lk_c.left == null { lk_c.left = leaf(k); return; }
@@ -87,7 +88,7 @@ fn linked(t: Tree, k: integer) {
   }
 }
 fn read_back(t: Tree) -> integer { ra_c = t; ra_c.k = 5; ra_c.k }
-fn loop_head(t: Tree) -> integer { lh_c = t; #ends "inherited" while lh_c.k < 10 { lh_c.k += 1; } t.k }
+fn loop_head(t: Tree) -> integer { lh_c = t; #ends "lh_c.k climbs by one each round until it reaches 10" while lh_c.k < 10 { lh_c.k += 1; } t.k }
 fn returned(t: Tree) -> Tree { rt_c = t; if rt_c.k > 0 { rt_c.k = 9; } rt_c }
 fn passed(t: Tree) -> integer { ps_c = t; if ps_c.k > 0 { ps_c.k = 7; } key_of(ps_c) }
 fn read_after_break(t: Tree) -> integer {

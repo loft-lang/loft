@@ -35,7 +35,7 @@ fn lookup_id(reg: Registry, name: text) -> integer {
 // Parse "Click=0,Placement=1,GameOver=2" into the registry.
 fn install_map(reg: Registry, payload: text) {
   rest = payload;
-  #ends "inherited"
+  #decreases len(rest)
   while len(rest) > 0 {
     comma = rest.find(",");
     entry = rest;
@@ -88,7 +88,7 @@ fn main() {
   // without needing to capture state in a closure.
   got_map = false;
   attempts = 0;
-  #ends "inherited"
+  #ends "a MAP frame sets got_map, or the return after 500 empty polls"
   while !got_map {
     raw = ws.try_recv();
     if raw == null {
@@ -133,7 +133,7 @@ fn main() {
     // possibly followed by GameOver).
     seen = 0;
     spin = 0;
-    #ends "inherited"
+    #ends "seen reaches 2 placements, a GameOver frame sets game_over, or spin reaches 1000 empty polls"
     while seen < 2 && !game_over && spin < 1000 {
       raw = ws.try_recv();
       if raw == null {
@@ -157,7 +157,7 @@ fn main() {
   // After the winning move the server may send GameOver after
   // its own placement attempt; drain any tail.
   spin = 0;
-  #ends "inherited"
+  #ends "a GameOver frame sets game_over, or spin reaches 500 empty polls; other frames are the server's finite tail"
   while !game_over && spin < 500 {
     raw = ws.try_recv();
     if raw == null {

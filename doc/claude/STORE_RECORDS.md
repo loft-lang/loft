@@ -106,7 +106,17 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   through, so a store it ends twice is a finding at the yield, and the heap graphs, which
   follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
   consumer a copy and leaves the frame's stores as they were, so it keeps the function
-  precise; any other yield still does not (`LOFT_RECORDS_NO_SCALAR_YIELD=1`,
+  precise.  A yield of a fn value hands the consumer the closure record it names and forgets
+  the temps a lambda written at the yield built (`yield_handed_temps`), as a record's yield does
+  (a call's answer hands over its closure record, not the stores of the locals it borrowed:
+  `fn_yield_stores`), so a fn value whose record the frame keeps and releases is ended twice
+  (`LOFT_NO_YIELD_FN_REFUSE=1` lifts the refusal that prevents it).  A generator that yields
+  its fn PARAMETER, or a local copied from it, hands the consumer the closure record its caller
+  built: the generator's summary names those argument positions (`Carries::yields`), its call
+  site records what the arguments named, and each advance answers it, so the consumer's release
+  of it is the second end of a record the caller still releases (`LOFT_RECORDS_NO_PARAM_YIELD=1`,
+  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` turn each part off).  Any other yield still makes
+  the function imprecise (`LOFT_RECORDS_NO_SCALAR_YIELD=1`, `LOFT_RECORDS_NO_FN_YIELD=1`,
   `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
   wrong end of the caller's store, and the stop leaves it to that cascade.
@@ -212,10 +222,10 @@ was built in; the records see the free as a use after end of the node
 (`LOFT_HOST_LETGO_FREES=1` restores it); a bare `null` written to a local displaces nothing
 it owns (`Function::owns_displaced_store`), so a let-go or a compiler temporary's null reset after
 its store was handed on frees nothing (`LOFT_NULL_LETGO_FREES=1` restores the second free).  A
-whole write through a `&` link to a plain parameter
-releases nothing it displaces (`Function::link_write_releases`, `@FR-F-ParamRebind`); the
-records follow a link installed on one variable as a write to that variable, and a release of
-a parameter's store is a wrong end (`LOFT_LINK_PARAM_RELEASES=1` restores it).  So is a copy
+whole write through a `&` link releases what it displaces only where the place the link names
+owns its store (`Function::link_write_releases`, `@FR-B-Ref-Write`; a by-value parameter is
+never linked whole, `@FR-B-Ref-Source`); the records follow a link installed on one variable
+as a write to that variable, and a release of a parameter's store is a wrong end.  So is a copy
 that releases its source (`COPY_FREE_SOURCE`) where the source may be a parameter's store and
 neither the destination nor a bracket's protected argument names it: a call that answers its
 argument on some path hands the caller's store to that free (`LOFT_RECORDS_NO_PARAM_SOURCE_FREE=1`
@@ -287,8 +297,7 @@ the call, as both writers compare.  A callee that
 writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
 a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
 parameter argument reports `wrong-end`
-(`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`, and `LOFT_NO_AMP_PARAM_WITNESS=1`
-leaves late-settled `&`-rebound parameters unwitnessed); a write inside a branch joins the written and the kept state
+(`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`); a write inside a branch joins the written and the kept state
 (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
@@ -312,7 +321,15 @@ ran the hook on (`@FR-H-DropOnce`); an `OpFreeRef` of such a store no path ran t
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end
-(`LOFT_RECORDS_NO_ELEMENT_HOLDER=1` follows field reads only).  A refusal cell
+(`LOFT_RECORDS_NO_ELEMENT_HOLDER=1` follows field reads only).  A callee that writes a
+parameter's own record into another parameter — its return buffer (`fn made(w: Win) -> Mesh {
+w.mesh(9) }`) or a `&` parameter (`m.win = w`) — carries that link to its callers
+(`Carries::links`): at the call the holder argument names the store the linked argument holds,
+and a local bound to the call's answer, or to a block whose value it is, names it too.  A `&`
+argument (`OpCreateStack(m)`) is rooted at the variable it links.  A holder's own release — the
+bare free, a cascade with no `drop` hook of its type — reads none of the records its references
+name; a `drop` hook may, and is a read (`LOFT_RECORDS_NO_HELPER_LINK=1`,
+`LOFT_RECORDS_RELEASE_READS_POINTS=1` turn each part off).  A refusal cell
 (`@EXPECT_ERROR`) never reaches the program's close under `--tests`, so `own_sweep.py` cannot
 score it; the compile-only report (`LOFT_LIFETIME_CHECK` with `--emit-image`) does.
 A copy the code generator makes into a local lands in the store that local already names where
@@ -511,9 +528,7 @@ arm (`Scopes::lift_owned_coalesce_arm`), handed off where the outer call consume
 `LOFT_NO_COALESCE_ARM_LIFT=1` leaves the call inline, and a keyed fallback leaks.  Where
 the fn-ref lift makes a local a view (`v = h(k)`), an append backing the local's guarded mint
 marked never-free releases its own store again (`scan_set`); `LOFT_NO_LIFT_BACKING_FREE=1` keeps
-it never-free, and the C output leaks it.  A whole write through a `&` link to a plain heap
-parameter takes the direct rebind's entry witness (`Parser::rebind_param_through_link`);
-`LOFT_NO_LINK_PARAM_REBIND=1` leaves the written record to nobody.  A record of another type
+it never-free, and the C output leaks it.  A record of another type
 than the return is never promoted onto the return buffer (`classify_ret_promotion_inner`: the
 container a projection tail reads stays an inner work-ref); `LOFT_NO_RET_TYPE_MATCH=1` promotes
 it, and the caller's buffer is freed under a record of the wrong type.  The reference delivery
@@ -578,11 +593,21 @@ nor a view of it, may not alias it, and no witness can hold the stash (`ReBind::
 such a free's stash names, and the shapes free the old node where the value can be that store
 (it reads the local, or the records ended a store it names), so a plain free the value does name
 reads as a use after end.  A call handed the local as its return buffer, whose callee answers
-that buffer on every exit and writes its slot only by `OpDatabase`
-(`use_analysis::answers_its_buffer`), gives the local back its own store or one minted into its
+that buffer on every exit (`use_analysis::answers_its_buffer`, which is the reuse summary
+`opt::buffer_guards::answers_live_buffer`: the buffer found by the attribute's name, a result
+local renamed onto it included), gives the local back its own store or one minted into its
 null: there is no stashed free (`LOFT_NO_S1_STASH=1`).  A wrong answer there is a leak the
 records cannot prove, since the value may still name the old store; the run's leak check is its
 guard.
+A call rebind whose free goes first with the call's hidden return buffer as its witness
+(`d = mk(i)`, `FreeRefIfDistinct(d, __ref_N)`), or a nullable local's stash taken for its null
+alone (the value reads neither `d` nor a view of it, may not name its store, and `d` is no
+witnessed local), hands the local itself as that buffer, when the buffer is the call's alone (its other mentions only release or compare a store that stays null)
+and the handed bind takes no free: `if OpRefIsNull(d) null else OpClear(d, tp); d = n_mk(i, d)`
+(`opt::rebind_buffer`, ahead of the let-go cut).  The clear releases what the old record owns
+before the callee refills it (`@FR-H-ClearRelease`'s record clause); without it every text or
+element the callee writes is one more record in the store.  `LOFT_NO_REBIND_AS_BUFFER=1` keeps
+the hoisted buffer, `LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps it for a nullable local; `LOFT_TRACE_REBIND_BUFFER=1` names each candidate and the gate that kept it.
 A keyed TUPLE MEMBER is the tuple's to release: a null member's materialise (`t.0[k] = …`)
 mints through an accumulator that owns nothing (`Parser::keyed_place_materialise`,
 `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner), and a null literal member a later member
@@ -619,9 +644,12 @@ An inline generator or cursor handle argument (`step(gen())`, `step(held().v as 
 unlifted generator call at a non-generator callee (`check_unlifted_inline_generator_arg`).
 
 A stored reference only points (`@FR-H-RefHome`): the holder the place is rooted at (`h`,
-`h.f`, a struct enum's variant inline in `h`) records the store it names, a copy of the
-holder (`OpCopyRecord`) points where its source did, and `OpEvacuate` drops the home's store
-from it.  A holder that leaves the frame — a parameter, the return buffer, the variable handed
+`h.f`, a struct enum's variant inline in `h`, the collection an element temporary was made in,
+`Run::element_hosts`) records the store it names, a copy of the holder — a record's, a whole
+collection's, `k = h`, a call answering `h` — points where its source did (`carry_points`), a
+callee's copy between two arguments does so at the call (`Run::carries`, from the callee's
+`carried`), and `OpEvacuate` drops the home's store from it.  The heap graphs follow no stored
+reference, so they veto no such finding (`points_found`).  A holder that leaves the frame — a parameter, the return buffer, the variable handed
 back — still pointing at a store the frame released is a use after end (`leaving_points`);
 `LOFT_NO_REF_HOME=1` re-creates it.
 
@@ -859,14 +887,6 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
-  - *A record linked into its holder through a helper* — cell `H-RefHome/2859-a-
-    record-linked-through-a-helper-lives-as-long-as-its-holder`, cure switch
-    `LOFT_NO_HELPER_LINKS=1` (the stored-reference summaries read a parameter's variable number
-    as its argument position, and follow no `&` parameter's link).  With it the cell fails as
-    its patch receipt says, and `own_sweep.py --cell` reads **MISS** (uaf): the records follow
-    a reference the frame writes into a holder (`a.next = b`), not one a callee writes into
-    its result or an argument.  Owed: that link in a callee's summary, read at the call, and
-    `@catches:` on the cell reading CAUGHT.
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
@@ -878,6 +898,13 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     its own, which the IR the records read does not carry.  Owed: decide its home — a record of
     a local whose value moved on to another name (the slot names a store it no longer owns), or
     a lowering-census row for a first bind the C writer lowers into its held store.
+  - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
+    taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
+    The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
+    writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
+    read is the same with the switch on.  Owed: a record of each copy point the C writer takes
+    (a store minted into the witness), or the points decided in the IR where the records read
+    them.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness

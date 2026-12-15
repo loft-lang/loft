@@ -188,7 +188,7 @@ per-function lints) and per instance in `src/parser/generics.rs`, `admit_frame` 
 `tests/e1_code_set.rs` (`tail-call-not-jumped`), and in loft-suite
 `rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft`.
 **Catalogue:** `formal/rewrites.md` `(R-TailSelf)` · `formal/calls.md` `(F-ParamHeap)`,
-`(F-ParamRebind)` · COMPATIBILITY.md § The error surface is one-directional
+`(F-ParamNoAssign)` · COMPATIBILITY.md § The error surface is one-directional
 
 ## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 
@@ -246,3 +246,28 @@ the `--check` deny, the unknown-option and missing-file exits and the `--deps` t
 `worse_exit`, `lib/loft_testkit/src/lil_test_diag.loft` `DiagVerdict.exit`); `loft --help`;
 LOFT_TEST.md; guard `tests/exit_codes.rs`
 (`the_exit_code_names_the_phase_that_stopped_the_run`).
+
+## C202 — A shipped build carries no assertion; what it skips has no effect
+
+**Decision.** A shipped build (`--ship`) never halts on an assertion and pays for none: an
+`assert`, a field's `assert`, and a call of an assertion helper (a function answering nothing
+that is assertions once they are gone, `assert_eq` and `assert_ne` among them) compile to
+nothing there when nothing they evaluate has an effect.  A condition with an effect keeps its
+evaluation and loses the halt; a helper call with an effectful argument stays.  A development
+or test run halts on a failed assertion, `--production` logs it and goes on (@C66).  An
+assertion's facts (`@FR-N-Guard`) keep their meaning for the compiler in every build: they
+change what it accepts, never which check it emits.
+**Why.** A coding standard that asks for assertions — invariants, progress checks, a loop's
+bound — must not make the code that ships slower: production is the build that values safety,
+a shipped one the build that values speed.  Removing only what has no effect keeps one program
+with one answer: a shipped build answers as the program with its assertions deleted.  Warning
+an effectful condition instead would gate correct programs on a judgment the compiler can make
+itself.
+**Revisit when.** A shipped program needs one assertion kept (a check whose failure must stop
+it), which wants a spelling of its own rather than an exception to this rule.  Decided
+2026-12-13 — [record](DESIGN_DECISIONS-history.md#c202--a-shipped-build-carries-no-assertion-what-it-skips-has-no-effect).
+**Holds at:** `@C202` — `src/parser/ship_assertions.rs` (the strip, the effect test, the
+helpers), `Parser::parse_main` (`src/parser/passes.rs`, run once when the program's parse
+ends), `unused_texts` (`src/c/body.rs`); formal/operational.md (E-Assert), formal/types.md
+(N-Guard), NATIVE.md § Optimisation tiers, STDLIB.md; guards `tests/panic_halts_both_backends.rs`
+(`a_shipped_build_carries_no_assertion`, `a_shipped_build_keeps_the_effect_of_an_assertion`).

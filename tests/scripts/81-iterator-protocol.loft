@@ -27,21 +27,21 @@ fn main() {
   // Basic custom iterator: count from 0 to 2
   c = new_counter(3);
   total = 0;
-  #ends "inherited"
+  #ends "next answers null once current reaches limit: three values"
   for x in c { total = total + x; }
   assert(total == 3, "counter 0+1+2={total}");
 
   // Empty iterator: limit = 0
   c2 = new_counter(0);
   count = 0;
-  #ends "inherited"
+  #ends "next answers null once current reaches limit: none here"
   for _ in c2 { count = count + 1; }
   assert(count == 0, "empty counter iterations={count}");
 
   // Single element
   c3 = new_counter(1);
   sum = 0;
-  #ends "inherited"
+  #ends "next answers null once current reaches limit: one value"
   for x in c3 { sum = sum + x; }
   assert(sum == 0, "single counter 0={sum}");
 }

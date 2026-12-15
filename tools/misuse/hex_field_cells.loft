@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_field library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_field_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  The
+// documents it writes land in the directory it runs in.
+use hex_field;
+
+fn main() {
+  // Cell sets: a window of 4 columns by 2 rows.
+  s = hex_field::hexset_chunk(0, 0, 4, 2);
+  hex_field::hexset_set(s, 3, 1, true);
+  println("ctl_hexset_set|{hex_field::hexset_count(s)} {hex_field::hexset_get(s, 3, 1)}");
+  hex_field::hexset_set(s, 1, 3, true);
+  println("hexset_set_col_row_swapped|{hex_field::hexset_count(s)} {hex_field::hexset_get(s, 1, 3)}");
+  ng = hex_field::hexset_chunk(0, 0, -4, -2);
+  hex_field::hexset_set(ng, 0, 0, true);
+  println("hexset_chunk_negative_size|{hex_field::hexset_count(ng)} {hex_field::hexset_get(ng, 0, 0)}");
+  println("ctl_nb|{hex_field::nb_q(2, 2, 0)} {hex_field::nb_r(2, 2, 0)}");
+  println("nb_given_a_hex_grid_direction|{hex_field::nb_q(2, 2, 1)} {hex_field::nb_r(2, 2, 1)}");
+  println("ctl_form_hexdisk|{hex_field::hexset_count(hex_field::form_hexdisk(5, 2))}");
+  println("form_hexdisk_window_radius_swapped|{hex_field::hexset_count(hex_field::form_hexdisk(2, 5))}");
+  println("ctl_form_circle|{hex_field::hexset_count(hex_field::form_circle(5, 3.0 * 1.7320508075688772))}");
+  println("form_circle_given_hex_steps|{hex_field::hexset_count(hex_field::form_circle(5, 3.0))}");
+  t = hex_field::cell_rot(2, 0, 1);
+  println("ctl_cell_rot|{t.0} {t.1}");
+  t = hex_field::cell_rot(2, 0, 60);
+  println("cell_rot_given_degrees|{t.0} {t.1}");
+
+  // Documents.
+  hz = hex_field::heights_new(0, 0, 4, 2);
+  hex_field::height_set(hz, 3, 1, 2.5);
+  lb = hex_field::labels_new(0, 0, 4, 2);
+  hex_field::label_set(lb, 3, 1, 9);
+  hex_field::doc_write("field.hxf", s, hz, lb, true, false);
+  d = hex_field::doc_read("field.hxf");
+  println("ctl_doc|{d.doc_code} {hex_field::hexset_count(d.doc_cells)} {d.doc_has_h} {d.doc_has_l} {hex_field::height_get(d.doc_heights, 3, 1)}");
+  hex_field::doc_write("flags.hxf", s, hz, lb, false, true);
+  d = hex_field::doc_read("flags.hxf");
+  println("doc_write_flags_swapped|{d.doc_code} {hex_field::hexset_count(d.doc_cells)} {d.doc_has_h} {d.doc_has_l} {hex_field::height_get(d.doc_heights, 3, 1)}");
+  hex_field::hexset_set(s, 0, 0, true);
+  hex_field::hexset_set(s, 1, 0, true);
+  hex_field::doc_write("field.hxf", s, hz, lb, true, false);
+  d = hex_field::doc_read("field.hxf");
+  println("doc_write_twice_to_one_path|{d.doc_code} {hex_field::hexset_count(d.doc_cells)} {hex_field::hexset_count(s)}");
+  d = hex_field::doc_read("absent.hxf");
+  println("doc_read_absent|{d.doc_code} {hex_field::hexset_count(d.doc_cells)}");
+  hex_field::doc_write("nodir/field.hxf", s, hz, lb, true, false);
+  d = hex_field::doc_read("nodir/field.hxf");
+  println("doc_write_no_such_directory|{d.doc_code}");
+
+  // Stencils.
+  fp = hex_field::hexset_chunk(0, 0, 2, 1);
+  hex_field::hexset_set(fp, 0, 0, true);
+  hex_field::hexset_set(fp, 1, 0, true);
+  fl = hex_field::labels_new(0, 0, 2, 1);
+  hex_field::label_set(fl, 0, 0, 5);
+  hex_field::label_set(fl, 1, 0, 5);
+  st = hex_field::stencil_from(fp, hex_field::heights_new(0, 0, 2, 1), fl, false, true);
+  dst = hex_field::hexset_chunk(0, 0, 6, 6);
+  dh = hex_field::heights_new(0, 0, 6, 6);
+  dl = hex_field::labels_new(0, 0, 6, 6);
+  hex_field::stencil_stamp(dst, dh, dl, st, 1, 4);
+  println("ctl_stencil_stamp|{hex_field::hexset_count(dst)} {hex_field::hexset_get(dst, 2, 4)} {hex_field::label_get(dl, 2, 4)}");
+  hex_field::stencil_unstamp(dst, dh, dl, st, 1, 4);
+  println("ctl_stencil_unstamp|{hex_field::hexset_count(dst)} {hex_field::label_get(dl, 2, 4)}");
+  hex_field::hexset_set(dst, 2, 2, true);
+  hex_field::hexset_set(dst, 3, 2, true);
+  hex_field::label_set(dl, 2, 2, 8);
+  hex_field::stencil_unstamp(dst, dh, dl, st, 2, 2);
+  println("stencil_unstamp_never_stamped|{hex_field::hexset_count(dst)} {hex_field::label_get(dl, 2, 2)}");
+
+  // Edges.
+  e = hex_field::edgeset_new(0, 0, 4, 4);
+  hex_field::edge_set_mat(e, 1, 1, 2, 1, 7);
+  println("ctl_edge_set_mat|{hex_field::edge_mat(e, 1, 1, 2, 1)} {hex_field::edge_mat(e, 2, 1, 1, 1)} {hex_field::edgeset_count(e)} {hex_field::edgeset_refused(e)}");
+  e = hex_field::edgeset_new(0, 0, 4, 4);
+  hex_field::edge_set_mat(e, 1, 2, 1, 1, 7);
+  println("edge_set_mat_cols_then_rows|{hex_field::edge_mat(e, 1, 1, 2, 1)} {hex_field::edge_mat(e, 1, 2, 1, 1)} {hex_field::edgeset_count(e)} {hex_field::edgeset_refused(e)}");
+  e = hex_field::edgeset_new(0, 0, 4, 4);
+  hex_field::edge_set_mat(e, 1, 1, 2, 1, 300);
+  println("edge_set_mat_past_255|{hex_field::edge_mat(e, 1, 1, 2, 1)} {hex_field::edge_mat(e, 2, 1, 1, 1)} {hex_field::edgeset_count(e)} {hex_field::edgeset_refused(e)}");
+  e = hex_field::edgeset_new(0, 0, 4, 4);
+  hex_field::edge_set_surf(e, 1, 1, 2, 1, 5);
+  println("ctl_edge_set_surf|{hex_field::edge_surf(e, 1, 1, 2, 1)} {hex_field::edgeset_surf_count(e)}");
+  e = hex_field::edgeset_new(0, 0, 4, 4);
+  hex_field::edge_set_surf(e, 1, 1, 2, 1, 9999999999);
+  println("edge_set_surf_past_32_bits|{hex_field::edge_surf(e, 1, 1, 2, 1)} {hex_field::edgeset_surf_count(e)}");
+
+  // Named layers.
+  ly = hex_field::layers_new(0, 0, 4, 2);
+  hex_field::layer_set(ly, "item", 3, 1, 4);
+  println("layer_set_before_layer_add|{hex_field::layer_get(ly, "item", 3, 1)} {hex_field::layer_count(ly)}");
+  li = hex_field::layer_add(ly, "item");
+  hex_field::layer_set(ly, "item", 3, 1, 4);
+  println("ctl_layer|{li} {hex_field::layer_name(ly, li)} {hex_field::layer_get(ly, "item", 3, 1)}");
+  println("layer_name_of_an_absent_layer|{hex_field::layer_name(ly, hex_field::layer_index(ly, "nope"))}");
+}

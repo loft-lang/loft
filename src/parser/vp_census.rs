@@ -22,7 +22,7 @@ impl Parser {
         let v = self.vp_declared(v);
         // A capture's variable is one the compiler names (`mv_<field>`) for the program's
         // binding, so it is asked before the compiler-made test.
-        if self.vars.pattern_captures.contains(&v) {
+        if self.vars.pattern_captures.contains(&v) || self.vars.is_captures.contains(&v) {
             return Some("capture");
         }
         if self.vars.is_compiler_generated(v) {

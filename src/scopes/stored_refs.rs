@@ -36,12 +36,16 @@ use crate::variables::Function;
 /// A callee stores a reference to a record of argument `home` into argument `holder` — each
 /// the argument's position at a call site, not the parameter's variable number; `root` when
 /// it names the argument's own record rather than one inside it.
+/// `carried` when the callee copies the references argument `home` CARRIES into `holder`
+/// (`fn put(o: Bag, v: vector<H>) { o.items = v }`): the call site judges the holds its own
+/// argument carries, not the argument's record.
 #[derive(Clone, PartialEq, Eq)]
 struct ParamPair {
     holder: u16,
     home: u16,
     field: String,
     root: bool,
+    carried: bool,
 }
 
 /// A store that moves out to the block of a holder that outlives it: `owner` (the variable
@@ -741,6 +745,9 @@ struct Hold {
     /// that block the holder still names the home's record — the copy-out runs at the home's
     /// free — so a copy of the holder taken there carries a reference with the home's life.
     evacuated_from: Option<Vec<u32>>,
+    /// For a parameter's hold: the references parameter `param` carries were copied, not a
+    /// reference to its record made ([`ParamPair::carried`]).
+    carried: bool,
 }
 
 /// How long a place lasts: past this frame (a parameter's), or for a block path.
@@ -840,6 +847,31 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
+    /// `v = rhs`: the value of `v` begins here, and a record copied in brings its references.
+    fn set(&mut self, v: u16, rhs: &Value, line: u32) {
+        self.node(rhs, line);
+        self.assigned(v);
+        if matches!(self.function.tp(v).base(), Type::Reference(_, _)) {
+            let wrote = if self.is_null(rhs) {
+                Wrote::Null
+            } else {
+                Wrote::Other
+            };
+            self.log_write(v, 0, u16::MAX, vec![wrote], true);
+        }
+        // `h = t` between two records copies `t` into `h`, references and all.
+        if let Value::Var(w) = rhs.unspan()
+            && matches!(self.function.tp(v), Type::Reference(_, d) if d.is_empty())
+            && matches!(self.function.tp(*w), Type::Reference(_, _))
+        {
+            self.copy(rhs, &Value::Var(v), line);
+        }
+        // `k = id(h)` with a callee answering its argument: `k` carries what `h` does.
+        if !self.answered_args(rhs).is_empty() {
+            self.copy(rhs, &Value::Var(v), line);
+        }
+    }
+
     fn node(&mut self, code: &Value, line: u32) {
         match code.unspan() {
             Value::Block(b) | Value::Loop(b) => {
@@ -883,25 +915,7 @@ impl Walk<'_> {
                     self.pos.pop();
                 }
             }
-            Value::Set(v, rhs) => {
-                self.node(rhs, line);
-                self.assigned(*v);
-                if matches!(self.function.tp(*v).base(), Type::Reference(_, _)) {
-                    let wrote = if self.is_null(rhs) {
-                        Wrote::Null
-                    } else {
-                        Wrote::Other
-                    };
-                    self.log_write(*v, 0, u16::MAX, vec![wrote], true);
-                }
-                // `h = t` between two records copies `t` into `h`, references and all.
-                if let Value::Var(w) = rhs.unspan()
-                    && matches!(self.function.tp(*v), Type::Reference(_, d) if d.is_empty())
-                    && matches!(self.function.tp(*w), Type::Reference(_, _))
-                {
-                    self.copy(rhs, &Value::Var(*v), line);
-                }
-            }
+            Value::Set(v, rhs) => self.set(*v, rhs, line),
             Value::Call(d, args) => {
                 for a in args {
                     self.node(a, line);
@@ -924,11 +938,17 @@ impl Walk<'_> {
                         self.write(&args[0], &args[1], site, line);
                     }
                     "OpCopyRecord" if args.len() == 3 => self.copy(&args[0], &args[1], line),
+                    // A whole collection copied into another — `out.items = v`, `out.items +=
+                    // v`, a keyed `out.m = m` — carries the references its elements hold, as a
+                    // record copy does: the elements are copied, the records they name are not.
+                    "OpAppendVector" | "OpReplaceVector" if args.len() == 3 => {
+                        self.copy(&args[1], &args[0], line);
+                    }
+                    "OpReplaceKeyed" if args.len() == 3 => self.copy(&args[0], &args[1], line),
                     _ if !name.starts_with("Op") => {
-                        self.call_writes(*d, args);
-                        self.call(*d, args, line);
                         // The callee fills the return buffer it is handed: the buffer's value
-                        // begins at the call, once per pass in a loop.
+                        // begins at the call, once per pass in a loop — before what the call
+                        // writes into it, which a later assignment would otherwise forget.
                         for a in args {
                             if let Value::Var(w) = a.unspan()
                                 && self.function.label(*w).starts_with("__ref")
@@ -936,6 +956,8 @@ impl Walk<'_> {
                                 self.assigned(*w);
                             }
                         }
+                        self.call_writes(*d, args);
+                        self.call(*d, args, line);
                     }
                     _ => {}
                 }
@@ -1076,7 +1098,17 @@ impl Walk<'_> {
             let mut values = vec![Wrote::Other];
             if let Some(links) = self.pairs.get(&callee) {
                 for link in links.iter().filter(|l| l.holder as usize == i) {
-                    if let Some(home) = args.get(link.home as usize).and_then(|m| self.home(m)) {
+                    let Some(home) = args.get(link.home as usize).and_then(|m| self.home(m)) else {
+                        continue;
+                    };
+                    if link.carried {
+                        // The references the argument carries, copied in.
+                        for hold in self.holds_of(home) {
+                            if hold.param.is_none() {
+                                values.push(Wrote::Home(hold.home));
+                            }
+                        }
+                    } else {
                         values.push(Wrote::Home(home));
                     }
                 }
@@ -1378,15 +1410,23 @@ impl Walk<'_> {
     }
 
     /// How long the holder rooted at `h` lasts: as long as the outermost variable it is part
-    /// of, or past this frame when that is a parameter.
+    /// of, or past this frame when that is a parameter.  A return buffer is the exception: it
+    /// holds what the call that fills it wrote until the next call refills it — one pass of the
+    /// innermost loop around that call, as [`Self::home_life`] answers for a temporary — and a
+    /// copy of it into a longer-lived place is judged where it is copied.
     fn holder_life(&self, h: u16) -> Option<Life> {
         match self.chain(h) {
             Err(p) => Some(Life::Caller(p)),
             Ok(vars) => vars
                 .iter()
-                .filter_map(|v| self.first_set.get(v))
-                .min_by_key(|p| p.len())
-                .cloned()
+                .filter_map(|&v| {
+                    if self.function.label(v).starts_with("__ref") {
+                        self.home_life(v)
+                    } else {
+                        self.first_set.get(&v).cloned()
+                    }
+                })
+                .min_by_key(Vec::len)
                 .map(Life::Block),
         }
     }
@@ -1554,6 +1594,7 @@ impl Walk<'_> {
                 at: None,
                 target: u16::MAX,
                 evacuated_from: None,
+                carried: false,
             });
         }
         Some(Hold {
@@ -1565,6 +1606,7 @@ impl Walk<'_> {
             at: None,
             target: u16::MAX,
             evacuated_from: None,
+            carried: false,
         })
     }
 
@@ -1591,6 +1633,7 @@ impl Walk<'_> {
                 at: None,
                 target: u16::MAX,
                 evacuated_from: None,
+                carried: false,
             }],
             Ok(_) => self.holds.get(&v).cloned().unwrap_or_default(),
         }
@@ -1648,6 +1691,7 @@ impl Walk<'_> {
                             home,
                             field: hold.field.clone(),
                             root: hold.root,
+                            carried: hold.carried,
                         });
                     }
                 }
@@ -1704,12 +1748,21 @@ impl Walk<'_> {
 
     /// A copy of a holder carries its references to wherever the copy lands.
     fn copy(&mut self, src: &Value, dst: &Value, line: u32) {
+        // A call answering its argument (`id(h)`) copies what that argument carries.
+        let answered = self.answered_args(src);
+        if !answered.is_empty() {
+            for a in answered {
+                self.copy(a, dst, line);
+            }
+            return;
+        }
         let (Some(s), Some(d)) = (self.root(src), self.root(dst)) else {
             return;
         };
         let mut holds = self.holds_of(s);
         // A copy of the whole variable keeps each reference at the same offset of the copy.
-        let whole = matches!(src.unspan(), Value::Var(_));
+        // A collection's elements land at no fixed place of the copy.
+        let whole = matches!(src.unspan(), Value::Var(_)) && self.record_type(src).is_some();
         let dst_at = self.fixed_place(dst);
         if let Some((dv, doff)) = dst_at
             && !self.hidden(dv)
@@ -1754,15 +1807,24 @@ impl Walk<'_> {
                 _ => self.log_stray(&[Wrote::Home(hold.home)]),
             }
         }
-        if holds.is_empty() || self.chain(s).is_err() {
-            // A parameter's own references are the caller's to judge: a copy of the whole
-            // parameter is the caller's value moving, not a new link.
+        if holds.is_empty() {
             return;
+        }
+        // A parameter's references are the caller's to judge: a copy of them into another
+        // parameter is summarised for the call site ([`ParamPair::carried`]), which knows
+        // what its argument carries.
+        for hold in &mut holds {
+            hold.carried |= hold.param.is_some();
         }
         let Some(lasts) = self.holder_life(d) else {
             return;
         };
-        let via = format!(" (copied from `{}`)", self.function.name(s));
+        // The compiler's temporary for a copied collection is no name the author wrote.
+        let via = if self.hidden(s) {
+            String::new()
+        } else {
+            format!(" (copied from `{}`)", self.function.name(s))
+        };
         self.carry(
             d,
             &lasts,
@@ -1772,6 +1834,31 @@ impl Walk<'_> {
             None,
             line,
         );
+    }
+
+    /// The arguments a user call answers: those its callee's result borrows
+    /// (`fn id(h: H) -> H { h }`).  Any other value answers none: a fresh result carries what
+    /// its callee's return buffer took, which [`Self::call`] judges.
+    fn answered_args<'v>(&self, value: &'v Value) -> Vec<&'v Value> {
+        let Value::Call(c, args) = value.unspan() else {
+            return Vec::new();
+        };
+        let def = self.data.def(*c);
+        if def.name().starts_with("Op") {
+            return Vec::new();
+        }
+        // A return dep is the callee's ARGUMENT position, as every reader of `returned` takes
+        // it, and the call lists its arguments in that order.  It is not a variable number: a
+        // local the parser numbered before a hidden parameter (a return buffer renamed onto a
+        // local leaves one) sets the two apart, as [`Self::arg_at`] says for the walk's own.
+        let count = def.attributes().len();
+        def.returned
+            .depend()
+            .into_iter()
+            .map(usize::from)
+            .filter(|&i| i < count)
+            .filter_map(|i| args.get(i))
+            .collect()
     }
 
     /// A callee that stores a reference between two of its arguments.
@@ -1791,18 +1878,33 @@ impl Walk<'_> {
             let Some(lasts) = self.holder_life(h) else {
                 continue;
             };
-            let Some(mut hold) = self.hold_for(home, link.field.clone()) else {
-                continue;
+            let holds = if link.carried {
+                // The callee copies what the argument carries: its holds, as a copy here would.
+                let mut holds = self.holds_of(home);
+                for hold in &mut holds {
+                    hold.at = None;
+                    hold.carried |= hold.param.is_some();
+                }
+                holds
+            } else {
+                let Some(mut hold) = self.hold_for(home, link.field.clone()) else {
+                    continue;
+                };
+                hold.root = link.root;
+                vec![hold]
             };
-            hold.root = link.root;
+            if holds.is_empty() {
+                continue;
+            }
             let via = format!(" (`{}` stores it there)", self.callee_name(callee));
             let before = self.out.refusals.len();
             self.carry(
                 h,
                 &lasts,
-                vec![hold],
+                holds,
                 &via,
-                matches!(ha.unspan(), Value::Var(_)),
+                // A copy lands the references at no field of the holder itself.
+                !link.carried && matches!(ha.unspan(), Value::Var(_)),
                 None,
                 line,
             );
@@ -1857,7 +1959,7 @@ impl Walk<'_> {
 
     /// Did holder `h` take a new value after `home` took its current one?  A record placed in
     /// the holder's store when the home was minted (`place_own`) is then gone: the holder's
-    /// mint cleared that store, or its rebind left it (loft#2621, `for … { p = P {…};
+    /// mint cleared that store, or its rebind left it (`@FR-H-RefHome`, `for … { p = P {…};
     /// h = H { r: p } }`).  Answers no when either has no assignment walked yet.
     fn reassigned_after(&self, h: u16, home: u16) -> bool {
         match (self.last_order.get(&h), self.last_order.get(&home)) {
@@ -2004,7 +2106,7 @@ impl Walk<'_> {
     }
 
     /// A call result written straight into a holder (`h.r = mk(…)`) is built in the holder's
-    /// store when its callee writes a record handed to it in place (`(R-Place)`'s callee
+    /// store when its callee writes a record handed to it in place (`@FR-R-Place`'s callee
     /// clause with the offered-record test, `place_result::callee_keeps_an_offered_record`):
     /// the caller then hands it a record claimed there.  Answers the buffer argument and the
     /// record type.

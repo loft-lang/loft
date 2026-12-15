@@ -1,15 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/place_result.rs` transcribed: `@FR-R-Place` and `@FR-R-MoveLast`, a call result
-// BUILT WHERE IT WILL LIVE.  A plain local bound once from a loft-defined callee that writes a
-// fresh literal into its hidden return buffer on every exit, read only as a native receiver and
-// stored once into a field of an element appended to a parameter's collection: the buffer's null
-// init becomes `OpPlaceRecord(host, tp)`, the field's copy `OpMoveRecord`, and each exit's free
-// pair one `OpFreeRecordIn` where the record is still held and nothing where it was stored.  The
-// loop clause (a decoder's shape: the bind at the top of a loop turn behind the lazy mint) places
-// the mint in the host's store and turns the store into the shallow `OpMoveField`.  Run by `check`
-// on the settled body after `insert_evacuations` and before `exit_vector`, as Rust's is.  Every
+// @PLN91, `@PLN164` B2 — `@FR-R-Place` and `@FR-R-MoveLast`, a
+// call result BUILT WHERE IT WILL LIVE.  A plain local bound once from a loft-defined callee that
+// writes a fresh literal into its hidden return buffer on every exit, read only as a native
+// receiver and stored once into a field of an element appended to a parameter's collection: the
+// buffer's null init becomes `OpPlaceRecord(host, tp)`, the field's copy `OpMoveRecord`, and each
+// exit's free pair one `OpFreeRecordIn` where the record is still held and nothing where it was
+// stored.  The loop clause (a decoder's shape: the bind at the top of a loop turn behind the lazy
+// mint) places the mint in the host's store and turns the store into the shallow
+// `OpMoveField`.  Run by `check` on the settled body after `insert_evacuations` and before
+// `exit_vector`, as Rust's is.  Every
 // site is recorded by its path through the body (the child index taken at each step down, spans
 // transparent), the one enumeration the admission and the rewrite share.
 //
@@ -17,6 +18,7 @@
 // `callee_keeps_an_offered_record` (the parser's stored-reference placement) are asked outside
 // this pass.  A callee whose exits are read here and which this pass refused is refused by name:
 // Rust reads its settled body, the image holds its parser body.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -93,7 +95,7 @@ struct Bodies {
 // What `rewrite` answers: the body, or the reason the function is refused.
 pub struct Res { pub code: ir::Node, pub why: text }
 
-// port: place_result.rs fn rewrite — every admitted bind of function `d_nr`, the loop clause
+// Every admitted bind of function `d_nr`, the loop clause
 // first; a no-op under `LOFT_NO_PLACE_RESULT`.
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, refused_nrs: vector<integer>) -> Res {
   e = env_variable("LOFT_NO_PLACE_RESULT");
@@ -122,7 +124,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, re
   Res { code: out, why: "" }
 }
 
-// port: place_result.rs fn Ops::lookup — null where an operator is not defined.
+// Null where an operator is not defined.
 fn lookup(b: ir::Bundle) -> Ops? {
   ops = Ops {
     copy: scope_fn::def_nr(b, "OpCopyRecord"),
@@ -208,7 +210,7 @@ fn is_reference(t: ir::TypeT) -> boolean {
 // `Type::peel_link`: `base()`, then every `&` and `Rewritten` marker peeled, each with its `base()`.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   u = scope_fn::base(t);
-  #ends "inherited"
+  #ends "u unwraps one TyRefVar or TyRewritten layer each round; a type is a finite tree"
   while true {
     match u {
       TyRefVar { inner } => { u = scope_fn::base(inner); },
@@ -238,8 +240,8 @@ fn source_def(b: ir::Bundle, nm: text) -> integer {
   -1
 }
 
-// port: data.rs fn type_def_nr — -1 for `u32::MAX`.
-fn type_def_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
+// The definition of type `t`, through its rewritten and optional wrappers; -1 for none.
+pub fn type_def_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
   match t {
     TyRewritten { inner } => type_def_nr(b, inner),
     TyOptional { inner } => type_def_nr(b, inner),
@@ -266,7 +268,7 @@ fn type_def_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
   }
 }
 
-// port: place_result.rs fn scalar_like — a value the store hands out by value.
+// A value the store hands out by value.
 fn scalar_like(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyVoid => true,
@@ -311,7 +313,7 @@ fn vars_of(b: ir::Bundle, bs: Bodies, nr: integer) -> ir::Function {
 
 // ---- the admission ----------------------------------------------------------------------------
 
-// port: place_result.rs fn admitted — the top-level binds of the body.
+// The top-level binds of the body.
 fn admitted(b: ir::Bundle, bs: Bodies, code: ir::Node, ops: Ops) -> vector<Plan> {
   plans: vector<Plan> = [];
   top = match scope_fn::unspan(code) {
@@ -338,7 +340,7 @@ fn admitted(b: ir::Bundle, bs: Bodies, code: ir::Node, ops: Ops) -> vector<Plan>
   plans
 }
 
-// port: place_result.rs fn placeable_bind — a plain local bound from a direct call to a
+// A plain local bound from a direct call to a
 // loft-defined callee that answers a bare dense record it minted.
 fn placeable_bind(b: ir::Bundle, f: ir::Function, v: integer, fn_nr: integer) -> boolean {
   if fn_nr < 0 || fn_nr >= defs_len(b) {
@@ -405,7 +407,7 @@ fn call_head(b: ir::Bundle, bs: Bodies, f: ir::Function, v: integer, fn_nr: inte
   h
 }
 
-// port: place_result.rs fn admit — null where it declines.
+// The plan for the bind of `v` at `idx`; null where it declines.
 fn admit(b: ir::Bundle, bs: Bodies, top: ir::Block, idx: integer, v: integer, fn_nr: integer, args: vector<ir::Node>, ops: Ops) -> Plan? {
   f = bs.f;
   // `@FR-N-Shape` — the nullability is read off the marker.
@@ -478,7 +480,7 @@ fn admit(b: ir::Bundle, bs: Bodies, top: ir::Block, idx: integer, v: integer, fn
   Plan { v: v, buf: buf, host: cx.host, tp: cx.tp, moves: cx.moves, frees_held: cx.frees_held, frees_dropped: cx.frees_dropped }
 }
 
-// port: place_result.rs fn own_return_buffer — `__retbuf` or the local promoted onto it, -1 for
+// `__retbuf` or the local promoted onto it, -1 for
 // none.
 fn own_return_buffer(b: ir::Bundle, bs: Bodies) -> integer {
   d = b.data.definitions[bs.d_nr]!;
@@ -495,10 +497,90 @@ fn own_return_buffer(b: ir::Bundle, bs: Bodies) -> integer {
 
 // ---- the callee clause ------------------------------------------------------------------------
 
-// port: place_result.rs fn callee_writes_buffer_at_every_exit
+// The callee clause of `@FR-R-Place`: every exit of `fn_nr` is a fresh literal written into the
+// return buffer the caller handed, or a chain to a callee of which this holds, and the body's last
+// statement is such an exit.
 fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integer) -> boolean {
   active: vector<integer> = [];
   chain_writes_buffer(b, bs, fn_nr, buf_idx, active)
+}
+
+// `@FR-H-RefHome` (`callee_keeps_an_offered_record`): may a caller hand callee `fn_nr` a record
+// claimed in another store as its buffer (argument `buf_idx`)?  Every exit writes that buffer as
+// a literal (the callee clause above), and every mint of it stands in the else arm of the
+// offered-record test, so an offered record is written where it is: an unguarded `OpDatabase` on
+// a placed record would re-initialise the whole store it lives in.  A buffer the callee rebinds
+// or hands on is a chain whose mints this does not follow, so it answers no.  Asked by the
+// stored-reference placement (`el_refhome`) on the bodies as elaborated.
+pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
+  if fn_nr < 0 || fn_nr >= defs_len(b) {
+    return false;
+  }
+  def = b.data.definitions[fn_nr]!;
+  bs = Bodies { d_nr: -1, code: ir::NdNull, f: def.variables, refused_nrs: [] };
+  if !callee_writes_buffer_at_every_exit(b, bs, fn_nr, buf_idx) {
+    return false;
+  }
+  attr = def.attributes[buf_idx];
+  if attr == null {
+    return false;
+  }
+  buf = scope_fn::var(def.variables, attr!.name);
+  database = scope_fn::def_nr(b, "OpDatabase");
+  offered = scope_fn::def_nr(b, "OpConvBoolFromRef");
+  buf >= 0 && mints_behind_offer(b, def.code[0] ?? ir::NdNull, buf, false, database, offered)
+}
+
+fn on_buf(args: vector<ir::Node>, buf: integer) -> boolean {
+  len(args) > 0 && is_var(args[0]!, buf)
+}
+
+fn tests_offer(n: ir::Node, buf: integer, offered: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr == offered && on_buf(args, buf) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if tests_offer(c, buf, offered) {
+      return true;
+    }
+  }
+  false
+}
+
+fn mints_behind_offer(b: ir::Bundle, node: ir::Node, buf: integer, under_offer: boolean, database: integer, offered: integer) -> boolean {
+  u = scope_fn::unspan(node);
+  match u {
+    NdIf { cond, t, f } => {
+      return mints_behind_offer(b, cond, buf, under_offer, database, offered)
+        && mints_behind_offer(b, t, buf, under_offer, database, offered)
+        && mints_behind_offer(b, f, buf, under_offer || tests_offer(cond, buf, offered), database, offered);
+    },
+    NdCall { def_nr, args } => {
+      if def_nr == database && on_buf(args, buf) {
+        return under_offer;
+      }
+      if def_nr >= 0 && def_nr < defs_len(b) && binds::is_loft_defined(b.data.definitions[def_nr]!) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
+        return false;
+      }
+    },
+    NdSet { var: w } => {
+      if w == buf {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !mints_behind_offer(b, c, buf, under_offer, database, offered) {
+      return false;
+    }
+  }
+  true
 }
 
 fn chain_writes_buffer(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integer, active: vector<integer>) -> boolean {
@@ -564,14 +646,15 @@ fn chain_writes_buffer_inner(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx:
 // A chain exit's target: the callee and its buffer index.
 struct Target { g: integer, idx: integer }
 
-// port: place_result.rs fn Exits::chain
+// A chain exit's target writes its own buffer on every exit, or this exit does not.
 fn exits_chain(b: ir::Bundle, bs: Bodies, cx: Exits, t: Target) {
   if !chain_writes_buffer(b, bs, t.g, t.idx, cx.active) {
     cx.ok = false;
   }
 }
 
-// port: place_result.rs fn Exits::is_exit
+// Is `op` an exit that writes the buffer: a return of the fresh literal, a chain, or a literal
+// block returning the buffer?
 fn exits_is_exit(b: ir::Bundle, bs: Bodies, cx: Exits, op: ir::Node) -> boolean {
   match scope_fn::unspan(op) {
     NdReturn { inner } => {
@@ -590,7 +673,7 @@ fn exits_is_exit(b: ir::Bundle, bs: Bodies, cx: Exits, op: ir::Node) -> boolean 
   }
 }
 
-// port: place_result.rs fn Exits::check
+// Counts the exits of `node` and clears `cx.ok` at one that does not write the buffer.
 fn exits_check(b: ir::Bundle, bs: Bodies, cx: Exits, node: ir::Node) {
   u = scope_fn::unspan(node);
   match u {
@@ -626,10 +709,10 @@ fn exits_check(b: ir::Bundle, bs: Bodies, cx: Exits, node: ir::Node) {
   }
 }
 
-// port: parser/control.rs fn tail_fresh_object_workref — the literal's destination, -1 for none.
+// The literal's destination, -1 for none.
 fn tail_fresh_object_workref(tail: ir::Node) -> integer {
   node = scope_fn::unspan(tail);
-  #ends "inherited"
+  #ends "node unwraps one NdReturn each round and every other node returns; the IR is a finite tree"
   while true {
     match node {
       NdReturn { inner } => { node = scope_fn::unspan(inner); },
@@ -650,7 +733,7 @@ fn tail_fresh_object_workref(tail: ir::Node) -> integer {
   -1
 }
 
-// port: place_result.rs fn chain_block — `{ one_buffer_chain: buf = g(…, buf); …; buf }`.
+// `{ one_buffer_chain: buf = g(…, buf); …; buf }`.
 fn chain_block(b: ir::Bundle, op: ir::Node, buf_var: integer) -> Target? {
   bl = match scope_fn::unspan(op) {
     NdBlock { block } => block[0]!,
@@ -698,7 +781,8 @@ fn chain_block(b: ir::Bundle, op: ir::Node, buf_var: integer) -> Target? {
   target
 }
 
-// port: place_result.rs fn tail_object_yielding
+// The tail spelling of an exit: an `Object` block building into the buffer whose value is the
+// buffer.
 fn tail_object_yielding(op: ir::Node, buf_var: integer) -> boolean {
   match scope_fn::unspan(op) {
     NdBlock { block } => {
@@ -716,7 +800,8 @@ fn deps_are(bl: ir::Block, buf_var: integer) -> boolean {
   len(deps) == 1 && deps[0]! == buf_var
 }
 
-// port: place_result.rs fn buffer_object_returning
+// The second spelling of an exit: a literal's `Object` block that builds into the buffer and ends
+// by returning it.
 fn buffer_object_returning(bl: ir::Block, buf_var: integer) -> boolean {
   n = len(bl.operators);
   if bl.name != "Object" || !deps_are(bl, buf_var) || n == 0 {
@@ -728,7 +813,7 @@ fn buffer_object_returning(bl: ir::Block, buf_var: integer) -> boolean {
   }
 }
 
-// port: place_result.rs fn collect_vars — every variable `node` names.
+// Every variable `node` names.
 fn collect_vars(node: ir::Node, into: vector<integer>) {
   u = scope_fn::unspan(node);
   x = match u {
@@ -796,7 +881,7 @@ fn walk_stmts(cx: Cx, stmts: vector<ir::Node>, st0: integer) -> integer {
   st
 }
 
-// port: place_result.rs fn Cx::child
+// Walk child `i` of the current node, the one enumeration the rewrite mirrors.
 fn child(cx: Cx, i: integer, node: ir::Node, st: integer, pos: integer) -> integer {
   cx.path += [i];
   r = walk(cx, node, st, pos);
@@ -804,7 +889,7 @@ fn child(cx: Cx, i: integer, node: ir::Node, st: integer, pos: integer) -> integ
   r
 }
 
-// port: place_result.rs fn Cx::walk — a node the walk does not model declines where it names the
+// A node the walk does not model declines where it names the
 // local or the buffer.
 fn walk(cx: Cx, node0: ir::Node, st: integer, pos: integer) -> integer {
   node = scope_fn::unspan(node0);
@@ -926,7 +1011,8 @@ fn new_record_host(cx_f: ir::Function, ops: Ops, w: integer, val: ir::Node) -> i
   -1
 }
 
-// port: place_result.rs fn Cx::note_element — a nullable host declines (`@FR-N-Shape`).
+// Note the element local `w` a literal group binds, and its host.  A nullable host declines
+// (`@FR-N-Shape`).
 fn note_element(cx: Cx, w: integer, val: ir::Node) {
   x = new_record_host(cx.f, cx.ops, w, val);
   host = -1;
@@ -939,7 +1025,8 @@ fn note_element(cx: Cx, w: integer, val: ir::Node) {
   put_host(cx.elm_keys, cx.elm_hosts, w, host);
 }
 
-// port: place_result.rs fn Cx::walk_call
+// The state after a call that names the local: its copy into the destination, its exit free, or any
+// other use.
 fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: integer) -> integer {
   ops = cx.ops;
   n = len(args);
@@ -1008,7 +1095,7 @@ fn walk_call(cx: Cx, d: integer, args: vector<ir::Node>, st0: integer, pos: inte
   st
 }
 
-// port: place_result.rs fn Cx::destination — `OpCopyRecord(v, OpGetField(_elm_N, off, tp), tp)`
+// `OpCopyRecord(v, OpGetField(_elm_N, off, tp), tp)`
 // where `_elm_N` was appended to a parameter's collection.
 fn destination(cx: Cx, args: vector<ir::Node>, st: integer) -> integer {
   if cx.in_loop > 0 {
@@ -1066,7 +1153,7 @@ fn destination(cx: Cx, args: vector<ir::Node>, st: integer) -> integer {
 
 // ---- the rewrite ------------------------------------------------------------------------------
 
-// port: place_result.rs fn apply — the same child enumeration as `walk`.
+// `node` with the plan applied, by the same child enumeration as `walk`.
 fn apply(node: ir::Node, path: vector<integer>, p: Plan, ops: Ops) -> ir::Node {
   match node {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: apply(inner, path, p, ops) },
@@ -1106,7 +1193,7 @@ fn step(path: vector<integer>, i: integer) -> vector<integer> {
   out
 }
 
-// port: place_result.rs fn apply_block — the frees that go are left out.
+// `bl` with the plan applied; the frees that go are left out.
 fn apply_block(bl: ir::Block, path: vector<integer>, p: Plan, ops: Ops) -> ir::Block {
   out: vector<ir::Node> = [];
   for op in bl.operators {
@@ -1121,14 +1208,14 @@ fn apply_block(bl: ir::Block, path: vector<integer>, p: Plan, ops: Ops) -> ir::B
 
 // ---- the loop clause --------------------------------------------------------------------------
 
-// port: place_result.rs fn admitted_loops
+// The loop binds of `code` the rewrite admits.
 fn admitted_loops(b: ir::Bundle, bs: Bodies, code: ir::Node, ops: Ops) -> vector<LoopPlan> {
   plans: vector<LoopPlan> = [];
   find_loop_binds(b, bs, code, ops, [], 0, plans, code);
   plans
 }
 
-// port: place_result.rs fn find_loop_binds
+// Collects into `plans` the loop binds of `node0` the rewrite admits, with their paths.
 fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: vector<integer>, loop_depth: integer, plans: vector<LoopPlan>, top: ir::Node) {
   node = scope_fn::unspan(node0);
   stmts: vector<ir::Node> = [];
@@ -1183,7 +1270,7 @@ fn find_loop_binds(b: ir::Bundle, bs: Bodies, node0: ir::Node, ops: Ops, path: v
   }
 }
 
-// port: place_result.rs fn one_heap_field — `v`'s record has one heap-owning field, of runtime
+// `v`'s record has one heap-owning field, of runtime
 // type `ftp`, every other field scalar.
 fn one_heap_field(b: ir::Bundle, f: ir::Function, v: integer, ftp: integer) -> boolean {
   td = heap_def_nr(scope_fn::base(scope_fn::tp(f, v)));
@@ -1249,8 +1336,9 @@ fn arm_step(node: ir::Node) -> integer {
   -1
 }
 
-// port: place_result.rs fn lazy_mint_path — the path of the `OpDatabase` in the lazy mint right
-// before the bind; null where there is none.
+// The path of the `OpDatabase` in the lazy mint right
+// before the bind (the frame's lazy work-ref, `@FR-O-LazyBuffer` with `@FR-H-ClearRelease`); null
+// where there is none.
 fn lazy_mint_path(body: vector<ir::Node>, bind_path: vector<integer>, idx: integer, buf: integer, tp: integer, ops: Ops) -> vector<integer>? {
   if idx == 0 {
     return null;
@@ -1276,7 +1364,7 @@ fn lazy_mint_path(body: vector<ir::Node>, bind_path: vector<integer>, idx: integ
   null
 }
 
-// port: place_result.rs fn admit_loop — null where it declines.
+// The loop plan for the bind of `v`; null where it declines.
 fn admit_loop(b: ir::Bundle, bs: Bodies, top: ir::Node, body: vector<ir::Node>, bind_path: vector<integer>, idx: integer, v: integer, fn_nr: integer, args: vector<ir::Node>, ops: Ops) -> LoopPlan? {
   f = bs.f;
   vt = scope_fn::tp(f, v);
@@ -1328,7 +1416,7 @@ fn admit_loop(b: ir::Bundle, bs: Bodies, top: ir::Node, body: vector<ir::Node>, 
   }
 }
 
-// port: place_result.rs fn strip_turn — the turn (the loop body block that holds the bind)
+// The turn (the loop body block that holds the bind)
 // blanked inside the loop's top-level statement.
 fn strip_turn(node: ir::Node, rel: vector<integer>, k: integer) -> ir::Node {
   if k == len(rel) {
@@ -1370,7 +1458,7 @@ fn strip_turn(node: ir::Node, rel: vector<integer>, k: integer) -> ir::Node {
   node
 }
 
-// port: place_result.rs fn is_pair_free — `OpFreeRefIfDistinct(v, buf)`.
+// `OpFreeRefIfDistinct(v, buf)`.
 fn is_pair_free(n: ir::Node, v: integer, buf: integer, ops: Ops) -> boolean {
   match scope_fn::unspan(n) {
     NdCall { def_nr, args } => def_nr == ops.free_if_distinct && len(args) == 2 && is_var(args[0]!, v) && is_var(args[1]!, buf),
@@ -1378,7 +1466,7 @@ fn is_pair_free(n: ir::Node, v: integer, buf: integer, ops: Ops) -> boolean {
   }
 }
 
-// port: place_result.rs fn is_buf_free — `OpFreeRef(buf)` or `OpFreeRefIfDistinct(buf, …)`.
+// `OpFreeRef(buf)` or `OpFreeRefIfDistinct(buf, …)`.
 fn is_buf_free(n: ir::Node, buf: integer, ops: Ops) -> boolean {
   match scope_fn::unspan(n) {
     NdCall { def_nr, args } => (def_nr == ops.free_ref || def_nr == ops.free_if_distinct) && len(args) > 0 && is_var(args[0]!, buf),
@@ -1386,7 +1474,7 @@ fn is_buf_free(n: ir::Node, buf: integer, ops: Ops) -> boolean {
   }
 }
 
-// port: place_result.rs fns strip_pair_frees and strip_buf_frees — the frees blanked (a pair free
+// `node` with the frees blanked (a pair free
 // where `pair`, else the buffer's).
 fn strip_frees(node: ir::Node, v: integer, buf: integer, ops: Ops, pair: boolean) -> ir::Node {
   hit = if pair { is_pair_free(node, v, buf, ops) } else { is_buf_free(node, buf, ops) };
@@ -1407,7 +1495,7 @@ fn strip_frees(node: ir::Node, v: integer, buf: integer, ops: Ops, pair: boolean
   node
 }
 
-// port: place_result.rs fn collect_buf_frees — the paths of the buffer's frees; `path` is the
+// The paths of the buffer's frees; `path` is the
 // node's own, extended and restored on the way down.
 fn collect_buf_frees(node: ir::Node, path: vector<integer>, buf: integer, ops: Ops, out: vector<vector<integer>>) {
   if is_buf_free(node, buf, ops) {
@@ -1432,7 +1520,7 @@ fn collect_buf_frees(node: ir::Node, path: vector<integer>, buf: integer, ops: O
   }
 }
 
-// port: place_result.rs fn outside_the_turn — the buffer's null init before the loop and its exit
+// The buffer's null init before the loop and its exit
 // frees (into `drops`); nothing else names the buffer or the local, and the host is bound before
 // the loop and never rebound.
 fn outside_the_turn(f: ir::Function, top: ir::Node, bind_path: vector<integer>, v: integer, buf: integer, host: integer, ops: Ops, drops: vector<vector<integer>>) -> boolean {
@@ -1542,7 +1630,7 @@ fn lnames_either(cx: LoopCx, n: ir::Node) -> boolean {
   false
 }
 
-// port: place_result.rs fn LoopCx::stmt — the turn's own free of the local against the buffer
+// The turn's own free of the local against the buffer
 // stays as it is.
 fn loop_stmt(cx: LoopCx, node: ir::Node) -> boolean {
   n = scope_fn::unspan(node);
@@ -1576,7 +1664,8 @@ fn field_of_v(cx: LoopCx, n: ir::Node) -> vector<integer> {
   []
 }
 
-// port: place_result.rs fn LoopCx::node
+// Does every use of the local, its buffer and its views in `node0` fit the loop plan?  A use that
+// does not is noted with its reason.
 #long "inherited"
 fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
   node = scope_fn::unspan(node0);
@@ -1680,7 +1769,7 @@ fn lnode(cx: LoopCx, node0: ir::Node) -> boolean {
   true
 }
 
-// port: place_result.rs fn LoopCx::host_ok — a parameter that is a record or a collection, or a
+// A parameter that is a record or a collection, or a
 // local whose backing is its own `__vdb_N` store.
 fn host_ok(cx: LoopCx, x: integer) -> boolean {
   t = scope_fn::tp(cx.f, x);
@@ -1691,13 +1780,14 @@ fn host_ok(cx: LoopCx, x: integer) -> boolean {
   len(deps) == 1 && scope_fn::fn_label(cx.f, deps[0]!).starts_with("__vdb_")
 }
 
-// port: place_result.rs fn LoopCx::note_element
+// A literal group's element local (`_elm_N = OpNewRecord(X, …)`) hosted by parameter `X`; any other
+// bind of an element local forgets it.
 fn lnote_element(cx: LoopCx, w: integer, val: ir::Node) {
   x = new_record_host(cx.f, cx.ops, w, val);
   put_host(cx.elm_keys, cx.elm_hosts, w, if x >= 0 && host_ok(cx, x) { x } else { -1 });
 }
 
-// port: place_result.rs fn LoopCx::call
+// Is this call a use of the local the loop plan allows, its move or its free?
 fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   ops = cx.ops;
   n = len(args);
@@ -1775,7 +1865,8 @@ fn lcall(cx: LoopCx, d: integer, args: vector<ir::Node>) -> boolean {
   true
 }
 
-// port: place_result.rs fn LoopCx::destination — `field` is `[off, ftp]` for a field move, empty
+// Is this copy the loop plan's move into its destination?  `field` is `[off, ftp]` for a field
+// move, empty
 // for the record whole.
 fn ldestination(cx: LoopCx, args: vector<ir::Node>, field: vector<integer>) -> boolean {
   if cx.st != LH {
@@ -1837,7 +1928,7 @@ fn ldestination(cx: LoopCx, args: vector<ir::Node>, field: vector<integer>) -> b
   true
 }
 
-// port: place_result.rs fn node_at_mut with the edit: `node` with the node at `path` replaced by
+// `node` with the node at `path` replaced by
 // `edit`'s answer (`how`: 0 the mint, 1 the move, 2 a buffer free).
 fn edit_at(node: ir::Node, path: vector<integer>, k: integer, how: integer, p: LoopPlan, ops: Ops) -> ir::Node {
   match node {
@@ -1881,14 +1972,15 @@ fn loop_edited(n: ir::Node, how: integer, p: LoopPlan, ops: Ops) -> ir::Node {
     }
   }
   // A local host's store is released at the exit that already stands there; a parameter host's
-  // store is the caller's, so the block is released on its own (`@FR-R-Place`).
+  // store is the caller's, so the block is released on its own (`@FR-R-Place`).  A local host that
+  // `@FR-R-ExitVector` later moves into the return buffer is released there.
   if p.host_outlives {
     return ir::NdCall { def_nr: ops.free_in, args: [ir::NdVar { n: p.buf }, ir::NdInt { n: p.tp }] };
   }
   ir::NdNull
 }
 
-// port: place_result.rs fn apply_loop
+// `code` with the loop plan applied.
 fn apply_loop(code: ir::Node, p: LoopPlan, ops: Ops) -> ir::Node {
   out = edit_at(code, p.mint, 0, LOOP_MINT, p, ops);
   out = edit_at(out, p.mov, 0, LOOP_MOVE, p, ops);

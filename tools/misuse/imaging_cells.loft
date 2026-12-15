@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The imaging library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `imaging_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  Every file
+// is written in the current directory.  A channel outside 0..255 has no cell: `Pixel { r: 300 }`
+// is refused when the program is compiled.
+use imaging;
+
+fn px(r: integer) -> imaging::Pixel { imaging::Pixel { r: r & 255, g: 0, b: 0 } }
+
+fn main() {
+  // three columns, two rows: the red channel counts the pixels in row order
+  img = imaging::Image { name: "a", width: 3, height: 2,
+    data: [px(1), px(2), px(3), px(4), px(5), px(6)] };
+  println("ctl_save_png|{img.save_png("ok.png")}");
+  back = file("ok.png").png() ?? imaging::Image { };
+  println("ctl_png|{back.width} {back.height} {back.name} {len(back.data)} {back.data[1 * back.width + 0].r} {back.data[5].a}");
+  swapped = imaging::Image { name: "a", width: 2, height: 3,
+    data: [px(1), px(2), px(3), px(4), px(5), px(6)] };
+  ok = swapped.save_png("swapped.png");
+  sw = file("swapped.png").png() ?? imaging::Image { };
+  println("save_png_width_height_swapped|{ok} {sw.width} {sw.height} {sw.data[1 * sw.width + 0].r}");
+  short = imaging::Image { name: "a", width: 2, height: 2, data: [px(1), px(2), px(3)] };
+  println("save_png_data_too_short|{short.save_png("short.png")} {exists("short.png")}");
+  none = imaging::Image { };
+  println("save_png_image_never_filled|{none.save_png("none.png")}");
+  neg = imaging::Image { name: "a", width: -2, height: -2, data: [px(1), px(2), px(3), px(4)] };
+  println("save_png_negative_size|{neg.save_png("neg.png")} {exists("neg.png")}");
+  println("save_png_no_such_directory|{img.save_png("no_such_dir/out.png")}");
+  println("save_png_empty_path|{img.save_png("")}");
+
+  println("png_no_such_file|{file("nope.png").png()}");
+  note = file("text.png");
+  note.write("this is not a png");
+  println("png_not_a_png|{file("text.png").png()}");
+  println("png_a_directory|{file(".").png()}");
+  bytes = read_bytes("ok.png") ?? [];
+  write_bytes("cut.png", bytes[0..40]);
+  println("png_cut_off_file|{file("cut.png").png()}");
+  fits = file("ok.png").png(6) ?? imaging::Image { };
+  println("ctl_png_max_pixels|{fits.width} {fits.height}");
+  println("png_max_pixels_zero|{file("ok.png").png(0)}");
+
+  solid = imaging::Pixel { r: 1, g: 2, b: 3 };
+  clear = imaging::Pixel { r: 1, g: 2, b: 3, a: 0 };
+  println("ctl_value|{solid.value()} {solid.rgba()}");
+  println("value_of_a_clear_pixel|{clear.value()}");
+  println("ctl_opaque|{solid.opaque()} {clear.opaque()}");
+  println("opaque_cutoff_zero|{clear.opaque(0)}");
+  println("opaque_cutoff_past_255|{solid.opaque(256)}");
+}

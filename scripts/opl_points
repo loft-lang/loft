@@ -24,7 +24,6 @@ fn unescape(s: text) -> text {
     if c == '%' {
       j = i + 1;
       hex = "";
-      #ends "the hex digits or the text run out"
       while j < n && j - i <= 6 && is_hex(s[j]) { hex += "{s[j]}"; j += 1; }
       if hex != "" && j < n && s[j] == '%' {
         out += "{hex_to_char(hex)}";

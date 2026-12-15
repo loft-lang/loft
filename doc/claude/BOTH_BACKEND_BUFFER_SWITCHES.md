@@ -104,6 +104,12 @@ rescan's per-arm rewrite again: the rescan reads the written-out arms as the aut
 statement finds the arm's released store — null on the interpreter, a crash natively
 (`binding/B-Scope/2687-…`).
 
+**`LOFT_NO_RESERVED_FIRST_LIFT=1`** (`@FR-B-Copy`, scope pass, BOTH backends) reads a record
+local's first bind from a value branch as a reassignment again when a dependent's bind reserved
+its slot first (a `??` on one of its fields, `t = if c { h.node } else { h.alt }; …; t.next ??
+d`): the bind is written out per arm, each projection arm binds a view, and a write into the
+chosen place after the bind is read back through `t` (`binding/B-Copy/2910-…`).
+
 **`LOFT_NO_HANDLE_RETAIN=1`** (`(G-Hold)`, default-ON, scope pass, BOTH backends) takes no
 hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free
@@ -337,3 +343,16 @@ caller 150 more per call, which the scope pass pays for.  The pool is disjoint f
 that hold data across a call.  The bisect step between the rewrite and the pool: a wrong
 value that goes away here and not under `LOFT_NO_WORK_BUFFER` is two buffers of one frame
 sharing a store they must not.
+
+**`LOFT_NO_PARAM_COPY_BUFFER=1`** (`@FR-R-Rebind`, `@FR-B-Copy`, default-ON, parse time, BOTH
+backends) gives a returned local whose one bind copies a by-value parameter
+(`r = self; r.tags += [t]; r`) a store of its own again, copied into the return buffer at the
+exit.  By default that local IS the return buffer: the bind keeps the record the caller offers
+(minting one where it offers none) and copies the parameter into it, so a plain call copies
+the record once instead of twice, and at `x = f(x)` the copy is onto itself and the writes land
+in `x`'s record (`LOFT_TRACE_REBIND=1` names the admission, or the decline: the parameter or a
+view of it read after the copy, a copy of another parameter than the one receiving `x`).  The
+first bisect step for a wrong field or a leak out of such a callee.  The same switch keeps a
+literal's vector field written as a parameter's same field extended (`S { f: p.f + [e], … }`)
+as the concatenation it was; by default it is written as `p.f` copied in and each part appended,
+the parts of plain values pushed, which a rebind admits as an append in place.

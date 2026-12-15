@@ -439,7 +439,7 @@ impl FnWriter<'_> {
         // interpreter adopts a worker's stores, its stored references renumbered.
         if let Some((kt, _)) = record {
             cx.describe_type(kt);
-            body.push_str(&par_move_fn(id, kt));
+            body.push_str(&par_move_fn(id, &self.cx.type_number(kt)));
         }
         cx.gen_bodies.borrow_mut().push_str(&body);
         let t = self.expr(threads, ind)?;
@@ -686,7 +686,7 @@ fn stored_value(cx: &crate::c::Cx<'_>, at: &str, tp: &Type) -> Option<String> {
 /// STORE_MODEL D46 — a record site's adopt step: each row whose record lies in a store the worker
 /// made takes that store into the caller's table, its stored references renumbered
 /// (`loft_par_move_rows`), as the interpreter's `adopt_worker_excess` + `rebase_walk_record`.
-fn par_move_fn(id: u32, kt: u16) -> String {
+fn par_move_fn(id: u32, kt: &str) -> String {
     format!(
         "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    \
                  loft_par_move_rows(cx, loft_types, loft_ntypes, {kt}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n"

@@ -1,0 +1,35 @@
+cell	function	rung	answer	report	why
+ctl_seal_opens	aes256gcm_open	ok	attack at dawn	-	the right calls: sealed, then opened
+seal_key_nonce_swapped	aes256gcm_seal	4	[]	-	"" is no sealed text: one holds its 16-byte tag at least
+seal_aad_message_swapped	aes256gcm_seal	5	36 header-v1	-	a sealed text that keeps the header secret and leaves the message readable beside it
+seal_key_not_base64	aes256gcm_seal	4	[]	-	"" is no sealed text
+seal_message_not_base64	aes256gcm_seal	4	[]	-	"" is no sealed text
+ctl_open_empty_message	aes256gcm_open	ok	[]	-	an authentic empty message opens to ""
+open_forged	aes256gcm_open	5	[]	-	"", which an authentic empty message opens to; documented
+open_aad_differs	aes256gcm_open	5	[]	-	"", which an authentic empty message opens to; documented
+ctl_hmac_verify	hmac_sha256_verify	ok	true	-	the right call
+hmac_key_data_swapped	hmac_sha256	5	64 false	-	key and data the wrong way round answer a well-formed code of other input
+hmac_verify_data_mac_swapped	hmac_sha256_verify	4	false	-	the refusing answer: nothing verifies
+hmac_verify_key_data_swapped	hmac_sha256_verify	4	false	-	the refusing answer: nothing verifies
+ctl_ed25519_verify	ed25519_verify	ok	true	-	the right call
+ed25519_verify_message_signature_swapped	ed25519_verify	4	false	-	the refusing answer: nothing verifies
+ed25519_sign_args_swapped	ed25519_sign	4	[]	-	a 14-byte message is no key: "" is no signature
+ed25519_sign_with_public_key	ed25519_sign	5	true false	-	a public key is 32 bytes as a secret seed is: a well-formed signature the public key does not verify
+ed25519_public_key_not_base64	ed25519_public_key	4	[]	-	"" is no key
+ed25519_sign_message_not_base64	ed25519_sign	4	[]	-	"" is no signature
+x25519_args_swapped	x25519_dh	5	true false	-	both keys are 32 bytes: a well-formed secret the other side does not derive
+ctl_hkdf	hkdf_sha256	ok	44	-	the right call: 32 bytes, in base64
+base64_decode_of_bytes	base64_decode	5	[]	-	"" for bytes that are no text, which the empty text decodes to; documented, `base64_to_bytes` reads them
+hkdf_salt_ikm_swapped	hkdf_sha256	5	true false	-	salt and key material the wrong way round answer a well-formed key of other input
+hkdf_length_zero	hkdf_sha256	4	[]	-	"" is no key; documented
+hkdf_length_negative	hkdf_sha256	4	[]	-	"" is no key; documented
+hkdf_length_too_long	hkdf_sha256	4	[]	-	"" is no key; documented
+ctl_password_verify	password_verify	ok	true	-	the right call
+password_verify_args_swapped	password_verify	4	false	-	the refusing answer: no login passes
+password_verify_stored_is_plain	password_verify	4	false	-	the refusing answer; documented
+ctl_base64_decode_empty	base64_decode	ok	[]	-	the empty text decodes to ""
+base64_decode_not_base64	base64_decode	5	[]	-	"", which the empty text decodes to; documented
+sha256_b64_not_base64	sha256_b64	4	[]	-	"" is no digest
+ctl_random_bytes	random_bytes	ok	24	-	the right call: 16 bytes, in base64
+random_bytes_zero	random_bytes	4	[]	-	"" holds no bytes; documented
+random_bytes_negative	random_bytes	4	[]	-	"" holds no bytes; documented

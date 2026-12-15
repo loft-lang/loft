@@ -101,6 +101,15 @@ scripts/analyze_listing.py <path …>      # the UNGUARDED null-producing sites 
                                          #   read whose null nothing reads (`--list` for each
                                          #   `file:line:column`, `--entry` for a package,
                                          #   `--max N` as a ceiling) — plans/248-analyzer
+scripts/api_lint.py -c <target>          # a public surface held to API_SURFACE.md: missing or
+                                         #   stale docs, exact duplicates, and the signatures a
+                                         #   caller can get wrong unnoticed (`S4` two adjacent
+                                         #   parameters of one type, `S4f` a bare flag);
+                                         #   `--check` fails on one the baseline does not hold
+scripts/misuse_census.py --native --list # the stdlib called WRONGLY on purpose: each cell's
+                                         #   answer and the rung it lands on, from "refused" to
+                                         #   "wrong and silent"; fails when a cell left its row
+                                         #   (`<cells.loft> --lib DIR --surface DIR` for a library)
 make speed                               # what got slower/faster — a REPORT, never a gate
 make speed-gate                          # the one speed GATE: a test 3x and +5 s slower than on
                                          #   main (median speed divided out) that is STILL that slow

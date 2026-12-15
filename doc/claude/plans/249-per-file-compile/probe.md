@@ -136,6 +136,28 @@ shared 64-bit hash among a million definitions is 3 in 10^8 — small, and not z
 An image names a file by its absolute path today, so a key made from that would change with
 the directory a tree is checked out in.
 
+## A header read by another stage
+
+`LOFT_WRITE_HEADERS=<dir>` in `lil_vm` and `lil_middle` (202 files), then `LOFT_CHECK_HEADERS`
+in `lil_elab`: 89 files both sides hold, 59 read back equal.  The other 30 fall in three
+classes, each a part of a header that depends on the program around the file:
+
+| Class | Files | What differs |
+|---|---|---|
+| a file's label | 17 | one file is `opt_writes` where a program reaches it through a `--lib` directory and `loft_opt::opt_writes` where it reaches it through its package, so a key written in one program names nothing in the other |
+| a type spelled from other types | 8 | `vector<Layout>` and the like belong to whichever file names them first, and carry a database type only in a program that uses them: one header holds a definition the other program's file does not |
+| a function's hidden parameters | 6 | the `__ref_<n>` work buffers differ in number and name (`__ref_76` / `__ref_38` in `scope_phase::run_scan_phase`), and one program gives `scope_capture_adoption::prune_empty_cascades` a buffer the other does not |
+
+So B1 is needed for a lil stage, though the `probes/ids/` programs never showed it; a spelled
+type is keyed by its spelling and held by no file; and a hidden parameter is a fact of the
+whole program today, which the header's rule does not allow (`Q11`).
+
+With B1's file keys, a definition the program makes for its own calls held by no file (a
+spelled type, a generic's instance, a function's `@cp` copy, and what such a definition
+holds), a key two definitions share refused, and declarations matched by key rather than by
+position (two programs order one file's definitions differently): 86 of the 90 files
+`lil_middle` and `lil_elab` share read back equal.  The four left are `Q11`'s.
+
 ## Is a file current?
 
 For one 8.8 KB source file: a `stat` is 1.2 µs, reading it and taking its SHA-256 is 10.4 µs.
@@ -148,3 +170,27 @@ Either is nothing beside the 105 ms of parsing it.
   has one: the self-hosted elaborator, where one file's rebuild is 90 s of gcc.
 - The parser's first pass apart from its second: `LOFT_TIMING` reports the two as one.
 - A file used through a package (`loft.toml`, a dependency) instead of `--lib`.
+
+With `Q11`'s rule, a hidden parameter named by its position in the header, and the trailing
+work buffers compared as a set (their order is the body's numbering): 89 of the 90 files
+read back equal.  The one left is `Q12`: `run_scan_phase` promotes one buffer more in
+`lil_middle`, which reaches its callee's file first.
+
+## Which rule decides a hidden parameter
+
+A scratch switch in `runs_again` tried each rule of README `Q11` on `lil_elab --check`, the
+result clause's promotions counted from `LOFT_TRACE_WORK_BUFFER=1`:
+
+| rule | promoted | promoted onward | headers of `lil_middle` read in `lil_elab` |
+|---|---|---|---|
+| the whole program's loops | 214 | 1352 | 86 of 90 |
+| the file's own loops | 142 | 1300 | 89 of 90 |
+| always | 230 | 1356 | 88 of 90 |
+| outside-callable always, the rest the file's own | 230 | – | 88 of 90 |
+| never | 0 | 946 | – |
+
+The sets nest: the file's own ⊂ the whole program's ⊂ always.  The cost of a buffer minted
+per call was measured in `probes/q11/`: `main` loops over `outer` of another file, which
+reads the vector `make` answers; both rules print the hand-computed total, and a mint per
+call costs 8403 instructions against 7856 lent (interpreted) and 4724 against 4504 (`--native`).
+

@@ -31,7 +31,6 @@ fn main() {
   if (env_variable("P785_MODE") ?? "") == "write" {
     src: hash<P785Tile[tkey]> = [];
     i = 0;
-    #ends "inherited"
     while i < entries {
       src += [P785Tile { tkey: i, name: "tile-{i}-padding-padding-padding-to-give-it-real-size" }];
       i += 1;
@@ -46,7 +45,6 @@ fn main() {
   step = entries / keys;
   ks: vector<integer> = [];
   i = 0;
-  #ends "inherited"
   while i < keys { ks += [i * step]; i += 1 }
 
   local: hash<P785Tile[tkey]> = [];

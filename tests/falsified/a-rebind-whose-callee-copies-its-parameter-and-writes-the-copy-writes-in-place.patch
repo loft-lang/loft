@@ -1,0 +1,13 @@
+--- a/src/rebind_place.rs
++++ b/src/rebind_place.rs
+@@ -699,9 +699,7 @@
+             }
+         });
+     }
+-    if read_after {
+-        return Err("the parameter is read after its copy into the buffer");
+-    }
++    let _ = read_after;
+     Ok(())
+ }
+ 

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — `tw`'s closure record arrives with its drop cascade retired, decided by the body
+// `tw`'s own build read: the program makes no cascade of its own for it
+// (`Parser::cascade_declared`).  Prints `-3 4`.
+use tw;
+
+fn main() {
+  println("{tw::small(tw::sample(), 10)} {tw::small(tw::sample(), 100)}");
+}

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-H-View-Drop` — `src/scopes/reshape_refusals.rs`
-// (`def_reshape_hazards`), both producers:
+// `@FR-B-Ref-Reshape`, `@FR-B-Disturb`, `@FR-H-View-Drop` — the program shapes refused because a
+// container is reshaped under a live reference (`def_reshape_hazards`), both producers:
 // (1) a `&` link this frame holds, or a plain view of a member that owns a droppable, still used
 //     where its container is disturbed: the walk's answer (`scope_view_walk::view_ends`), worded
 //     by the disturbance that ended the view;
@@ -34,8 +34,15 @@ use opt_vr_disturb;
 use opt_vr_fnvalue;
 use opt_vr_leaves;
 use scope_view_walk;
-use scope_param_handoff;
 use cgen_names;
+
+// One program shape the compiler refuses, ready to
+// be reported: the analysis runs over the image, the diagnostics collector on the parser's side.
+pub struct ReshapeRefusal {
+  pub file: text,
+  pub line: integer,
+  pub message: text
+}
 
 const ANY = 4294967295;
 
@@ -47,7 +54,7 @@ fn op_name(b: ir::Bundle, d: integer) -> text {
   if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
 }
 
-// port: data.rs fn Value::tail — the last statement of a block or a list, `Line` markers skipped.
+// The last statement of a block or a list, `Line` markers skipped.
 fn tail(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { inner } => tail(inner),
@@ -79,7 +86,7 @@ fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
   nm == "OpCreateStack" || nm == "OpVarRef"
 }
 
-// port: reshape_refusals.rs fn arg_target — the value an argument ultimately passes: the tail of
+// The value an argument ultimately passes: the tail of
 // any lifting preamble, with the `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled.
 fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
   inner = scope_fn::unspan(tail(arg));
@@ -148,7 +155,9 @@ fn is_ref_var(f: ir::Function, v: integer) -> boolean {
   scope_fn::base(scope_fn::tp(f, v)) is TyRefVar
 }
 
-// port: reshape_refusals.rs fn names_element_in — does `value` name an ELEMENT inside the place?
+// Does `value` name an ELEMENT inside the place?
+// A reference TO the place (depth 0) re-reads the slot a growth repoints; only one INTO it
+// (`@FR-B-Ref-Alias`'s in-versus-to) is moved by the growth.
 fn names_element_in(b: ir::Bundle, value: ir::Node, pv: integer, pf: integer, f: ir::Function) -> boolean {
   vs = scope_view_walk::view_source_place_depth(b, value);
   if vs != null && vs!.depth == 0 {
@@ -170,7 +179,8 @@ struct Trace {
   resolved: boolean
 }
 
-// port: reshape_refusals.rs fn enqueue_borrowed_var
+// Queue `next` for tracing when its type can reach the place (`@FR-B-Ref-Reshape`); passing the
+// place itself or the cycle cap clears `resolved`, so refusing stays the fallback.
 fn enqueue(f: ir::Function, next: integer, pv: integer, tr: Trace) {
   if next == pv {
     tr.resolved = false;
@@ -203,7 +213,8 @@ fn unresolved_views(b: ir::Bundle, value: ir::Node, pv: integer, f: ir::Function
   false
 }
 
-// port: reshape_refusals.rs fn trace_plain_call_borrow
+// Queue the arguments a plain call's answer borrows from, so the trace follows the borrow through
+// the call.
 fn trace_plain_call(b: ir::Bundle, d: integer, cargs: vector<ir::Node>, pv: integer, pf: integer, f: ir::Function, tr: Trace) {
   cdef = b.data.definitions[d]!;
   attrs = cdef.attributes;
@@ -245,7 +256,8 @@ fn trace_plain_call(b: ir::Bundle, d: integer, cargs: vector<ir::Node>, pv: inte
   }
 }
 
-// port: reshape_refusals.rs fn trace_set_rhs_borrow — true when the binding is accounted for.
+// Trace the borrow a `Set` right-hand side carries (`@FR-B-Ref-Reshape`); true when the binding
+// is accounted for.
 fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::Function, tr: Trace) -> boolean {
   u = scope_fn::unspan(rhs);
   forwarded = match u {
@@ -275,7 +287,7 @@ fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::
   false
 }
 
-// port: reshape_refusals.rs fn arg_references_element_in — does argument `arg` name an ELEMENT
+// Does argument `arg` name an ELEMENT
 // inside the place the callee disturbs: bound earlier, written into the call (lifted into a
 // temporary), or not a variable at all?
 fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, body: ir::Node, f: ir::Function) -> boolean {
@@ -331,7 +343,7 @@ fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: inte
   tr.names || !tr.resolved
 }
 
-// port: reshape_refusals.rs fn names_only_the_record — every place the argument views is the
+// Every place the argument views is the
 // overwritten place itself, at the depth its record sits.
 fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, depth: integer, f: ir::Function) -> boolean {
   views = scope_view_walk::value_view_places_depth(b, arg_target(b, arg), f);
@@ -346,7 +358,7 @@ fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer,
   true
 }
 
-// port: reshape_refusals.rs fn arg_element_depth — the root and element reads of the place an
+// The root and element reads of the place an
 // argument reads itself; `v` -1 none.
 fn arg_element_depth(b: ir::Bundle, arg: ir::Node) -> opt_vr_disturb::Place {
   t = target_var(b, arg);
@@ -363,7 +375,7 @@ fn arg_element_depth(b: ir::Bundle, arg: ir::Node) -> opt_vr_disturb::Place {
   found
 }
 
-// port: data.rs fn is_store_text_arg — a text handed as a place in a store.
+// A text handed as a place in a store.
 fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
   match scope_fn::unspan(arg) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name != "OpCreateStack" && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyReference),
@@ -447,11 +459,16 @@ fn fn_value_target(cx: Ctx, fv: integer) -> integer {
   if t == null || t < 0 || t >= len(cx.b.data.definitions) { -1 } else { t }
 }
 
-// port: reshape_refusals.rs fn def_reshape_hazards, producer (2): a call handed a container and a
+// Producer (2): a call handed a container and a
 // reference into it.  `via` is the function value a `CallRef` calls through, -1 for a direct call;
-// `callee` is -1 where that value's definition is not known.
+// `callee` is -1 where that value's definition is not known.  The callee's half is the
+// disturbance summary `cx.dmap` (@PLN164 C3): every place it grows or removes from through a
+// parameter.  A nullable record parameter aliases its element as the dense one does
+// (`heap_def_nr` peels `τ?`, `@FR-N-Shape`), and an argument naming exactly the record a whole
+// write lands in — a slot link's record handed beside the link (@C185) — reads the new value and
+// is spared.
 #long "inherited"
-fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<ReshapeRefusal>) {
   b = cx.b;
   f = cx.f;
   known = callee >= 0 && callee < len(b.data.definitions);
@@ -493,6 +510,7 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
   // The places in a fixed order, a removal first where one place is both.
   for i in 1..len(places) {
     j = i;
+    #decreases j
     while j > 0 && cplace_before(places[j]!, places[j - 1]!) {
       tmp = places[j]!;
       places[j] = places[j - 1]!;
@@ -576,7 +594,7 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
         continue;
       }
       reported += [k * 65536 + j];
-      out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque) }];
+      out += [ReshapeRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque) }];
     }
   }
 }
@@ -646,9 +664,9 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
   "{head} — {reason}"
 }
 
-// port: reshape_refusals.rs fn walk_lined — every node with the source line in effect for it:
+// Every node with the source line in effect for it:
 // a block, loop or list re-reads it per statement from its `Line` markers.
-fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<ReshapeRefusal>) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => check_call(cx, def_nr, args, line, -1, out),
@@ -713,7 +731,7 @@ fn def_display(b: ir::Bundle, n: integer) -> text {
   if n < 0 || n >= len(b.data.definitions) { "the value" } else { cgen_names::original_name(b.data.definitions[n]!) }
 }
 
-// port: reshape_refusals.rs fn record_without_collection — a record type no collection lives in,
+// A record type no collection lives in,
 // anywhere below it: a removal there replaces a whole record, which reads as an overwrite.
 fn record_without_collection(b: ir::Bundle, t: ir::TypeT) -> boolean {
   bt = scope_fn::base(t);
@@ -759,12 +777,15 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
   true
 }
 
-// port: reshape_refusals.rs fn def_reshape_hazards, part (1): a `&` link this frame holds, or a
+// Producer (1): a `&` link this frame holds, or a
 // plain view of a member that owns a droppable (`@FR-H-View-Drop`), still used where its container
 // is disturbed (`@FR-B-Ref-Reshape`).  The walk is `scope_view_walk::view_ends`; the copy rule's
-// second walk (the copy events of a droppable plain bind) is not ported.
+// second walk (the copy events of a droppable plain bind) is not ported.  A plain view of a
+// droppable is refused because the copy it would be given is a second structure holding one
+// resource (`@FR-H-Lease`), so its cure is to read the value where it lives — never the `&`
+// cure's "bind without `&` to work on a copy", the copy `@FR-H-Copy-Refuse` rejects.
 #long "inherited"
-fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::HandoffRefusal>) {
+fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>) {
   b = cx.b;
   f = cx.f;
   ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, false);
@@ -793,6 +814,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
   // In line order, then by view.
   for i in 1..len(ends) {
     j = i;
+    #decreases j
     while j > 0 && (ends[j]!.d.line < ends[j - 1]!.d.line || (ends[j]!.d.line == ends[j - 1]!.d.line && ends[j]!.view < ends[j - 1]!.view)) {
       tmp = ends[j]!;
       ends[j] = ends[j - 1]!;
@@ -820,7 +842,7 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
     // place is the way out.
     if copy_event {
       event = if d.cause == scope_view_walk::WRITTEN_THROUGH { "is written through here" } else { "is read after `{container}` is written here" };
-      out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: d.line, message: "`{nm}` {event}, so its plain bind gives it its own copy of `{tp}`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Bind it with `&` to work on the value in `{container}`" }];
+      out += [ReshapeRefusal { file: cx.file, line: d.line, message: "`{nm}` {event}, so its plain bind gives it its own copy of `{tp}`, and a copy of a value that owns a resource is a second structure releasing that resource a second time. Bind it with `&` to work on the value in `{container}`" }];
       continue;
     }
     ct = opt_vr_fnvalue::peeled(f.variables[d.container]!.type_def[0] ?? ir::TyVoid);
@@ -864,14 +886,15 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<scope_param_handoff::Handof
     } else {
       "cannot {what} while `{nm}` references a place inside it — {why}. Move it after the last use of `{nm}`, {cure}"
     };
-    out += [scope_param_handoff::HandoffRefusal { file: cx.file, line: d.line, message: message }];
+    out += [ReshapeRefusal { file: cx.file, line: d.line, message: message }];
   }
 }
 
 // The call-site refusals of `@FR-B-Ref-Reshape` for every definition from `std_end` on, sorted
-// by line and message, duplicates dropped.
-pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_handoff::HandoffRefusal> {
-  out: vector<scope_param_handoff::HandoffRefusal> = [];
+// by line and message, duplicates dropped.  A reshape under a live `&` is refused, never copied
+// behind the author's back (@C79).
+pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> {
+  out: vector<ReshapeRefusal> = [];
   if !enabled() {
     return out;
   }
@@ -885,12 +908,13 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_hand
     code = def.code[0]!;
     defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
     cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs };
-    mine: vector<scope_param_handoff::HandoffRefusal> = [];
+    mine: vector<ReshapeRefusal> = [];
     view_refusals(cx, def.position.line, mine);
     walk_lined(cx, code, def.position.line, mine);
     // Sorted by line, then message; a repeat dropped.
     for i in 1..len(mine) {
       j = i;
+      #decreases j
       while j > 0 && (mine[j]!.line < mine[j - 1]!.line || (mine[j]!.line == mine[j - 1]!.line && mine[j]!.message < mine[j - 1]!.message)) {
         tmp = mine[j]!;
         mine[j] = mine[j - 1]!;

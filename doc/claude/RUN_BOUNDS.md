@@ -279,6 +279,7 @@ LOFT_MAX_OPS=100000 /tmp/loft-dbg/debug/loft --interpret --path . prog.loft
 | Any interpreter run, debug assertions ON | **on, 4e9 ops** | roughly a minute of debug-assertion interpretation |
 | Debug assertions OFF (every release build) | **off** | the counter does not exist |
 | Env var | — | `LOFT_MAX_OPS=<count>`, or `0` to remove it |
+| A `par` worker's rows, debug assertions ON | **on, 1e7 ops**, no trail | `State::WORKER_OP_CEILING`, a `debug_assert` in `run_to_return` ("Worker: too many operations"), checked only where the worker runs the full loop rather than the lean one; a host call and a `parallel { }` arm pass `0` and have none, since neither is bounded by a row count |
 
 A count cannot tell a long run from a hung one, and its message says "hung".  So the default
 sits well above the project's own suite — a ceiling that legitimate tests cross turns the

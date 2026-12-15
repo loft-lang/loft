@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-H-Copy-Lease — a parameter of a type that declares `operator copy` becomes a tuple
+// member as any other source does: by a copy, which runs the hook, so the member takes a
+// lease of its own and is no alias of the argument.  A parameter of a type without a hook
+// stays a view of the argument (the control, `@FR-T-Cons`).
+//
+// Plan 246 W14: the self-hosted front end held the hooked parameter as a view (`id=1`).
+//
+// CHANNEL: the asserts.
+
+struct H { id: integer }
+operator copy(self: H) { self.id += 100; }
+
+struct P { id: integer }
+
+fn hooked(p: H) -> integer {
+  t = (p, 7);
+  t.0.id
+}
+
+fn plain(p: P) -> integer {
+  t = (p, 7);
+  t.0.id
+}
+
+#test
+fn test_a_hooked_parameter_member_is_copied() {
+  assert(hooked(H { id: 1 }) == 101, "id={hooked(H { id: 1 })}");
+}
+
+#test
+fn test_a_plain_parameter_member_reads_the_argument() {
+  assert(plain(P { id: 1 }) == 1, "id={plain(P { id: 1 })}");
+}

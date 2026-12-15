@@ -1,4 +1,5 @@
-uncarried	12
+uncarried	0
 port	selfhost/src/scope.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_scan_set.loft
+registered	STORE_RECORDS.md	it is the home of the `LOFT_NO_TUPLE_FN_DELIVERY` switch, which the port does not have
