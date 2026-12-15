@@ -542,11 +542,19 @@ impl Run<'_> {
         // live", and a loop join leaves a store only maybe live, so the check reads correct
         // loops as two drops (92 over the corpus).  A ratchet, not a gate, until it is path-
         // sensitive (STORE_RECORDS.md § Open work).
+        // On by default where both hooks run through one variable in one pass of the loop around
+        // them (`hooked_this_pass`): no join of a later pass carries the first one in, and no
+        // second name of the store guards one hook on the other.
+        // `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns that off.
+        let in_pass =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_PASS").is_some());
+        let opt_in = crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some());
         if unless.is_none()
-            && crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some())
-            && let Some(k) = Self::stores_of(&Self::pts(st, v))
-                .into_iter()
-                .find(|k| info_of(st, *k).has(LIVE) && st.dropped_must.contains(k))
+            && let Some(k) = Self::stores_of(&Self::pts(st, v)).into_iter().find(|k| {
+                info_of(st, *k).has(LIVE)
+                    && ((opt_in && st.dropped_must.contains(k))
+                        || (in_pass && st.hooked_this_pass.contains(&(*k, v))))
+            })
         {
             let name = self.var_name(v);
             let at = self.sites[k.site as usize].line;
@@ -582,6 +590,7 @@ impl Run<'_> {
                 st.dropped.insert(k);
                 if !displaced {
                     st.dropped_must.insert(k);
+                    st.hooked_this_pass.insert((k, v));
                 }
             }
         }
@@ -732,6 +741,16 @@ impl Run<'_> {
                 st.dropped.insert(k);
             }
         }
+        // A cleared collection holds nothing a hook releases: a hook after the clear finds it
+        // empty, so the per-pass record starts over for its store (`OpClearVector(w)` after
+        // `w`'s cascade, before its scope end).
+        if self.data.def(d).name() == "OpClearVector"
+            && let Some(x) = args.first()
+        {
+            for k in Self::stores_of(&Self::copy_source_pts(&st, x)) {
+                st.hooked_this_pass.retain(|(h, _)| *h != k);
+            }
+        }
         if d == ops.copy_record
             && let Some(src) = args.first()
         {
@@ -765,6 +784,7 @@ impl Run<'_> {
                 for k in Self::stores_of(&Self::pts(&st, dst)) {
                     st.dropped.remove(&k);
                     st.dropped_must.remove(&k);
+                    st.hooked_this_pass.retain(|(h, _)| *h != k);
                     st.dropped_unless.retain(|(d, _)| *d != k);
                     st.lease_copied.remove(&k);
                     if let Some(c) = carried {
@@ -998,6 +1018,7 @@ impl Run<'_> {
             for k in Self::stores_of(&kept) {
                 st.dropped.remove(&k);
                 st.dropped_must.remove(&k);
+                st.hooked_this_pass.retain(|(h, _)| *h != k);
                 st.dropped_unless.retain(|(d, _)| *d != k);
                 st.lease_copied.remove(&k);
                 st.tagged.remove(&k);
@@ -2331,6 +2352,7 @@ impl Run<'_> {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);
                 s.dropped_must.remove(&k);
+                s.hooked_this_pass.retain(|(h, _)| *h != k);
                 s.dropped_unless.retain(|(x, _)| *x != k);
             }
         }

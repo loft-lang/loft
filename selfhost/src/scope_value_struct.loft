@@ -26,6 +26,12 @@ pub struct VsOps {
 
 // port: value_struct.rs fn value_struct_copy — returns, per definition, the refusal met ("" for
 // none).
+// port: data.rs fn is_synthesized_cascade — a type's `OpDropAll`, `OpDropAllExcept` or `OpCopyAll`,
+// which the compiler writes, not a hook the program wrote.
+fn is_synthesized_cascade(d: ir::Definition) -> boolean {
+  d.def_type == 1 && (d.name.ends_with("_OpDropAll") || d.name.ends_with("_OpDropAllExcept") || d.name.ends_with("_OpCopyAll"))
+}
+
 pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocked: vector<integer>) -> vector<text> {
   out: vector<text> = [];
   any = false;
@@ -46,7 +52,9 @@ pub fn value_struct_copy(b: ir::Bundle, from: integer, own_ops: own::Ops, blocke
   };
   for d in b.data.definitions {
     d_nr = d#index;
-    if d.def_type != 1 || len(d.code) == 0 || d_nr < from {
+    // A cascade's element binds are walk positions over the record's own members, released or
+    // filled where they live (`Data::is_synthesized_cascade`, `@FR-H-DropOnce`).
+    if d.def_type != 1 || len(d.code) == 0 || d_nr < from || is_synthesized_cascade(d) {
       continue;
     }
     body = d.code[0]!;

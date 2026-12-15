@@ -318,8 +318,11 @@ dst)`) leaves `w` whole, so it shares `w`'s lease: a hook on `w` after it is the
 member.  Reported as `copied-lease`: that hook, and a copy
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
-ran the hook on (`@FR-H-DropOnce`); an `OpFreeRef` of such a store no path ran the hook on
-(`@FR-H-Drop`).
+ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live store whose hook
+already ran on every path since the current loop pass began (`hooked_this_pass`, cleared where a
+pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off) — the same question across a loop's
+head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of such
+a store no path ran the hook on (`@FR-H-Drop`).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end

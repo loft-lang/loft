@@ -5783,6 +5783,16 @@ pub fn no_handover() -> bool {
     std::env::var("LOFT_NO_HANDOVER").is_ok_and(|v| v != "0")
 }
 
+/// `LOFT_NO_CASCADE_IN_PLACE=1` — the value-struct copy pass rewrites a drop or copy cascade's
+/// element binds as it does any other: a `vector<D>` of a value struct `D` with hooks then copies
+/// each element before its release, and the copy is released again at its scope end.  The cure's
+/// switch, so the store checker can be shown to report the defect (`@FR-H-DropOnce`).
+#[must_use]
+pub fn cascade_in_place_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CASCADE_IN_PLACE"))
+}
+
 /// `LOFT_NO_BUFFER_MEMBER_VIEW=1` — a read through a member of a call result delivered in the
 /// callee's return buffer (`mk().h.n` with `fn mk() -> S { a = S { … }; a }`) copies the member
 /// out instead of reading it where it lives: the copy and the call's record then each release
