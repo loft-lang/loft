@@ -24,6 +24,7 @@ use el_ex_into;
 use el_ex_builtin::*;
 use el_ex_object;
 use el_ex_stmt;
+use el_diag;
 
 pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, name: text, args: vector<integer>) -> Ex {
   rx = match e.p.nodes[re] {
@@ -91,7 +92,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           el_trace::state(e, vars, "arg", aat, ae!);
         }
         el_ex_stmt::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types);
-        if hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_") && len(list) >= 1 {
+        if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0)) && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_stmt::argument_element_hint(e, hint_nr, len(list), ae!);
@@ -143,7 +144,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     if name == "next" {
       el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, true);
     }
-    ibc = el_ex_stmt::iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
+    ibc = el_ex_stmt::iterator_builtin_call(e, vars, name, list[0]!, types[0]!, at: at);
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
   if name == "sort" && sorts_itself(types) {
@@ -164,6 +165,16 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if name == "reduce" && len(list) == 3 && !(el_types::peel_link(x.tp) is TyVector) && el_ex_loop::combinator_source_elem(e, x.tp) != null && (el_types::base(types[2]!) is TyFunction) && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
+  }
+  if ((name == "map" && len(list) == 2) || (name == "filter" && len(list) == 2) || (name == "reduce" && len(list) == 3)) && el_dispatch::own_set(e, name) < 0 && el::written_nr(e, "n_{name}") < 0 && el_ex_loop::combinator_source_elem(e, x.tp) == null && !(x.tp is TyOptional) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyNever) {
+    if !e.first_pass {
+      if el_types::base(el_types::peel_link(x.tp)) is TyText {
+        el::diag_error(e, at, "{name}: a text is not a {name} source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
+      } else {
+        el::diag_error(e, at, "{name}: first argument must be a vector, a keyed collection or a generator");
+      }
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !e.first_pass && rust_builds_in_place(e, name, list, types) {
     el::refuse(e, "a `{name}` this port does not build in place");
@@ -202,19 +213,31 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 {
     if !e.first_pass {
+      if el_dispatch::report_failed_generic_bounds(e, -1, mset, name, types, at) {
+        return ex(ir::NdNull, ir::TyNever);
+      }
       hook_msg = el_ex_format::hook_called_by_name(e, name, x.tp);
       fcure = el_ex_object::foreign_member_cure(x.tp, name);
+      tvd = el_types::type_var(e, el_types::base(el_types::peel_link(x.tp)));
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
       } else if fcure != "" {
         el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
-      } else {
-        el::refuse(e, "a method call: {name}");
+      } else if tvd >= 0 {
+        tvn = el::def(e, tvd).name;
+        hi = tvn.find("#");
+        tv_short = if hi != null { tvn[0..hi!] } else { tvn };
+        el::diag_error(e, at, "generic type {tv_short}: field access requires a concrete type");
+      } else if !(el_types::base(x.tp) is TyNever) {
+        tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
+        el::diag_error(e, at, "Unknown field {tname}.{name}");
       }
+      return ex(ir::NdNull, ir::TyNever);
     }
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  _ = el_diag::refuse_unpublished_method(e, d, false, "", at);
   if el_ex_stmt::hinted_literal(e, d, args, 1, built) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -425,8 +448,10 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
       if receives(e, m, tn) {
         return m;
       }
-      el::refuse(e, "a method found in a foreign source");
-      return -1;
+      own = el::source_nr(e, td.source, "t_{len(sp)}{sp}_{name}");
+      if own >= 0 && receives(e, own, tn) {
+        return own;
+      }
     }
   }
   if free < 0 && e.source == el::STD_SOURCE && len(el::possible(e, name)) > 0 {
@@ -460,7 +485,7 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   match t {
     TyReference { n: d } => {
       df = el::def(e, d);
-      if df.def_type != el::DT_STRUCT || df.known_type == el_schema::NO_TYPE {
+      if df.def_type != el::DT_STRUCT || df.known_type == el_schema::NO_TYPE || el_types::is_type_var_placeholder(e, d) {
         return null;
       }
       return ex(el::cl(e, "OpSizeStruct", list + [ir::NdInt { n: e.b.types[df.known_type]!.size }]), wide);

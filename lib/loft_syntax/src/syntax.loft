@@ -1721,18 +1721,31 @@ fn is_cap_next(p: Syntax) -> integer? {
   if p.src[p.pos] is LBrace || p.src[p.pos] is Pipe { p.pos } else { null }
 }
 
+fn is_cap_item(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Ident { name }, Colon, Ident { name: alias }] => add(p, SName { at: at, name: "{name}:{alias}", member: "" }),
+    [Ident { name }] => add(p, SName { at: at, name: name, member: "" }),
+    _ => null
+  }
+}
+
 fn is_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+    [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: "{ln}::{en}", variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }] =>
       add(p, SIsArm { at: at, enum_name: "{ln}::{en}", variant: vn, caps: [], has_caps: false }),
-    [Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+    [Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: en }, Scope, Ident { name: vn }] =>
       add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: [], has_caps: false }),
-    [Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+    [Ident { name: en }, Dot, Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+      add(p, SIsArm { at: at, enum_name: "{en}.", variant: vn, caps: texts(p, cs), has_caps: true }),
+    [Ident { name: en }, Dot, Ident { name: vn }] =>
+      add(p, SIsArm { at: at, enum_name: "{en}.", variant: vn, caps: [], has_caps: false }),
+    [Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: "", variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: vn }] =>
       add(p, SIsArm { at: at, enum_name: "", variant: vn, caps: [], has_caps: false }),
@@ -2284,6 +2297,13 @@ fn string_hole(p: Syntax) -> integer? {
       end = if r == null { p.pos } else { p.pos - 1 };
       spec_at = if sp == null { end } else { sp ?? 0 };
       add(p, SHole { at: at + 1, e: e, spec: spec_at, spec_end: end })
+    },
+    [StrHole { s }, (_w: space)*, (r: hole_close)?] => if r != null || (p.src[p.pos] is Str) || (p.src[p.pos] is StrHole) {
+      _ = add(p, SText { at: at, s: s });
+      end = if r == null { p.pos } else { p.pos - 1 };
+      add(p, SHole { at: at, e: null, spec: end, spec_end: end })
+    } else {
+      null
     },
     _ => null
   }

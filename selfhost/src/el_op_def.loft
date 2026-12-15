@@ -121,9 +121,33 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
   }
   // (An instance of a generic struct is minted wherever it is spelled; its home is its
   // template's, `@FR-Op-Home`, P5-G1.)
-  own = el::method_family(e, named_def(first));
-  if own >= 0 && el::def(e, own).source == el::STD_SOURCE {
-    own = -1;
+  builtin_prim = match el_types::base(first) {
+    TyInteger => el::source_nr(e, el::STD_SOURCE, "integer"),
+    TyFloat => el::source_nr(e, el::STD_SOURCE, "float"),
+    TySingle => el::source_nr(e, el::STD_SOURCE, "single"),
+    TyText => el::source_nr(e, el::STD_SOURCE, "text"),
+    TyBoolean => el::source_nr(e, el::STD_SOURCE, "boolean"),
+    TyCharacter => el::source_nr(e, el::STD_SOURCE, "character"),
+    _ => -1
+  };
+  raw_own = named_def(first);
+  chk_prim = if builtin_prim >= 0 { builtin_prim } else { raw_own };
+  if chk_prim >= 0 {
+    for oa in el::def(e, chk_prim).attributes {
+      if oa.name == "#{name}" {
+        ort = match oa.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => rn, _ => -1 };
+        if ort >= 0 && ort != e.context && el::def(e, ort).source == el::STD_SOURCE {
+          return;
+        }
+      }
+    }
+  }
+  own = el::method_family(e, raw_own);
+  if own >= 0 {
+    own_file = el::def(e, own).position.file;
+    if own_file.starts_with("default/") || own_file.contains("/default/") {
+      own = -1;
+    }
   }
   if own < 0 {
     what = if name == "compare" { "order" } else { "arithmetic" };

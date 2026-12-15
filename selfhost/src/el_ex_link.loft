@@ -1846,3 +1846,124 @@ pub fn lower_monomorph_place_calls(e: el::El, d: integer) {
   }
   e.b.data.definitions[d].code = [code];
 }
+
+fn env_rhs_of(env: vector<ir::Node>, v: integer) -> ir::Node? {
+  i = len(env) - 1;
+  #decreases i + 1
+  while i >= 0 {
+    match el_ir::unspan(env[i]!) {
+      NdSet { var: sv, inner: srhs } => if sv == v { return srhs; },
+      _ => {}
+    }
+    i -= 1;
+  }
+  null
+}
+
+fn is_tagged_nullable_slot_node(e: el::El, n: ir::Node, env: vector<ir::Node>, depth: integer) -> boolean {
+  if depth > 8 {
+    return false;
+  }
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => {
+      er = env_rhs_of(env, v);
+      if er != null {
+        return is_tagged_nullable_slot_node(e, er!, env, depth + 1);
+      }
+      false
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetField" && len(args) == 3 {
+        kt = match el_ir::unspan(args[2]!) { NdInt { n: k } => k, _ => -1 };
+        if kt >= 0 {
+          for dd in e.b.data.definitions {
+            if dd.def_type == el::DT_ENUM && dd.known_type == kt && starts_with(dd.name, "__nullable<") {
+              return true;
+            }
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `@FR-B-RefType-Return` (`src/parser/place_values.rs:108`): refuse `-> &T?` writable place exits
+// from index/key lookups, dense fields, or `&T?` value-cell parameters.
+pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, env: vector<ir::Node>) -> boolean {
+  if e.first_pass || e.context < 0 || env_variable("LOFT_NO_SLOT_EXIT_CHECK") != null {
+    return false;
+  }
+  def = el::def(e, e.context);
+  ret = def.returned[0] ?? ir::TyVoid;
+  slot = el_ex_base::is_nullable_wrapper(e, ret);
+  ret_base = el_types::base(ret);
+  is_rec_or_enum = (ret_base is TyReference) || (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
+  if !def.returned_ref || def.returned_const || (!slot && !(ret is TyOptional)) || (!slot && !is_rec_or_enum) {
+    return false;
+  }
+  cur = el_ir::unspan(leaf);
+  d_guard = 0;
+  #decreases 9 - d_guard
+  while d_guard < 8 {
+    d_guard += 1;
+    cv = match cur { NdVar { n: cv0 } => cv0, _ => -1 };
+    if cv >= 0 && cv < len(vars.vars) && el_vars::is_compiler_generated(vars, cv) && !vars.vars[cv].argument {
+      er = env_rhs_of(env, cv);
+      if er != null {
+        cur = el_ir::unspan(er!);
+        continue;
+      }
+    }
+    break;
+  }
+  what = "";
+  why = "";
+  if slot {
+    match cur {
+      NdVar { n: pv } => if pv >= 0 && pv < len(vars.vars) && vars.vars[pv].argument && (el_types::base(el_vars::tp(vars, pv)) is TyRefVar) {
+        what = "its `&` parameter";
+        why = ", but a `&` parameter holds the caller's value rather than its slot, so a write through the place returned could not reach it; return the field or element itself (`h.inner`), with its holder as the parameter";
+      },
+      _ => {}
+    }
+  }
+  if what == "" {
+    match cur {
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpGetVector" || nm == "OpVectorRef" {
+          what = "an element by index";
+          why = ", and this place holds a value that may be missing: declare `-> &{{tau}}` to write it (a miss reads null and a write to it is lost), or `-> const &{{tau}}?` to read it";
+        } else if nm == "OpGetRecord" || nm == "OpGetHash" || nm == "OpGetSorted" || nm == "OpGetIndex" || nm == "OpGetRadix" {
+          what = "a lookup by key";
+          why = ", and this place holds a value that may be missing: declare `-> &{{tau}}` to write it (a miss reads null and a write to it is lost), or `-> const &{{tau}}?` to read it";
+        } else if nm == "OpGetField" && len(args) == 3 {
+          is_enum_slot = !(slot) && (match ret_base { TyEnum { is_ref } => is_ref, _ => false });
+          if !is_enum_slot && !is_tagged_nullable_slot_node(e, cur, env, 0) && !is_tagged_nullable_slot_node(e, args[0]!, env, 0) {
+            what = "a field";
+            why = ", and this field holds a value that is never null: declare `-> &{{tau}}` to write it, or `-> const &{{tau}}?` to read it";
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  if what == "" {
+    return false;
+  }
+  tau = if slot {
+    pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(ret));
+    if pay >= 0 { el::def(e, pay).name } else { display_type_name(e, ret_base) }
+  } else {
+    display_type_name(e, ret_base)
+  };
+  why_sub = why.replace("{tau}", tau);
+  fn_name = el_dispatch::original_name(def.name);
+  sp = match leaf { NdSpan { pos } => pos, _ => def.position };
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
+  true
+}

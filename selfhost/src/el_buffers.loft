@@ -551,6 +551,50 @@ fn one_op_wrapper(e: el::El, d: integer) -> integer {
   }
 }
 
+fn type_carries_fn_or_iter(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
+  bt = el_types::base(tp);
+  match bt {
+    TyFunction => true,
+    TyIterator => true,
+    TyVector { inner } => type_carries_fn_or_iter(e, inner, seen),
+    TyTuple { elems } => {
+      for m in elems {
+        if type_carries_fn_or_iter(e, m, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    TyReference { n, dep } => {
+      if dep.contains(el_types::MARKER) || n < 0 || n >= len(e.b.data.definitions) || seen.contains(n) {
+        return false;
+      }
+      seen += [n];
+      for a in el::def(e, n).attributes {
+        if len(a.typedef) > 0 && type_carries_fn_or_iter(e, a.typedef[0]!, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    TyEnum { n, is_ref } => {
+      if !is_ref || n < 0 || n >= len(e.b.data.definitions) || seen.contains(n) {
+        return false;
+      }
+      seen += [n];
+      for vd in e.b.data.definitions {
+        if vd.def_type == el::DT_ENUM_VALUE && vd.parent == n {
+          if type_carries_fn_or_iter(e, ir::TyReference { n: vd#index, dep: [] }, seen) {
+            return true;
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
 // `loft_callee_admits`: a loft-bodied callee takes a tracked vector by value at parameter `i`
 // when its answer cannot hold it.
 fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
@@ -569,7 +613,8 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
       return false;
     }
   }
-  !(el_types::base(r) is TyFunction)
+  seen: vector<integer> = [];
+  !type_carries_fn_or_iter(e, r, seen)
 }
 
 // `dead_store_accesses`' decline, read conservatively: `v` named only by its trio and as the

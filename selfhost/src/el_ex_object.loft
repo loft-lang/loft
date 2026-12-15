@@ -28,6 +28,7 @@ use diagnostics;
 use el_ex_if;
 use el_ex_stmt;
 use el_ex_method;
+use el_diag;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -47,6 +48,22 @@ pub fn unique_elm_type(e: el::El, assign: ir::TypeT, was: integer, dep: vector<i
 
 #long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
+  def = el::def(e, d);
+  ft0 = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
+  inner0 = match ft0 { TyVector { inner: vi0 } => vi0, _ => ir::TyReference { n: el_types::keyed_elem(ft0), dep: [] } };
+  prev_fv_eh = vars.enum_hint;
+  vars.enum_hint = match el_types::peel_link(inner0) {
+    TyEnum { n: ven } => ven,
+    TyReference { n: vrn } => if vrn >= 0 && el::def(e, vrn).def_type == el::DT_ENUM { vrn } else { -1 },
+    _ => -1
+  };
+  res = field_vector_inner(e, vars, v, r, d, fname, n);
+  vars.enum_hint = prev_fv_eh;
+  res
+}
+
+#long "inherited"
+fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
   // A `vector<T>?` field is built as its dense twin.
   ft = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
@@ -581,6 +598,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   probe_vars = el_vars::Vars { ..vars };
   probe_vars.expect_node = -1;
   probe_vars.expect = ir::TyUnknown { n: 0 };
+  probe_vars.enum_hint = -1;
   ref_len = len(e.refused);
   ref_at_len = len(e.refused_at);
   ref_in_len = len(e.refused_in);
@@ -724,6 +742,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   name = if qv != "" { qv } else { name0 };
   member = if qv != "" { "" } else { member0 };
   if base != null && (member == "" || el::use_exists(e, name)) {
+    if member != "" && el::use_exists(e, name) {
+      _ = el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, if lit_at >= 0 { lit_at } else { e.at });
+    }
     ud0 = el::qualified_def(e, name, member);
     if ud0 < 0 && member == "" && vars.enum_hint >= 0 {
       ud0 = el::variant_of(e, vars.enum_hint, name);
@@ -734,6 +755,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     el::refuse(e, "a qualified struct literal or an update");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  vis_at = if lit_at >= 0 { lit_at } else { e.at };
+  qual_refused = member != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, vis_at);
   d = el::qualified_def(e, name, member);
   if d < 0 && member == "" && vars.enum_hint >= 0 {
     d = el::variant_of(e, vars.enum_hint, name);
@@ -782,6 +805,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
     }
+  }
+  if !qual_refused && !el_diag::refuse_building_a_name_only_type(e, d, vis_at) {
+    _ = el_diag::check_visibility(e, if el::def(e, d).def_type == el::DT_ENUM_VALUE { "variant" } else { "literal" }, d, -1, vis_at);
   }
   el_ex_literal::name_fields(e, d, fields);
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
@@ -903,6 +929,9 @@ pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a c
 // whose closure half is a record read rather than the null sentinel (a field that can hold a
 // capture), and a fn local that ever held a closure (`fn_local_captures`).
 pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  if has_capturing_fn_ref(code) {
+    return true;
+  }
   match el_ir::unspan(code) {
     NdVar { n: v } => fn_local_captures(vars, v, 0),
     NdFnRef { def_nr: _, var, t: _ } => var >= 0 && var != el::NO_TYPE,
@@ -914,6 +943,20 @@ pub fn fn_ref_source_captures(e: el::El, vars: el_vars::Vars, code: ir::Node) ->
     // unless it is called there, `@FR-L-FieldCall`; a plain one brings no record.)
     _ => false
   }
+}
+
+fn has_capturing_fn_ref(n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdFnRef { var: w } => if w >= 0 && w != el::NO_TYPE { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if has_capturing_fn_ref(c) {
+      return true;
+    }
+  }
+  false
 }
 
 // The closure record a capturing lambda's value names: its `NdFnRef`'s var, -1 for none.
@@ -1006,7 +1049,8 @@ pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boo
       return true;
     }
     if d != v && d >= 0 && d < len(vars.vars) && !vars.vars[d].argument {
-      if el_types::base(el_vars::tp(vars, d)) is TyTuple || (el_types::base(el_vars::tp(vars, d)) is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
+      db = el_types::base(el_vars::tp(vars, d));
+      if (db is TyReference && vars.vars[d].name.starts_with("___clos")) || db is TyTuple || (db is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
         return true;
       }
     }
@@ -1453,8 +1497,15 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     // (A struct enum's only: a plain enum's qualified value keeps the path it had, which
     // wraps it in its position.)
     if vd >= 0 && (el::def(e, qd).returned[0] ?? ir::TyVoid) == ir::TyEnum { n: qd, is_ref: true, dep: [] } {
+      q_refused = match e.p.nodes[re!] {
+        SName { name: qln, member: qem } => qem != "" && el::use_exists(e, qln) && el_diag::check_qualified_visibility(e, el::get_source(e, qln), qln, qem, at),
+        _ => false
+      };
+      if !q_refused {
+        _ = el_diag::check_visibility(e, "variant", vd, -1, at);
+      }
       // (Read through the member access, the value carries its position as any member's does.)
-      qv = if match e.p.nodes[re!] { SName { member: em } => em != "", _ => false } { el_ex_name::unit_variant(e, vars, qd, vd) } else { el_ex_name::global_name(e, vars, -1, name) };
+      qv = el_ex_name::unit_variant(e, vars, qd, vd);
       if e.first_pass || qv.code is NdNull {
         return qv;
       }
@@ -1468,6 +1519,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     lm = match e.p.nodes[re!] { SName { member: lm2 } => lm2, _ => "" };
     ld = if lq != "" { el::qualified_def(e, lq, lm) } else { -1 };
     if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM && el::variant_of(e, ld, name) >= 0 {
+      _ = el_diag::check_qualified_visibility(e, el::get_source(e, lq), lq, lm, at);
       kept_lhint = vars.enum_hint;
       vars.enum_hint = ld;
       lv = el_ex_name::global_name(e, vars, el::get_source(e, lq), name);
@@ -1566,6 +1618,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       if ed >= 0 && el::def(e, ed).def_type == el::DT_ENUM && (el::def(e, ed).returned[0]) == ir::TyEnum { n: ed, is_ref: false, dep: [] } {
         a = attr_nr(el::def(e, ed), name);
         if a >= 0 {
+          pe_refused = em != "" && el::use_exists(e, en) && el_diag::check_qualified_visibility(e, el::get_source(e, en), en, em, at);
+          if !pe_refused {
+            _ = el_diag::check_visibility(e, "variant", ed, a, at);
+          }
           // Wrapped in the `.`'s position on the second pass, as every chain step is.
           val = el::def(e, ed).attributes[a]!.value[0];
           return ex(if e.first_pass { val } else { ir::NdSpan { pos: el::pos_at(e, at), inner: val } }, ir::TyEnum { n: ed, is_ref: false, dep: [] });
@@ -1639,6 +1695,16 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !literal_def(e, d) {
+    tvd_f = el_types::type_var(e, el_types::base(rt));
+    if tvd_f >= 0 {
+      if !e.first_pass {
+        tvn_f = el::def(e, tvd_f).name;
+        hi_f = tvn_f.find("#");
+        tv_short_f = if hi_f != null { tvn_f[0..hi_f!] } else { tvn_f };
+        el::diag_error(e, at, "generic type {tv_short_f}: field access requires a concrete type");
+      }
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
     refuse_known(e, x.tp, "a field of something other than a plain struct: {kind}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1673,6 +1739,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  _ = el_diag::check_visibility(e, "field", d, a, at);
   // A computed field (`constant`) reads its expression with the receiver in `$`'s place
   // (`replace_record_ref`), typed as the field with the receiver's deps.
   if def.attributes[a]!.constant {
@@ -1776,6 +1843,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   fa = attr_nr(el::def(e, found), name);
+  _ = el_diag::check_visibility(e, "field", found, fa, e.at);
   t = el::def(e, found).attributes[fa]!.typedef[0];
   for on in el_types::deps(x.tp) {
     t = el_types::with_deps(t, [on]);

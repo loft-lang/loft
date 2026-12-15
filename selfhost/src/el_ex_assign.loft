@@ -459,7 +459,16 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         tail_mark = e.unsettled_calls;
         outer_walk_mark = vars.walk_write_mark;
         vars.walk_write_mark = false;
+        if e.p.nodes[se!] is SIf || e.p.nodes[se!] is SMatch {
+          vars.stmt_pending = semi || s#index < len(stmts) - 1 || (result is TyVoid);
+        }
+        stmt_prev_eh = vars.enum_hint;
+        if semi || s#index < len(stmts) - 1 {
+          vars.enum_hint = -1;
+        }
         x = el_ex_stmt::statement(e, vars, se ?? 0, orelse);
+        vars.enum_hint = stmt_prev_eh;
+        vars.stmt_pending = false;
         if !e.first_pass && len(before_loop) > 0 && !(x.code is NdNull) {
           x = ex(el_ir::v_block(before_loop + [x.code], ir::TyVoid, "bound"), x.tp);
         }
@@ -766,12 +775,29 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
     l = l[..-1] + [el_convert::guard_range(e, l[-1], result, t, result is TyOptional)];
   }
-  arm_of_sibling = context == "else" || ((context == "if" || context == "match_arm") && !el_types::is_unknown(result));
+  arm_of_sibling = (context == "else" || context == "if" || context == "match_arm") && !el_types::is_unknown(result) && !(result is TyVoid);
   if arm_of_sibling && len(l) > 0 {
     abt = el_ex_tuple::arm_boxed_tuple(e, vars, l[-1]!, t, result);
     if abt != null {
       l = l[..-1] + [abt!.code];
       t = abt!.tp;
+    } else if !e.first_pass {
+      num_widen = (el_types::base(result) is TyInteger && (el_types::base(t) is TyFloat || el_types::base(t) is TySingle)) || (el_types::base(result) is TySingle && el_types::base(t) is TyFloat);
+      stmt_arm = vars.stmt_construct && (t is TyVoid || result is TyVoid);
+      tuple_join_ok = el_types::base(t) is TyTuple && el_types::base(result) is TyTuple && el_ex_if::join_tuple_arms(e, result, t) != null;
+      vec_empty_ok = el_types::base(result) is TyVector && el_ex_literal::syntax_tail_empty(e, n);
+      if !(t is TyNull || t is TyNever || el_types::is_unknown(t) || el_ex_if::ends_in_halt(e, l[-1]!) || el_ex_match::sibling_variants(e, t, result) || num_widen || (el_types::base(t) is TyRefVar) || (el_types::base(result) is TyRefVar) || stmt_arm || tuple_join_ok || vec_empty_ok) {
+        ca = el_convert::convert_admitting(e, vars, l[-1]!, t, result);
+        if ca != null {
+          l = l[..-1] + [ca!];
+          res_base = el_types::with_deps(el_types::base(result), el_types::deps(t));
+          t = if (t is TyOptional) || (result is TyOptional) { ir::TyOptional { inner: res_base } } else { res_base };
+        } else {
+          ctx_lbl = if context == "match_arm" { "a match arm" } else { context };
+          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on {ctx_lbl}");
+          t = result;
+        }
+      }
     }
   }
   // loft#1368 (`tail_is_borrowing_branch`, `@FR-F-Ret`): a record function whose tail is an
@@ -1469,6 +1495,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
     check_loop_source_write(e, vars, at, ir::NdVar { n: fb_known }, op, lsw_tp);
+    el_diag::check_iter_safety(e, vars, at, ir::NdVar { n: fb_known }, lsw_tp, op);
   }
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
   // loft#1540 — a whole-variable bind that VIEWS a value-const value makes the variable
@@ -1478,8 +1505,9 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
     mv = match e.p.nodes[target] { SName { name: mvn, member: mvm } => if mvm == "" { el_vars::var(vars, mvn) } else { -1 }, _ => -1 };
     if mv >= 0 {
       brhs = bound_rhs(r.code, mv);
+      is_amp_v = rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false };
       if brhs != null {
-        el_ex_base::mark_const_view(e, vars, mv, brhs!, false);
+        el_ex_base::mark_const_view(e, vars, mv, brhs!, is_amp_v);
       }
     }
   }
@@ -1928,6 +1956,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::mark_user_named(vars, trv, "parse_var_inner");
     }
   }
+  el_ex_place::guard_const_write(e, vars, at, target, op, rhs);
   // loft#1840 — the program's own append into a collection or a text, recorded on the local
   // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`).
   if op == "+=" {
@@ -2513,12 +2542,45 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(ir::NdNull, ir::TyVoid);
   }
   // `repoint_slot_param` (`@FR-B-Ref-Repoint`, `@FR-F-ParamRef`): `slot = &slot.f` on a `&S`
+  // A link to a CHILD record that is written whole later (`cur = &n.next; … cur = cur.next`):
+  // the bind holds the child's slot in `_slot_<name>_N` and reads the child through it; the
+  // write moves the next child into that slot (`OpMoveChildRec`) and reads it again.  The
+  // first pass records the write; the second pass's bind acts on it.
+  lkey = e.context * 65536 + v;
+  amp_live = ended_bind != v && vars.amp_places.contains(v);
+  slot_live = ended_bind != v && vars.slot_of.contains(v);
+  if ended_bind != v && !vars.vars[v].argument && op == "=" {
+    if amp_rhs {
+      is_fld_amp = match e.p.nodes[rhs!] {
+        SUnary { e: au } => au != null && (e.p.nodes[au!] is SMember),
+        _ => false
+      };
+      if is_fld_amp {
+        if !e.first_pass && !e.slot_link_field.contains(lkey) {
+          e.slot_link_field += [lkey];
+          if e.slot_link_other.contains(lkey) && e.slot_link_whole.contains(lkey) {
+            el::diag_error(e, at, "'{el_vars::written_name_of(vars, v)}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
+          }
+        }
+      } else if !e.first_pass && !e.slot_link_other.contains(lkey) {
+        e.slot_link_other += [lkey];
+        if e.slot_link_field.contains(lkey) && e.slot_link_whole.contains(lkey) {
+          el::diag_error(e, at, "'{el_vars::written_name_of(vars, v)}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
+        }
+      }
+    } else if !declaring && (amp_live || slot_live || (el_vars::tp(vars, v) is TyRefVar)) && !e.first_pass && !e.slot_link_whole.contains(lkey) {
+      e.slot_link_whole += [lkey];
+      if e.slot_link_field.contains(lkey) && e.slot_link_other.contains(lkey) {
+        el::diag_error(e, at, "'{el_vars::written_name_of(vars, v)}' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one place to land — keep the parent and write its field (`p.left = …`), or link only fields");
+      }
+    }
+  }
   // PARAMETER whose `S` is held out of line re-points the parameter to the FIELD — the field's
   // address in a cell of this frame (`OpSlotTag`), the parameter pointing at the cell
   // (`OpCreateStack`) — so a later read sees the child and a whole write is the field write.
   // A parameter is no local slot link: its whole write (`slot = slot.right`) is a plain bind,
   // as `slot_link_whole_write` declines an argument.
-  if amp_rhs && !e.first_pass && op == "=" && vars.vars[v].argument && binds::slot_link_def(e.b, el_vars::tp(vars, v)) != null {
+  if amp_rhs && !e.first_pass && op == "=" && (vars.vars[v].argument || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)) && binds::slot_link_def(e.b, el_vars::tp(vars, v)) != null {
     rx = expression(e, vars, rhs!);
     rfield = repoint_place(e, rx.code);
     if rfield != null {
@@ -2540,13 +2602,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     // (Any other place is bound as it always is; the read above minted nothing.)
   }
-  // A link to a CHILD record that is written whole later (`cur = &n.next; … cur = cur.next`):
-  // the bind holds the child's slot in `_slot_<name>_N` and reads the child through it; the
-  // write moves the next child into that slot (`OpMoveChildRec`) and reads it again.  The
-  // first pass records the write; the second pass's bind acts on it.
-  lkey = e.context * 65536 + v;
-  amp_live = ended_bind != v && vars.amp_places.contains(v);
-  slot_live = ended_bind != v && vars.slot_of.contains(v);
   if !amp_rhs && amp_live && e.first_pass && op == "=" && !e.slot_links.contains(lkey) && !vars.vars[v].argument {
     e.slot_links += [lkey];
   }
@@ -2814,6 +2869,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a rebound parameter of a heap type: `{el_vars::name_of(vars, v)}` from {syn_kind(e, rhs!)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  if (e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension) && ended_bind >= 0 && ended_bind == v && (el_vars::was_loop_var(vars, v) || (!el_types::is_collection(el_types::base(el_vars::tp(vars, v))) && !el_types::is_unknown(el_vars::tp(vars, v)))) {
+    v = el_ex_closure::rebind_after_block(e, vars, v, ir::TyUnknown { n: 0 }, el_ex_for::statement_end(e, at));
+    ended_bind = -1;
+  }
   // An empty literal rebinding a local takes the local's own type: a keyed local starts over
   // with no store, as its declaration does; a vector local gets a fresh one of its element.
   if el_ex_place::vec_lit_len(e, rhs!) == 0 {
@@ -3062,6 +3121,15 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.assign_target = outer_target;
   // `@FR-O-Borrow-Final`: a pass-1 bind of an untyped non-call read may be a view; record it so
   // `viewed_in_pass_one` declines in-place literal rebuilds on pass 2.
+  if e.first_pass && op == "=" && v >= 0 {
+    if el_types::is_unknown(x.tp) && !el_types::is_unknown(el_vars::tp(vars, v)) && !vars.annotated.contains(v) {
+      if !vars.pass1_untyped_bind.contains(v) {
+        vars.pass1_untyped_bind += [v];
+      }
+    } else if !el_types::is_unknown(x.tp) && vars.pass1_untyped_bind.contains(v) {
+      vars.pass1_untyped_bind = [for pub_v in vars.pass1_untyped_bind if pub_v != v { pub_v }];
+    }
+  }
   if e.first_pass && op == "=" && v >= 0 && el_types::is_unknown(x.tp) {
     uxc = el_ir::unspan(x.code);
     if (uxc is NdNull || reads_a_record_local(vars, x.code, v)) && !(uxc is NdCall || uxc is NdCallRef) && len(env_variable("LOFT_NO_UNRESOLVED_PASS1_VIEW")) == 0 {
@@ -3650,7 +3718,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `bind_text_link_kind`: a local bound to a text link records its kind — the store kind for
   // a text field or element, the variable kind for a text local's slot.
   // (A link to a nullable text local, `&text?`, is a text link of the variable kind too.)
-  if x.tp is TyRefVar && !vars.vars[v].argument && match x.tp { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false } {
+  if x.tp is TyRefVar && match x.tp { TyRefVar { inner } => el_types::base(inner) is TyText, _ => false } {
     // A copy of a store-kind link (`OpVarRef(t)`) is the store kind too.
     store = match el_ir::unspan(x.code) {
       NdCall { def_nr, args } => {
@@ -3659,15 +3727,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       },
       _ => false
     };
-    if !vars.text_links.contains(v) {
-      vars.text_links += [v];
-    }
-    if store && !vars.store_links.contains(v) {
-      vars.store_links += [v];
-    }
-    // (`set_store_text_link`: the variable flag the image carries.)
-    if store {
-      vars.vars[v].store_text_link = true;
+    el_ex_place::bind_text_link_kind(e, vars, at, v, store);
+    if !vars.vars[v].argument {
+      if !vars.text_links.contains(v) {
+        vars.text_links += [v];
+      }
+      if store && !vars.store_links.contains(v) {
+        vars.store_links += [v];
+      }
+      // (`set_store_text_link`: the variable flag the image carries.)
+      if store {
+        vars.vars[v].store_text_link = true;
+      }
     }
   }
   // `narrow_store_checks`: a `??` stored into a narrow local is guarded inside; any other value

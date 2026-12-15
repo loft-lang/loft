@@ -807,7 +807,14 @@ pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
     TyIndex { n } => "index<{el::def(e, n).name}>",
     TyHash { n } => "hash<{el::def(e, n).name}>",
     TyRoutine { n: _ } => "fn",
-    TyFunction { args, result } => "fn({join([for a in args { display_type_name(e, a) }], ", ")}) -> {display_type_name(e, result)}",
+    TyFunction { args, result, consts } => {
+      ps_d = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {display_type_name(e, a)}" } else { display_type_name(e, a) } }], ", ");
+      ret_ref_d = ((consts >> 32) & 1) == 1;
+      ret_const_d = ((consts >> 33) & 1) == 1;
+      res_d = if ret_ref_d { match result { TyRefVar { inner: rvi_d } => rvi_d, _ => result } } else { result };
+      pref_d = "{if ret_const_d { \"const \" } else { \"\" }}{if ret_ref_d { \"&\" } else { \"\" }}";
+      if result is TyVoid { "fn({ps_d})" } else { "fn({ps_d}) -> {pref_d}{display_type_name(e, res_d)}" }
+    },
     TyIterator { step } => "iterator<{display_type_name(e, step)}>",
     TyRewritten { inner } => display_type_name(e, inner),
     TyRadix { n } => "spatial<{el::def(e, n).name}>",
@@ -2869,7 +2876,7 @@ pub fn receives(e: el::El, m: integer, tn: integer) -> boolean {
     return true;
   }
   declared = type_def_nr(e, el_types::peel_link(d.attributes[0].typedef[0]));
-  declared < 0 || declared == tn
+  declared < 0 || declared == tn || (tn >= 0 && el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent == declared) || (declared >= 0 && tn >= 0 && el::method_family(e, declared) == el::method_family(e, tn))
 }
 
 // `Parser::divisor_proof_from_condition`: `v != 0` proves `v` non-zero in the then arm, `v == 0`
@@ -3123,6 +3130,20 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   if vars.const_loop_root >= 0 {
     if view_type(el_vars::tp(vars, lv)) {
       el_vars::set_value_const(vars, lv, "mark_const_view");
+      if vars.foreign_bound.contains(vars.const_loop_root) && !vars.foreign_bound.contains(lv) {
+        vars.foreign_bound += [lv];
+      }
+      rnm = el_vars::written_name_of(vars, vars.const_loop_root);
+      origin = "{if vars.vars[vars.const_loop_root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'";
+      for cv in vars.const_view_vars {
+        if cv == vars.const_loop_root {
+          origin = vars.const_view_places[cv#index] ?? origin;
+        }
+      }
+      if !vars.const_view_vars.contains(lv) {
+        vars.const_view_vars += [lv];
+        vars.const_view_places += [origin];
+      }
     }
     vars.const_loop_root = -1;
   }
@@ -3178,13 +3199,97 @@ pub fn view_type(t: ir::TypeT) -> boolean {
 // `Parser::mark_const_view` (loft#1540): `view` reads out of a value-const place — a projection,
 // a `&` link, a loop's elements (`bare`) — so it is read-only too.  (The foreign-data and the
 // const-field reaches, `@FR-Const-Foreign` and `frozen_through`, are not carried yet.)
+pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_leaf: boolean) -> text {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      if len(block[0].operators) > 0 {
+        return frozen_field_origin(e, vars, block[0].operators[-1]!, include_leaf);
+      }
+      return "";
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        return frozen_field_origin(e, vars, items[-1]!, include_leaf);
+      }
+      return "";
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if len(args) > 0 {
+        inner_frz = frozen_field_origin(e, vars, args[0]!, true);
+        if inner_frz != "" {
+          return inner_frz;
+        }
+      }
+      if include_leaf && (nm == "OpGetField" || (nm.starts_with("OpGet") && nm != "OpGetVector" && nm != "OpGetRecord" && nm != "OpGetHash" && nm != "OpGetSorted" && nm != "OpGetIndex" && nm != "OpGetRadix")) && len(args) >= 2 {
+        off = match el_ir::unspan(args[1]!) { NdInt { n: o } => o, _ => -1 };
+        base_n = el_ir::unspan(args[0]!);
+        base_d = -1;
+        match base_n {
+          NdVar { n: bv } => if bv >= 0 && bv < len(vars.vars) {
+            base_d = type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
+          },
+          NdCall { def_nr: bd, args: ba } => {
+            if el::def(e, bd).name == "OpGetField" && len(ba) == 3 {
+              kt = match el_ir::unspan(ba[2]!) { NdInt { n: k } => k, _ => -1 };
+              for dd in e.b.data.definitions {
+                if (dd.def_type == el::DT_STRUCT || dd.def_type == el::DT_ENUM_VALUE) && dd.known_type == kt {
+                  base_d = dd#index;
+                  break;
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+        if base_d >= 0 && off >= 0 {
+          for fa in el::def(e, base_d).attributes {
+            if !fa.hidden && field_position(e, base_d, fa.name) == off && fa.value_const {
+              if el::def(e, base_d).name.starts_with("__closure_") {
+                return "closure:{fa.name}";
+              }
+              return "value-const field '{el::def(e, base_d).name}.{fa.name}'";
+            }
+          }
+        }
+      }
+      ""
+    },
+    _ => ""
+  }
+}
+
 pub fn mark_const_view(e: el::El, vars: el_vars::Vars, view: integer, source: ir::Node, bare: boolean) {
   if view < 0 || view >= len(vars.vars) || !view_type(el_vars::tp(vars, view)) {
+    return;
+  }
+  frz = frozen_field_origin(e, vars, source, true);
+  if frz != "" && !frz.starts_with("closure:") {
+    el_vars::set_value_const(vars, view, "mark_const_view");
+    if !vars.const_view_vars.contains(view) {
+      vars.const_view_vars += [view];
+      vars.const_view_places += [frz];
+    }
     return;
   }
   root = const_view_root(e, source, bare);
   if root >= 0 && root < len(vars.vars) && vars.vars[root].value_const {
     el_vars::set_value_const(vars, view, "mark_const_view");
+    if vars.foreign_bound.contains(root) && !vars.foreign_bound.contains(view) {
+      vars.foreign_bound += [view];
+    }
+    rnm = el_vars::written_name_of(vars, root);
+    origin = "{if vars.vars[root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'";
+    for cv in vars.const_view_vars {
+      if cv == root {
+        origin = vars.const_view_places[cv#index] ?? origin;
+      }
+    }
+    if !vars.const_view_vars.contains(view) {
+      vars.const_view_vars += [view];
+      vars.const_view_places += [origin];
+    }
   }
 }
 

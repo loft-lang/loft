@@ -176,6 +176,18 @@ pub struct SlotFrame {
   pub frame: integer
 }
 
+pub struct ClosureArgSite {
+  pub callee: integer,
+  pub arg: integer,
+  pub pos: ir::Position,
+}
+
+pub struct SubruleCallSite {
+  pub callee: integer,
+  pub name: text,
+  pub at: integer,
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -383,6 +395,13 @@ pub struct El {
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
+  pub closure_args: vector<ClosureArgSite> = [],
+  pub subrule_calls: vector<SubruleCallSite> = [],
+  pub referenced_members: vector<text> = [],
+  pub referenced_members_seen: vector<text> = [],
+  pub slot_link_field: vector<integer> = [],
+  pub slot_link_other: vector<integer> = [],
+  pub slot_link_whole: vector<integer> = [],
   pub returned_ref_ool: vector<integer> = [],
   pub stored_ref_targets: vector<integer> = [],
   pub lib_dirs: vector<text> = [],
@@ -1046,7 +1065,7 @@ fn shared_with(el: El, lib: integer, name: text, d: integer, into: integer) -> b
 
 // `Data::is_private_import`: `key` of `source` is a plain import of `d`, not a definition
 // written in that source's own file.
-fn is_private_import(el: El, source: integer, key: text, d: integer) -> boolean {
+pub fn is_private_import(el: El, source: integer, key: text, d: integer) -> boolean {
   p = el.private["{source}\t{key}"];
   if p == null || p.nr != d {
     return false;

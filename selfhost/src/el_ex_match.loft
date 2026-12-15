@@ -37,6 +37,7 @@ use el_ex_deliver;
 use el_ex_loop;
 use el_ex_tuple;
 use el_ex_proof;
+use el_diag;
 
 // One parsed arm: its condition (null for a wildcard), its code and its type.
 // The pattern a `name @ <pattern>` or `name: <pattern>` capture tests, or -1 for any other
@@ -45,6 +46,30 @@ fn capture_of(e: el::El, pn: integer) -> integer {
   match e.p.nodes[pn] {
     PCap { pat: cp } => if cp != null { cp! } else { -1 },
     _ => -1
+  }
+}
+
+fn collect_plain_enum_cov(e: el::El, st: ir::TypeT, pn: integer, cov: &vector<text>) {
+  en = match st { TyEnum { n } => n, _ => -1 };
+  if en < 0 || pn < 0 {
+    return;
+  }
+  match e.p.nodes[pn] {
+    PName { name, member, fields, braces } => {
+      vnm = if member != "" { member } else { name };
+      if len(fields) == 0 && !braces && attr_nr(el::def(e, en), vnm) >= 0 && !cov.contains(vnm) {
+        cov += [vnm];
+      }
+    },
+    PGroup { seqs, quant } => if quant == "" {
+      for s in seqs {
+        items = match e.p.nodes[s] { PSeq { items: its } => its, _ => [s] };
+        if len(items) == 1 {
+          collect_plain_enum_cov(e, st, items[0]!, cov);
+        }
+      }
+    },
+    _ => {}
   }
 }
 
@@ -178,6 +203,19 @@ pub fn match_subject(e: el::El, vars: el_vars::Vars, t: ir::TypeT) -> integer {
 // (`@FR-T-Chk-Vec`: a match answering into an expected vector hands that type to its `if` arms,
 // `arm_expect`, for as long as its arms are read.)
 pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
+  is_stmt = vars.stmt_pending;
+  vars.stmt_pending = false;
+  prev_stmt = vars.stmt_construct;
+  vars.stmt_construct = is_stmt;
+  prev_eh = vars.enum_hint;
+  arm_eh = if node >= 0 && vars.expect_node == node {
+    match el_types::peel_link(vars.expect) {
+      TyEnum { n: men } => men,
+      TyReference { n: mrn } => if mrn >= 0 && el::def(e, mrn).def_type == el::DT_ENUM { mrn } else { prev_eh },
+      _ => prev_eh
+    }
+  } else { prev_eh };
+  vars.enum_hint = -1;
   // (Kept in an `Ex`: a struct-enum field read into a local is a VIEW the write below
   // overwrites, `view-written-back`.)
   kept_arm = ex(ir::NdNull, vars.arm_expect);
@@ -185,8 +223,10 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
   for ua in arms {
     match e.p.nodes[ua] { SArm { pats: ups } => { for up in ups { el_ex_place::unqualify_pattern(e, up); } }, _ => {} }
   }
-  r = match_expr_inner(e, vars, subject, arms, node);
+  r = match_expr_inner(e, vars, subject, arms, node, arm_eh);
   vars.arm_expect = kept_arm.tp;
+  vars.enum_hint = prev_eh;
+  vars.stmt_construct = prev_stmt;
   r
 }
 
@@ -264,7 +304,7 @@ fn subject_literal(n: ir::Node) -> boolean {
 }
 
 #long "inherited"
-fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1) -> Ex {
+fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1, arm_eh: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_match");
   }
@@ -272,6 +312,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // A bind's right-hand side (`r = match …`): Rust writes each arm into the destination.
   at_bind = node >= 0 && vars.expect_node == node && vars.assign_target >= 0;
   x = el_ex_assign::expression(e, vars, subject);
+  vars.enum_hint = arm_eh;
   // (`match_subject`: what the match is over, as Rust's trace prints it — compared per site.
   // Rust prints the subject expression's own type, a `&` parameter's `RefVar` included.)
   if el_trace::on() {
@@ -394,6 +435,9 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   hoisted_caps: vector<ir::Node> = [];
   // `match_void_arm`: an arm that finishes without a value.
   void_arm = false;
+  unreported_void_arm = false;
+  void_arm_at = -1;
+  covered: vector<text> = [];
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
@@ -404,6 +448,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         binding_arm = false;
         alts: vector<el_ex_pattern::VAlt> = [];
         cap_proof: vector<el_vars::Proven> = [];
+        arm_cov: vector<text> = [];
         // A variant pattern's field sub-patterns' test, folded as a guard is.
         fcond: ir::Node? = null;
         if sd >= 0 {
@@ -445,6 +490,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           aliases = cap_names + va!.aliases;
           alts = va!.alts;
           fcond = va!.fcond;
+          arm_cov = va!.covered;
         } else if e.first_pass && el_types::is_unknown(st) {
           // (`subject_unresolved`: on the first pass a subject whose enum is not typed yet still
           // has its arms read — each variant pattern's field binds its `_mv_<name>_N` at
@@ -495,6 +541,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           bnames: vector<el_vars::VarName> = [];
           bvar = pattern_bind(vars, match e.p.nodes[pats[0]!] { PCap { name: cpn } => cpn, _ => "" }, st, bnames);
           if enum_subject {
+            collect_plain_enum_cov(e, st, cpat, arm_cov);
             hoisted_caps += [el_ir::v_set(bvar, ir::NdVar { n: v })];
           } else {
             binds = [el_ir::v_set(bvar, ir::NdVar { n: v })];
@@ -514,10 +561,20 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
             } else {
               cond = el_ir::v_if(cond!, ir::NdBoolean { b: true }, c!);
             }
+            if enum_subject {
+              collect_plain_enum_cov(e, st, pn, arm_cov);
+            }
           }
         }
         if wild {
           cond = null;
+        }
+        if guard == null && !wild {
+          for cvn in arm_cov {
+            if !covered.contains(cvn) {
+              covered += [cvn];
+            }
+          }
         }
         if fcond != null && guard == null {
           gc = if len(binds) > 0 { el_ir::v_block(binds + [fcond!], ir::TyBoolean, "match_guard") } else { fcond! };
@@ -559,11 +616,18 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         // (An open tuple result — a `null` member, loft#1682 — expects nothing of the next arm:
         // the arms join member by member below.)
-        expected = if unsettled(result) || el_ex_if::open_tuple(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+        was_unsettled = unsettled(result);
+        expected = if was_unsettled || el_ex_if::open_tuple(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         facts = el_ex_proof::assume_guard(e, vars, ug);
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
+        if was_unsettled && el_types::base(b.tp) is TyVoid && !el_ex_if::ends_in_halt(e, b.code) {
+          unreported_void_arm = true;
+          if void_arm_at < 0 {
+            void_arm_at = if body != null { el_ex_null::node_start(e, body!) } else { e.p.nodes[an].at };
+          }
+        }
         // (An arm read against its siblings' struct enum answers in the enum — `block_result`
         // converts a variant tail to the expectation: `Mul { … }` after a `Num` and an `Add` arm
         // is typed `Expr`, the arm's block too.)
@@ -813,6 +877,23 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
   if e.first_pass || (!scalar_subject && !enum_subject && sd < 0) {
     return ex(ir::NdNull, p1_res);
+  }
+  if !vars.stmt_construct && unreported_void_arm && !(el_types::base(result) is TyVoid || el_types::base(result) is TyNull || el_types::base(result) is TyNever || el_types::is_unknown(result)) {
+    el::diag_error(e, if void_arm_at >= 0 { void_arm_at } else { e.at }, "expected {el_ex_base::display_type_name(e, result)}, got void on a match arm — this `match` is used as a VALUE, so every arm has to produce one; give the arm a value, or make the `match` a statement by ending it with `;`");
+  }
+  en_chk = if sd >= 0 { sd } else if enum_subject { match st { TyEnum { n: een } => een, _ => -1 } } else { -1 };
+  if !any_wild && en_chk >= 0 && !starts_with(el::def(e, en_chk).name, "__nullable<") {
+    missing: vector<text> = [];
+    for eva in el::def(e, en_chk).attributes {
+      evat = el_types::base(eva.typedef[0] ?? ir::TyVoid);
+      if !eva.hidden && !eva.name.starts_with("__") && !(evat is TyRoutine || evat is TyFunction) && !covered.contains(eva.name) {
+        missing += [eva.name];
+      }
+    }
+    if len(missing) > 0 {
+      mat_ex = if node >= 0 { e.p.nodes[node].at } else { e.at };
+      el::diag_error(e, mat_ex, "match on {el::def(e, en_chk).name} is not exhaustive — missing: {missing.join(\", \")}; add the missing variants or a '_ =>' wildcard");
+    }
   }
   // A text answer is a value like any other — at a tail its arms take the per-arm accumulator, as
   // an operand it is read as it stands; bound to a local each arm is written into it
@@ -1548,6 +1629,9 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           el_vars::restore_name(vars, al.name, al.nr);
         }
         if done {
+          if !wild && an#index + 1 < len(arms) && !e.first_pass {
+            el::diag_error(e, e.p.nodes[arms[an#index + 1]!].at, "this pattern matches every {el::def(e, pd).name}, so the arm after it can never be selected — move it to the end");
+          }
           break;
         }
       },

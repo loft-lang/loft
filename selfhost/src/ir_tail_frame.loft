@@ -15,6 +15,93 @@ pub fn off() -> boolean {
   (env_variable("LOFT_NO_TAIL_SELF") ?? "0") != "0"
 }
 
+pub fn warn_off() -> boolean {
+  off() || (env_variable("LOFT_NO_TAIL_WARN") ?? "") != ""
+}
+
+pub struct TailCallSite {
+  pub args: vector<ir::Node>,
+  pub pos: ir::Position,
+}
+
+pub struct TailReject {
+  pub kind: integer, // 0=ok/no tail call, 1=result, 2=amp_local, 3=non_dbref_param, 4=owned_arg, 5=blocked
+  pub param_idx: integer,
+  pub local_nr: integer,
+  pub pos: ir::Position,
+}
+
+fn node_pos_or(n: ir::Node, fallback: ir::Position) -> ir::Position {
+  match n {
+    NdSpan { pos } => pos,
+    _ => fallback
+  }
+}
+
+pub fn admit_frame_detail(b: ir::Bundle, f: ir::Function, result: ir::TypeT, code: ir::Node, params: vector<integer>, d: integer, def_pos: ir::Position) -> TailReject {
+  ok = TailReject { kind: 0, param_idx: -1, local_nr: -1, pos: def_pos };
+  if warn_off() {
+    return ok;
+  }
+  sites = tail_call_sites(b, code, d, f, def_pos);
+  if len(sites) == 0 {
+    return ok;
+  }
+  first_pos = sites[0]!.pos;
+  rb = cgen_types::base(result);
+  delivered = by_value(result) || rb is TyVoid || rb is TyNull || rb is TyText;
+  match rb {
+    TyTuple { elems } => {
+      all = true;
+      for e in elems {
+        if !by_value(e) {
+          all = false;
+        }
+      }
+      if all {
+        delivered = true;
+      }
+    },
+    _ => {}
+  }
+  if !delivered {
+    return TailReject { kind: 1, param_idx: -1, local_nr: -1, pos: first_pos };
+  }
+  for x in f.variables {
+    if cgen_types::base(x.type_def[0] ?? ir::TyVoid) is TyRefVar && !x.argument {
+      return TailReject { kind: 2, param_idx: -1, local_nr: x#index, pos: first_pos };
+    }
+  }
+  for site in sites {
+    call = site.args;
+    for p in params {
+      i = p#index;
+      tp = var_type(f, p);
+      if is_scalar(tp) {
+        continue;
+      }
+      arg = call[i];
+      if arg == null {
+        continue;
+      }
+      if is_var(arg!, p) {
+        continue;
+      }
+      apos = node_pos_or(arg!, site.pos);
+      if !is_dbref_slot(cgen_types::base(tp)) {
+        return TailReject { kind: 3, param_idx: p, local_nr: -1, pos: apos };
+      }
+      if !part_of_params(b, arg!, params, code, 0) {
+        return TailReject { kind: 4, param_idx: p, local_nr: -1, pos: apos };
+      }
+    }
+  }
+  if blocked(code) {
+    return TailReject { kind: 5, param_idx: -1, local_nr: -1, pos: first_pos };
+  }
+  ok
+}
+
 // `declared_params`: the attributes that are not hidden, as variable numbers.
 pub fn declared_params(def: ir::Definition) -> vector<integer> {
   [for a in def.attributes if !a.hidden { a#index }]
@@ -361,18 +448,41 @@ pub fn void_tail(b: ir::Bundle, ops: vector<ir::Node>) -> integer {
 
 struct Finder {
   d: integer,
+  cur_pos: ir::Position,
   out: vector<vector<ir::Node>>,
+  sites: vector<TailCallSite>,
 }
 
 // `tail_calls`: the arguments of every self-call in tail position of `code`.
 pub fn tail_calls(b: ir::Bundle, code: ir::Node, d: integer, f: ir::Function) -> vector<vector<ir::Node>> {
-  s = Finder { d: d, out: [] };
+  p0 = ir::Position { file: "", line: 0, pos: 0 };
+  s = Finder { d: d, cur_pos: p0, out: [], sites: [] };
   match scope_fn::unspan(code) {
     NdBlock { block } => fd_ops(b, f, block[0]!.operators, true, s),
     NdInsert { items } => fd_ops(b, f, items, true, s),
     _ => {}
   }
   s.out
+}
+
+pub fn tail_call_sites(b: ir::Bundle, code: ir::Node, d: integer, f: ir::Function, def_pos: ir::Position) -> vector<TailCallSite> {
+  s = Finder { d: d, cur_pos: def_pos, out: [], sites: [] };
+  match code {
+    NdSpan { pos, inner } => {
+      s.cur_pos = pos;
+      match scope_fn::unspan(inner) {
+        NdBlock { block } => fd_ops(b, f, block[0]!.operators, true, s),
+        NdInsert { items } => fd_ops(b, f, items, true, s),
+        _ => {}
+      }
+    },
+    _ => match scope_fn::unspan(code) {
+      NdBlock { block } => fd_ops(b, f, block[0]!.operators, true, s),
+      NdInsert { items } => fd_ops(b, f, items, true, s),
+      _ => {}
+    }
+  }
+  s.sites
 }
 
 fn fd_ops(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, in_value: boolean, s: Finder) {
@@ -400,7 +510,12 @@ fn fd_ops(b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, in_value: boole
 
 fn fd_deliver(b: ir::Bundle, f: ir::Function, v: ir::Node, x: integer, s: Finder) {
   match v {
-    NdSpan { inner } => fd_deliver(b, f, inner, x, s),
+    NdSpan { pos, inner } => {
+      prev = s.cur_pos;
+      s.cur_pos = pos;
+      fd_deliver(b, f, inner, x, s);
+      s.cur_pos = prev;
+    },
     NdSet { var, inner } => if var == x { fd_value(b, f, inner, s); } else { fd_statement(b, f, v, s); },
     NdIf { t, f: e } => {
       fd_deliver(b, f, t, x, s);
@@ -411,7 +526,15 @@ fn fd_deliver(b: ir::Bundle, f: ir::Function, v: ir::Node, x: integer, s: Finder
       for op in ops {
         i = op#index;
         if two_step(ops, i, x, f) >= 0 && scope_fn::unspan(op) is NdSet {
-          match scope_fn::unspan(op) { NdSet { inner } => fd_value(b, f, inner, s), _ => {} }
+          match op {
+            NdSpan { pos: sp_p } => {
+              prev2 = s.cur_pos;
+              s.cur_pos = sp_p;
+              match scope_fn::unspan(op) { NdSet { inner } => fd_value(b, f, inner, s), _ => {} }
+              s.cur_pos = prev2;
+            },
+            _ => match scope_fn::unspan(op) { NdSet { inner } => fd_value(b, f, inner, s), _ => {} }
+          }
         } else if writes_place(op, x) {
           fd_deliver(b, f, op, x, s);
         } else {
@@ -425,8 +548,18 @@ fn fd_deliver(b: ir::Bundle, f: ir::Function, v: ir::Node, x: integer, s: Finder
 
 fn fd_value(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
   match v {
-    NdSpan { inner } => fd_value(b, f, inner, s),
-    NdCall { def_nr, args } => if def_nr == s.d { s.out += [args]; } else { fd_statement(b, f, v, s); },
+    NdSpan { pos, inner } => {
+      prev = s.cur_pos;
+      s.cur_pos = pos;
+      fd_value(b, f, inner, s);
+      s.cur_pos = prev;
+    },
+    NdCall { def_nr, args } => if def_nr == s.d {
+      s.out += [args];
+      s.sites += [TailCallSite { args: args, pos: s.cur_pos }];
+    } else {
+      fd_statement(b, f, v, s);
+    },
     NdIf { t, f: e } => {
       fd_value(b, f, t, s);
       fd_value(b, f, e, s);
@@ -440,7 +573,12 @@ fn fd_value(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
 
 fn fd_statement(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
   match v {
-    NdSpan { inner } => fd_statement(b, f, inner, s),
+    NdSpan { pos, inner } => {
+      prev = s.cur_pos;
+      s.cur_pos = pos;
+      fd_statement(b, f, inner, s);
+      s.cur_pos = prev;
+    },
     NdReturn { inner } => fd_value(b, f, inner, s),
     NdBlock { block } => fd_ops(b, f, block[0]!.operators, false, s),
     _ => {

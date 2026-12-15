@@ -98,6 +98,16 @@ struct VW {
   bound_at: vector<integer>,
   // The deepest element-read count below each open view's root, -1 unknown.
   view_depth: vector<integer>,
+  idx_has: vector<boolean>,
+  idx_run: vector<integer>,
+  idx_val: vector<integer>,
+  step_var: integer,
+  step_c: vector<integer>,
+  step_f: vector<integer>,
+  step_depth: integer,
+  step_idx_has: boolean,
+  step_idx_run: integer,
+  step_idx_val: integer,
   // Whole-container `_mv_` bindings (`whole_container`, view_walk.rs:1541): -1 none.
   wc_c: vector<integer>,
   wc_f: vector<integer>,
@@ -150,6 +160,9 @@ struct VW {
 struct Snap {
   open: vector<Entry>,
   view_depth: vector<integer>,
+  idx_has: vector<boolean>,
+  idx_run: vector<integer>,
+  idx_val: vector<integer>,
   shaken: vector<integer>,
   shaken_by: vector<integer>,
   maybe_own: vector<boolean>,
@@ -162,7 +175,11 @@ struct Root {
   c: integer,
   f: integer,
   depth: integer,
-  hops: vector<integer>
+  hops: vector<integer>,
+  has_outer_idx: boolean,
+  outer_idx_has: boolean,
+  outer_idx_run: integer,
+  outer_idx_val: integer,
 }
 
 // The callee half of `@FR-B-Disturb` for the whole program, built once before `check`'s loop
@@ -323,6 +340,16 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     open: [],
     bound_at: [for _ in 0..n { -1 }],
     view_depth: [for _ in 0..n { -1 }],
+    idx_has: [for _ in 0..n { false }],
+    idx_run: [for _ in 0..n { ANY }],
+    idx_val: [for _ in 0..n { 0 }],
+    step_var: -1,
+    step_c: [],
+    step_f: [],
+    step_depth: 0,
+    step_idx_has: false,
+    step_idx_run: ANY,
+    step_idx_val: 0,
     wc_c: [for _ in 0..n { -1 }],
     wc_f: [for _ in 0..n { -1 }],
     vlink: [for _ in 0..n { false }],
@@ -362,6 +389,9 @@ fn snap(w: VW) -> Snap {
   Snap {
     open: [for e in w.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }],
     view_depth: [for x in w.view_depth { x }],
+    idx_has: [for x in w.idx_has { x }],
+    idx_run: [for x in w.idx_run { x }],
+    idx_val: [for x in w.idx_val { x }],
     shaken: [for x in w.shaken { x }],
     shaken_by: [for x in w.shaken_by { x }],
     maybe_own: [for x in w.maybe_own { x }],
@@ -372,6 +402,9 @@ fn snap(w: VW) -> Snap {
 fn restore(w: VW, s: Snap) {
   w.open = [for e in s.open { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.view_depth = [for x in s.view_depth { x }];
+  w.idx_has = [for x in s.idx_has { x }];
+  w.idx_run = [for x in s.idx_run { x }];
+  w.idx_val = [for x in s.idx_val { x }];
   w.shaken = [for x in s.shaken { x }];
   w.shaken_by = [for x in s.shaken_by { x }];
   w.maybe_own = [for x in s.maybe_own { x }];
@@ -443,7 +476,18 @@ fn merge(a: Snap, b: Snap) -> Snap {
       pb[x#index] = true;
     }
   }
-  Snap { open: open, view_depth: depth, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb }
+  ih: vector<boolean> = [for x in a.idx_has { false }];
+  ir_vec: vector<integer> = [for x in a.idx_run { ANY }];
+  iv_vec: vector<integer> = [for x in a.idx_val { 0 }];
+  for x in a.idx_has {
+    i = x#index;
+    if x && b.idx_has[i]! && a.idx_run[i]! == b.idx_run[i]! && a.idx_val[i]! == b.idx_val[i]! {
+      ih[i] = true;
+      ir_vec[i] = a.idx_run[i]!;
+      iv_vec[i] = a.idx_val[i]!;
+    }
+  }
+  Snap { open: open, view_depth: depth, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb }
 }
 
 fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
@@ -719,15 +763,33 @@ fn vdepth(w: VW, v: integer) -> integer {
 // `shake_places_at` (`shake_places_keyed` at a minimum depth): every open view of `(c, f)` at
 // least `min` element reads below its root is shaken; a record made at the loop head is
 // provisional (`record_cause`).
-fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean) {
+fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean, reach: integer = -1, has_idx: boolean = false, idx_run: integer = ANY, idx_val: integer = 0) {
+  spared_v: vector<integer> = [];
+  spared_sh: vector<integer> = [];
+  spared_by: vector<integer> = [];
+  if has_idx {
+    for e in w.open {
+      if e.c == c && in_range(w, e.view) && w.idx_has[e.view]! && w.idx_run[e.view]! == idx_run && w.idx_val[e.view]! != idx_val && !scope_fn::has(spared_v, e.view) {
+        spared_v += [e.view];
+        spared_sh += [w.shaken[e.view]!];
+        spared_by += [w.shaken_by[e.view]!];
+      }
+    }
+  }
+  eff_min = if w.cause == REASSIGNED || w.cause == RELEASED { min } else if min < 1 { 1 } else { min };
   for e in w.open {
     // `names_container_itself`: a binding of the container itself is not inside it.
     if w.vlink[e.view]! && w.wc_c[e.view]! == c || !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
       continue;
     }
-    if e.c == c && (e.f == f || e.f == ANY || f == ANY) && vdepth(w, e.view) >= min {
-      shake_view(w, e.view, c, min);
+    raw_d = w.view_depth[e.view] ?? -1;
+    if e.c == c && (e.f == f || e.f == ANY || f == ANY) && vdepth(w, e.view) >= eff_min && (reach < 0 || raw_d < 0 || raw_d <= reach) {
+      shake_view(w, e.view, c, eff_min);
     }
+  }
+  for sv in spared_v {
+    w.shaken[sv] = spared_sh[sv#index]!;
+    w.shaken_by[sv] = spared_by[sv#index]!;
   }
 }
 
@@ -826,37 +888,51 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
   f = field;
   depth = 0;
   hops: vector<integer> = [];
+  has_outer_idx = false;
+  outer_idx_has = false;
+  outer_idx_run = ANY;
+  outer_idx_val = 0;
   for _ in 0..16 {
     k = first_entry(w, c);
-    if k < 0 {
-      return Root { c: c, f: f, depth: depth, hops: hops };
+    use_step = k < 0 && w.step_var == c && len(w.step_c) > 0;
+    if k < 0 && !use_step {
+      return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
-    outer = w.open[k]!.c;
-    outer_field = w.open[k]!.f;
+    outer = if use_step { w.step_c[0]! } else { w.open[k]!.c };
+    outer_field = if use_step { w.step_f[0]! } else { w.open[k]!.f };
     if outer == c || scope_fn::is_compiler_generated(w.f, outer) {
-      return Root { c: c, f: f, depth: depth, hops: hops };
+      return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
     if w.maybe_own[c] ?? false {
       hops += [c, f];
     }
-    od = w.view_depth[c] ?? -1;
+    od = if use_step { w.step_depth } else { w.view_depth[c] ?? -1 };
     outer_depth = if od < 0 { 0 } else { od };
     f = if outer_depth == 0 { opt_vr_disturb::add_offset(outer_field, f) } else { outer_field };
+    if outer_depth > 0 && !has_outer_idx {
+      has_outer_idx = true;
+      outer_idx_has = if use_step { w.step_idx_has } else { w.idx_has[c] ?? false };
+      outer_idx_run = if use_step { w.step_idx_run } else { w.idx_run[c] ?? ANY };
+      outer_idx_val = if use_step { w.step_idx_val } else { w.idx_val[c] ?? 0 };
+    }
     depth += outer_depth;
     c = outer;
   }
-  Root { c: c, f: f, depth: depth, hops: hops }
+  Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val }
 }
 
 // `shake_deeper_through_views`: the views deeper than `depth` at `(c, f)`, and, where the place
 // lies inside an open view, at the place that view names (`through_views`).  `sure` false: the
 // field stands for a run of slots this walk cannot size, so the place it names through a view is
 // the whole root.
-fn shake_deeper(w: VW, c: integer, f: integer, depth: integer, sure: boolean) {
-  shake_at(w, c, f, depth + 1, false);
+fn shake_deeper(w: VW, c: integer, f: integer, depth: integer, sure: boolean, deepest: integer = -1, has_idx: boolean = false, idx_run: integer = ANY, idx_val: integer = 0) {
+  use_reach = deepest >= 0 && env_variable("LOFT_NO_GROWTH_REACH") == null;
+  r1 = if use_reach { deepest + 1 } else { -1 };
+  shake_at(w, c, f, depth + 1, false, reach: r1, has_idx: has_idx, idx_run: idx_run, idx_val: idx_val);
   r = resolve(w, c, f);
   if r.c != c {
-    shake_at(w, r.c, if sure { r.f } else { ANY }, r.depth + depth + 1, false);
+    r2 = if use_reach { r.depth + deepest + 1 } else { -1 };
+    shake_at(w, r.c, if sure { r.f } else { ANY }, r.depth + depth + 1, false, reach: r2);
   }
 }
 
@@ -943,49 +1019,58 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+      p_arg = -1;
       w.cause = RESHAPED;
       if nm == "OpRemove" {
         p = arg_place(b, args, 1);
+        p_arg = 1;
       } else if nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" {
         p = arg_place(b, args, 0);
+        p_arg = 0;
         // `released_children` (a moved child record) and the `OpClearVector` rebuild.
         w.cause = if nm == "OpMoveChildRec" { RELEASED } else if nm == "OpClearVector" { REASSIGNED } else { RESHAPED };
       } else if nm == "OpHashRemove" {
         q = arg_place(b, args, 0);
         if q.v >= 0 && q.f == ANY && q.depth == 0 && scope_fn::is_keyed(scope_fn::tp(w.f, q.v)) {
           p = q;
+          p_arg = 0;
         }
       } else if nm == "OpSetChildRec" && len(args) == 3 {
         p = arg_place(b, args, 0);
+        p_arg = 0;
         vb = scope_fn::unspan(args[1]!);
         // A child slot given a value releases the record it held (`released_children`).
         w.cause = RELEASED;
         if p.v >= 0 && ((vb is NdBlock) || (vb is NdInsert)) {
           // An overwrite of the child slot (4 bytes), one level in.
           w.cause = OVERWRITTEN;
+          ri0 = root_elem_idx(b, args[0]!);
           for sl in overwritten_slots(w, p.v, p.f, 4) {
-            shake_deeper(w, p.v, sl, p.depth + 1, true);
+            shake_deeper(w, p.v, sl, p.depth + 1, true, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
           }
           p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
         }
       } else if nm == "OpCopyRecord" && len(args) == 3 {
         raw = int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
-          // The record's size is the store's (`COPY_TP_MASK`): not read here, the whole place.
+          tpn = raw! & 16383;
+          sz = if tpn >= 0 && tpn < len(b.types) { b.types[tpn]!.size } else { -1 };
           q = arg_place(b, args, 1);
+          ri1 = root_elem_idx(b, args[1]!);
           w.cause = OVERWRITTEN;
           if q.v >= 0 {
-            for sl in overwritten_slots(w, q.v, q.f, -1) {
-              shake_deeper(w, q.v, sl, q.depth, false);
+            for sl in overwritten_slots(w, q.v, q.f, sz) {
+              shake_deeper(w, q.v, sl, q.depth, sz >= 0, has_idx: ri1 != null, idx_run: if ri1 != null { ri1!.run } else { ANY }, idx_val: if ri1 != null { ri1!.idx } else { 0 });
             }
           }
         }
       } else if nm == "OpChildRecInPlace" && len(args) == 2 {
         q = arg_place(b, args, 0);
+        ri0 = root_elem_idx(b, args[0]!);
         w.cause = OVERWRITTEN;
         if q.v >= 0 {
           for sl in overwritten_slots(w, q.v, q.f, 4) {
-            shake_deeper(w, q.v, sl, q.depth + 1, true);
+            shake_deeper(w, q.v, sl, q.depth + 1, true, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
           }
         }
       } else if nm == "OpClearKeyed" && len(args) == 2 {
@@ -1004,16 +1089,19 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       } else if nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" {
         p = arg_place(b, args, 0);
+        p_arg = 0;
         w.cause = GROWN;
       } else if nm == "OpNewRecord" {
         p = arg_place(b, args, 0);
+        p_arg = 0;
         w.cause = GROWN;
         fld = int_arg(args, 2);
         if p.v >= 0 && fld != null && fld! != 65535 {
           // The grown field's offset needs the record's type; unknown, the whole variable.
           off = new_record_offset(b, w.f, args, fld!);
           if off < 0 {
-            shake_deeper(w, p.v, ANY, p.depth, false);
+            ri_nr = root_elem_idx(b, args[0]!);
+            shake_deeper(w, p.v, ANY, p.depth, false, deepest: p.depth, has_idx: ri_nr != null, idx_run: if ri_nr != null { ri_nr!.run } else { ANY }, idx_val: if ri_nr != null { ri_nr!.idx } else { 0 });
             p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
           } else if p.depth == 0 {
             // Below an element read the field is the ELEMENT's, not the root's: the place keeps
@@ -1023,7 +1111,9 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       }
       if p.v >= 0 {
-        shake_deeper(w, p.v, p.f, p.depth, true);
+        ri_p: ElemIdx? = if p_arg >= 0 && p_arg < len(args) { root_elem_idx(b, args[p_arg]!) } else { null };
+        dp_p = if w.cause == GROWN { p.depth } else { -1 };
+        shake_deeper(w, p.v, p.f, p.depth, true, deepest: dp_p, has_idx: ri_p != null, idx_run: if ri_p != null { ri_p!.run } else { ANY }, idx_val: if ri_p != null { ri_p!.idx } else { 0 });
       }
     },
     NdInsert { items } => {
@@ -1267,8 +1357,10 @@ fn shake_callee(w: VW, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: in
     // A whole record the callee writes ends the views at every slot inside it, not only at the
     // place's offset (`overwritten_slots` over the fact's span).
     slots: vector<integer> = if e.span >= 0 && base.depth == 0 { overwritten_slots(w, base.v, cf, e.span) } else { [cf] };
+    ri_c: ElemIdx? = if fv < 0 && e.slot >= 0 && e.slot < len(args) { root_elem_idx(b, args[e.slot]!) } else { null };
+    dp_c = if w.cause == GROWN { if base.depth + e.deepest > MAXD { MAXD } else { base.depth + e.deepest } } else { -1 };
     for sl in slots {
-      shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true);
+      shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true, deepest: dp_c, has_idx: ri_c != null, idx_run: if ri_c != null { ri_c!.run } else { ANY }, idx_val: if ri_c != null { ri_c!.idx } else { 0 });
     }
     w.via = -1;
     w.opaque = false;
@@ -1623,9 +1715,42 @@ fn link_relink(w: VW, b: ir::Bundle, stmt: ir::Node) -> integer {
   }
 }
 
+fn note_stepped(w: VW, v: integer) {
+  w.step_var = -1;
+  w.step_c = [];
+  w.step_f = [];
+  for fr in 0..w.nframes {
+    for e in w.open {
+      if e.frame == fr && e.view == v && e.c != v {
+        w.step_c += [e.c];
+        w.step_f += [e.f];
+      }
+    }
+  }
+  if len(w.step_c) > 0 {
+    w.step_var = v;
+    d = w.view_depth[v] ?? -1;
+    w.step_depth = if d < 0 { 0 } else { d };
+    w.step_idx_has = w.idx_has[v] ?? false;
+    w.step_idx_run = w.idx_run[v] ?? ANY;
+    w.step_idx_val = w.idx_val[v] ?? 0;
+  }
+}
+
+fn clear_stepped(w: VW) {
+  w.step_var = -1;
+  w.step_c = [];
+  w.step_f = [];
+}
+
 // port: view_walk.rs fn record_target — a `Set` ends the old binding's troubles and opens the
 // view it binds.
 fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  record_target_at(w, b, stmt);
+  clear_stepped(w);
+}
+
+fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   var = -1;
   rhs = ir::NdNull;
   match scope_fn::unspan(stmt) {
@@ -1656,6 +1781,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if is_place_link(w.f, var) && !link_set_repoints(b, w.f, var, rhs) {
     return;
   }
+  note_stepped(w, var);
   w.shaken[var] = -1;
   w.shaken_by[var] = -1;
   w.maybe_own[var] = false;
@@ -1665,6 +1791,9 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.vlink[var] = false;
   w.wc_f[var] = -1;
   w.view_depth[var] = -1;
+  w.idx_has[var] = false;
+  w.idx_run[var] = ANY;
+  w.idx_val[var] = 0;
   t = scope_fn::tp(w.f, var);
   viewish = match scope_fn::base(t) {
     TyReference => true,
@@ -1699,9 +1828,25 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if len(places) == 0 {
     inherit_linked_view(w, b, var, idx, rhs);
     open_const_view(w, var, idx);
+  } else {
+    ri_rhs = root_elem_idx(b, rhs);
+    if ri_rhs != null {
+      w.idx_has[var] = true;
+      w.idx_run[var] = ri_rhs!.run;
+      w.idx_val[var] = ri_rhs!.idx;
+    }
   }
   for p in places {
     r = resolve(w, p.v, p.f);
+    if r.has_outer_idx {
+      if r.outer_idx_has {
+        w.idx_has[var] = true;
+        w.idx_run[var] = r.outer_idx_run;
+        w.idx_val[var] = r.outer_idx_val;
+      } else {
+        w.idx_has[var] = false;
+      }
+    }
     for h in r.hops {
       if h#index % 2 == 0 && !has_entry(w.open, idx, var, h, r.hops[h#index + 1]!) {
         w.open += [Entry { frame: idx, view: var, c: h, f: r.hops[h#index + 1]! }];
@@ -1726,6 +1871,76 @@ pub struct VPlace {
   pub v: integer,
   pub f: integer,
   pub depth: integer,
+}
+
+struct ElemIdx {
+  run: integer,
+  idx: integer,
+}
+
+fn root_elem_idx(b: ir::Bundle, value: ir::Node) -> ElemIdx? {
+  cur = value;
+  has_i = false;
+  root_i = 0;
+  run_since = ANY;
+  for _ in 0..100000 {
+    u = scope_fn::unspan(cur);
+    match u {
+      NdBlock { block } => {
+        bl = block[0]!;
+        if bl.name == "ncr" && len(bl.operators) > 0 {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var: tmp, inner: rhs } => {
+              last_ok = match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+              if last_ok {
+                cur = rhs;
+                continue;
+              }
+            },
+            _ => {}
+          }
+        }
+        return null;
+      },
+      NdCall { def_nr, args } => {
+        name = scope_args::def_name(b, def_nr);
+        if (name == "OpRefFromChildRec" || name == "OpSlotTag") && len(args) > 0 {
+          cur = args[0]!;
+          continue;
+        }
+        if !(own::is_projection_op(b, def_nr) || name == "OpGetVectorNullable" || name == "OpVectorRefNullable") {
+          return null;
+        }
+        if name == "OpGetField" {
+          off = int_arg(args, 1);
+          if off != null {
+            run_since = if run_since == ANY { off! } else { run_since + off! };
+          }
+        } else {
+          last_i = if name != "OpGetRecord" && len(args) > 0 { int_arg(args, len(args) - 1) } else { null };
+          if last_i != null {
+            has_i = true;
+            root_i = last_i!;
+          } else {
+            has_i = false;
+          }
+          run_since = ANY;
+        }
+        if len(args) == 0 {
+          return null;
+        }
+        first = args[0]!;
+        dv = discharged_variable(first);
+        next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
+        match next {
+          NdVar => return if has_i { ElemIdx { run: run_since, idx: root_i } } else { null },
+          _ => { cur = next; },
+        }
+      },
+      _ => return null,
+    }
+  }
+  null
 }
 
 // `use_analysis::view_source_place_depth`: `projection_walk` counting the two nullable element
@@ -1782,6 +1997,18 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
             },
             _ => {}
           }
+        }
+        if name == "OpSlotTag" && len(args) > 0 {
+          is_ret_ref = match scope_fn::unspan(args[0]!) {
+            NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref,
+            _ => false
+          };
+          if !is_ret_ref {
+            elems = if elems < 255 { elems + 1 } else { 255 };
+            in_run = false;
+          }
+          cur = args[0]!;
+          continue;
         }
         if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
           return place_return_vplace(b, def_nr, args, field, elems, in_run, call_depth + 1);
@@ -2230,6 +2457,34 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
     return;
   }
   c = p!.v;
+  if scope_fn::is_compiler_generated(f, c) && env_variable("LOFT_NO_TEMP_VIEW_PLACE") == null {
+    tk = len(env.vars) - 1;
+    #decreases tk
+    while tk >= 0 {
+      if env.vars[tk]! == c {
+        sub: vector<VPlace> = [];
+        view_place_in(b, env.vals[tk]!, f, env, depth + 1, sub);
+        for sp in sub {
+          sd = if sp.depth + p!.depth > MAXD { MAXD } else { sp.depth + p!.depth };
+          found = false;
+          for o in out {
+            if o.v == sp.v && o.f == sp.f {
+              if sd > o.depth {
+                out[o#index].depth = sd;
+              }
+              found = true;
+              break;
+            }
+          }
+          if !found {
+            out += [VPlace { v: sp.v, f: sp.f, depth: sd }];
+          }
+        }
+        return;
+      }
+      tk -= 1;
+    }
+  }
   // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
   // parameter's shadow): a member read off it is the author's projection (loft#2880).
   made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
@@ -2307,7 +2562,7 @@ fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::
   copied_f: vector<integer> = [];
   for fr in 0..w.nframes {
     for e in w.open {
-      if e.frame == fr && e.view == src {
+      if e.frame == fr && e.view == src && e.c != v {
         copied_c += [e.c];
         copied_f += [e.f];
       }
@@ -2322,6 +2577,7 @@ fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::
     w.wc_c[v] = src;
     w.wc_f[v] = ANY;
     w.vlink[v] = true;
+    w.view_depth[v] = 0;
   }
   for c in copied_c {
     fld = copied_f[c#index]!;
@@ -2331,6 +2587,11 @@ fn inherit_linked_view(w: VW, b: ir::Bundle, v: integer, idx: integer, rhs: ir::
   }
   if w.view_depth[src]! >= 0 {
     w.view_depth[v] = w.view_depth[src]!;
+  }
+  if w.idx_has[src]! {
+    w.idx_has[v] = true;
+    w.idx_run[v] = w.idx_run[src]!;
+    w.idx_val[v] = w.idx_val[src]!;
   }
   if w.wc_c[src]! >= 0 {
     w.wc_c[v] = w.wc_c[src]!;

@@ -366,7 +366,7 @@ fn caller_record_walk(b: ir::Bundle, n: ir::Node, copies: vector<integer>, disqu
           scope_scan::set_add(disqualified, root);
         }
       }
-      if !nm.starts_with("Op") {
+      if !nm.starts_with("Op") && !nm.ends_with("_#drop") && !nm.ends_with("_OpDropAll") {
         for a in args {
           match scope_fn::unspan(a) {
             NdVar { n: x } => scope_scan::set_add(disqualified, x),

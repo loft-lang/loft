@@ -44,14 +44,15 @@ pub fn push_last_cursor(vars: el_vars::Vars, lv: integer, filtered: boolean, c: 
   }
 }
 
-// `Parser::break_cursor`: `name` names a cursor — a variable of an iterator type that is no
-// active loop's element — or -1.
-pub fn named_cursor(vars: el_vars::Vars, name: text) -> integer {
+// `Parser::break_cursor`: `name` names a cursor — a variable of an iterator type or `operator next`
+// struct that is no active loop's element — or -1.
+pub fn named_cursor(e: el::El, vars: el_vars::Vars, name: text) -> integer {
   v = el_vars::var(vars, name);
   if v < 0 || vars.active_loops.contains(v) {
     return -1;
   }
-  if (el_types::base(el_types::peel_link(el_vars::tp(vars, v))) is TyIterator) { v } else { -1 }
+  vt = el_vars::tp(vars, v);
+  if (el_types::base(el_types::peel_link(vt)) is TyIterator) || el_ex_null::cursor_step(e, vt) >= 0 { v } else { -1 }
 }
 
 // `Parser::cursor_last` (`@FR-I-Peek`): nothing follows the items taken from cursor `c` — its next
@@ -232,13 +233,13 @@ fn find_call_args(n: ir::Node, target_def: integer) -> vector<ir::Node>? {
 }
 
 // Evaluate `var#last` at a read site (`src/parser/collections.rs:3415-3444`).
-pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer) -> Ex {
+pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: integer = -1) -> Ex {
   // `@FR-I-Peek` — `c#last` on a CURSOR: nothing follows the items taken so far.
-  nc = named_cursor(vars, var);
+  nc = named_cursor(e, vars, var);
   if nc >= 0 {
     cl = cursor_last(e, vars, nc);
     if cl == null && !e.first_pass {
-      el::diag_error(e, -1, "`{var}#last` {vars.last_why}");
+      el::diag_error(e, at, "`{var}#last` {vars.last_why}");
     }
     return cl ?? ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
@@ -261,12 +262,12 @@ pub fn eval_last(e: el::El, vars: el_vars::Vars, var: text, lv: integer) -> Ex {
     }
     if !e.first_pass {
       why = if ll.err != "" { ll.err } else { "it is not the element of a loop" };
-      el::diag_error(e, -1, "`{var}#last` asks whether another element follows, and {why}");
+      el::diag_error(e, at, "`{var}#last` asks whether another element follows, and {why}");
     }
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   if !e.first_pass {
-    el::diag_error(e, -1, "`{var}#last` asks whether another element follows, and it is not the element of a loop");
+    el::diag_error(e, at, "`{var}#last` asks whether another element follows, and it is not the element of a loop");
   }
   ex(ir::NdBoolean { b: false }, ir::TyBoolean)
 }
@@ -494,6 +495,38 @@ pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
   true
 }
 
+fn emit_cursor_remove_op(e: el::El, vars: el_vars::Vars, var: text, cursor: integer, at: integer) -> Ex {
+  if cursor < 0 {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  el_vars::in_use(vars, cursor, true);
+  if !e.first_pass && vars.vars[cursor]!.value_const {
+    cname = el_vars::written_name_of(vars, cursor);
+    el::diag_error(e, at, "Cannot remove with '{var}#remove': cursor '{cname}' is const");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  ctp = el_vars::tp(vars, cursor);
+  match el_types::base(el_types::peel_link(ctp)) {
+    TyIterator { keeps } => {
+      if (keeps & 8) != 0 {
+        return ex(el::cl(e, "OpCursorRemove", [ir::NdVar { n: cursor }]), ir::TyVoid);
+      }
+      if !e.first_pass {
+        tp_nm = el_convert::source_type_name(e, ctp);
+        el::diag_error(e, at, "`{var}#remove` removes from the collection the cursor walks, and `{tp_nm}` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>`");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    },
+    _ => {
+      if !e.first_pass {
+        tp_nm = el_convert::source_type_name(e, ctp);
+        el::diag_error(e, at, "`{var}#remove` requires a cursor over a mutable collection, not `{tp_nm}`");
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
+}
+
 // General `var#remove` (`src/parser/collections.rs:3456-3640`).
 #long "inherited"
 pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: integer) -> Ex {
@@ -501,8 +534,12 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   while k >= 0 && vars.active_loops[k] != lv {
     k -= 1;
   }
-  // Outside an active loop for `lv`: check `@C192` list-link `slot#remove`, else emit error.
+  // Outside an active loop for `lv`: check cursor `it#remove`, then `@C192` list-link `slot#remove`, else emit error.
   if lv < 0 || k < 0 {
+    nc = named_cursor(e, vars, var);
+    if nc >= 0 {
+      return emit_cursor_remove_op(e, vars, var, nc, at);
+    }
     unlink = remove_through_link(e, vars, var, lv, at);
     if unlink != null {
       return unlink!;
@@ -511,6 +548,46 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
       el::diag_error(e, at, "'{var}#remove' is only valid on a loop iteration variable (e.g. 'for {var} in collection {{ {var}#remove }}') or on a `&` link to a node of a list");
     }
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // Active loop walking a cursor (`for x in it { x#remove }`):
+  cli = len(vars.cursor_loop_vars) - 1;
+  #decreases cli
+  while cli >= 0 {
+    if vars.cursor_loop_vars[cli]! == lv {
+      cg = vars.cursor_loop_gens[cli]!;
+      return emit_cursor_remove_op(e, vars, var, cg, at);
+    }
+    cli -= 1;
+  }
+  if !e.first_pass {
+    lc_c = find_loop_coll(vars, lv);
+    coll_v = if lc_c != null && lc_c!.coll_var >= 0 {
+      lc_c!.coll_var
+    } else {
+      match el_ir::unspan(vars.active_values[k] ?? ir::NdNull) { NdVar { n: avn } => avn, _ => -1 }
+    };
+    cplace = "";
+    for cv_i in vars.const_view_vars {
+      if cv_i == lv {
+        cplace = vars.const_view_places[cv_i#index] ?? "";
+      }
+    }
+    if cplace == "" && coll_v >= 0 && coll_v < len(vars.vars) && vars.vars[coll_v]!.value_const {
+      for cv_i in vars.const_view_vars {
+        if cv_i == coll_v {
+          cplace = vars.const_view_places[cv_i#index] ?? "";
+        }
+      }
+      if cplace == "" {
+        cnm_c = el_vars::written_name_of(vars, coll_v);
+        cplace = if vars.vars[coll_v]!.argument { "parameter '{cnm_c}'" } else { "variable '{cnm_c}'" };
+      }
+    }
+    if cplace != "" {
+      cure_c = if coll_v >= 0 && vars.foreign_bound.contains(coll_v) { "build a filtered copy" } else { "remove 'const' there, or build a filtered copy" };
+      el::diag_error(e, at, "Cannot remove with '{var}#remove': the loop walks {cplace}, whose value is read-only; {cure_c}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
   }
   // Keyed range walk (`KeyLoop`).
   kl_at = len(vars.key_loops) - 1;

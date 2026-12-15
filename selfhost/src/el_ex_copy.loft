@@ -127,41 +127,43 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       src = ir::NdVar { n: hv };
     } else if x is NdBlock && !source_is_literal(x) && !record_read(e, x) {
       at_leaf = el_ir::unspan(arm_tail(x));
-      match at_leaf {
-        NdCall { def_nr: bcd } => {
-          if !starts_with(el::def(e, bcd).name, "Op") && (el::def(e, bcd).returned[0] ?? ir::TyVoid) is TyOptional {
-            hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
-            el_vars::set_defined(vars, hv);
-            binds = [el_ir::v_set(hv, x)];
-            src = ir::NdVar { n: hv };
-          }
-        },
-        NdIf => {
-          hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
-          el_vars::set_defined(vars, hv);
-          el_vars::set_skip_free(vars, hv, "bind_call_block_source");
-          binds = [el_ir::v_set(hv, x)];
-          src = ir::NdVar { n: hv };
-        },
-        NdVar { n: btv } => {
-          if record_read(e, at_leaf) && len(block_deps) > 0 {
-            hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
-            binds = [el_ir::v_set(hv, x)];
-            src = ir::NdVar { n: hv };
-          } else {
-            stripped = strip_tail_var_block(x);
-            if stripped != null {
-              binds = [stripped!];
-              src = ir::NdVar { n: btv };
+      if len(block_deps) > 0 && record_read(e, at_leaf) {
+        hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+        el_vars::set_defined(vars, hv);
+        binds = [el_ir::v_set(hv, x)];
+        src = ir::NdVar { n: hv };
+      } else {
+        match at_leaf {
+          NdCall { def_nr: bcd } => {
+            if !starts_with(el::def(e, bcd).name, "Op") && (el::def(e, bcd).returned[0] ?? ir::TyVoid) is TyOptional {
+              hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
+              el_vars::set_defined(vars, hv);
+              binds = [el_ir::v_set(hv, x)];
+              src = ir::NdVar { n: hv };
             }
-          }
-        },
-        _ => {
-          if len(block_deps) > 0 && record_read(e, at_leaf) {
+          },
+          NdIf => {
             hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+            el_vars::set_defined(vars, hv);
+            el_vars::set_skip_free(vars, hv, "bind_call_block_source");
             binds = [el_ir::v_set(hv, x)];
             src = ir::NdVar { n: hv };
-          }
+          },
+          NdVar { n: btv } => {
+            if record_read(e, at_leaf) && len(block_deps) > 0 {
+              hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: block_deps } });
+              el_vars::set_defined(vars, hv);
+              binds = [el_ir::v_set(hv, x)];
+              src = ir::NdVar { n: hv };
+            } else {
+              stripped = strip_tail_var_block(x);
+              if stripped != null {
+                binds = [stripped!];
+                src = ir::NdVar { n: btv };
+              }
+            }
+          },
+          _ => {}
         }
       }
     } else if record_read(e, x) {
@@ -174,6 +176,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
       pr = el_ex_assign::projection_root(e, x);
       if rt != ir::TyVoid && pr != null && el_ir::unspan(pr!) == root {
         rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(rt)));
+        el_vars::set_defined(vars, rr);
         binds = [el_ir::v_set(rr, root)];
         src = el_ex_assign::replace_projection_root(e, x, ir::NdVar { n: rr });
       } else if rt != ir::TyVoid {
@@ -183,6 +186,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         handle_deps = match root { NdVar { n: rv } => [rv], _ => root_deps };
         if root is NdVar || len(root_deps) > 0 {
           hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: handle_deps } });
+          el_vars::set_defined(vars, hv);
           binds = [el_ir::v_set(hv, x)];
           src = ir::NdVar { n: hv };
         }
@@ -199,7 +203,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   }
   // The copy is bare only where its source is PROVEN present (`copy_source_is_present`); any
   // other source with no user call in it is tested by reading it again.
-  guard = copy_needs_test(e, vars, x);
+  guard = (len(binds) > 0 && (x is NdVar) && x != ir::NdVar { n: vars.copy_present }) || copy_needs_test(e, vars, x);
   if guard {
     copy = el_ir::v_if(el::cl(e, "OpRefIsNull", [if (x is NdVar) { x } else { src }]), el::cl(e, "OpNullRefSentinel", []), copy);
   }

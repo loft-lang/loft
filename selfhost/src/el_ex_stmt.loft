@@ -379,6 +379,20 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
 // An argument read under its hint: a seeded literal built at its element type, any other
 // expression as it reads.
 pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
+  outer_eh = vars.enum_hint;
+  vars.enum_hint = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) {
+    match el_types::peel_link(el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid) {
+      TyEnum { n: aen } => aen,
+      TyReference { n: arn } => if arn >= 0 && el::def(e, arn).def_type == el::DT_ENUM { arn } else { -1 },
+      _ => -1
+    }
+  } else { -1 };
+  res = hinted_argument_inner(e, vars, node, elem, d, i, sofar);
+  vars.enum_hint = outer_eh;
+  res
+}
+
+fn hinted_argument_inner(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer, i: integer, sofar: vector<ir::TypeT>) -> Ex {
   if el_types::is_unknown(elem) {
     // A `[…]` handed to a TEMPLATE's parameter over a type variable has no element type to be
     // built at: its element temp keeps the bare reference (`parent_tp` with no content).
@@ -467,16 +481,21 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // A qualified `lib::f(…)` reaches the library's own definitions alone (`Parser::parse_var`'s
   // `source`, `select_qualified_overload`); -1 for a bare call.
   source = -1;
+  qual_lib = "";
   match e.p.nodes[f ?? 0] {
     SName { name: n, member } => {
       if member == "" {
         name = n;
       } else if el::use_exists(e, n) {
+        qual_lib = n;
         name = member;
         source = el::get_source(e, n);
       }
     },
     _ => {}
+  }
+  if !e.first_pass && source >= 0 && el_diag::check_qualified_visibility(e, source, qual_lib, name, at) {
+    return ex(ir::NdNull, ir::TyNever);
   }
   // (A function value the lambda captured is called through its placeholder, made at its first
   // mention on the first pass as a read makes it — `parse_var_inner`'s capture arm.)
@@ -715,6 +734,16 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if source < 0 && name == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && !el_ex_method::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
+  if source < 0 && ((name == "map" && len(list) == 2) || (name == "filter" && len(list) == 2) || (name == "reduce" && len(list) == 3)) && el_dispatch::own_set(e, name) < 0 && el::written_nr(e, "n_{name}") < 0 && el_ex_loop::combinator_source_elem(e, first) == null && !(first is TyOptional) && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
+    if !e.first_pass {
+      if el_types::base(el_types::peel_link(first)) is TyText {
+        el::diag_error(e, at, "{name}: a text is not a {name} source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
+      } else {
+        el::diag_error(e, at, "{name}: first argument must be a vector, a keyed collection or a generator");
+      }
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if source < 0 && !e.first_pass && rust_builds_in_place(e, name, list, types) {
     el::refuse(e, "a `{name}` this port does not build in place");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -723,7 +752,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if name == "next" {
       el_ex_null::refuse_step_by_name(e, vars, at, list[0]!, false);
     }
-    return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
+    return iterator_builtin_call(e, vars, name, list[0]!, types[0]!, at: at);
   }
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
   // select; any other name, the definition `find_fn` resolves.
@@ -824,9 +853,13 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       el::diag_error(e, at, by_name);
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    if el_dispatch::report_failed_generic_bounds(e, source, set, name, types, at) {
+      return ex(ir::NdNull, ir::TyNever);
+    }
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  _ = el_diag::refuse_unpublished_method(e, d, source >= 0, qual_lib, at);
   if hinted_literal(e, d, args, 0, built) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1760,6 +1793,11 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
   if e.first_pass {
     return ex(ir::NdNull, rt);
   }
+  unfill = el_diag::parse_unfillable_err(e, rt);
+  if unfill != "" {
+    tnm = el_convert::source_type_name(e, rt);
+    el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", e.at, "\"{tnm}.parse(…)\" has to answer a {tnm} even when the input omits a field, and {unfill} — give the field a default, or parse with `text as {tnm}?` and handle null");
+  }
   kt = el::def(e, d).known_type;
   is_json = match arg.tp {
     TyReference { n } => el::def(e, n).name == "JsonValue",
@@ -1783,7 +1821,7 @@ pub fn type_parse(e: el::El, vars: el_vars::Vars, d: integer, args: vector<integ
 
 // The instance of generic `d` the argument types bind (`Data::mangle_instance`:
 // `i_<LEN><spelling>_<template>`, the bound types joined by `#`), or -1.
-pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: ir::Node, recv_tp: ir::TypeT) -> Ex {
+pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: ir::Node, recv_tp: ir::TypeT, at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "call:{name}");
   }
@@ -1797,7 +1835,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
   if name == "peek" {
     if el_types::base(step) is TyTuple {
       if !e.first_pass {
-        el::diag_error(e, -1, "`peek` shows the end as null, and a tuple has no null of its own — step with `next` and keep what it gave");
+        el::diag_error(e, at, "`peek` shows the end as null, and a tuple has no null of its own — step with `next` and keep what it gave");
       }
       return ex(ir::NdNull, step);
     }

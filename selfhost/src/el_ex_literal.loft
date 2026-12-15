@@ -368,6 +368,7 @@ pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: i
 // `holder`: the element temp of the vector literal this record is an item of, which the
 // field literal's own element temp borrows (`parent_tp.depend()`); -1 elsewhere.
 pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, holder: integer = -1) {
+  prev_fpf_eh = vars.enum_hint;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -376,6 +377,11 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         }
         a = if d >= 0 { attr_nr(el::def(e, d), fname) } else { -1 };
         at = if a >= 0 { el::def(e, d).attributes[a]!.typedef[0] } else { ir::TyVoid };
+        vars.enum_hint = match el_types::peel_link(at) {
+          TyEnum { n: feh } => feh,
+          TyReference { n: frh } => if frh >= 0 && el::def(e, frh).def_type == el::DT_ENUM { frh } else { -1 },
+          _ => -1
+        };
         // (A nullable KEYED field's literal fills it as the dense twin's does: no vector of its own.)
         opt_keyed = at is TyOptional && el_types::is_collection(el_types::base(at)) && !(el_types::base(at) is TyVector);
         if (el_types::is_collection(at) || opt_keyed) && e.p.nodes[fe!] is SVecLit {
@@ -399,7 +405,12 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                   _ => {}
                 }
               }
-              fvi2 = match at { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
+              fvi2 = match el_types::base(at) { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
+              vars.enum_hint = match el_types::peel_link(fvi2) {
+                TyEnum { n: fven } => fven,
+                TyReference { n: fvrn } => if fvrn >= 0 && el::def(e, fvrn).def_type == el::DT_ENUM { fvrn } else { -1 },
+                _ => -1
+              };
               for it in items {
                 if struct_literal_def(e, it) >= 0 {
                   literal_field_exprs(e, vars, it, holder: fpe);
@@ -472,6 +483,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
       _ => {}
     }
   }
+  vars.enum_hint = prev_fpf_eh;
 }
 
 // The one build behind the three literal forms: into a local (`vector_into`), in value position
@@ -861,7 +873,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       keep_ln = vars.lambda_node;
       keep_lh = ex(ir::NdNull, vars.lambda_hint);
       item_want = if el_types::is_unknown(declared) { held_elem } else { declared };
-      vars.enum_hint = match el_types::base(declared) { TyEnum { n: hn, is_ref } => if is_ref { -1 } else { hn }, _ => -1 };
+      item_eh = match el_types::base(item_want) { TyEnum { n: hn } => hn, _ => -1 };
+      if item_eh < 0 {
+        for prev_x in xs {
+          match el_types::base(prev_x.tp) {
+            TyEnum { n: pen } => { item_eh = pen; break; },
+            TyReference { n: prn } => if prn >= 0 && el::def(e, prn).def_type == el::DT_ENUM_VALUE && el::def(e, prn).parent >= 0 { item_eh = el::def(e, prn).parent; break; },
+            _ => {}
+          }
+        }
+      }
+      vars.enum_hint = item_eh;
       if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {
         vars.lambda_node = it;
         vars.lambda_hint = el_types::base(item_want);
@@ -1050,6 +1072,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     return refused_build();
+  }
+  if !e.first_pass && len(items) > 0 && !(v >= 0 && vars.annotated.contains(v)) {
+    el_types::refuse_closure_carrying_collection(e, in_t, e.at);
   }
   // `parse_item`: each later item is converted to the element the first set
   // (`convert_store_lenient`: a `null`, or a nullable value of the element's own base, is stored
@@ -1758,7 +1783,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for x in xs {
       // A collection takes non-capturing fns only (@C116).
       if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, x.code) {
-        el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+        it_tok = if x#index < len(items) { el_ex_null::node_start(e, items[x#index]!) } else { e.at };
+        el::diag_error(e, it_tok, el_ex_object::CAPTURING_IN_COLLECTION);
+        continue;
       }
       fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t);
       if fw == null {

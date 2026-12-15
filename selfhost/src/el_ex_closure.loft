@@ -2180,3 +2180,160 @@ fn collect_after(e: el::El, d: ir::Definition, n: ir::Node, lam: integer, out: v
   }
   true
 }
+
+fn node_mentions_fn_var(n: ir::Node, v_nr: integer, dnr_temps: vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => if v == v_nr || dnr_temps.contains(v) { return true; },
+    NdFnRefDnr { n: v } => if v == v_nr || dnr_temps.contains(v) { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if node_mentions_fn_var(c, v_nr, dnr_temps) {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_dnr_temps(n: ir::Node, v_nr: integer, dnr_temps: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var, inner } => {
+      ui = el_ir::unspan(inner);
+      match ui {
+        NdVar { n: fv } => if fv == v_nr && !dnr_temps.contains(var) { dnr_temps += [var]; },
+        NdFnRefDnr { n: fv } => if fv == v_nr && !dnr_temps.contains(var) { dnr_temps += [var]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_dnr_temps(c, v_nr, dnr_temps);
+  }
+}
+
+fn fn_param_kept_here(e: el::El, fn_vars: ir::Function, n: ir::Node, v_nr: integer, dnr_temps: vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdFnRefDnr { n: fv } => if fv == v_nr || dnr_temps.contains(fv) { return true; },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpSetInt4" && len(args) == 3 && (el_ir::unspan(args[2]!) is NdFnRefDnr) {
+        into_clos = match el_ir::unspan(args[0]!) {
+          NdVar { n: hv } => if hv >= 0 && hv < len(fn_vars.variables) {
+            match el_types::base(fn_vars.variables[hv]!.type_def[0] ?? ir::TyVoid) {
+              TyReference { n: cr } => cr >= 0 && el::def(e, cr).name.starts_with("__closure_"),
+              _ => false
+            }
+          } else { false },
+          _ => false
+        };
+        if into_clos {
+          return fn_param_kept_here(e, fn_vars, args[0]!, v_nr, dnr_temps) || fn_param_kept_here(e, fn_vars, args[1]!, v_nr, dnr_temps);
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if fn_param_kept_here(e, fn_vars, c, v_nr, dnr_temps) {
+      return true;
+    }
+  }
+  false
+}
+
+fn collect_fn_param_forwards(n: ir::Node, v_nr: integer, callees: &vector<integer>, args_out: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      for a in args {
+        ua = el_ir::unspan(a);
+        direct = match ua {
+          NdVar { n: av } => av == v_nr,
+          NdBlock { block: ab } => len(ab[0].operators) > 0 && (match el_ir::unspan(ab[0].operators[-1]!) { NdVar { n: av2 } => av2 == v_nr, _ => false }),
+          _ => false
+        };
+        if direct {
+          callees += [def_nr];
+          args_out += [a#index];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_fn_param_forwards(c, v_nr, callees, args_out);
+  }
+}
+
+// `@FR-L-Escape` (`src/parser/closure_flow.rs`): refuse passing a capturing closure to a callee
+// parameter that keeps it in a collection or a struct field (directly or through a forwarder).
+pub fn check_closure_keeps(e: el::El) {
+  if len(e.closure_args) == 0 {
+    return;
+  }
+  keeps: vector<integer> = [];
+  fwd_from: vector<integer> = [];
+  fwd_to: vector<integer> = [];
+  for def in e.b.data.definitions {
+    d = def#index;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || (body is NdNull) {
+      continue;
+    }
+    for a in def.attributes {
+      if a.hidden || !(el_types::base(el_types::peel_link(a.typedef[0] ?? ir::TyVoid)) is TyFunction) {
+        continue;
+      }
+      v_nr = -1;
+      for fv in def.variables.variables {
+        if fv.argument && fv.name == a.name {
+          v_nr = fv#index;
+          break;
+        }
+      }
+      if v_nr < 0 {
+        continue;
+      }
+      key = d * 256 + a#index;
+      dnr_temps: vector<integer> = [];
+      collect_dnr_temps(body, v_nr, dnr_temps);
+      if fn_param_kept_here(e, def.variables, body, v_nr, dnr_temps) && !keeps.contains(key) {
+        keeps += [key];
+      }
+      f_callees: vector<integer> = [];
+      f_args: vector<integer> = [];
+      collect_fn_param_forwards(body, v_nr, f_callees, f_args);
+      for fc in f_callees {
+        fwd_from += [key];
+        fwd_to += [fc * 256 + f_args[fc#index]!];
+      }
+    }
+  }
+  changed = true;
+  #ends "each round adds at least one `(callee, param)` pair from the finite `fwd_from` list to `keeps`"
+  while changed {
+    changed = false;
+    for fk in fwd_from {
+      tk = fwd_to[fk#index]!;
+      if keeps.contains(tk) && !keeps.contains(fk) {
+        keeps += [fk];
+        changed = true;
+      }
+    }
+  }
+  for site in e.closure_args {
+    skey = site.callee * 256 + site.arg;
+    if keeps.contains(skey) && site.callee >= 0 && site.callee < len(e.b.data.definitions) {
+      cdef = el::def(e, site.callee);
+      if site.arg >= 0 && site.arg < len(cdef.attributes) {
+        callee_nm = el_dispatch::original_name(cdef.name);
+        param_nm = cdef.attributes[site.arg]!.name;
+        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee_nm}' as '{param_nm}': '{callee_nm}' keeps it in a collection or a struct field, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", site.pos.file, site.pos.line, site.pos.pos);
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@
 use ir;
 use syntax::*;
 use el;
+use narrow;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -149,9 +150,9 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
     },
     TyInteger { spec: _ } => b is TyInteger,
     TyText { dep: _ } => b is TyText,
-    // The element types, whatever stores the two vectors borrow.
+    // The element types, whatever stores the two vectors borrow (`@FR-C-Refl`: storage width + min).
     TyVector { inner: ia } => match b {
-      TyVector { inner: ib } => is_equal(e, ia, ib),
+      TyVector { inner: ib } => is_equal(e, ia, ib) && same_element_storage(ia, ib),
       _ => false
     },
     // Member by member, whatever each borrows.
@@ -159,9 +160,9 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
       TyTuple { elems: eb } => len(ea) == len(eb) && all_equal(e, ea, eb),
       _ => false
     },
-    // Argument by argument and the result, whatever the value carries or holds `const`.
-    TyFunction { args: fa, result: ra } => match b {
-      TyFunction { args: fb, result: rb } => len(fa) == len(fb) && all_equal(e, fa, fb) && is_equal(e, ra, rb),
+    // Argument by argument and the result (including `-> &` place-return bit), whatever the value carries or holds `const`.
+    TyFunction { args: fa, result: ra, consts: ca } => match b {
+      TyFunction { args: fb, result: rb, consts: cb } => ((ca >> 32) & 1) == ((cb >> 32) & 1) && len(fa) == len(fb) && all_equal(e, fa, fb) && is_equal(e, ra, rb),
       _ => false
     },
     TyIterator { step: sa, inner: ia } => match b {
@@ -180,6 +181,130 @@ fn all_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
     }
   }
   true
+}
+
+pub fn same_element_storage(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  ba = base(a);
+  bb = base(b);
+  match ba {
+    TyInteger { spec: sa } => match bb {
+      TyInteger { spec: sb } => {
+        a_null = a is TyOptional;
+        b_null = b is TyOptional;
+        a_w = narrow::byte_width(sa, a_null);
+        b_w = narrow::byte_width(sb, b_null);
+        a_null == b_null && a_w == b_w && (a_w >= 8 || narrow::slot_of(sa, a_null, a_w, true).min == narrow::slot_of(sb, b_null, b_w, true).min)
+      },
+      _ => true
+    },
+    TyVector { inner: va } => match bb {
+      TyVector { inner: vb } => same_element_storage(va, vb),
+      _ => true
+    },
+    TyTuple { elems: ea } => match bb {
+      TyTuple { elems: eb } => {
+        if len(ea) != len(eb) {
+          return false;
+        }
+        for x in ea {
+          if !same_element_storage(x, eb[x#index] ?? ir::TyVoid) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => true
+    },
+    _ => true
+  }
+}
+
+fn def_carries_closure_in(e: el::El, d: integer, seen: &vector<integer>) -> boolean {
+  if d < 0 || d >= len(e.b.data.definitions) || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in el::def(e, d).attributes {
+    if a.name.ends_with("__closure") || a.name.ends_with("__closure_rec") {
+      return true;
+    }
+    ld = a.assigned_lambda_d_nr;
+    if ld != el::NONE && ld >= 0 && ld < len(e.b.data.definitions) && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE {
+      return true;
+    }
+    if type_carries_closure_in(e, a.typedef[0] ?? ir::TyVoid, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn type_carries_closure_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
+  match base(tp) {
+    TyReference { n, dep } => if dep.contains(MARKER) { false } else { def_carries_closure_in(e, n, seen) },
+    TyVector { inner } => type_carries_closure_in(e, inner, seen),
+    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => def_carries_closure_in(e, n, seen),
+    TyTuple { elems } => {
+      for m in elems {
+        if type_carries_closure_in(e, m, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn type_carries_closure(e: el::El, tp: ir::TypeT) -> boolean {
+  seen: vector<integer> = [];
+  type_carries_closure_in(e, tp, seen)
+}
+
+pub fn refuse_closure_carrying_collection(e: el::El, elem_tp: ir::TypeT, at: integer) {
+  if !e.first_pass && type_carries_closure(e, elem_tp) {
+    el::diag_error(e, at, "collection of a struct type that holds a capturing closure is not supported — element copies would dangle into the constructing function's frame; keep closure holders in local variables and pass them down as arguments");
+  }
+}
+
+fn type_lib_of(file: text) -> text {
+  slash = file.rfind("/");
+  b = if slash != null { file[slash! + 1..] } else { file };
+  if b.ends_with(".loft") { b[..b.size() - 5] } else { b }
+}
+
+fn check_type_qual_visibility(e: el::El, lib_source: integer, lib: text, name: text, at: integer) {
+  if e.first_pass || lib_source < 0 || lib_source == el::STD_SOURCE || lib_source == e.source {
+    return;
+  }
+  d = el::source_nr(e, lib_source, name);
+  if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
+    return;
+  }
+  for ex_nm in el::exported_names(e, lib_source) {
+    if ex_nm.key == name && !e.name_only.contains(d) {
+      return;
+    }
+  }
+  spelling = "`{lib}::{name}`";
+  if el::is_private_import(e, lib_source, name, d) {
+    m = el::source_label(e, el::def(e, d).source);
+    if m == "" || m.contains("::") {
+      m = type_lib_of(el::def(e, d).position.file);
+    }
+    if m != "" {
+      el::diag_error(e, at, "{spelling} reaches a name `{lib}` only imports for its own use — it is `{m}`'s, and `{lib}` does not pass it on.\n  fix: write `{m}::{name}` after `use {m};` (or pass it on in `{lib}` with `pub use {m}::({name});`)");
+    } else {
+      el::diag_error(e, at, "{spelling} reaches a name `{lib}` only imports for its own use, and does not pass on.\n  fix: pass it on in `{lib}` with `pub use`");
+    }
+    return;
+  }
+  vd = if el::def(e, d).instance_of >= 0 { el::def(e, d).instance_of } else { d };
+  owner_nr = if el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent >= 0 { el::def(e, vd).parent } else { vd };
+  owner = el::def(e, owner_nr);
+  if !owner.pub_visible && owner.position.file != e.file && !el::shares_internals(e, owner.position.file, e.file) && !e.name_only.contains(owner_nr) {
+    el::diag_error(e, at, "`{name}` is not `pub` in `{lib}`, so {spelling} cannot reach it: a library's surface is its `pub` items.\n  fix: declare it `pub` in `{lib}`, or use something `{lib}` does publish");
+  }
 }
 
 // `Type::deps_ref` is some: the type carries a dependency list, through a `&` or a `τ?`.
@@ -789,6 +914,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             }
           }
         }
+        refuse_closure_carrying_collection(e, el_t, at);
         // `parse_type`'s postfix `?`: the optional former over the collection.
         v = ir::TyVector { inner: el_t, dep: [] };
         return if nullable { ir::TyOptional { inner: v } } else { v };
@@ -800,6 +926,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if inner == null {
           return null;
         }
+        refuse_closure_carrying_collection(e, inner!, at);
         sub = match inner! {
           TyReference { n } => n,
           TyUnknown { n } => if e.first_pass && n > 0 { n } else {
@@ -840,6 +967,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if inner == null {
           return null;
         }
+        refuse_closure_carrying_collection(e, inner!, at);
         sub = match inner! {
           TyReference { n } => n,
           TyUnknown { n } => if e.first_pass && n > 0 { n } else {
@@ -941,6 +1069,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // `lib::Type`: the library's own definition of the name (`parse_type_inner`'s `::` arm).
       // loft#1766: on pass 1, a qualified `lib::Type` whose library is suspended in a mutual `use`
       // creates a forward stub inside `lib_source` so the library's declaration adopts it in place.
+      if member != "" && el::use_exists(e, name) {
+        check_type_qual_visibility(e, el::get_source(e, name), name, member, at);
+      }
       qual = if member != "" && el::use_exists(e, name) { el::qualified_def(e, name, member) } else { -1 };
       if member != "" && el::use_exists(e, name) && qual < 0 && e.first_pass && member != "spatial" {
         lib_src = el::get_source(e, name);
@@ -957,8 +1088,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // is `text`.)
       // `parse_type_inner`'s `D-Template` arm: a template's arguments read and its instance
       // minted, as Rust registers it (register, then refuse: nothing reads it through here yet).
-      if member == "" && len(args) > 0 && len(keys) == 0 && len(dl) == 0 && limit == null && assoc == "" {
-        tpl = el::def_nr(e, name);
+      if (member == "" || qual >= 0) && len(args) > 0 && len(keys) == 0 && len(dl) == 0 && limit == null && assoc == "" {
+        tpl = if qual >= 0 { qual } else { el::def_nr(e, name) };
         if tpl >= 0 && el::def(e, tpl).def_type == el::DT_TYPE_TEMPLATE {
           ats: vector<ir::TypeT> = [];
           for a in args {
@@ -972,7 +1103,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             // Refused, but answered as Rust answers it — the instance's own type — so the sites
             // around the type (a vector over it, a typed local, a field) register what Rust
             // registers there (register, then refuse).
-            if inst >= 0 && len(keys) == 0 && member == "" && assoc == "" {
+            if inst >= 0 && len(keys) == 0 && assoc == "" {
               it = el::def(e, inst).returned[0] ?? ir::TyVoid;
               return if nullable { ir::TyOptional { inner: it } } else { it };
             }
@@ -1566,7 +1697,11 @@ pub fn key_name(e: el::El, t: ir::TypeT) -> text {
     TyTuple { elems } => "({join([for m in elems { key_name(e, m) }], ", ")})",
     TyFunction { args, result, consts } => {
       ps = join([for a in args { if ((consts >> a#index) & 1) == 1 { "const {key_name(e, a)}" } else { key_name(e, a) } }], ", ");
-      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {key_name(e, result)}" }
+      ret_ref = ((consts >> 32) & 1) == 1;
+      ret_const = ((consts >> 33) & 1) == 1;
+      r_peeled = if ret_ref { match result { TyRefVar { inner: rvi } => rvi, _ => result } } else { result };
+      r_pref = "{if ret_const { \"const \" } else { \"\" }}{if ret_ref { \"&\" } else { \"\" }}";
+      if result is TyVoid { "fn({ps})" } else { "fn({ps}) -> {r_pref}{key_name(e, r_peeled)}" }
     }
   }
 }

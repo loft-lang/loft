@@ -645,7 +645,16 @@ pub struct Vars {
   // `Variable::viewed`, per variable: the borrows each earlier bind ended with on the second
   // pass (`note_bind`).  The type keeps only the last bind's, but a read after
   // `v = a[0]; if c { v = b[0]; }` may be either (`store_viewers`).
-  pub viewed: vector<vector<integer>>
+  pub viewed: vector<vector<integer>>,
+  pub pass1_untyped_bind: vector<integer> = [],
+  pub stmt_pending: boolean = false,
+  pub stmt_construct: boolean = false,
+  pub var_text_links: vector<integer> = [],
+  pub const_bindings: vector<integer> = [],
+  pub const_view_vars: vector<integer> = [],
+  pub const_view_places: vector<text> = [],
+  pub cursor_loop_vars: vector<integer> = [],
+  pub cursor_loop_gens: vector<integer> = [],
 }
 
 pub fn new_vars(name: text, file: text) -> Vars {

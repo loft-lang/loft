@@ -779,8 +779,8 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     }
     // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps (`cursor_break`'s
     // `loop_of_cursor`).
-    if attr == "break" && k < 0 && el_ex_iter_attr::named_cursor(vars, var) >= 0 {
-      cv = el_ex_iter_attr::named_cursor(vars, var);
+    if attr == "break" && k < 0 && el_ex_iter_attr::named_cursor(e, vars, var) >= 0 {
+      cv = el_ex_iter_attr::named_cursor(e, vars, var);
       k = len(vars.active_values) - 1;
       #decreases k
       while k >= 0 && !(el_ir::unspan(vars.active_values[k]!) == ir::NdVar { n: cv }) {
@@ -799,7 +799,7 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
   }
   if attr == "last" && arg == null && tp == null {
     lv = el_vars::var(vars, var);
-    return el_ex_iter_attr::eval_last(e, vars, var, lv);
+    return el_ex_iter_attr::eval_last(e, vars, var, lv, at);
   }
   if attr == "remove" && arg == null && tp == null {
     lv = el_vars::var(vars, var);
@@ -807,14 +807,19 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
   }
   // `@FR-I-Keep` — `g#count` on a CURSOR (not a loop's element): the items taken from it by any
   // holder, kept by a cursor whose type says `#count`.
-  if attr == "count" && arg == null && tp == null && el_ex_iter_attr::named_cursor(vars, var) >= 0 {
-    cv = el_ex_iter_attr::named_cursor(vars, var);
+  if attr == "count" && arg == null && tp == null && el_ex_iter_attr::named_cursor(e, vars, var) >= 0 {
+    cv = el_ex_iter_attr::named_cursor(e, vars, var);
     el_vars::in_use(vars, cv, true);
-    if match el_types::base(el_types::peel_link(el_vars::tp(vars, cv))) { TyIterator { keeps } => (keeps & 1) != 0, _ => false } {
+    cv_bt = el_types::base(el_types::peel_link(el_vars::tp(vars, cv)));
+    if match cv_bt { TyIterator { keeps } => (keeps & 1) != 0, _ => false } {
       return ex(el::cl(e, "OpCursorCount", [ir::NdVar { n: cv }]), count_type(e));
     }
     if !e.first_pass {
-      el::diag_error(e, at, "`{var}#count` counts the items taken from `{var}`, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps no count — make it `iterator<…[#count]>` where it is made");
+      if cv_bt is TyIterator {
+        el::diag_error(e, at, "`{var}#count` counts the items taken from `{var}`, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps no count — make it `iterator<…[#count]>` where it is made");
+      } else {
+        el::diag_error(e, at, "`{var}#count` is the count a cursor keeps, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps none — give it a field and count in its `operator next`");
+      }
     }
     return ex(ir::NdInt { n: 0 }, count_type(e));
   }
@@ -864,6 +869,29 @@ pub fn counted(e: el::El, cnt: integer, x: Ex) -> Ex {
 // `x?` is `x ?? <the type's default>`; `x!` holds `x` where it is present and halts naming it
 // (`panic("<x> is null")`) where it is not — an "ncr" block, the subject held in `_ncr_N` unless
 // it is a local.  The subject's fault-prone operation is made nullable first.
+// port: operators.rs is_tuple_shape / is_existing_tuple / tuple_subject_is_held (`@FR-T-Absent`)
+pub fn is_tuple_shape(e: el::El, tp: ir::TypeT) -> boolean {
+  b = el_types::base(tp);
+  (b is TyTuple) || match b {
+    TyReference { n } => n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).name.starts_with("__tuple<"),
+    _ => false
+  }
+}
+
+pub fn is_existing_tuple(e: el::El, tp: ir::TypeT) -> boolean {
+  !(tp is TyOptional) && is_tuple_shape(e, tp)
+}
+
+pub fn tuple_subject_is_held(e: el::El, code: ir::Node) -> boolean {
+  match el_ir::unspan(code) {
+    NdVar => true,
+    NdTuple => true,
+    NdCallRef => true,
+    NdCall { def_nr } => def_nr >= 0 && !el::def(e, def_nr).operator_form && !el::def(e, def_nr).name.starts_with("Op"),
+    _ => false
+  }
+}
+
 #long "inherited"
 pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: integer?) -> Ex {
   if pe == null {
@@ -903,6 +931,19 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       x = rx!;
     }
     b = el_types::base(x.tp);
+    if is_existing_tuple(e, x.tp) && tuple_subject_is_held(e, x.code) {
+      if !e.first_pass {
+        el::diag_error(e, at, "`?` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Read the member you mean (`t.0`), or discharge that member with `?`");
+      }
+      return ex(x.code, b);
+    }
+    def_reason = el_diag::has_default_err(e, b);
+    if def_reason != "" {
+      if !e.first_pass {
+        el::diag_error(e, at, "`?` needs a default here, but {def_reason} — discharge with `?? <default>` instead, or keep the value nullable");
+      }
+      return ex(x.code, b);
+    }
     // `build_default`'s record arm: a plain struct defaults to `S {}`, every field its default.
     match b {
       TyReference { n: rd } => {

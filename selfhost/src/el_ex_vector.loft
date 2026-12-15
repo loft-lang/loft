@@ -739,7 +739,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     return ir::NdInsert { items: [init, el::cl(e, "OpKeepRange", [ir::NdVar { n: v }, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }])] };
   }
   // (The keep form mints no element temp: `parse_assign_op` returns before `materialize_iterator`.)
-  elm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+  elm_c = if vars.bind_starts == v && !vars.annotated.contains(v) { 0 } else {
+    match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vc } => if el_types::is_unknown(vc) { 0 } else { el_ex_base::type_def_nr(e, el_types::without_deps(vc)) }, _ => 0 }
+  };
+  elm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: if elm_c > 0 { elm_c } else { 0 }, dep: [v] });
   se = el_vars::create_unique(vars, "slice_elm", elem);
   // (`owns_vdb_backing`: a store that holds nothing but this vector may be a view of the source.)
   if rebind {
