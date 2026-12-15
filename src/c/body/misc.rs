@@ -347,8 +347,9 @@ impl FnWriter<'_> {
                 self.line(
                     ind,
                     &format!(
-                        "{t} = loft_new_child_rec(cx, loft_types, {tp}, {}, {image}, {n});",
-                        as_ref(f)?
+                        "{t} = loft_new_child_rec(cx, loft_types, {tp_c}, {}, {image}, {n});",
+                        as_ref(f)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                 );
                 Ok(E::new(t, K::Ref))
@@ -362,9 +363,10 @@ impl FnWriter<'_> {
                 let (f, src) = self.two(name, &[f, src], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_set_child_rec(cx, loft_types, {tp}, {}, {}, {free})",
+                        "loft_set_child_rec(cx, loft_types, {tp_c}, {}, {}, {free})",
                         as_ref(f)?,
-                        as_ref(src)?
+                        as_ref(src)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -400,9 +402,10 @@ impl FnWriter<'_> {
                 let (f, v) = self.two(name, &[f, v], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_adopt_child_rec(cx, loft_types, {tp}, {}, {})",
+                        "loft_adopt_child_rec(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(f)?,
-                        as_ref(v)?
+                        as_ref(v)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -421,9 +424,10 @@ impl FnWriter<'_> {
                 let (r, a) = self.two(name, &[r, a], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_release_rec_if_distinct(cx, loft_types, {tp}, {}, {})",
+                        "loft_release_rec_if_distinct(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(r)?,
-                        as_ref(a)?
+                        as_ref(a)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -435,9 +439,10 @@ impl FnWriter<'_> {
                 let (f, src) = self.two(name, &[f, src], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_move_child_rec(cx, loft_types, {tp}, {}, {})",
+                        "loft_move_child_rec(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(f)?,
-                        as_ref(src)?
+                        as_ref(src)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -453,8 +458,9 @@ impl FnWriter<'_> {
                 self.line(
                     ind,
                     &format!(
-                        "{t} = loft_child_rec_in_place(cx, loft_types, {tp}, {}, {image}, {n});",
-                        as_ref(f)?
+                        "{t} = loft_child_rec_in_place(cx, loft_types, {tp_c}, {}, {image}, {n});",
+                        as_ref(f)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                 );
                 Ok(E::new(t, K::Ref))
@@ -473,8 +479,9 @@ impl FnWriter<'_> {
                 let r = self.expr(r, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_demote_rec(cx, loft_types, {tp}, {}, {fld}, {wkt}, {pp})",
-                        as_ref(r)?
+                        "loft_demote_rec(cx, loft_types, {tp_c}, {}, {fld}, {wkt}, {pp})",
+                        as_ref(r)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))

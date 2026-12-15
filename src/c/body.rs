@@ -2789,7 +2789,8 @@ impl FnWriter<'_> {
             ind,
             &format!(
                 "{{ int64_t pn = loft_add(cx, loft_sub(cx, {hi}, {lo}), INT64_C({incl})); if (pn > 0 && pn != LOFT_NULL && {h}.store_nr != 0xFFFF && {h}.rec != 0) loft_hash_reserve(cx, loft_types, {}, {h}, loft_add(cx, loft_hash_len(cx, {h}), loft_mul(cx, pn, INT64_C({})))); }}",
-                hf.tp, hf.per_pass
+                self.cx.type_number(hf.tp),
+                hf.per_pass
             ),
         );
         crate::rewrite_census::fired("R-PushFill/hash", 1);
@@ -5432,7 +5433,11 @@ impl FnWriter<'_> {
             let r = self.expr(d, ind + 1)?;
             self.line(
                 ind + 1,
-                &format!("loft_remove_claims(cx, loft_types, {vt}, {});", as_ref(r)?),
+                &format!(
+                    "loft_remove_claims(cx, loft_types, {vt_c}, {});",
+                    as_ref(r)?,
+                    vt_c = self.cx.type_number(*vt),
+                ),
             );
         }
         self.stmt(&level.else_v, ind + 1)?;
@@ -6883,7 +6888,10 @@ impl FnWriter<'_> {
             self.line(ind + 1, &format!("{name} = loft_ref_null(cx);"));
             self.line(
                 ind + 1,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             self.line(ind, &format!("}} else {{ {name} = {r}; }}"));
             // `@FR-O-Buffer` — a promoted return buffer is an ARGUMENT holding, at entry, the
@@ -7027,8 +7035,9 @@ impl FnWriter<'_> {
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_move(cx, loft_types, {tp}, {wkt}, {pp}, {name}, {});",
-                    as_ref(e)?
+                    "loft_slot_move(cx, loft_types, {tp_c}, {wkt}, {pp}, {name}, {});",
+                    as_ref(e)?,
+                    tp_c = self.cx.type_number(tp),
                 ),
             );
             self.flush(ind);
@@ -7043,8 +7052,9 @@ impl FnWriter<'_> {
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_write(cx, loft_types, {tp}, {wkt}, {pp}, &{raw}, {r}, {});",
-                    u8::from(owned)
+                    "loft_slot_write(cx, loft_types, {tp_c}, {wkt}, {pp}, &{raw}, {r}, {});",
+                    u8::from(owned),
+                    tp_c = self.cx.type_number(tp),
                 ),
             );
             // P3-D3 — the buffer gave its record up (`Data::slot_write_buffer`).
@@ -7628,26 +7638,23 @@ impl FnWriter<'_> {
                     self.line(
                         ind,
                         &format!(
-                            "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ \
-                             loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); \
-                             if ({keep}) loft_free_ref(cx, {r}); }}"
-                        ),
+                            "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes_c}, {r}, &{name}))) {{ \
+                             loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r}); \
+                             if ({keep}) loft_free_ref(cx, {r}); }}", bytes_c = self.cx.type_number(bytes)),
                     );
                 } else {
                     self.line(
                         ind,
                         &format!(
-                            "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); \
-                             if ({keep}) loft_free_ref(cx, {r}); }}"
-                        ),
+                            "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r}); \
+                             if ({keep}) loft_free_ref(cx, {r}); }}", bytes_c = self.cx.type_number(bytes)),
                     );
                 }
             } else {
                 self.line(
                     ind,
                     &format!(
-                        "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"
-                    ),
+                        "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});", bytes_c = self.cx.type_number(bytes)),
                 );
             }
             self.flush(ind);
@@ -7678,7 +7685,10 @@ impl FnWriter<'_> {
             self.keep_entry_on_null(var, &r, &name, first, ind);
             self.line(
                 ind,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             self.flush(ind);
             return Ok(());
@@ -7697,7 +7707,10 @@ impl FnWriter<'_> {
             self.line(ind, &format!("{name} = loft_ref_null(cx);"));
             self.line(
                 ind,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             self.line(
                 ind,
@@ -7724,7 +7737,10 @@ impl FnWriter<'_> {
             self.keep_entry_on_null(var, &src, &name, first, ind);
             self.line(
                 ind,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {src});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {src});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             return Ok(());
         }
@@ -7996,7 +8012,10 @@ impl FnWriter<'_> {
         );
         self.line(
             ind + 1,
-            &format!("loft_copy_record(cx, loft_types, {tp}, {src}, {name}, 4);"),
+            &format!(
+                "loft_copy_record(cx, loft_types, {tp_c}, {src}, {name}, 4);",
+                tp_c = self.cx.type_number(tp),
+            ),
         );
         self.line(ind, "}");
         self.flush(ind);
@@ -11799,17 +11818,18 @@ impl FnWriter<'_> {
                 // The general site reports a write dropped into a null destination
                 // (`loft_copy_record_at`); a fresh field's destination is never null.
                 let at_site = self.site();
+                let tp_c = self.cx.type_number(tp);
                 let call = |s: &str, d: &str, at: bool| match flat {
                     Some(size) => {
                         crate::rewrite_census::fired("R-FlatCopy", 1);
                         format!(
-                            "loft_copy_flat(cx, loft_types, {tp}, {s}, {d}, {free}, {size}, {at_site})"
+                            "loft_copy_flat(cx, loft_types, {tp_c}, {s}, {d}, {free}, {size}, {at_site})"
                         )
                     }
                     None if at => format!(
-                        "loft_copy_record_at(cx, loft_types, {tp}, {s}, {d}, {free}, {at_site})"
+                        "loft_copy_record_at(cx, loft_types, {tp_c}, {s}, {d}, {free}, {at_site})"
                     ),
-                    None => format!("loft_copy_record(cx, loft_types, {tp}, {s}, {d}, {free})"),
+                    None => format!("loft_copy_record(cx, loft_types, {tp_c}, {s}, {d}, {free})"),
                 };
                 // A copy into a field of an element being built, or into a fresh struct whose
                 // default is not zero bytes: its null arm is the default.
@@ -11869,10 +11889,11 @@ impl FnWriter<'_> {
         let (holder, home) = self.two(name, &[holder, home], ind)?;
         Ok(E::new(
             format!(
-                "loft_evacuate(cx, loft_types, {tp}, {}, {fld}, {}, {size}, {image}, {n}, {})",
+                "loft_evacuate(cx, loft_types, {tp_c}, {}, {fld}, {}, {size}, {image}, {n}, {})",
                 as_ref(holder)?,
                 as_ref(home)?,
-                u8::from(foreign)
+                u8::from(foreign),
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -11899,9 +11920,10 @@ impl FnWriter<'_> {
         };
         Ok(E::new(
             format!(
-                "{f}(cx, loft_types, {tp}, {}, {})",
+                "{f}(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(src)?,
-                as_ref(dst)?
+                as_ref(dst)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -11928,19 +11950,26 @@ impl FnWriter<'_> {
         Ok(if name == "OpPrependVector" {
             E::new(
                 format!(
-                    "loft_vec_prepend(cx, loft_types, {tp}, {v}, {other}, {})",
-                    i32::from(linked)
+                    "loft_vec_prepend(cx, loft_types, {tp_c}, {v}, {other}, {})",
+                    i32::from(linked),
+                    tp_c = self.cx.type_number(tp),
                 ),
                 K::Bool,
             )
         } else if linked {
             E::new(
-                format!("loft_vec_add_array(cx, loft_types, {tp}, {v}, {other})"),
+                format!(
+                    "loft_vec_add_array(cx, loft_types, {tp_c}, {v}, {other})",
+                    tp_c = self.cx.type_number(tp),
+                ),
                 K::Void,
             )
         } else {
             E::new(
-                format!("loft_vec_add(cx, loft_types, {tp}, {v}, {other})"),
+                format!(
+                    "loft_vec_add(cx, loft_types, {tp_c}, {v}, {other})",
+                    tp_c = self.cx.type_number(tp),
+                ),
                 K::Void,
             )
         })
@@ -12040,7 +12069,11 @@ impl FnWriter<'_> {
                 self.cx.copy_type(tp)?;
                 let r = self.expr(r, ind)?;
                 Ok(E::new(
-                    format!("loft_free_record_in(cx, loft_types, {tp}, {})", as_ref(r)?),
+                    format!(
+                        "loft_free_record_in(cx, loft_types, {tp_c}, {})",
+                        as_ref(r)?,
+                        tp_c = self.cx.type_number(tp),
+                    ),
                     K::Void,
                 ))
             }
@@ -12625,9 +12658,10 @@ impl FnWriter<'_> {
         let (v, idx) = self.two("OpRemoveVector", &[v, idx], ind)?;
         Ok(E::new(
             format!(
-                "loft_vec_remove_linked(cx, loft_types, {tp}, {}, {})",
+                "loft_vec_remove_linked(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(v)?,
-                as_int(idx)?
+                as_int(idx)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Cond,
         ))
@@ -12653,9 +12687,10 @@ impl FnWriter<'_> {
         let (v, other) = self.two(name, &[v, other], ind)?;
         Ok(E::new(
             format!(
-                "loft_vec_adopt(cx, loft_types, {tp}, {}, {})",
+                "loft_vec_adopt(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(v)?,
-                as_ref(other)?
+                as_ref(other)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -12688,9 +12723,10 @@ impl FnWriter<'_> {
                 };
                 Ok(E::new(
                     format!(
-                        "{f}(cx, loft_types, {nt}{tp}, {}, {})",
+                        "{f}(cx, loft_types, {nt}{tp_c}, {}, {})",
                         as_ref(v)?,
-                        as_ref(other)?
+                        as_ref(other)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -12711,9 +12747,10 @@ impl FnWriter<'_> {
                     self.cx.describe_type(tp);
                     return Ok(E::new(
                         format!(
-                            "loft_vec_remove_at(cx, loft_types, {tp}, {}, {})",
+                            "loft_vec_remove_at(cx, loft_types, {tp_c}, {}, {})",
                             as_ref(v)?,
-                            as_int(idx)?
+                            as_int(idx)?,
+                            tp_c = self.cx.type_number(tp),
                         ),
                         K::Cond,
                     ));
@@ -12738,9 +12775,10 @@ impl FnWriter<'_> {
                 let (v, count) = self.two(name, &[v, count], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_vec_append_copy(cx, loft_types, {ctp}, {}, {})",
+                        "loft_vec_append_copy(cx, loft_types, {ctp_c}, {}, {})",
                         as_ref(v)?,
-                        as_int(count)?
+                        as_int(count)?,
+                        ctp_c = self.cx.type_number(ctp),
                     ),
                     K::Void,
                 ))
@@ -12769,9 +12807,10 @@ impl FnWriter<'_> {
                 let (dst, src) = self.two(name, &[dst, src], ind)?;
                 Ok(E::new(
                     format!(
-                        "{f}(cx, loft_types, {tp}, {}, {})",
+                        "{f}(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(dst)?,
-                        as_ref(src)?
+                        as_ref(src)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -12795,10 +12834,11 @@ impl FnWriter<'_> {
                 let [v, lo, hi] = <[E; 3]>::try_from(es)
                     .map_err(|_| "a range without three operands".to_string())?;
                 let keep = format!(
-                    "loft_keep_vector_range(cx, loft_types, {tp}, {}, {size}, {}, {})",
+                    "loft_keep_vector_range(cx, loft_types, {tp_c}, {}, {size}, {}, {})",
                     as_ref(v)?,
                     as_int(lo)?,
-                    as_int(hi)?
+                    as_int(hi)?,
+                    tp_c = self.cx.type_number(tp),
                 );
                 Ok(E::new(
                     match held {
@@ -12824,7 +12864,10 @@ impl FnWriter<'_> {
         self.cx.copy_type(tp)?;
         let r = self.expr(r, ind)?;
         let r = as_ref(r)?;
-        let walk = format!("loft_remove_claims(cx, loft_types, {tp}, {r})");
+        let walk = format!(
+            "loft_remove_claims(cx, loft_types, {tp_c}, {r})",
+            tp_c = self.cx.type_number(tp),
+        );
         if raw & crate::keys::POOL_RESET == 0 {
             return Ok(E::new(walk, K::Void));
         }

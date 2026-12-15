@@ -207,9 +207,10 @@ impl Cx<'_> {
         let types = self.parse_types.borrow();
         let Some(&last) = types.last() else {
             // A split build reads JSON in every unit (`unit_defines`): the walk's table is the
-            // type table, and no type has a parse row.
+            // runtime's copy of the type table (`loft_T`, null in a program that names no
+            // type), and no type has a parse row.
             return if self.split_units.get() {
-                "static const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return loft_types; }\n".to_string()
+                "static const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return loft_T; }\n".to_string()
             } else {
                 String::new()
             };

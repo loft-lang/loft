@@ -134,17 +134,23 @@ at `src/c/mod.rs:2703`).
 
 ### A7 — a type by name in a unit (S) — README `P2`
 
-A unit writes a type's number as a literal (`loft_database_typed(cx, &v, 24, 103)`,
-`src/c/body.rs:7838`, `:7858`, `:7952`, `:11569`; `src/c/mod.rs:3708`), so a type added before it
-renumbers every later unit.
+A unit wrote a type's number as a literal, so a type added before it renumbered every later
+unit, and a unit written with the program's other files placed from headers numbered them
+otherwise.
 
-- **The step:** in a split build only, a unit names the type through a constant the shared unit
-  defines (`extern const uint32_t loft_tp_<key>;`, the key from `lib_ids::TypeKeys::key`,
-  `src/lib_ids.rs:83`).  The one-unit build and `--ship` keep the literal.
-- **Guard:** the same test, "a struct added to the first file compiles the units that name it",
-  9 today; `probes/splitdiff.py --no-table` reads 0 changed lines in the other units.  A
-  measurement beside it: the development build's run time on the toy program, since a load
-  replaces a literal (README `Q2`).
+- **Built:** in a split build only, a unit's code names a type through `loft_tp_<type>`, a
+  constant the shared unit defines (`Cx::type_number`; the name is `Cx::type_ident`'s).  Every
+  runtime call that takes the type table takes a type number right after it (the runtime's
+  signatures: `uint16_t tp`, `elem`, `etp`, `kt`, `ctp`), and each such site of the C writer
+  writes it through `type_number`, as do the record stores a unit makes
+  (`loft_database_typed`, `loft_database_room`).  The one-unit build and `--ship` keep the
+  literal.
+- **Open:** a static table's initialiser needs the literal, and a table named by a type's
+  number (`loft_sidecar<n>`, `loft_up<n>`) that a file's body names is still that number.
+  Such tables belong to the shared unit alone, named by the type, as the type table is (B8).
+- **Guard:** `a_file_unit_built_from_headers_equals_the_whole_builds_cut` (`tests/c_emit.rs`):
+  a program's unit with its libraries placed from headers equals the whole build's cut; with
+  `type_number` answering the literal it fails.
 
 ### A8 — the hot runtime compiled once (M) — README `Q8`
 

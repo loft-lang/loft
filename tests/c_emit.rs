@@ -9326,9 +9326,11 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
 /// it uses: built with its libraries placed from their headers, the program's unit equals the
 /// one cut from the whole split build.  The program names a library's record types and its own
 /// (type numbers), a function value with a closure (its number and dispatcher), a library
-/// function that writes a parameter (a body fact the header carries) and a store load (the
-/// runtime's feature set).
-/// @falsified-at FALSIFIED
+/// function that writes a parameter (a body fact the header carries), a store load (the
+/// runtime's feature set), and a library enum read through a chain of fields, whose record
+/// store the unit makes by type number.
+/// @falsified-at 7032af3861 with `Cx::type_number` answering the literal: the unit read
+/// `loft_database_typed(cx, &v0_b, 16, 106)` where the cut reads `107`.
 #[test]
 fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -9353,8 +9355,22 @@ fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
              pub fn load_into(b: Box, path: text) -> boolean { store_load(b, path) }\n",
         ),
         (
+            "lib/h.loft",
+            "pub enum Ty {\n  TyVoid,\n  TyInt { pub bits: integer },\n  \
+             TyRef { pub n: integer, pub dep: vector<integer> }\n}\n\
+             pub struct Attr { pub name: text, pub typedef: vector<Ty> }\n\
+             pub struct Def { pub name: text, pub attributes: vector<Attr> }\n\
+             pub struct Data { pub definitions: vector<Def> }\n\
+             pub struct Bundle { pub data: Data }\npub struct Store { pub b: Bundle }\n\
+             pub fn def(st: Store, d: integer) -> Def {\n  st.b.data.definitions[d]!\n}\n",
+        ),
+        (
             "main.loft",
-            "use g;\nuse ld;\n\nstruct Local { a: integer, b: text }\n\n\
+            "use g;\nuse h;\nuse ld;\n\nstruct Local { a: integer, b: text }\n\n\
+             fn value_of(st: h::Store, d: integer) -> h::Ty {\n  \
+             h::def(st, d).attributes[0]!.typedef[0] ?? h::TyVoid\n}\n\n\
+             fn bits(t: h::Ty) -> integer {\n  match t {\n    TyInt { bits } => bits,\n    \
+             _ => 0\n  }\n}\n\n\
              fn total(b: g::Bundle) -> integer {\n  defs = b.data.defs;\n  state = [0, 0];\n  \
              g::walk(defs[0].code, fn(n: integer) {\n    state[0] = state[0]! + n;\n    \
              state[1] = len(defs);\n  });\n  state[0]! + state[1]! * 0\n}\n\n\
@@ -9365,7 +9381,9 @@ fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
              ls = [Local { a: 1, b: \"x\" }, Local { a: 2, b: \"y\" }];\n  x = ld::mk(3);\n  \
              if len(arguments()) > 5 && !ld::load_into(x, \"absent.store\") {\n    \
              println(\"no image\");\n  }\n  \
-             println(\"{total(b)} {marked(b)} {len(ls)} {ls[1].b} {x.name}\");\n}\n",
+             st = h::Store { b: h::Bundle { data: h::Data { definitions: [h::Def { name: \"a\", \
+             attributes: [h::Attr { name: \"x\", typedef: [h::TyInt { bits: 32 }] }] }] } } };\n  \
+             println(\"{total(b)} {marked(b)} {len(ls)} {ls[1].b} {x.name} {bits(value_of(st, 0))}\");\n}\n",
         ),
     ];
     for (name, text) in files {
@@ -9395,8 +9413,8 @@ fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
     let (placed, trace) = emit("placed.c", ("LOFT_HEADERS", &hdr));
     assert_eq!(
         trace.matches("placed from").count(),
-        2,
-        "both libraries are placed from their headers: {trace}"
+        3,
+        "the libraries are placed from their headers: {trace}"
     );
     let unit = |text: &str| -> String {
         text.split(loft::c::SPLIT_UNIT)
@@ -9427,8 +9445,9 @@ fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
 }
 
 /// @PLN249 B8 — a split build answers as the one-unit build where a unit carries a static table
-/// that names the type table (an image's sidecar), and where nothing parses JSON though every
-/// split unit carries the JSON reader: the type table is one unit's, declared by the others.
+/// that names the type table (an image's sidecar), where nothing parses JSON though every split
+/// unit carries the JSON reader, and where the program names no type at all: the type table is
+/// one unit's, declared by the others, and the reader falls back on the runtime's copy.
 /// @falsified-at b94b47e535 + the feature flags of this change: the split build of the image
 /// program failed to compile (`loft_types` read through a variable in `loft_sidecar104`'s
 /// initializer).
@@ -9439,10 +9458,11 @@ fn a_split_build_answers_as_one_unit_with_a_sidecar_and_no_parse() {
     }
     let loft = env!("CARGO_BIN_EXE_loft");
     let dir = scratch("split-answers");
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scripts");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     for prog in [
-        "1064-load-keys-text.loft",
-        "a-json-value-formats-as-its-json-on-every-backend.loft",
+        "scripts/1064-load-keys-text.loft",
+        "scripts/a-json-value-formats-as-its-json-on-every-backend.loft",
+        "docs/33-features.loft",
     ] {
         let run = |split: bool| {
             let mut cmd = loft::platform::process::harness_command(loft);

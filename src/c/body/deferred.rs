@@ -676,7 +676,7 @@ impl FnWriter<'_> {
             ind + 1,
             &format!(
                 "loft_bind_copy(cx, loft_types, {}, &loft_dcc, {name});",
-                dv.tp
+                self.cx.type_number(dv.tp)
             ),
         );
         for d in moved {
@@ -685,7 +685,7 @@ impl FnWriter<'_> {
                 ind + 1,
                 &format!(
                     "{dn} = loft_dc_remap(cx, loft_types, {}, {name}, loft_dcc, {dn});",
-                    dv.tp
+                    self.cx.type_number(dv.tp)
                 ),
             );
         }

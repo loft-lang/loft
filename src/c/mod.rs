@@ -5572,7 +5572,7 @@ fn library_answer(
                 };
                 let _ = writeln!(
                     body,
-                    "    loft_ref v = {minted_pin}{own}(cx, loft_types, {answer_tp}, {convert}(cx, r));"
+                    "    loft_ref v = {minted_pin}{own}(cx, loft_types, {answer_tp}, {convert}(cx, r));",
                 );
                 body.push_str(post);
                 // loft#2239 — the copy of a shared store the call worked in goes.
