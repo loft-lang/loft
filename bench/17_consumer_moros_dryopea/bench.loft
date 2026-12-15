@@ -551,9 +551,7 @@ fn slope_path_with_undo(s: &UndoStack, m: &Map, q1: integer, r1: integer, q2: in
   batch_end(s);
 }
 
-fn c_slope_path(m_in: Map, salt: integer) -> integer {
-  // Each call slopes and undoes on a map of its own, as `smap` stays as it was.
-  m = m_in;
+fn c_slope_path(m: &Map, salt: integer) -> integer {
   st = undo_empty();
   for p in 0..32 {
     sq = 3 + (p % 8) * 7;
