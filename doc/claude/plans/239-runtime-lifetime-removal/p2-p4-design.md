@@ -883,7 +883,11 @@ and the handed bind's clear is guarded by the null, so a null `d` takes a mint a
 is refilled.  The corpus's `FreeRefUnlessEntry` sites go 337 -> 303, each traded for a null
 test and a clear.  Guard: the suite cell
 `rules/heap/H-ClearRelease/a-nullable-local-rebound-from-a-call-in-a-loop-is-refilled-and-keeps-no-old-record.loft`;
-`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps the buffer.
+`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps the buffer.  The admission asks `re_bind`'s own
+verdict (`ReBind::stash_for_null_only`), never the fields it is made of: rebuilt from them it
+missed `reads_view`, so `c = v_if(c ?? d, …)`, which reads `c` through the join's lift, was
+handed `c` and the clear emptied the record the lift named (the self-hosted front end's
+`cursor_arm`).  Guard: `O-Buffer/a-rebind-whose-call-reads-the-local-through-a-coalesce-is-not-handed-it`.
 
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the

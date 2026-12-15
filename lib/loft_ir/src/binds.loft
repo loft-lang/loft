@@ -2609,6 +2609,9 @@ pub struct ReBind {
   pub fresh: boolean,
   pub exchange: boolean,
   pub moved_in: boolean,
+  // The stash is taken for nothing but the null a nullable local may hold: the value reads
+  // neither `v` nor a view of it (a lift of `v ?? d` included) and is no new record.
+  pub stash_for_null_only: boolean,
 }
 
 // A call — and, `through_value`, a call through a function value too: a lifted inline call
@@ -3158,7 +3161,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     alias_v: alias_v, entry_w: entry_w, owned_ref: owned_r, new_record: new_record,
     witnessed: witnessed, buffer_kept: buffer_kept, buffer_w: buffer_w, rec: -1, base: -1, src: -1,
     fresh: (witnessed && reads_v) || (moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null) || (free == "stash" && (alias_v || (!reads_v && env_variable("LOFT_NO_STASH_FRESH") == null))),
-    exchange: false, moved_in: moved_in
+    exchange: false, moved_in: moved_in, stash_for_null_only: stash_for_null_only
   };
   if owns_keyed_store(tp) && raw_null_node(value) {
     rb.arm = "B0";

@@ -19,10 +19,11 @@
 //! displaced free: a `Pre` free whose witness is the call's hidden return buffer.  `re_bind`
 //! answers that only for a value that reads neither `d` nor a view of it, is no new record, and a
 //! `d` that is no nullable, no witnessed (never-free) local and no argument — so the callee never
-//! reads the record it rewrites.  A nullable `d` is stashed for its null alone where every other
-//! fact holds (the value reads neither `d` nor a view of it and may not name its store, `d` is
-//! no witnessed local, the value no new record): the null-guarded clear covers that null, so it
-//! is handed as well (`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps its buffer).  Two facts are asked on top: the buffer is named nowhere but this
+//! reads the record it rewrites.  A nullable `d` whose stash `re_bind` takes for its null alone
+//! (`ReBind::stash_for_null_only`: the value reads neither `d` nor a view of it, such as a lift
+//! of `d ?? x`, and is no new record), that may not name `d`'s store and is no witnessed local,
+//! is handed as well: the null-guarded clear covers that null
+//! (`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps its buffer).  Two facts are asked on top: the buffer is named nowhere but this
 //! call (a pooled buffer is minted and serves other sites; its releases and identity tests read
 //! a null that stays null), and `re_bind`'s answer for the
 //! substituted bind is no free at all on a plain arm.  Any other answer keeps the hoisted buffer,
@@ -115,22 +116,21 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
         let rb = crate::bind_lowering::re_bind(data, d_nr, function, *v, value);
         // A nullable local is stashed for its null alone where nothing else asks for the stash:
         // the value reads neither it nor a view of it, may not name its store, and no witness
-        // or interior record is involved.  The handed bind's clear is guarded by the null.  A
-        // view read is `re_bind`'s own test (@FR-H-FreeTwice): `x = f(x ?? d, …)` reads `x`
-        // only through the hoisted `??` temp, and clearing `x` in place clears what it reads.
+        // or interior record is involved.  The handed bind's clear is guarded by the null.
+        // `re_bind`'s own verdict, which also refuses a value reading a view of the local
+        // (@FR-H-FreeTwice: `x = f(x ?? d, …)` reads `x` only through the hoisted `??` temp, and
+        // clearing `x` in place clears what it reads).  Asked, never rebuilt from its fields.
         let null_only_stash = rb.free == DisplacedFree::Stash
-            && rb.nullable_local
-            && !rb.rhs_reads_v
-            && !crate::bind_lowering::rhs_reads_a_view_of(data, d_nr, function, value, *v)
+            && rb.stash_for_null_only
             && !rb.rhs_may_alias_v
             && !rb.witnessed
-            && !rb.rhs_is_new_record
             && !crate::keys::env_set("LOFT_NO_REBIND_NULLABLE_AS_BUFFER");
         let first = matches!(rb.free, DisplacedFree::Pre { .. }) || null_only_stash;
         if !first || rb.buffer_witness != Some(w) {
             let facts: Vec<&str> = [
                 (rb.rhs_reads_v, "reads"),
                 (rb.nullable_local, "nullable"),
+                (rb.nullable_local && !rb.stash_for_null_only, "reads-a-view"),
                 (rb.rhs_may_alias_v, "may-alias"),
                 (rb.witnessed, "witnessed"),
                 (rb.rhs_is_new_record, "new-record"),
