@@ -682,8 +682,8 @@ header records its `use`s as its parse would (`Parser::place_header_group`).  Gu
             (T-Ref-Rep)'s record, (F-Ret)'s boxed tuple, (T-Record)'s loop element,
             (G-Mono)'s instance, (G-Default)'s body, (C-Shared)'s context argument,
             (E-Record)'s update, (E-Is)'s variant test, (T-Recursive)'s field,
-            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator, and
-            (N-Join)'s join.
+            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator,
+            (F-ParamValue)'s copy, and (N-Join)'s join.
 ```
 
 **In words.** Moving a declaration is never a change to the program.  The compiler reads a
