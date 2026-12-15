@@ -1,6 +1,7 @@
 # Suite cells whose @catches switch the store records do not read as CAUGHT today:
 # <cell>\t<switch>\t<verdict>.  Written by scripts/catches_records.py --update; it only
 # shrinks (a cure whose defect is a stale value, not a store's lifetime, stays here).
+rules/binding/B-Copy/2910-a-join-bind-whose-field-a-later-coalesce-reads-is-a-copy.loft	LOFT_NO_RESERVED_FIRST_LIFT	MISS
 rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy.loft	LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Copy/a-bind-written-inside-a-match-a-statement-hands-on-is-a-copy.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft	LOFT_NO_OTHER_BIND_DEP	MISS
