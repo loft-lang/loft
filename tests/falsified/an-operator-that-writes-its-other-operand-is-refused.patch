@@ -1,12 +1,14 @@
---- a/src/parser/definitions.rs
-+++ b/src/parser/definitions.rs
-@@ -3331,7 +3331,8 @@
-     /// operator's own values already, so a write to one changes nothing the caller holds and
-     /// stays admitted.
-     fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
--        if !is_operator
+diff --git a/src/data.rs b/src/data.rs
+index c76ddfff6a..cf9fddb98c 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -8887,7 +8887,8 @@ impl Data {
+     /// read: a definition's header, and [`Self::mark_const_operands`] once every type is known.
+     #[must_use]
+     pub fn holds_operand_const(&self, form: &str, name: &str, tp: &Type) -> bool {
+-        if !Self::operator_form_answers_value(form)
 +        if true
-+            || !is_operator
-             || !crate::data::Data::operator_form_answers_value(written)
-             || a.label().starts_with("__")
++            || !Self::operator_form_answers_value(form)
+             || name.starts_with("__")
              || crate::keys::const_operands_off()
+         {
