@@ -1845,9 +1845,15 @@ impl Parser {
                     }
                     _ => None,
                 };
+                // `@FR-Op-Order` — a name a comparison follows is that comparison's left operand,
+                // and one starting `<=>`'s right operand is its right: the expected type is the
+                // answer's (`r: Ordering = Low <=> High`), not its own.
+                let cmp_operand = self.next_is_comparison()
+                    || self.cmp_rhs_at == Some((name_pos.line, name_pos.pos));
                 if let Some(want) = expected_enum
                     && !variant_enums.is_empty()
                     && !variant_enums.contains(&want)
+                    && !cmp_operand
                 {
                     let want_name = self.data.def(want).name().to_string();
                     let owners: Vec<String> = variant_enums
