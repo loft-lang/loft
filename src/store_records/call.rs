@@ -614,13 +614,24 @@ impl Run<'_> {
         );
     }
 
-    /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or `None`
-    /// for any other source (a whole value, a tuple member), whose copy moves its lease.
+    /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or out of
+    /// a block whose value is `w` (`OpGetField({#ncr w = mk(); …; w}, …)`, a `!`-unwrapped call),
+    /// or `None` for any other source (a whole value, a tuple member), whose copy moves its lease.
     fn member_copy_source(&self, src: &Value) -> Option<u16> {
         let Value::Call(g, gargs) = src.unspan() else {
             return None;
         };
-        (*g == self.ops.get_field).then(|| Self::first_var(gargs, 0))?
+        if *g != self.ops.get_field {
+            return None;
+        }
+        let mut base = gargs.first()?;
+        while let Value::Block(bl) = base.unspan() {
+            base = bl.operators.last()?;
+        }
+        match base.unspan() {
+            Value::Var(w) => Some(*w),
+            _ => None,
+        }
     }
 
     /// Does a copy into `dst` make a second structure whose release runs the hook again: its
@@ -765,21 +776,7 @@ impl Run<'_> {
             // The destination holds new content, with a lease of its own — or the lease a
             // code-generator copy already took, carried on (a displacement of that copy's
             // source still names it).
-            let mut carried = from.iter().find_map(|k| st.lease_copied.get(k).copied());
-            // A MEMBER copied out (`OpCopyRecord(OpGetField(w, …), dst)`) leaves its record whole:
-            // `w`'s cascade still releases the member, so a copy of a type that owns a droppable
-            // and declares no `OpCopy` takes `w`'s lease beside it, and a hook run on `w` after
-            // is the second drop of one value (`@FR-H-Lease`, the copy a read through a member
-            // of a call result once made).
-            if let Some(dst) = Self::first_var(args, 1)
-                && let Some(w) = self.member_copy_source(src)
-                && self.copy_shares_a_lease(dst)
-            {
-                for k in Self::stores_of(&Self::pts(&st, w)) {
-                    st.lease_copied.insert(k, dst);
-                }
-                carried = None;
-            }
+            let carried = from.iter().find_map(|k| st.lease_copied.get(k).copied());
             if let Some(dst) = Self::first_var(args, 1) {
                 for k in Self::stores_of(&Self::pts(&st, dst)) {
                     st.dropped.remove(&k);
@@ -1432,6 +1429,21 @@ impl Run<'_> {
                         &mut ended_here,
                     );
                 }
+            }
+        }
+        // A MEMBER copied out (`OpCopyRecord(OpGetField(w, …), dst)`) leaves its record whole: `w`'s
+        // cascade still releases the member, so a copy of a type that owns a droppable and declares
+        // no `OpCopy` takes `w`'s lease beside it, and a hook run on `w` after is the second drop
+        // of one value (`@FR-H-Lease`, the copy a read through a member of a call result once
+        // made).  Read once the arguments ran: a `!`-unwrapped call binds `w` inside the source.
+        if d == ops.copy_record
+            && let Some(src) = args.first()
+            && let Some(dst) = Self::first_var(args, 1)
+            && let Some(w) = self.member_copy_source(src)
+            && self.copy_shares_a_lease(dst)
+        {
+            for k in Self::stores_of(&Self::pts(&s, w)) {
+                s.lease_copied.insert(k, dst);
             }
         }
         // A copy's source computed by its argument (a literal built in a work reference and

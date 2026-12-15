@@ -84,47 +84,55 @@ impl Parser {
         if !droppable {
             return None;
         }
+        // A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block binds the call's answer
+        // to a temp of its own, released where the statement's block ends, before the read.  The
+        // temp becomes the holder, so the record lives until the holder's end; the absence test
+        // still runs before the member is read.  `LOFT_NO_UNWRAP_MEMBER_VIEW=1` keeps the copy.
+        if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
+            && bl.name == "ncr"
+            && let [Value::Set(tmp, rhs), _, tail] = bl.operators.as_slice()
+            && matches!(tail.unspan(), Value::Var(t) if t == tmp)
+            && let Value::Call(fd, _) = rhs.unspan()
+            && let Some(rec) = self.fresh_call_record(*fd)
+            && !crate::keys::unwrap_member_view_off()
+        {
+            let (pd, tmp) = (*pd, *tmp);
+            let mut pargs = pargs.clone();
+            let holder = self.vars.work_refs_p2(
+                &Type::Reference(rec, crate::data::Deps::none()),
+                &mut self.lexer,
+            );
+            self.vars.mark_inline_ref(holder);
+            crate::parser::collections::rename_var(&mut pargs[0], tmp, holder);
+            let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));
+            return Some((
+                v_block(vec![Value::Call(pd, pargs)], tp.clone(), "inline ref view"),
+                tp,
+            ));
+        }
         let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
             return None;
         };
-        let call_tp = self.data.def(*fd).returned().clone();
-        // A NULLABLE record (`-> S?`) keeps the copy: that lowering tests for absence before it
-        // reads the member, and a view would project out of a record that may not exist.
-        if matches!(call_tp, Type::Optional(_)) {
+        // A NULLABLE record (`-> S?`) read without `!` keeps the copy: that lowering tests for
+        // absence before it reads the member, and a view would project out of a record that may
+        // not exist.
+        if matches!(self.data.def(*fd).returned(), Type::Optional(_)) {
             return None;
         }
-        // A FRESH record: one whose result borrows from no parameter.  A result delivered
-        // through the callee's hidden return buffer (a returned local, `a = S { … }; a`)
-        // names that buffer as its dep, and is as fresh as a literal tail's: the buffer is
-        // the caller's own store, minted for this call (`@FR-H-Elide`, one structure, one
-        // release).  Copying its member out instead released the member twice.
-        // `LOFT_NO_BUFFER_MEMBER_VIEW=1` admits the literal tail's empty deps only.
-        let buffer = if crate::keys::buffer_member_view_off() {
-            None
-        } else {
-            self.data
-                .def(*fd)
-                .hidden_return_buffer_attr()
-                .and_then(|a| u16::try_from(a).ok())
-        };
-        let fresh = matches!(call_tp.base(), Type::Reference(_, rd)
-            if rd.entries().all(|e| matches!(e, crate::data::DepEntry::Attr(a) if Some(a) == buffer)));
-        if self.data.def(*fd).name().starts_with("Op") || !fresh {
-            return None;
-        }
+        // A FRESH record (`fresh_call_record`): a returned local, delivered through the
+        // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
+        // out instead released the member twice.
+        let rec = self.fresh_call_record(*fd)?;
         let pd = *pd;
         let mut pargs = pargs.clone();
-        // The holder owns the fresh record, so it carries no deps: a result's deps name the
-        // CALLEE's attributes (its return buffer), which mean nothing in this frame and would
-        // read the holder as a borrow, released where the block ends.
-        let holder_tp = match call_tp.base() {
-            Type::Reference(rd, _) => Type::Reference(*rd, crate::data::Deps::none()),
-            other => other.clone(),
-        };
-        // A pass-2-only site, so the pass-2 sequence (`work_refs_p2`, loft#848); and its name is
-        // an owner's, not a buffer's, so the bind adopts the store the callee minted
+        // The holder owns the fresh record, so it carries no deps; a pass-2-only site, so the
+        // pass-2 sequence (`work_refs_p2`, loft#848), and its name is an owner's, not a
+        // buffer's, so the bind adopts the store the callee minted
         // (`binds_the_callees_minted_store`) instead of copying it out and back.
-        let holder = self.vars.work_refs_p2(&holder_tp, &mut self.lexer);
+        let holder = self.vars.work_refs_p2(
+            &Type::Reference(rec, crate::data::Deps::none()),
+            &mut self.lexer,
+        );
         self.vars.mark_inline_ref(holder);
         let call = std::mem::replace(&mut pargs[0], Value::Var(holder));
         let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));
@@ -136,6 +144,34 @@ impl Parser {
             ),
             tp,
         ))
+    }
+
+    /// The record a call to user function `fd` answers FRESH — present or absent (`-> S?`), its
+    /// deps naming no parameter, at most the callee's hidden return buffer, which a returned
+    /// local is delivered through: the caller's own store (`@FR-H-Elide`).  `None` for an
+    /// operator, a non-record answer, or one that borrows a parameter.
+    fn fresh_call_record(&self, fd: u32) -> Option<u32> {
+        let def = self.data.def(fd);
+        if def.name().starts_with("Op") {
+            return None;
+        }
+        // `LOFT_NO_BUFFER_MEMBER_VIEW=1` admits the literal tail's empty deps only.
+        let buffer = if crate::keys::buffer_member_view_off() {
+            None
+        } else {
+            def.hidden_return_buffer_attr()
+                .and_then(|a| u16::try_from(a).ok())
+        };
+        match def.returned().base() {
+            Type::Reference(rec, rd)
+                if rd
+                    .entries()
+                    .all(|e| matches!(e, crate::data::DepEntry::Attr(a) if Some(a) == buffer)) =>
+            {
+                Some(*rec)
+            }
+            _ => None,
+        }
     }
 
     /// Whether a DIRECT write (`nr = …` / `nr += …`) with operator `op` to binding
