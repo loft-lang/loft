@@ -1,0 +1,12 @@
+diff --git a/src/parser/compare.rs b/src/parser/compare.rs
+index 5ea90d188a..d82aae0539 100644
+--- a/src/parser/compare.rs
++++ b/src/parser/compare.rs
+@@ -593,6 +593,7 @@ impl Parser {
+             && types.len() == 2
+             && !types.iter().any(|t| matches!(t, Type::Null))
+             && types.iter().any(|t| self.inline_nullable_slot(t).is_some())
++            && false
+         {
+             let mut read = list.to_vec();
+             let mut read_tp = types.to_vec();
