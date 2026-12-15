@@ -2092,6 +2092,10 @@ fn names_def(t: ir::TypeT, h: integer) -> boolean {
   match t {
     TyReference { n } => n == h,
     TyEnum { n } => n == h,
+    // A keyed collection names its element record, as `Type::contains_def` reads it.
+    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => n == h,
+    TyUnknown { n } => n == h,
+    TyRoutine { n } => n == h,
     TyOptional { inner } => names_def(inner, h),
     TyRefVar { inner } => names_def(inner, h),
     TyRewritten { inner } => names_def(inner, h),
