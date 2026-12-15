@@ -493,6 +493,36 @@ which a compound form `a ⊕= b` guarantees by its definition (`(Op-Compound)`:
 `a = a.m(b)`).  No decision: the answers are the same, so the code is the fast one.
 The wording of U4 wants those two shapes added; that is the builder stream's.
 
+**The bind shape, measured before the build** (`Path { big: vector<integer>, n }`, 2000
+integers, 8000 steps of `c += i`; probes in the session scratchpad `acc/`).  An operator
+already reaches the rebind: the update body `Path { n: self.n + 1, ..self }` takes 0 ms (6
+with `LOFT_NO_REBIND_PLACE`), as the same body in a named function does.  The bind body
+`r = self; r.big += [x]; r.n += 1; r` takes 20 ms interpreted and 12 native with the rebind
+on or off: the rebind declines (*"an exit answers neither the parameter nor the buffer"*),
+and each step copies the record twice — `r = self` is a `BindOrCopy` of the parameter, the
+exit a `materialized_view_return` of `r` into `__retbuf`.  The body that writes its operand
+(`self.big += [x]; …; self`) takes 0 ms: it is the target P5-R3 refuses.  Neither literal
+spelling of the bind is a working form: `r = Path { ..self }` collapses to `r = self` with
+`r` made the buffer parameter, and `r = Path { n: …, ..self }` builds apart and copies in;
+both take 130–190 ms.
+
+The build, as designed:
+
+1. **The callee.**  A returned local `r` whose one bind is the whole of a by-value record
+   parameter `p` of its type, answered on every exit, not captured and not bound in a loop,
+   is built in the return buffer: the bind lowers as the update literal's base copy (the
+   guarded mint of `__retbuf`, `OpCopyRecord(p, __retbuf)`) and `r` is renamed onto
+   `__retbuf`.  `r = self` stays a copy (`(B-Copy)`); only where the copy lives moves.  An
+   ordinary call then copies once where it copied twice.
+2. **The rebind.**  At `x = f(x)` the buffer is `x`'s record and so is `p`: the copy is onto
+   itself (`@FR-H-CopySelf`) and the writes land in place.  Admitted only where `p` is not
+   mentioned after the bind — a read of `p` after a write to `r` would read the write — and
+   the existing judgement of each write holds; every doubt declines, as `(R-Rebind)` does.
+
+Failure paths the build must decline: a second bind of `r`; `r` captured, or handed to a
+`&` parameter beside `p`; `p` nullable, or of another type than `r`; `r` bound in a loop; an
+exit that answers something other than `r`; `p` read after the bind (at a rebind only).
+
 ## The crossing batch
 
 50 cells beside the reading's 30 and the ruling's 12: `cross/` 27 (operators against recursive types, links,
