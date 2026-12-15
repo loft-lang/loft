@@ -1,0 +1,10 @@
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -3332,7 +3332,6 @@
+     /// stays admitted.
+     fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
+         if !is_operator
+-            || !crate::data::Data::operator_form_answers_value(written)
+             || a.label().starts_with("__")
+             || crate::keys::const_operands_off()
+         {
