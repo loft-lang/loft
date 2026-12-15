@@ -163,8 +163,10 @@ fn fix_place_before_value(e: el::El, vars: el_vars::Vars, code: ir::Node, to: ir
 
 pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   kept_read = ex(ir::NdNull, vars.read_target);
+  kept_place_hint = vars.enum_hint;
   r = place_assignment_inner(e, vars, op, target, rhs);
   vars.read_target = kept_read.tp;
+  vars.enum_hint = kept_place_hint;
   r
 }
 
@@ -204,6 +206,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   pto = vars.place_tuple_opt;
   // (`read_target_type`: a `#read` in the value reads the field's type.)
   vars.read_target = ex(ir::NdNull, el_types::without_deps(el_types::base(p.tp))).tp;
+  // (…and a bare variant in the value resolves in the place's enum, `var_tp` of a field write:
+  // `s.h = Red` with `h: Hue`, `@FR-T-Chk-Var`; `place_assignment` restores the hint.)
+  if op == "=" && el_types::enum_context(e, p.tp) >= 0 {
+    vars.enum_hint = el_types::enum_context(e, p.tp);
+  }
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
   check_loop_source_write(e, vars, e.at, p.code, op, p.tp);

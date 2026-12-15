@@ -50,6 +50,19 @@ pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur
 }
 
+// port: `Parser::enum_context` (@PLN22 Phase 1, `@FR-T-Chk-Var`) — the enum a type names, a
+// plain or a struct enum, read through a link and a `?` (whether a slot may be absent says
+// nothing about which variants it holds); -1 when it names none.  It is what a site hands
+// `enum_hint` where Rust pushes the type on its `expected` channel: an argument's parameter, a
+// block's result, a literal's element or field.
+pub fn enum_context(e: el::El, t: ir::TypeT) -> integer {
+  match peel_link(t) {
+    TyEnum { n } => n,
+    TyReference { n } => if n >= 0 && el::def(e, n).def_type == el::DT_ENUM { n } else { -1 },
+    _ => -1
+  }
+}
+
 // `Type::has_unknown`: an unresolved stub anywhere in the type — under a `?`, a link, a tuple
 // member or a vector's element — not the top alone as `is_unknown` asks.
 pub fn has_unknown(t: ir::TypeT) -> boolean {

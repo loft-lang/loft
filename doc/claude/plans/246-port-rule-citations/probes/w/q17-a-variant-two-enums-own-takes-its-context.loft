@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @FR-C-Var with @C157 — the running half of q17-a-variant-two-enums-own-is-refused-bare: a
-// context that names one of the two owning enums picks its variant: a typed local.  (A
-// parameter of the enum picks it too on Rust; the port refuses that argument as the wrong
-// enum, a gap of its own, so it is not part of this cell.)
+// context that names one of the two owning enums picks its variant: a typed local.  Every
+// other context (an argument, a result, a field, a default, an item) is
+// w60-a-variant-two-enums-own-takes-every-context.loft.
 enum Hue { Red, Green }
 enum Light { Amber, Red }
 

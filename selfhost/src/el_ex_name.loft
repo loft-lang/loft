@@ -773,17 +773,14 @@ fn sole_visible_variant_enum(e: el::El, owners: vector<integer>) -> integer {
   found
 }
 
-// The context picks the enum of a bare variant: the expected plain enum (`enum_hint`) or the
+// The context picks the enum of a bare variant: the expected enum (`enum_hint`) or the
 // expected type's enum declares a variant of that name.
 fn variant_in_context(e: el::El, vars: el_vars::Vars, name: text) -> boolean {
   if vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 {
     return true;
   }
-  match el_types::base(el_types::peel_link(vars.expect)) {
-    TyEnum { n } => n >= 0 && el::variant_of(e, n, name) >= 0,
-    TyReference { n } => n >= 0 && el::def(e, n).def_type == el::DT_ENUM && el::variant_of(e, n, name) >= 0,
-    _ => false
-  }
+  en = el_types::enum_context(e, vars.expect);
+  en >= 0 && el::variant_of(e, en, name) >= 0
 }
 
 // A name that is no local, as a value (`parse_var`'s global arms): an enum's value, a constant,
@@ -806,6 +803,18 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     hd = el::variant_of(e, vars.enum_hint, name);
     if hd >= 0 {
       d = hd;
+    }
+  }
+  // …and, where no hint names it, the enum of the type the read is expected to answer
+  // (`parent_tp`, `@FR-T-Chk-Var`): `l = Red` with `l: Light`, a `match` arm the other arms
+  // typed — never the first-declared enum that also owns the name.
+  if source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && !(vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0) {
+    xen = el_types::enum_context(e, vars.expect);
+    if xen >= 0 && el::def(e, d).parent != xen {
+      xd = el::variant_of(e, xen, name);
+      if xd >= 0 {
+        d = xd;
+      }
     }
   }
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE {

@@ -716,7 +716,12 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       vars.lambda_node = ae!;
       vars.lambda_hint = lpt;
     }
+    // (…and a bare variant argument resolves in the parameter's enum, `fnref_param_hint`,
+    // `@FR-T-Chk-Var`: `f(Red)` with `f: fn(Light) -> integer`.)
+    keep_ref_hint = vars.enum_hint;
+    vars.enum_hint = el_types::enum_context(e, pts[len(given)] ?? ir::TyVoid);
     x = el_ex_assign::expression(e, vars, ae!);
+    vars.enum_hint = keep_ref_hint;
     vars.lambda_node = -1;
     given += [x];
     if e.first_pass {

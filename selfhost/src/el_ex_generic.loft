@@ -122,6 +122,35 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
 // An argument read under its hint: a seeded literal built at its element type, any other
 // expression as it reads.
 pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
+  // `parse_call`'s per-argument `expected` (`@FR-T-Chk-Var`): reset for each argument, then the
+  // enum of the parameter it is checked against (`callee_param_hint`: a template's parameter at
+  // the variables the arguments before it bound), so a bare variant (`f(Other)`, `h.m(Other)`)
+  // resolves against that enum on both passes; a parameter naming no enum hands none on.
+  keep_hint = vars.enum_hint;
+  vars.enum_hint = param_enum(e, d, i, sofar);
+  x = hinted_argument_read(e, vars, node, elem, d: d, i: i, sofar: sofar);
+  vars.enum_hint = keep_hint;
+  x
+}
+
+// The enum of parameter `i` of `d` (`callee_param_hint` then `enum_context`), or -1.
+fn param_enum(e: el::El, d: integer, i: integer, sofar: vector<ir::TypeT>) -> integer {
+  if d < 0 || i < 0 || i >= len(el::def(e, d).attributes) {
+    return -1;
+  }
+  pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
+  if el::def(e, d).def_type == el::DT_GENERIC {
+    sb = template_binding(e, d, sofar);
+    if sb != null {
+      for bt in sb!.types {
+        pt = substitute(pt, sb!.vars[bt#index] ?? -1, bt);
+      }
+    }
+  }
+  el_types::enum_context(e, pt)
+}
+
+fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
   if el_types::is_unknown(elem) {
     // A `[…]` handed to a TEMPLATE's parameter over a type variable has no element type to be
     // built at: its element temp keeps the bare reference (`parent_tp` with no content).

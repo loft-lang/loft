@@ -1185,7 +1185,11 @@ fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<Argu
     vars.lambda_node = init;
     vars.lambda_hint = el_types::base(pt);
   }
+  // …and a bare variant default resolves in its parameter's enum, as the same variant passed as
+  // the argument does (`argument_hint`, `@FR-T-Chk-Var`): `fn f(p: B = X)`.
+  vars.enum_hint = el_types::enum_context(e, pt);
   x = el_ex_assign::expression(e, vars, init);
+  vars.enum_hint = -1;
   // A `null` default is the parameter's absent value, held in band (@C80), for any type.
   if x.tp is TyNull {
     return ir::NdNull;
