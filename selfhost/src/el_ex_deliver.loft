@@ -4110,14 +4110,6 @@ pub fn object_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: integ
   el_ir::v_block(built, el_types::with_deps(el_types::without_deps(lit_t), [rb]), kind)
 }
 
-// `variant_parent_enum`: the struct enum whose variant `t` is a record of (through a `?`), or -1.
-pub fn variant_parent(e: el::El, t: ir::TypeT) -> integer {
-  match el_types::base(t) {
-    TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else { -1 },
-    _ => -1
-  }
-}
-
 // Every `Var(from)` in `n` as `Var(to)` (`substitute_work_ref`): reads, assignment targets and
 // a block's result dependency alike.
 // `literal_exits_into_buffer`'s order: Rust builds a mid-body `return` literal in its work ref

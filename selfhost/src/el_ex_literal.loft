@@ -1031,7 +1031,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // make the element that enum.
     // (One variant alone makes the enum the element as well: `[Vn { rs: 4 }]` is a
     // `vector<W>`.)
-    pe = el_ex_deliver::variant_parent(e, in_t);
+    pe = el_types::variant_parent(e, in_t);
     if pe >= 0 {
       in_t = ir::TyEnum { n: pe, is_ref: true, dep: [] };
     }
@@ -1158,7 +1158,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
     }
-    if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (el_types::struct_enum_def(in_t) >= 0 && el_ex_deliver::variant_parent(e, x.tp) == el_types::struct_enum_def(in_t)) {
+    if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (el_types::struct_enum_def(in_t) >= 0 && el_types::variant_parent(e, x.tp) == el_types::struct_enum_def(in_t)) {
       conv += [x];
       continue;
     }
