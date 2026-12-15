@@ -1,0 +1,14 @@
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index aa96b5f767..1a590f7d4f 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -1848,8 +1848,7 @@ impl Parser {
+                 // `@FR-Op-Order` — a name a comparison follows is that comparison's left operand,
+                 // and one starting `<=>`'s right operand is its right: the expected type is the
+                 // answer's (`r: Ordering = Low <=> High`), not its own.
+-                let cmp_operand = self.next_is_comparison()
+-                    || self.cmp_rhs_at == Some((name_pos.line, name_pos.pos));
++                let cmp_operand = false;
+                 if let Some(want) = expected_enum
+                     && !variant_enums.is_empty()
+                     && !variant_enums.contains(&want)
