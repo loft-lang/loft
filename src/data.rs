@@ -14462,6 +14462,22 @@ impl Data {
                 .any(|m| def.name.ends_with(m))
     }
 
+    /// Is `d_nr` a cascade the compiler synthesizes — a type's `OpDropAll`, `OpDropAllExcept` or
+    /// `OpCopyAll` — rather than a hook the program wrote?  A cascade walks the record's own
+    /// members where they live: each one it binds is a walk position, released or filled in
+    /// place, never a value of its own (`@FR-H-DropOnce`).
+    #[must_use]
+    pub fn is_synthesized_cascade(&self, d_nr: u32) -> bool {
+        if d_nr == u32::MAX || d_nr as usize >= self.definitions.len() {
+            return false;
+        }
+        let def = self.def(d_nr);
+        def.def_type == DefType::Function
+            && ["_OpDropAll", "_OpDropAllExcept", "_OpCopyAll"]
+                .iter()
+                .any(|m| def.name.ends_with(m))
+    }
+
     /// Does this program declare ANY `OpDrop`?
     ///
     /// The cheap gate in front of the whole cascade: with no hook anywhere, no type can own

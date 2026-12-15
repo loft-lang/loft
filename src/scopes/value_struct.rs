@@ -37,7 +37,13 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
         conv_bool_from_ref: op_conv_bool_from_ref,
     };
     for &d_nr in fresh {
-        if !matches!(data.def(d_nr).def_type, DefType::Function) {
+        // A cascade's element binds are walk positions over the record's own members, which it
+        // releases (or fills) where they live; a copy made one a second value, released by the
+        // cascade's call and again at the copy's scope end (`@FR-H-DropOnce`).
+        // `LOFT_NO_CASCADE_IN_PLACE=1` copies them as any other bind.
+        if !matches!(data.def(d_nr).def_type, DefType::Function)
+            || (data.is_synthesized_cascade(d_nr) && !crate::keys::cascade_in_place_off())
+        {
             continue;
         }
         let mut code = data.definitions[d_nr as usize].code.clone();

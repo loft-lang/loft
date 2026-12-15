@@ -199,6 +199,12 @@ struct State {
     /// The MUST twin of `dropped`: a hook ran on it on every path reaching here where it is
     /// live (a null side of `if bool(x) drop(x)` does not count against it).
     dropped_must: BTreeSet<SKey>,
+    /// [`Self::dropped_must`] since the current loop pass began (the whole body outside a loop),
+    /// with the variable each hook ran on: a hook run again through the SAME variable on the same
+    /// store, with no join of a later pass between, is the second drop of one value — the check
+    /// `dropped_must` cannot make on by default, since a loop's head carries a pass's hooks into
+    /// the next, and two names of one store may each guard their hook on the other.
+    hooked_this_pass: BTreeSet<(SKey, u16)>,
     /// The stores whose lease a code-generator copy took (`x = y` of a type that owns a
     /// droppable and declares no `OpCopy`), with the copy's variable: the copy is the move it
     /// stands for while the source is freed bare, and a hook run on one of them later is the
@@ -235,6 +241,17 @@ fn join_must(a: &State, b: &State, set: impl Fn(&State) -> &BTreeSet<SKey>) -> B
     let mut m: BTreeSet<SKey> = sa.intersection(sb).copied().collect();
     m.extend(sa.iter().filter(|k| !live(b, k)).copied());
     m.extend(sb.iter().filter(|k| !live(a, k)).copied());
+    m
+}
+
+/// [`join_must`] for [`State::hooked_this_pass`]'s (store, variable) pairs: kept where both sides
+/// hold the pair, or where the side without it does not hold the store live.
+fn join_hooked(a: &State, b: &State) -> BTreeSet<(SKey, u16)> {
+    let live = |st: &State, k: &SKey| st.stores.get(k).is_some_and(|i| i.has(LIVE));
+    let (sa, sb) = (&a.hooked_this_pass, &b.hooked_this_pass);
+    let mut m: BTreeSet<(SKey, u16)> = sa.intersection(sb).copied().collect();
+    m.extend(sa.iter().filter(|(k, _)| !live(b, k)).copied());
+    m.extend(sb.iter().filter(|(k, _)| !live(a, k)).copied());
     m
 }
 
@@ -644,6 +661,19 @@ fn demote(st: &mut State, site: u32) {
         } else {
             st.dropped_must.remove(&old);
         }
+        let moved: Vec<u16> = st
+            .hooked_this_pass
+            .iter()
+            .filter(|(k, _)| *k == cur)
+            .map(|(_, v)| *v)
+            .collect();
+        st.hooked_this_pass
+            .retain(|(k, v)| *k != cur && (*k != old || moved.contains(v)));
+        for v in moved {
+            if old_quiet || st.hooked_this_pass.contains(&(old, v)) {
+                st.hooked_this_pass.insert((old, v));
+            }
+        }
         if st.dropped.remove(&cur) {
             st.dropped.insert(old);
         }
@@ -809,6 +839,7 @@ fn join_state(a: &State, b: &State) -> State {
         dropped_unless: a.dropped_unless.union(&b.dropped_unless).copied().collect(),
         lease_copied: join_lease_copied(a, b),
         dropped_must: join_must(a, b, |st| &st.dropped_must),
+        hooked_this_pass: join_hooked(a, b),
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),
         rel: pairs::join_rel(a, b),

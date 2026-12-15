@@ -349,6 +349,14 @@ capturing one, is refused (`Parser::refuse_yielded_closure_holder`).
 the closure record.  The switch exists so the store checker can be shown to report that defect
 (`own_sweep.py --cell`).
 
+**A cascade releases a value struct where it lives (default-ON, both backends,
+`@FR-H-DropOnce`):** the value-struct copy pass leaves a synthesized drop or copy cascade
+alone (`Data::is_synthesized_cascade`), so its walk over a `vector<D>` of a value struct `D`
+binds each element as a position, not a copy.  **`LOFT_NO_CASCADE_IN_PLACE=1`** rewrites those
+binds as any other: each element is copied (its copy hook runs) before its release, and the copy
+is released again at the walk's scope end, which ends the run ("a value was released twice").
+The switch exists so the store checker can be shown to report that defect (`own_sweep.py --cell`).
+
 ## Instrument: the test ledger
 
 **`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the
