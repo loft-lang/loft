@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/scope_link_reaim.loft
+port	selfhost/src/scope_view_walk.loft
+registered	@C105	in-table hash entry layout runs on the shared C runtime; keyed_follow re-aims past OpFinishRecord	selfhost/src/scope_link_reaim.loft
+registered	@I60	scope and dependency tracking lives across the scope_* modules	selfhost/src/scope_view_walk.loft

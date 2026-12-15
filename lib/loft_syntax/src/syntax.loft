@@ -47,7 +47,7 @@ pub enum Syn {
   // ── types ──
   // A named type: `name[::member]<args>[deps] limit(lo, hi) not null .assoc ?`.  `keys` holds a
   // collection's key fields, a descending one written `-name`.
-  STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub not_null: boolean, pub assoc: text, pub nullable: boolean },
+  STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub inline_size: integer? = null, pub not_null: boolean, pub assoc: text, pub nullable: boolean },
   SLimit { pub at: integer, pub lo: integer?, pub hi: integer? },
   STyTuple { pub at: integer, pub elems: vector<integer> },
   STyFn { pub at: integer, pub args: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false },
@@ -327,7 +327,7 @@ fn ty_arg(p: Syntax) -> integer? {
 fn named_ty(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [n: path, (a: ty_args)?, (l: limit)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
+    [n: path, (a: ty_args)?, (l: limit)?, (sz: alias_size)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
       name = name_of(p, n);
       member = member_of(p, n);
       args: vector<integer> = [];
@@ -345,7 +345,7 @@ fn named_ty(p: Syntax) -> integer? {
       if s != null {
         assoc = name_of(p, s);
       }
-      add(p, STy { at: at, name: name, member: member, args: args, elem_null: false, keys: keys, deps: [], limit: l, not_null: nn != null, assoc: assoc, nullable: q != null })
+      add(p, STy { at: at, name: name, member: member, args: args, elem_null: false, keys: keys, deps: [], limit: l, inline_size: sz, not_null: nn != null, assoc: assoc, nullable: q != null })
     },
     _ => null
   }
@@ -2290,13 +2290,17 @@ fn string_lit(p: Syntax) -> integer? {
 fn string_hole(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, (sp: spec)?, (r: hole_close)?] => {
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, sp: spec, (r: hole_close)?] => {
       _ = add(p, SText { at: at, s: s });
       // The spec's tokens end before the `}` — or before the string's next segment when the
       // lexer read the `}` as part of it (`{p:j}`).
       end = if r == null { p.pos } else { p.pos - 1 };
-      spec_at = if sp == null { end } else { sp ?? 0 };
-      add(p, SHole { at: at + 1, e: e, spec: spec_at, spec_end: end })
+      add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end })
+    },
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, r: hole_close] => {
+      _ = add(p, SText { at: at, s: s });
+      end = p.pos - 1;
+      add(p, SHole { at: at + 1, e: e, spec: end, spec_end: end })
     },
     [StrHole { s }, (_w: space)*, (r: hole_close)?] => if r != null || (p.src[p.pos] is Str) || (p.src[p.pos] is StrHole) {
       _ = add(p, SText { at: at, s: s });

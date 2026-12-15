@@ -594,6 +594,12 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, at: int
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
   _ = st;
   if inner != null && !is_addressable_syn(cx.p, inner) {
+    pos = el::pos_at(cx, at);
+    for dg in cx.diags.entries {
+      if dg.level == diagnostics::DG_ERROR && dg.file == pos.file && dg.line == pos.line && dg.message.contains("a `&` to a tuple names a place") {
+        return;
+      }
+    }
     el::diag_error(cx, at, "`&` requires an addressable operand (variable, field, or element)");
   }
 }

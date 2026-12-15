@@ -38,6 +38,7 @@ use el_ex_assign;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_bind;
+use el_ex_link;
 use el_ex_copy;
 use scope_fn;
 use opt_length;
@@ -411,7 +412,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
           continue;
         }
-        shared_coll_cap = (el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct))) && !rebinds_a_name(e, body!, c);
+        shared_coll_cap = (el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct))) && (!(ct is TyOptional) || !rebinds_a_name(e, body!, c));
         if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && !shared_coll_cap {
           if cv < 0 {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
@@ -1022,9 +1023,9 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
   if name == "" || el_vars::var(vars, name) >= 0 || len([for c in e.captures if c.name == name { 1 }]) == 0 {
     return null;
   }
-  // (On pass 1 only a capture registered untyped, `Unknown(0)`: any other written capture
-  // was boxed.)
-  if e.first_pass && len([for c in e.captures if c.name == name && c.tp == ir::TyUnknown { n: 0 } { 1 }]) == 0 {
+  // (On pass 1 only a capture registered untyped, `Unknown(0)`, or a shared non-optional
+  // collection capture rebound whole; any other written capture was boxed.)
+  if e.first_pass && len([for c in e.captures if c.name == name && (c.tp == ir::TyUnknown { n: 0 } || (op == "=" && !(c.tp is TyOptional) && (el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp))))) { 1 }]) == 0 {
     return null;
   }
   if e.first_pass {
@@ -1041,6 +1042,32 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     return null;
   }
   ft = el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
+  cap_tp = ft;
+  for c in e.captures {
+    if c.name == name && !el_types::is_unknown(c.tp) {
+      cap_tp = c.tp;
+    }
+  }
+  cap_base = el_types::base(cap_tp);
+  if op == "=" && !(cap_tp is TyOptional) && keyed_kind(cap_base) {
+    x = el_ex_assign::expression(e, vars, rhs);
+    el_vars::in_use(vars, e.closure_var, true);
+    place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+    kt = el_schema::keyed_type(e, el_types::without_deps(cap_base));
+    kbit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+    return ex(el::cl(e, "OpReplaceKeyed", [x.code, place, ir::NdInt { n: kt + kbit }]), ir::TyVoid);
+  }
+  if op == "=" && !(cap_tp is TyOptional) && (cap_base is TyVector) {
+    x = el_ex_assign::expression(e, vars, rhs);
+    velm = match cap_base { TyVector { inner: vei } => vei, _ => ir::TyVoid };
+    vrec = el_ex_vector::append_row(e, velm);
+    if vrec >= 0 {
+      el_vars::in_use(vars, e.closure_var, true);
+      place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+      vbit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
+      return ex(el::cl(e, "OpReplaceVector", [place, x.code, ir::NdInt { n: vrec + vbit }]), ir::TyVoid);
+    }
+  }
   if !el_convert::plain_scalar(el_types::base(ft)) {
     return null;
   }

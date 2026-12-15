@@ -852,7 +852,22 @@ fn check_key_is_text_or_axis(e: el::El, at: integer, sub: integer, field: text, 
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
-    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {
+    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable } => {
+      if inline_size != null && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_TYPE) {
+        sz_tok = match e.p.nodes[inline_size!] { SInt { at: sat } => sat, _ => at };
+        sz_pos = el::pos_at(e, sz_tok);
+        sz_msg = "`size(…)` is a property of a NAMED type — write it in a `type` alias (`type Small = integer limit(0, 200) size(1);`) and use that name here";
+        already_sz = false;
+        for dg in e.diags.entries {
+          if dg.file == sz_pos.file && dg.line == sz_pos.line && dg.message == sz_msg {
+            already_sz = true;
+            break;
+          }
+        }
+        if !already_sz {
+          el::diag_error(e, sz_tok, sz_msg);
+        }
+      }
       name = ty_name;
       if len(e.cursor_snippet) >= 2 && member == "" && len(args) == 0 && !elem_null && len(keys) == 0 && len(deps) == 0 && limit == null && !not_null && assoc == "" && !nullable {
         if name == "__cursor_source" { return detach_type(e.cursor_snippet[0]!); }

@@ -1439,7 +1439,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       continue;
     }
     if el::def(e, found).def_type == el::DT_GENERIC {
-      out += ["{shown_method} is a template"];
+      out += ["'{shown_method}' is a template, and a bound takes a concrete '{shown_method}' of its signature; declare one for '{source_type_name(e, concrete_type)}'"];
       continue;
     }
     have = visible_params(e, found);

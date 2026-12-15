@@ -109,6 +109,20 @@ pub struct UseSource {
   pub source: integer
 }
 
+pub struct GuardCheck {
+  pub def_nr: integer,
+  pub root: integer,
+  pub guard: ir::Node,
+  pub at: integer
+}
+
+pub struct SubruleEdge {
+  pub from_def: integer,
+  pub callee: integer,
+  pub at: integer,
+  pub consuming: boolean
+}
+
 pub struct SourceLabel {
   pub name: text,
   pub source: integer
@@ -307,6 +321,9 @@ pub struct El {
   pub null_widened: vector<integer>,
   // The definitions declared `value struct`: a comparison of two is spelled field by field.
   pub value_structs: vector<integer>,
+  pub match_subject_roots: vector<integer> = [],
+  pub guard_checks: vector<GuardCheck> = [],
+  pub subrule_edges: vector<SubruleEdge> = [],
   // `Attribute::lexeme` (@PLN35): the `#lexeme` fields of token-enum variants, `"<def>:<field>"`
   // — parse-time only, as Rust's is (no image carries it).
   pub lexeme_fields: vector<text>,
@@ -916,6 +933,7 @@ pub fn reset_uses(el: El) {
   el.pending = [];
   el.applied_imports = [];
   el.deferred_imports = [];
+  el.match_subject_roots = [];
 }
 
 // Whether `src` is a source elaborated in this compilation unit (the main program or a library
