@@ -149,6 +149,9 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
 
 ### Parameter binding — by TYPE, not uniform
 
+The rules below bind the parameters of every function, a lambda included (`fn(p: V) { … }`
+and `|p| { … }`), whichever body declares it.
+
 ```
   (F-ParamScalar)  a scalar parameter (integer/float/single/boolean/character) is bound to a
                    COPY of the argument: nothing the callee does changes the caller's value.

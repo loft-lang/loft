@@ -2149,6 +2149,11 @@ or build a local and use that."
                 }
             }
         }
+        // `@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar` — a lambda's by-value
+        // parameters are its own, as a function's are.  The enclosing body's tuple seeds wait
+        // for its preamble, built after this lambda: they are put back once its body is read.
+        let outer_seeds = std::mem::take(&mut self.tuple_param_seeds);
+        self.shadow_by_value_params();
         // @PLN115 tail — record each `fn(e: T)` lambda parameter's DECLARATION (pass 2,
         // recording on), consuming the positions `parse_arguments` captured, now that
         // the lambda's def_nr is known.  Same arg-index == var_nr as a plain fn param.
@@ -2195,6 +2200,7 @@ or build a local and use that."
 
         self.seed_abstract_params();
         self.parse_code();
+        self.tuple_param_seeds = outer_seeds;
         self.closure_param = outer_closure_param;
         self.data.op_code(d_nr);
         if !self.first_pass {
@@ -2634,6 +2640,10 @@ or build a local and use that."
             }
         }
 
+        // `@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar` — by-value parameters
+        // are the lambda's own, as in the `fn(…)` form (`parse_lambda_body`).
+        let outer_seeds = std::mem::take(&mut self.tuple_param_seeds);
+        self.shadow_by_value_params();
         // loft#2614 — the declared parameters are the user's (`parse_lambda_body` above).
         self.vars.mark_declared_parameters(&self.data, d_nr);
         // Mirror `parse_lambda` (the `fn(){}` form): on the second pass, add the
@@ -2673,6 +2683,7 @@ or build a local and use that."
         }
         self.seed_abstract_params();
         self.parse_code();
+        self.tuple_param_seeds = outer_seeds;
         if infer_ret {
             self.infer_ret_defs.remove(&d_nr);
         }
