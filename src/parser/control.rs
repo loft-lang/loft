@@ -1221,6 +1221,9 @@ impl Parser {
                 Some("use")
             } else if self.lexer.peek_token("pub") {
                 Some("pub")
+            } else if self.lexer.peek_token("operator") {
+                // @C63 — an operator is a method of its type, defined at file scope as a `fn` is.
+                Some("operator")
             } else if self.lexer.peek_token("fn") {
                 // distinguish `fn(args)` (lambda) from `fn name(args)`.
                 let lexer_link = self.lexer.link();
