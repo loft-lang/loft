@@ -15689,6 +15689,15 @@ impl Data {
             .is_some_and(|f| self.file_shares_package(f))
     }
 
+    /// @PLN249 — can a file other than its own call definition `d`?  A `pub` one can, and so
+    /// can every definition of a file that says `#package` (`@FR-F-Package`).  A per-file
+    /// build decides what such a definition is from its own file alone (`Data::per_file`).
+    #[must_use]
+    pub fn callable_elsewhere(&self, d: u32) -> bool {
+        let def = self.def(d);
+        def.pub_visible || self.source_shares_package(def.source)
+    }
+
     /// `@FR-F-Package` — does `file` say `#package`?
     #[must_use]
     pub fn file_shares_package(&self, file: &str) -> bool {

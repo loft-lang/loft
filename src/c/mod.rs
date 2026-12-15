@@ -3759,7 +3759,14 @@ fn emit_program_counted(
         return emit_tests(data, stores, expected, shape);
     }
     let (main, call) = program_main(data, stores, main)?;
-    let mut out = emit_unit_shaped(data, stores, &[main], shape)?;
+    let mut roots = vec![main];
+    let mut keep = std::collections::HashSet::new();
+    if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
+        let callable = per_file_roots(data, main);
+        keep.extend(callable.iter().map(|&d| c_name(data, d)));
+        roots.extend(callable);
+    }
+    let mut out = emit_unit_shaped(data, stores, &roots, shape)?;
     let ledger = ledger_table(data, &mut out);
     let _ = write!(
         out,
@@ -3767,10 +3774,32 @@ fn emit_program_counted(
         anchor(stores),
     );
     // The finished program names what it uses: what nothing names is not written.
-    let out = tidy::drop_unnamed(&out, RUNTIME_END);
+    let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
     Ok(units::into_units(&out, RUNTIME_END))
+}
+
+/// @PLN249 B10 — the functions a per-file build writes beside what `main` reaches: every
+/// loft function of a file parsed here that another file can call (`Data::callable_elsewhere`).
+/// A file's unit is then a function of its own source and the headers it reads, never of what
+/// the program it was built for happens to call: the program that links it may call more.
+/// A generic's template is no function until it is instantiated, and an instance or a
+/// standard-library function belongs to no one file, so neither roots a unit.
+fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
+    (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            d != main
+                && def.def_type == DefType::Function
+                && def.rust.is_empty()
+                && def.code != Value::Null
+                && def.type_params.is_empty()
+                && !def.is_instance()
+                && !def.is_stdlib()
+                && data.callable_elsewhere(d)
+        })
+        .collect()
 }
 
 /// The program's `main` and the C statement that calls it, as the interpreter's

@@ -428,19 +428,81 @@ only thing written.
   the cut; `p5`, `p7`, `p15` differ only in type numbers.  The lil stage (`bench/lil_elab.loft`,
   162 functions placed from headers) equals the cut: 8 s against 384 s for the whole build.
 
+### What B8 leaves whole-program
+
+B8 proves the PROGRAM's file: its unit, written with the libraries placed, equals its cut.  A
+library's unit and the shared unit are still facts of the whole program, and the per-file
+build needs both.  The probe is the B8 toy program (`tests/c_emit.rs`
+`a_file_unit_built_from_headers_equals_the_whole_builds_cut`), built whole, then with its
+libraries placed, then with a root that only uses `ld`:
+
+- **What a unit holds is what `main` reaches.**  `ld` built under a root that calls nothing
+  writes no unit at all.  A file's unit must hold what ANOTHER file can call, whoever links it.
+- **A name is decided over the whole program.**  A function's C name is qualified only when
+  another definition shares it (`opt::names::disambiguated_fn_ident`), and a type's ident
+  carries its number when another type shares its name (`Cx::type_ident`).  A file built with
+  other siblings loaded would name its definitions otherwise.
+- **The shared unit holds what the bodies asked for.**  With the libraries placed, the shared
+  unit loses `loft_tp_Box`, `loft_tp_Gt` and `loft_tp_integer` (only `ld`'s bodies name them),
+  the dispatcher `loft_call_0l_z` (`g::walk` calls its `fn` parameter) and the store-load
+  table (`ld::load_into`).  The writer collects these while it writes bodies (`Cx::tp_ids`,
+  `Cx::fn_ids`, `Cx::upgrades`, the dispatchers), so a build with no bodies writes none.
+- **A function no file declares lands in the file of its template.**  An instance, a
+  standard-library function and a generated twin go to the unit of the file at
+  `position.file`, or to the shared unit; the upgrade drain (`__upgrade_drain`, made because
+  `ld` loads a store) to `02_files.loft`'s.  Its body can be a fact of the whole program: the
+  drain lists every type any file loads.
+
+### The invariant of B9 and B10
+
+A file's unit is a function of its own source and the headers of the files it uses.  Every
+function it defines is one of two kinds:
+
+- **owned:** declared in this file (with what its bodies make: a lambda, a field's default, a
+  fill function).  Written once, in this unit, with external linkage, under a name that is a
+  function of its key (README `Q10`).
+- **copied:** a function whose body is the same in every unit that writes it — a
+  standard-library function, an instance, a twin of a callee in the same file.  Written as a
+  weak definition in each unit that calls it; the link keeps one.  The driver compares the
+  copies' text at the link and refuses two that differ, naming the function and both units:
+  a copy that is not the same everywhere is a whole-program fact this list missed.
+
+Everything else is a fact of the whole program and belongs to the link unit (B9): the type
+table and its `loft_tp_<type>` constants, the function numbers, the dispatchers, the
+store-load tables, the upgrade drain, `main`'s glue.
+
 ### B9 — the link unit from headers (M) — README `P5`
 
-The shared unit — dispatchers, drop cascades, the type table, `main` — written from the headers
-alone.
+The shared unit written by a build that parses no body: every file placed from its header, and
+the program's `main` placed with them.  Its input is the headers and what each file's unit
+NAMES of it.  A unit already says that in its C: an `extern` per type constant and function
+number, a prototype per dispatcher.  The link build reads those lines from every unit and
+seeds the writer's collections with them (`Cx::tp_ids`, `Cx::fn_ids`, the dispatcher shapes)
+before it writes the shared part; the upgrade drain and the store-load tables come from the
+headers' `@loads`.
 
 - **Guard:** the linked program's output equals the one-unit build's over the suite's multi-file
-  programs.
+  programs, and a unit that names a constant the link unit does not define fails the link
+  (the omission is loud, never a wrong number).
 
 ### B10 — the driver (M) — README `P6`
 
 A program build walks its files: stale headers first (all at once, `Q9`'s declaration scan),
 then each file whose source moved, and each file that uses a header whose API stamp moved,
-then the link.  The object cache stays `split_build`'s.
+then the link.  The object cache stays `split_build`'s.  The steps, each with its own guard:
+
+- **B10a — a file's unit roots what another file can call.**  In a per-file build the writer
+  starts from `main` and from every loft function of a parsed file that another file can call
+  (`Data::callable_elsewhere`, the predicate `Q11`'s rule reads).  Guard: `ld` built alone
+  writes its unit, and it equals its cut from the whole build rooted the same way.
+- **B10b — names by key.**  In a per-file build a function's C name and a type's ident are
+  functions of their keys, never of which other definitions the program holds.  Guard: two
+  libraries that each define `walk`, each built alone, link.
+- **B10c — copies are weak, and checked.**  The invariant above, in the unit cut.  Guard: two
+  files that instantiate one generic link to one copy; a copy made to differ is refused by
+  name.
+- **B10d — the walk.**  Each file's unit from a front end over its source and the headers
+  (a root that only uses the file, for a library), the link unit last (B9).
 
 - **What a user recompiles for:** each header carries `@api`, a stamp of what the file shows
   other files (`headers::api_stamp`): the declarations another file can reach (`pub`, a
