@@ -11884,6 +11884,8 @@ impl Data {
         {
             join_as_method = true;
         }
+        // The duplicate this check reports, which the type's slot below must not report again.
+        let mut reported_duplicate = false;
         if d_nr != u32::MAX {
             // Name WHERE the winner lives, exactly as the shadowing branch above does.
             // Without it a stdlib collision read as a bare "Cannot redefine 'sum'", which
@@ -11908,6 +11910,7 @@ impl Data {
             if !slot_reports {
                 let text = self.redefinition_text(lexer, d_nr, fn_name);
                 diagnostic!(lexer, Level::Error, "{text}");
+                reported_duplicate = true;
             }
             // Report and CONTINUE, under a name nothing can reach.  Answering `u32::MAX`
             // here made `parse_function` return `false` — "this was not a function" —
@@ -11984,7 +11987,7 @@ impl Data {
                     self.definitions[type_nr as usize].attributes[attr_idx].typedef =
                         Type::Routine(d_nr);
                 }
-            } else if existing && new_is_optional {
+            } else if existing && (new_is_optional || reported_duplicate) {
                 // The same nullability twice, already reported above; nothing to add.
             } else if existing && overload_label.is_some() {
                 // An overload of the slot's method (`Disp-Key`): the slot keeps the incumbent
