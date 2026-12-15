@@ -5301,7 +5301,7 @@ impl Parser {
             // A CONSTANT integer default that provably fits the value's narrow type
             // coerces to that type instead of widening: a literal emits at the
             // target width, so the `if` branches still share a native type and the
-            // mismatch @P316 guards against (a wider-width *variable* default) cannot
+            // type mismatch a wider-width *variable* default would cause cannot
             // arise.  Keeping the result narrow lets `vec_of_u8[i] ?? 0` stay `u8`
             // — no `as u8` cast and no spurious narrowing error at a later
             // `out += [x]`.  A non-const or non-fitting default still widens.
@@ -5328,7 +5328,7 @@ impl Parser {
             // the result as a FULL-WIDTH integer (`forced_size: None`) carrying N's RANGE:
             // the range makes a later `u8` field / return / local accept it without a cast
             // (is_narrowing_int = false, exactly like an `integer limit(0,255)` value),
-            // while the full width keeps the branches the same native type (@P316).
+            // while the full width keeps the branches the same native type.
             Type::Integer(IntegerSpec {
                 forced_size: None,
                 ..*nspec

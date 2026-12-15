@@ -698,13 +698,13 @@ elements, both spelled with the base `u16::MAX`:
   (`src/use_analysis.rs`, its port `lib/loft_ir/src/own.loft` `fn join`).  No path owns, so it
   licenses no free; it names no witness, so every reader COPIES it, on every run.  Read as
   `Join(a)` instead, `if c { return a; } b` adopts the caller's record on the run that answers
-  `b` (loft#1884).  The conservative answer of a recursion (4d) is the same element.
+  `b`.  The conservative answer of a recursion (4d) is the same element.
 - **`Join(∅)`**, `Join { base: u16::MAX }`: `γ(Join(∅)) = γ(Owned) ∪ ⋃ₓ γ(Borrowed(x))`.  A
   reader of it has no witness to compare against, so it decides per run by COPYING, the
   arguments bracketed (@P290) so the copy's source-free releases only a store the callee
   minted.  The implementation takes it at the CALL boundary
   (`use_analysis::returns_one_of_several_args`), where a callee's return deps name exactly the
-  parameters a caller must witness (loft#1550, `D-own-45`).  Inside a body it is not the join
+  parameters a caller must witness (`D-own-45`).  Inside a body it is not the join
   of two borrows: a second "base" there may be the function's own literal backing (`q ?? [7,
   8]`), which the lattice cannot tell from a parameter.
 

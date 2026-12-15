@@ -211,7 +211,7 @@ impl State {
             // arg-frame size from the def's attributes (which exist for
             // native fns even when variables don't) and account for the
             // 4-byte return-PC slot.
-            // sanitizer-ci-lever cluster 2 / S4: each arg + the return-address slot
+            // Each arg + the return-address slot
             // occupies a STEPPED span in aligned mode (step is identity
             // when LOFT_ALIGN is off → V1 unchanged).
             let mut args_size: u16 = 0;
@@ -235,7 +235,7 @@ impl State {
         check_argument_geometry(&stack.function, stack.data, def_nr, &args);
         for v in &args {
             stack.function.set_stack_pos(*v, stack.position);
-            // sanitizer-ci-lever cluster 2 / S4: stepped arg span (identity when off).
+            // Stepped arg span (identity when off).
             stack.grow(stack.step(size(stack.function.tp(*v), &Context::Argument)));
         }
         let start = self.code_pos;
@@ -315,7 +315,7 @@ impl State {
         // Per-block `OpReserveFrame(block.var_size)` is deleted in
         // `generate_block`; first-Set helpers now write positional-init
         // or push-then-`OpPut*` into the pre-reserved slots.
-        // sanitizer-ci-lever cluster 2 / S4: round the frame high-water mark to 8 so the
+        // Round the frame high-water mark to 8 so the
         // first eval-TOS push above the reserved frame is 8-aligned (identity
         // when off).
         let frame_hwm = stack.step(stack.function.frame_hwm(&Context::Variable));
@@ -1718,7 +1718,7 @@ impl State {
     pub(super) fn gen_drop(&mut self, node: IrNode, stack: &mut Stack) -> Type {
         self.generate_node(node, stack, false);
         // get all variables of the current scope.
-        // sanitizer-ci-lever cluster 2 / S4: the value occupies a stepped eval span;
+        // The value occupies a stepped eval span;
         // the OpFreeStack discard + the position pop must both be stepped.
         let size = stack.step(stack.size_code(node));
         if size > 0 {
@@ -1792,7 +1792,7 @@ impl State {
     /// that "advance the stack pointer" and "write the sentinel value"
     /// are distinct primitives.
     fn emit_push_sentinel(&mut self, stack: &mut Stack) {
-        // sanitizer-ci-lever cluster 2 / S4: a DbRef push occupies a stepped span; the
+        // A DbRef push occupies a stepped span; the
         // reserve operand, the position advance, and the init slot-offset all
         // use step(ref_size) (identity when LOFT_ALIGN off).
         let step = stack.step(size_of::<crate::keys::DbRef>() as u16);
@@ -1808,7 +1808,7 @@ impl State {
     /// to `OpConvRefFromNull`, decomposed into `OpReserveFrame(12) +
     /// OpInitRef(12)`.
     fn emit_push_null_ref(&mut self, stack: &mut Stack) {
-        // sanitizer-ci-lever cluster 2 / S4: stepped DbRef span (see emit_push_sentinel).
+        // Stepped DbRef span (see emit_push_sentinel).
         let step = stack.step(size_of::<crate::keys::DbRef>() as u16);
         stack.add_op("OpReserveFrame", self);
         self.code_add(step);
@@ -1823,7 +1823,7 @@ impl State {
     /// OpInitCreateStack(12, dep_offset + 12)`.  Caller computes
     /// `dep_offset = stack.position_before - dep.stack_pos`.
     fn emit_push_create_stack(&mut self, stack: &mut Stack, dep_offset: u16) {
-        // sanitizer-ci-lever cluster 2 / S4: stepped DbRef span; dep_pos shifts by the
+        // Stepped DbRef span; dep_pos shifts by the
         // same stepped advance (dep is now `step` further below the new TOS).
         let step = stack.step(size_of::<crate::keys::DbRef>() as u16);
         stack.add_op("OpReserveFrame", self);
@@ -4891,7 +4891,7 @@ impl State {
                 self.gather_key(stack, &parameters, 3, &mut tps);
             }
             "OpStart" => {
-                // sanitizer-ci-lever cluster 2 / S4: the iterator-pushed value (+4) and the
+                // The iterator-pushed value (+4) and the
                 // consumed iterable DbRef (size_ref) each occupy a stepped span.
                 was_stack = stack.position + stack.step(4) - stack.step(super::size_ref() as u16);
                 self.gather_key(stack, &parameters, 2, &mut tps);
@@ -4918,7 +4918,7 @@ impl State {
                 }
             }
             "OpIterate" => {
-                // sanitizer-ci-lever cluster 2 / S4 (2b+2c): OpIterate pushes the start+finish
+                // OpIterate pushes the start+finish
                 // pair as ONE contiguous 8-byte i64 (see io.rs `iterate`) and
                 // consumes the iterable DbRef.  Account the result as a single
                 // step(8) span, not 2*step(4): under LOFT_ALIGN two separate u32
@@ -5158,7 +5158,7 @@ impl State {
         } else if let Some(lib_idx) = lib_nr {
             stack.add_op("OpStaticCall", self);
             self.code_add(lib_idx);
-            // sanitizer-ci-lever cluster 2 / S4: args were pushed at stepped spans.
+            // Args were pushed at stepped spans.
             for a in stack.data.def(op).attributes() {
                 stack.position -= stack.step(size(&a.typedef, &Context::Argument));
             }
@@ -5176,7 +5176,7 @@ impl State {
                 stack.add_op("OpCall", self);
             }
             self.code_add(i64::from(op)); // d_nr: i64 (stdlib `const i32` widens post-2c)
-            // sanitizer-ci-lever cluster 2 / S4: args_size is the runtime frame-base
+            // Args_size is the runtime frame-base
             // delta (args_base = stack_pos - args_size); it MUST equal the
             // per-arg stepped pushes, so sum Σ step(size) — never step(Σ).
             let args_size: u16 = stack
@@ -5651,7 +5651,7 @@ impl State {
         }
 
         // declared: visible param sizes; extra: work-buf + closure (all 12-byte DbRefs).
-        // sanitizer-ci-lever cluster 2 / S4: each arg occupies a stepped span (Σ step).
+        // Each arg occupies a stepped span (Σ step).
         let declared_size: u16 = param_types
             .iter()
             .map(|t| stack.step(size(t, &Context::Argument)))
@@ -6977,7 +6977,7 @@ impl State {
         }
         stack.add_op("OpStaticCall", self);
         self.code_add(lib_nr);
-        // sanitizer-ci-lever cluster 2 / S4: the args + the create-stack dest DbRef each
+        // The args + the create-stack dest DbRef each
         // occupy a STEPPED span (DbRef 12 -> 16 in aligned mode), matching the
         // native get<T> pops; identity when off.  (Twin of try_text_dest_pass —
         // this is the set_var `r = text_dest_native(...)` path; missing the
