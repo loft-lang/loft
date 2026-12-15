@@ -922,6 +922,14 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              is still used (binding.md B-Disturb) is a COMPILE-TIME ERROR reported at the
              disturbance and naming the view — (B-Ref-Reshape), for a view the author did
              not spell with `&`.
+  (H-Drop-Value) a VALUE STRUCT that declares `operator drop` declares `operator copy` as well: the
+             declaration of the drop is a COMPILE-TIME ERROR without it, naming the two cures —
+             give it `operator copy`, or declare it a `struct`.  A value struct is copied where
+             a struct is viewed: a parameter, `self` and an operator's operands (calls.md
+             F-ParamValue), a field or element read out (B-Copy) — so a type that may not be
+             copied (H-Copy-Refuse) is refused at almost every use, each time at the use
+             instead of at the cause.  A plain struct is passed and read in place, so a drop
+             without a copy stays legal there (@C207).
   (H-Elide)  the compiler may elide a copy of a type with `operator copy` together with the drop
              of the structure the copy would have made, where @C86's transparent-link
              conditions hold.  Neither hook may rely on running for an elided copy.

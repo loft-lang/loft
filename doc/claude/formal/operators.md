@@ -100,7 +100,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                ordinary names beside them.  `T` is the type `self` names: a type of the same
                name in another source has only its own hooks.  `fn OpDrop` and `fn OpCopy` on
                `self` are no hooks: they are refused, naming the `operator` to write; a method
-               `fn lit` / `fn hole_<kind>` is an ordinary method (C23-R1).
+               `fn lit` / `fn hole_<kind>` is an ordinary method (C23-R1).  A value struct with
+               a drop has a copy as well ((H-Drop-Value)).
 
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
