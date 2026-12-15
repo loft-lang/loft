@@ -2181,6 +2181,18 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         tvar = el_vars::promote_tuple_param(vars, tvar);
       }
       members = if tvar >= 0 { match el_vars::tp(vars, tvar) { TyTuple { elems: tel } => tel, _ => [] } } else { [] };
+      // `@FR-H-RefHome`, `@FR-H-Removed` (`refuse_referenced_member_write`, @PLN236 P3-D28): a
+      // whole write of a tuple local's member a stored reference names would free the record
+      // under the reference — refused where the reference was made before it, or where either
+      // sits in a loop.  `LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through, as Rust's does.
+      if op == "=" && tvar >= 0 && tix >= 0 && !e.first_pass && env_variable("LOFT_NO_MEMBER_HOME_REFUSAL") == null {
+        mkey = "{e.context}:{tvar}:{tix}";
+        if e.referenced_members_seen.contains(mkey) || (len(vars.active_loops) > 0 && e.referenced_members.contains(mkey)) {
+          mname = el_vars::name_of(vars, tvar);
+          el::diag_error(e, -1, "cannot give `{mname}.{tix}` a new value while a stored reference names its record — the record would be freed under the reference. Write its fields instead (`{mname}.{tix}.field = …`), or hold the record in a variable of its own and store a reference to that");
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+      }
       // (A local declared with its type may hold a narrow member, range-checked on a write —
       // not carried: refused by name.)
       if tvar >= 0 && vars.narrow_tuples.contains(tvar) && !e.first_pass {

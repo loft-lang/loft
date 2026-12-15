@@ -449,7 +449,12 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.lambda_hint = el_types::base(at);
           }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
-          _ = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          fpx = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          // `@FR-H-RefHome`: a tuple member a pointer field names, met on this pass too
+          // (`set_field_check`'s `note_member_home`), so a write before it in a loop is refused.
+          if el_types::is_pointer(at) {
+            el_ex_into::note_member_home(e, vars, fpx.code);
+          }
           if vars.lambda_node == fe! {
             vars.lambda_node = -1;
             vars.lambda_hint = ir::TyVoid;

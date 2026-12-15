@@ -1025,13 +1025,16 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
             if bname != "" {
               // A text field binds a text of its own, typed as the field (`s#1 = OpGetText(b, 8)`);
               // a vector field a view of the subject's (`v#1: vector<integer>["b"]`);
-              // a nullable record field `p: Pt?` through its tag (`@FR-L-Null-Tag`).
-              nwrap = if ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+              // a nullable record field `p: Pt?` through its tag (`@FR-L-Null-Tag`); a nullable
+              // stored reference `r: reference<P>?` as the record's view, nullable — its null is
+              // the reference sentinel, no tag (`@FR-L-Null`, `@FR-H-RefHome`).
+              ptr_opt = ft is TyOptional && el_types::is_pointer(el::def(e, pd).attributes[a]!.typedef[0] ?? ir::TyVoid);
+              nwrap = if !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
               if nwrap < 0 && is_nullable_wrapper(e, ft) {
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
-              nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-              rec_view = (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional));
+              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              rec_view = ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional));
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
@@ -1414,19 +1417,23 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
               // (So does a struct enum's, `_mv_inner_1: ref(In)["o"]`.)
               // (A nullable vector field is stored as the vector it holds, and binds as one's view.)
               opt_vec = match ft { TyOptional { inner: ovf } => el_types::base(ovf) is TyVector, _ => false };
+              // (A nullable stored reference `doc: reference<Doc>?` is no tagged slot: its null is
+              // the reference sentinel (`@FR-L-Null`), so it binds as the record's view, nullable,
+              // `ref(Doc)["m"]?`, as a `reference<Doc>` does — `@FR-H-RefHome`, loft#2612.)
+              ptr_opt = ft is TyOptional && el_types::is_pointer(ft);
               // (A nullable record field `p: Pt?` is a tagged `__nullable<Pt>` slot: bound through
               // its tag, `ref(Pt)["w"]?` — the payload where present, else the null sentinel.)
-              nwrap = if ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
+              nwrap = if !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0 { el::def_nr(e, "__nullable<{el::def(e, struct_ref(e, el_types::base(ft))).name}>") } else { -1 };
               // (On the second pass the field's type IS the wrapper.)
               if nwrap < 0 && is_nullable_wrapper(e, ft) {
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
               // (The wrapper is made late on the first pass: the field is admitted there, read raw.)
-              nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, subj);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
-              } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
+              } else if ft is TyVector || opt_vec || ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
                 // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                 // root where the subject is read in place (`match_borrow_source`).
                 sroot = el_ex_match::match_borrow_source(e, vars, subj);

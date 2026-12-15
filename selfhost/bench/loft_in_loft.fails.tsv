@@ -21,7 +21,6 @@ loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-on
 loft-suite/rules/binding/B-OutOfLine/a-link-to-a-parameter-steps-into-its-fields.loft	fault FAIL test_a_walk_from_a_link_parameter  —  assertion failed: the last node's value: got 9,	fault test_a_walk_from_a_link_parameter: FAIL test_a_walk_from_a_link_parameter
 loft-suite/rules/binding/B-Ref-Alias/a-link-composes-with-tuples-repoints-and-ref-params.loft	refused a `&` to a tuple member that is not a scalar of a tuple local	refused (refused a `&` to a tuple member that is not a scalar of a tuple local)
 loft-suite/rules/binding/B-Ref-AnnotationOnly/a-prefix-link-beside-a-reference-field-is-a-parse-error-refused.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Intro/a-reference-needs-a-place-not-a-constructed-temporary.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Lvalue/1602-a-ref-text-parameter-links-a-text-field-or-element.loft	refused a `&` argument that is not a local	refused (refused a `&` argument that is not a local)
 loft-suite/rules/binding/B-Ref-Lvalue/2149-a-struct-enum-place-takes-a-write-through-a-link.loft	refused an assignment to a nullable place: a field of TyEnum given TyEnum	refused (refused an assignment to a nullable place: a field of TyEnum given TyEnum)
 loft-suite/rules/binding/B-Ref-Lvalue/a-place-asserted-present-is-a-place-a-link-names.loft	refused a `&` reference to something other than a scalar or a vector place: TyInteger	refused (refused a `&` reference to something other than a scalar or a vector place: TyInteger)
@@ -194,11 +193,8 @@ loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vec
 loft-suite/rules/heap/H-Materialise/a-disturbed-keyed-view-keeps-the-value-at-its-bind.loft	unscoped view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view)	refused (unscoped view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view))
 loft-suite/rules/heap/H-Materialise/a-disturbed-loop-variable-keeps-its-value.loft	refused a method call: filter	refused (refused a method call: filter)
 loft-suite/rules/heap/H-RefElem/1972-a-collection-refuses-reference-elements.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/heap/H-RefHome/2612-a-variant-literal-keeps-the-record-its-reference-names.loft	refused a variant field binding of this type: TyOptional	refused (refused a variant field binding of this type: TyOptional)
 loft-suite/rules/heap/H-RefHome/a-null-of-a-home-local-a-reference-may-name-is-refused-where-the-compiler-cannot-tell.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft	fault exit 1	pass
-loft-suite/rules/heap/H-RefHome/a-record-a-stored-reference-names-lives-as-long-as-its-holder-however-it-was-built.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft	refused a local that changes type: `l` is P?, the value __nullable<P>	pass
 loft-suite/rules/heap/H-View-Drop/a-view-of-a-droppable-left-undisturbed-releases-once.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/heap/H-View/a-projection-into-a-local-is-not-the-callers-store-to-free.loft	fault exit 1	refused (exit 1)

@@ -505,6 +505,84 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
   chain_writes_buffer(b, bs, fn_nr, buf_idx, active)
 }
 
+// `@FR-H-RefHome` (`callee_keeps_an_offered_record`): may a caller hand callee `fn_nr` a record
+// claimed in another store as its buffer (argument `buf_idx`)?  Every exit writes that buffer as
+// a literal (the callee clause above), and every mint of it stands in the else arm of the
+// offered-record test, so an offered record is written where it is: an unguarded `OpDatabase` on
+// a placed record would re-initialise the whole store it lives in.  A buffer the callee rebinds
+// or hands on is a chain whose mints this does not follow, so it answers no.  Asked by the
+// stored-reference placement (`el_refhome`) on the bodies as elaborated.
+pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
+  if fn_nr < 0 || fn_nr >= defs_len(b) {
+    return false;
+  }
+  def = b.data.definitions[fn_nr]!;
+  bs = Bodies { d_nr: -1, code: ir::NdNull, f: def.variables, refused_nrs: [] };
+  if !callee_writes_buffer_at_every_exit(b, bs, fn_nr, buf_idx) {
+    return false;
+  }
+  attr = def.attributes[buf_idx];
+  if attr == null {
+    return false;
+  }
+  buf = scope_fn::var(def.variables, attr!.name);
+  database = scope_fn::def_nr(b, "OpDatabase");
+  offered = scope_fn::def_nr(b, "OpConvBoolFromRef");
+  buf >= 0 && mints_behind_offer(b, def.code[0] ?? ir::NdNull, buf, false, database, offered)
+}
+
+fn on_buf(args: vector<ir::Node>, buf: integer) -> boolean {
+  len(args) > 0 && is_var(args[0]!, buf)
+}
+
+fn tests_offer(n: ir::Node, buf: integer, offered: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => {
+      if def_nr == offered && on_buf(args, buf) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if tests_offer(c, buf, offered) {
+      return true;
+    }
+  }
+  false
+}
+
+fn mints_behind_offer(b: ir::Bundle, node: ir::Node, buf: integer, under_offer: boolean, database: integer, offered: integer) -> boolean {
+  u = scope_fn::unspan(node);
+  match u {
+    NdIf { cond, t, f } => {
+      return mints_behind_offer(b, cond, buf, under_offer, database, offered)
+        && mints_behind_offer(b, t, buf, under_offer, database, offered)
+        && mints_behind_offer(b, f, buf, under_offer || tests_offer(cond, buf, offered), database, offered);
+    },
+    NdCall { def_nr, args } => {
+      if def_nr == database && on_buf(args, buf) {
+        return under_offer;
+      }
+      if def_nr >= 0 && def_nr < defs_len(b) && binds::is_loft_defined(b.data.definitions[def_nr]!) && len([for a in args if is_var(a, buf) { 1 }]) > 0 {
+        return false;
+      }
+    },
+    NdSet { var: w } => {
+      if w == buf {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !mints_behind_offer(b, c, buf, under_offer, database, offered) {
+      return false;
+    }
+  }
+  true
+}
+
 fn chain_writes_buffer(b: ir::Bundle, bs: Bodies, fn_nr: integer, buf_idx: integer, active: vector<integer>) -> boolean {
   if scope_fn::has(active, fn_nr) {
     return false;

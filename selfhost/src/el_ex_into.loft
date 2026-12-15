@@ -1117,6 +1117,52 @@ pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   }
 }
 
+// `@FR-H-RefHome` (`Parser::note_member_home`): a stored reference set to a tuple local's member
+// (`R { r: t.0! }`, `h.r = t.0!`) names the member's record, so a whole write of the member is
+// refused where the reference may still name it (`el_ex_assign`'s tuple member write, @PLN236
+// P3-D28).  The value is the member read, or a block that binds it and answers the binding.
+pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
+  v = el_ir::unspan(val);
+  sx = -1;
+  st = -1;
+  sk = -1;
+  match v {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        match el_ir::unspan(op) {
+          NdSet { var: x, inner } => match el_ir::unspan(inner) {
+            NdTupleGet { var: t, idx: k } => { sx = x; st = t; sk = k; },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
+      if len(ops) > 0 {
+        v = el_ir::unspan(ops[len(ops) - 1]!);
+      }
+    },
+    _ => {}
+  }
+  mt = -1;
+  mk = -1;
+  match v {
+    NdTupleGet { var: t, idx: k } => { mt = t; mk = k; },
+    NdVar { n: x } => if x >= 0 && x == sx { mt = st; mk = sk; },
+    _ => {}
+  }
+  if mt < 0 || mt >= len(vars.vars) || vars.vars[mt].argument {
+    return;
+  }
+  key = "{e.context}:{mt}:{mk}";
+  if !e.referenced_members.contains(key) {
+    e.referenced_members += [key];
+  }
+  if !e.first_pass && !e.referenced_members_seen.contains(key) {
+    e.referenced_members_seen += [key];
+  }
+}
+
 #long "inherited"
 pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   def = el::def(e, d);
@@ -1491,6 +1537,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         vars.lit_root = saved_lr;
         fc: ir::Node? = null;
         if el_types::is_pointer(at) {
+          // (On both passes: the first may read a member the second lowers as a stored
+          // reference — `set_field_check`'s `note_member_home`.)
+          note_member_home(e, vars, x.code);
           // A pointer field names the record given, or nothing.
           // A value of a struct enum meets `reference<E>` as its own record (`@FR-L-Ref`'s arm of
           // `Parser::convert`), but a VARIANT's record does not: `@FR-C-Var` widens it to the enum
@@ -1513,18 +1562,9 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
             // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
             note_referenced_local(e, vars, fc!);
-            // `@FR-H-RefHome`: a fresh record (a call's result, a literal) whose home is assigned
-            // in a loop body lasts one pass, so Rust builds it in the holder's store
-            // (`stored_reference_homes`' `Place`, `OpPlaceRecord`) — not carried: refused by name.
-            fresh_rec = match el_ir::unspan(x.code) {
-              NdCall { def_nr } => starts_with(el::def(e, def_nr).name, "n_") || starts_with(el::def(e, def_nr).name, "t_"),
-              NdBlock { block: xb } => xb[0].name == "Object",
-              _ => false
-            };
-            if !e.first_pass && fresh_rec && (len(vars.active_loops) > 0 || vars.whiles > 0) {
-              el::refuse(e, "a fresh record stored into a `reference<T>` field inside a loop");
-              return null;
-            }
+            // (`@FR-H-RefHome`: a fresh record — a literal, a call's result — whose home lasts
+            // one loop pass is built in the holder's store, or refused where it is written, by
+            // `el_refhome`'s walk: `Place`, `offered_buffer`.)
           }
         } else if el_types::base(at) is TyFunction && el_ex_object::closure_lambda_at(e, vars, fe!) >= 0 {
           // A capturing lambda: its closure record is built in the field's child slot.
@@ -2139,7 +2179,10 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
 // value is answered as it is.  The slot is read twice, so it must be a place; a value that is
 // not (a block that builds one) is refused by name.  Pass 1 answers the type only.
 pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
-  syn = match x.tp { TyEnum { n, is_ref } => if is_ref && is_nullable_wrapper(e, x.tp) { n } else { -1 }, _ => -1 };
+  // (A view of a keyed member over a `vector<S?>` group's records — its loop variable, its
+  // element — is typed as the `__nullable<S>` record itself; its slot is the same tagged one,
+  // `@FR-Col-Group`, `@FR-L-Null-Tag`.)
+  syn = match x.tp { TyEnum { n, is_ref } => if is_ref && is_nullable_wrapper(e, x.tp) { n } else { -1 }, TyReference { n } => if is_nullable_wrapper(e, x.tp) { n } else { -1 }, _ => -1 };
   if syn < 0 {
     return ex(enum_slot_read(e, x.code, x.tp, vars), x.tp);
   }

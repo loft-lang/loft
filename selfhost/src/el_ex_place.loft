@@ -1404,6 +1404,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // A pointer field (`reference<T>`, read through `OpGetDbRef`) is set to the record named, or
   // to null.
   if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
+    // `@FR-H-RefHome`: the tuple member the field now names keeps its record (`note_member_home`).
+    el_ex_into::note_member_home(e, vars, x.code);
     pv = if x.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { x.code };
     p_ed = el_types::struct_enum_def(el_types::base(pt));
     x_ed = el_types::struct_enum_def(el_types::base(x.tp));

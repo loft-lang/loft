@@ -21,6 +21,8 @@ use el_vars;
 use own;
 use opt_length;
 use diagnostics;
+use binds;
+use scope_place_result;
 
 struct RefHoist {
   owner: integer,
@@ -37,7 +39,11 @@ struct RefPlaceOwn {
   lasts: vector<integer>,
   // The refusal this placement replaces, for a conflict between two of them.
   line: integer,
-  msg: text
+  msg: text,
+  // A call result's placement (`Place::call`): the callee's buffer argument and the record's
+  // known type; -1 for a literal's.
+  call_idx: integer = -1,
+  call_kt: integer = -1
 }
 
 struct RefEvac {
@@ -99,6 +105,10 @@ struct RefWalk {
   site_ord: integer,
   cur_site: integer,
   cur_lit: boolean,
+  // The current write's value as a call offered a record (`offered_buffer`): its buffer
+  // argument and record type, -1 when it is none.  Read only with `cur_site`.
+  cur_call_idx: integer = -1,
+  cur_call_kt: integer = -1,
   // The line of the statement the walk is in (`Value::Line`), and the function's file.
   line: integer,
   file: text,
@@ -135,7 +145,9 @@ fn placed_in_caller_holder(e: el::El, vars: ir::Function, n: ir::Node) -> boolea
         holder = if h >= 0 { vars.variables[h] } else { null };
         val = args[2] ?? ir::NdNull;
         home = value_home(e, vars, val);
-        placed_lit = home >= 0 && ref_hidden(vars, home) && literal_mint_in(e, val, home);
+        // (A literal, or a call whose callee keeps an offered record, is built in the holder's
+        // store: `place`, `offered_buffer`.)
+        placed_lit = home >= 0 && ref_hidden(vars, home) && (literal_mint_in(e, val, home) || len(offered_buffer(e, val, home)) == 2);
         fresh = !placed_lit && match el_ir::unspan(val) { NdBlock { block } => block[0].name == "Object", NdCall { def_nr: c } => !starts_with(el::def(e, c).name, "Op"), _ => false };
         if fresh && holder != null && holder!.argument {
           return true;
@@ -259,7 +271,9 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
         nv.stack_pos = 65535;
         nv.viewed = [];
         nv.ref_home = false;
-        nv.place_buffer = false;
+        // A call's placed buffer (`Function::mark_place_buffer`): the scope pass drops the frees
+        // of the variable the call is bound to (`keep_placed_results`).
+        nv.place_buffer = p.call_idx >= 0;
         nv.user_appended = false;
         nv.copy_bound = false;
         nv.argument = false;
@@ -273,7 +287,8 @@ fn reshape_function_homes(e: el::El, d_nr: integer, code: ir::Node) -> boolean {
     }
     if len(site_places) > 0 {
       ord = [0];
-      nc = apply_place_sites(nc, ord, site_places, site_fresh, set_ref_op, db_op, pl_op);
+      top: vector<ir::Node> = [];
+      nc = apply_place_sites(nc, ord, site_places, site_fresh, set_ref_op, db_op, pl_op, top);
     }
     for p in kept_places {
       if p.own {
@@ -385,6 +400,40 @@ fn literal_mint_in(e: el::El, val: ir::Node, home: integer) -> boolean {
   }
 }
 
+// `Walk::offered_buffer` (`@FR-H-RefHome`, `@FR-R-Place`): a call result written straight into a
+// holder (`h.r = mk(…)`) is built in the holder's store when its callee writes a record handed to
+// it in place (`scope_place_result::callee_keeps_an_offered_record`): the caller hands it a record
+// claimed there.  Answers the buffer argument and the record's known type, empty for none — a
+// nullable result may answer null without writing the buffer it was offered.
+fn offered_buffer(e: el::El, val: ir::Node, home: integer) -> vector<integer> {
+  match el_ir::unspan(val) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 {
+        return [];
+      }
+      idx = -1;
+      for a in args {
+        if idx < 0 && el_ir::unspan(a) == (ir::NdVar { n: home }) {
+          idx = a#index;
+        }
+      }
+      if idx < 0 {
+        return [];
+      }
+      cd = el::def(e, def_nr);
+      bi = binds::hidden_return_buffer_attr(cd);
+      if bi == null || bi! != idx || !scope_place_result::callee_keeps_an_offered_record(e.b, def_nr, idx) {
+        return [];
+      }
+      match cd.returned[0] ?? ir::TyVoid {
+        TyReference { n: td } => [idx, el::def(e, td).known_type],
+        _ => []
+      }
+    },
+    _ => []
+  }
+}
+
 fn rename_var_node(n: ir::Node, from: integer, to: integer) -> ir::Node {
   match n {
     NdVar { n: v } => if v == from { ir::NdVar { n: to } } else { n },
@@ -428,16 +477,32 @@ fn place_in_literal(val: ir::Node, home: integer, host: integer, fresh: integer,
   }
 }
 
-fn apply_place_sites(n: ir::Node, ord: vector<integer>, places: vector<RefPlaceOwn>, fresh_vars: vector<integer>, set_ref_op: integer, db_op: integer, pl_op: integer) -> ir::Node {
+// `apply_places`' visit: a call's buffer is claimed by a statement of its own, in front of the
+// statement holding the write — every statement list takes the claims its statements raise
+// (`before`).
+fn apply_place_sites(n: ir::Node, ord: vector<integer>, places: vector<RefPlaceOwn>, fresh_vars: vector<integer>, set_ref_op: integer, db_op: integer, pl_op: integer, before: vector<ir::Node>) -> ir::Node {
   match n {
     NdSpan { pos, inner } => {
-      c = apply_place_sites(inner, ord, places, fresh_vars, set_ref_op, db_op, pl_op);
+      c = apply_place_sites(inner, ord, places, fresh_vars, set_ref_op, db_op, pl_op, before);
       return ir::NdSpan { pos: pos, inner: c };
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = place_site_stmts(bl.operators, ord, places, fresh_vars, set_ref_op, db_op, pl_op);
+      return ir::NdBlock { block: [bl] };
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = place_site_stmts(bl.operators, ord, places, fresh_vars, set_ref_op, db_op, pl_op);
+      return ir::NdLoop { block: [bl] };
+    },
+    NdInsert { items } => {
+      return ir::NdInsert { items: place_site_stmts(items, ord, places, fresh_vars, set_ref_op, db_op, pl_op) };
     },
     _ => {}
   }
   kids = el_ir::children(n);
-  rebuilt = if len(kids) == 0 { n } else { with_kids(n, [for ch in kids { apply_place_sites(ch, ord, places, fresh_vars, set_ref_op, db_op, pl_op) }]) };
+  rebuilt = if len(kids) == 0 { n } else { with_kids(n, [for ch in kids { apply_place_sites(ch, ord, places, fresh_vars, set_ref_op, db_op, pl_op, before) }]) };
   match rebuilt {
     NdCall { def_nr, args } => {
       if def_nr == set_ref_op && len(args) == 3 {
@@ -445,7 +510,13 @@ fn apply_place_sites(n: ir::Node, ord: vector<integer>, places: vector<RefPlaceO
         ord[0] = site + 1;
         for p in places {
           if p.site == site {
-            placed = place_in_literal(args[2]!, p.home, p.host, fresh_vars[p#index]!, db_op, pl_op);
+            fresh = fresh_vars[p#index]!;
+            if p.call_idx >= 0 {
+              // `x.r = mk(…, __ref_N)` hands `mk` a record claimed in the holder's store.
+              before += [el_ir::v_set(fresh, ir::NdCall { def_nr: pl_op, args: [ir::NdVar { n: p.host }, ir::NdInt { n: p.call_kt }] })];
+              return ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, with_call_arg(args[2]!, p.call_idx, fresh)] };
+            }
+            placed = place_in_literal(args[2]!, p.home, p.host, fresh, db_op, pl_op);
             return ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, placed] };
           }
         }
@@ -454,6 +525,32 @@ fn apply_place_sites(n: ir::Node, ord: vector<integer>, places: vector<RefPlaceO
     _ => {}
   }
   rebuilt
+}
+
+fn place_site_stmts(ops: vector<ir::Node>, ord: vector<integer>, places: vector<RefPlaceOwn>, fresh_vars: vector<integer>, set_ref_op: integer, db_op: integer, pl_op: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for op in ops {
+    here: vector<ir::Node> = [];
+    nop = apply_place_sites(op, ord, places, fresh_vars, set_ref_op, db_op, pl_op, here);
+    out += here;
+    out += [nop];
+  }
+  out
+}
+
+// The call `val` with argument `idx` replaced by `fresh`, through its spans.
+fn with_call_arg(val: ir::Node, idx: integer, fresh: integer) -> ir::Node {
+  match val {
+    NdSpan { pos, inner } => {
+      c = with_call_arg(inner, idx, fresh);
+      ir::NdSpan { pos: pos, inner: c }
+    },
+    NdCall { def_nr, args } => {
+      nargs = [for a in args { if a#index == idx { ir::NdVar { n: fresh } } else { a } }];
+      ir::NdCall { def_nr: def_nr, args: nargs }
+    },
+    _ => val
+  }
 }
 
 fn claim_every_mint(n: ir::Node, home: integer, host: integer, db_op: integer, pl_op: integer) -> ir::Node {
@@ -822,10 +919,41 @@ fn kt_fields(e: el::El, kt: integer) -> vector<ir::DbField> {
   }
 }
 
+// The variants' record types of struct enum `kt` (`Parts::Enum`), empty for any other type.
+fn variant_kts(e: el::El, kt: integer) -> vector<integer> {
+  if kt < 0 || kt >= len(e.b.types) {
+    return [];
+  }
+  match e.b.types[kt]!.parts[0] ?? ir::PtBase {
+    PtEnum { values } => [for v in values { v.nr }],
+    _ => []
+  }
+}
+
 // Does field at byte `pos` of `kt` hold a user `reference<T>`?  Returns target known_type (>= 0), or -1.
+// A struct enum's record is one of its variants (loft#2612, `reference_fields_at`): the variants'
+// fields at `pos` answer, their one target, else the written record's type where one of them
+// names it, else 65535 (`reference_field_target`).
 fn ref_field_target_kt(e: el::El, kt: integer, pos: integer, written_kt: integer) -> integer {
   if kt < 0 || kt >= len(e.b.types) || starts_with(e.b.types[kt]!.name, "__") {
     return -1;
+  }
+  vks = variant_kts(e, kt);
+  if len(vks) > 0 {
+    targets: vector<integer> = [];
+    for vk in vks {
+      vt = ref_field_target_kt(e, vk, pos, written_kt);
+      if vt >= 0 {
+        targets += [vt];
+      }
+    }
+    if len(targets) == 0 {
+      return -1;
+    }
+    if len([for t in targets if t != targets[0]! { 1 }]) == 0 {
+      return targets[0]!;
+    }
+    return if written_kt >= 0 && targets.contains(written_kt) { written_kt } else { 65535 };
   }
   sfs = kt_fields(e, kt);
   for sf in sfs {
@@ -1075,6 +1203,15 @@ fn walk_write(e: el::El, w: RefWalk, holder: ir::Node, pos_node: ir::Node, val: 
   hd.target = tkt;
   w.cur_site = site;
   w.cur_lit = literal_mint_in(e, val, home);
+  w.cur_call_idx = -1;
+  w.cur_call_kt = -1;
+  if !w.cur_lit {
+    ob = offered_buffer(e, val, home);
+    if len(ob) == 2 {
+      w.cur_call_idx = ob[0]!;
+      w.cur_call_kt = ob[1]!;
+    }
+  }
   walk_carry(e, w, h, caller, p, [hd], "", direct);
 }
 
@@ -1290,6 +1427,12 @@ fn resolve_hold(e: el::El, w: RefWalk, h: integer, caller: boolean, p: vector<in
     w.places += [RefPlaceOwn { site: site, home: hold.home, host: h, own: false, lasts: if caller { [] } else { p }, line: 0, msg: "" }];
     return 2;
   }
+  // 2a'. `place` of a call result (`Place { call: Some(..) }`): a callee that keeps an offered
+  // record is handed one claimed in the holder's store (`offered_buffer`, `@FR-R-Place`).
+  if site >= 0 && ref_hidden(f, hold.home) && w.cur_call_idx >= 0 {
+    w.places += [RefPlaceOwn { site: site, home: hold.home, host: h, own: false, lasts: if caller { [] } else { p }, line: 0, msg: "", call_idx: w.cur_call_idx, call_kt: w.cur_call_kt }];
+    return 2;
+  }
   reassigned = w.last_order[h]! > 0 && w.last_order[hold.home]! > 0 && w.last_order[h]! > w.last_order[hold.home]!;
   // 2b. `place_own` (`Place { own: true }`)
   if site >= 0 && !caller && hold.root && refilled && !reassigned && !ref_hidden(f, hold.home) && !f.variables[hold.home]!.argument && owned_record_var(f, hold.home) {
@@ -1366,6 +1509,13 @@ fn refusal_message(e: el::El, w: RefWalk, h: integer, hold: RefHold, caller: boo
 fn ref_field_name(e: el::El, kt: integer, pos: integer) -> text {
   if kt < 0 || kt >= len(e.b.types) || starts_with(e.b.types[kt]!.name, "__") {
     return "";
+  }
+  // (A struct enum's: the first variant's reference field there, `reference_field_name`.)
+  for vk in variant_kts(e, kt) {
+    vn = ref_field_name(e, vk, pos);
+    if vn != "" {
+      return vn;
+    }
   }
   for sf in kt_fields(e, kt) {
     if sf.position == pos {

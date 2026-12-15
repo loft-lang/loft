@@ -4,4 +4,3 @@ port	selfhost/src/scope_literal_host.loft
 port	selfhost/src/scope_stored_refs.loft
 registered	@FR-H-Removed	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft shows it
 registered	loft#2620	the call-graph summary serves the write-through walk of `@FR-H-Removed`, which the port owes: the loft-in-loft holdout loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft shows it
-registered	@FR-R-Place	the port refuses a call result placed in a holder's store: `resolve_hold` places only a literal, and the unresolved hold refuses with "a stored reference to a record whose local is bound in a deeper block than its holder" (`check_stored_reference_homes`)

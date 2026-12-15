@@ -1231,6 +1231,22 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])];
       continue;
     }
+    // A literal of `S` onto the keyed member of a `vector<S?>` group, whose record is the tagged
+    // `__nullable<S>` (`@FR-Col-Group`, `@FR-L-Null-Tag`): built as the present slot and copied
+    // into the fresh element, as the vector member's append builds it (`parse_item`'s tagged arm).
+    if el_d >= 0 && sd != el_d && is_nullable_wrapper(e, ir::TyEnum { n: el_d, is_ref: true, dep: [] }) && el_ex_into::nullable_payload(e, el_d) == sd {
+      nb = el_ex_into::nullable_some_literal(e, vars, el_d, it);
+      if nb == null {
+        return null;
+      }
+      if e.first_pass {
+        continue;
+      }
+      ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: kt }, ir::NdInt { n: kpos }]))];
+      ls += [el::cl(e, "OpCopyRecord", [nb!, at, ir::NdInt { n: el::def(e, el_d).known_type + 16384 }])];
+      ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])];
+      continue;
+    }
     if sd != el_d {
       el::refuse(e, "a keyed collection item that is not a literal of its record");
       return null;
