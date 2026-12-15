@@ -85,6 +85,15 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     if len([for a in arguments if !a.name.starts_with("__") { 1 }]) != 1 {
       el::diag_error(e, at, "`{hook}` takes only `self` — the compiler calls it, so a second argument has nowhere to come from");
     }
+    // `@FR-H-Drop-Value` (@C207) — a value struct is copied at every call and every read out of
+    // a record, so its drop needs a copy beside it (`refuse_value_struct_drop_without_copy`).
+    if name == "drop" && len(arguments) > 0 {
+      td = named_def(arguments[0].typedef);
+      if td >= 0 && e.value_structs.contains(td) && el_types::hook_of(e, td, "#copy") < 0 {
+        ty = el::def(e, td).name;
+        el::diag_error_coded(e, "value-struct-drop-without-copy", at, "`{ty}` is a value struct, copied at every call and every read out of a record, so its `operator drop` needs an `operator copy` beside it: declare `operator copy(self: {ty})`, or make `{ty}` a `struct`, which is read where it lives");
+      }
+    }
     return;
   }
   if name == "lit" || name.starts_with("hole_") {

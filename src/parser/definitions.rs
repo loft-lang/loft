@@ -4740,6 +4740,59 @@ impl Parser {
                  has nowhere to come from"
             );
         }
+        self.refuse_value_struct_drop_without_copy(at);
+    }
+
+    /// `@FR-H-Drop-Value` (@C207) — a value struct that declares `operator drop` declares
+    /// `operator copy` too.  A value struct is copied where a struct is viewed (a parameter,
+    /// `self`, an operator's operands, a field or element read out), and a drop without a copy
+    /// forbids every copy (`@FR-H-Copy-Refuse`), so the type would be refused at nearly every
+    /// use.  Asked on pass 2, where a copy declared further down already exists.
+    fn refuse_value_struct_drop_without_copy(&mut self, at: crate::lexer::Position) {
+        let def = self.data.def(self.context);
+        if !def.name().ends_with(crate::data::Data::DROP_SUFFIX) {
+            return;
+        }
+        let Some(first) = def.attributes().first() else {
+            return;
+        };
+        let td = self.data.type_def_nr(first.typedef.base());
+        if td == u32::MAX || !self.data.is_value_struct(td) {
+            return;
+        }
+        let ty = self.data.def(td).name().to_string();
+        let copy = crate::data::Data::mangle_method(&ty, crate::data::Data::COPY_KEY);
+        if self.data.type_hook(td, &copy) != u32::MAX {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            &at,
+            Level::Error,
+            code = "value-struct-drop-without-copy",
+            "`{ty}` is a value struct, copied at every call and every read out of a record, so \
+             its `operator drop` needs an `operator copy` beside it: declare \
+             `operator copy(self: {ty})`, or make `{ty}` a `struct`, which is read where it lives"
+        );
+        for (title, condition) in [
+            (
+                format!("declare `operator copy(self: {ty})` beside the drop"),
+                "each copy may hold the resource on a lease of its own",
+            ),
+            (
+                format!("declare `{ty}` a `struct`"),
+                "a parameter may share the caller's value, and a read out of a record is a view",
+            ),
+        ] {
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title,
+                condition: Some(condition.to_string()),
+                edit: None,
+                concept: "drop hooks",
+                concept_ref: "@F115",
+            });
+        }
     }
 
     /// `crate::limits`: a function binds at most 300 variables of its own — every name the

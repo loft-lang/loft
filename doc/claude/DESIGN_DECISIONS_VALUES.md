@@ -426,3 +426,23 @@ capture no closure writes is held inline in the record), `share_unchanged_value_
 and `L-CapRef`.
 **Catalogue:** narrows @C181 (a value-struct parameter is no view) · @F95 (value structs) ·
 @F21 (references) · `formal/calls.md` `(F-ParamValue)`, `(F-ParamHeap)`
+
+## C207 — A value struct that is released is also copied
+
+**Decision.** A `value struct` that declares `operator drop` must declare `operator copy`;
+without it the drop's declaration is refused (`value-struct-drop-without-copy`), naming the
+two cures: add `operator copy`, or declare the type a `struct`.  A plain struct may still
+declare a drop alone.
+**Why.** A value struct is defined by being copied — a parameter, `self` and an operator's
+operands are the argument's value (@C198), and a field or element read out of a record is a
+copy — while a drop without a copy says the value may never be copied (`(H-Copy-Refuse)`).  The
+two together made a type that declared cleanly and was refused at nearly every use: every
+parameter spelling but `&const`, every operator, a field or element bound, a vector of them —
+each refusal at the use, none naming the declaration to change.  No library or consumer
+declares such a type: every drop hook in them is on a plain struct, which is read in place.
+**Revisit when.** A program needs a released value that is never copied and must still have
+operators — the gap a read-only operand held in place would close (P5-G6's third alternative),
+at the price of `(F-ParamValue)`'s promise for a `const` parameter.
+Decided 2026-12-15 (owner, @PLN236 P5-G6, "implement this") — [record](plans/236-feature-crossings/p5-user-operators.md#found-on-the-way).
+**Catalogue:** `formal/heap.md` `(H-Drop-Value)` · `formal/operators.md` `(Op-Hook)`.
+**Guard:** `loft-suite/rules/heap/H-Drop-Value/a-value-struct-with-a-drop-and-no-copy-is-refused-at-its-declaration.loft`.
