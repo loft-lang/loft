@@ -771,6 +771,16 @@ pub fn join_adopts_held_on(s: State, base: integer, x: integer, value: Val) -> v
   out
 }
 
+// The record a parameter's stored reference names beside a join's witness that does not name it:
+// the bind adopts it (`@FR-H-RefHome`).  A witness naming the slot itself copies it.
+pub fn join_adopts_slots(s: State, base: integer, value: Val) -> vector<Pt> {
+  if base < 0 || base == VMAX || env_on("LOFT_RECORDS_NO_JOIN_ADOPT_SLOT") {
+    return [];
+  }
+  witness = state_pts(s, base);
+  [for p in value.pts if p.kind == PT_SLOT && !pts_has(witness, p) { p }]
+}
+
 fn join_bound(r: Run, s: State, arm: FirstArmDec, x: integer, node: ir::Node, node_nid: integer, value: Val) -> Val {
   tuple_witness(r, s, arm, value);
   held = if arm.arm == "F6" || arm.arm == "F9a" {
@@ -787,6 +797,11 @@ fn join_bound(r: Run, s: State, arm: FirstArmDec, x: integer, node: ir::Node, no
     npts = pts_add(npts, pt_store(sk));
     if iset_has(value.corr, sk) {
       ncorr = iset_add(ncorr, sk);
+    }
+  }
+  if arm.arm == "F6" || arm.arm == "F7-join" || arm.arm == "F9a" {
+    for p in join_adopts_slots(s, arm.base, value) {
+      npts = pts_add(npts, p);
     }
   }
   Val { pts: npts, corr: ncorr }
@@ -1264,6 +1279,9 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
       if iset_has(value.corr, sk) {
         ncorr = iset_add(ncorr, sk);
       }
+    }
+    for p in join_adopts_slots(s, rb.base, value) {
+      npts = pts_add(npts, p);
     }
     Val { pts: npts, corr: ncorr }
   } else if rb.arm == "R2a" {

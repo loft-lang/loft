@@ -1205,7 +1205,35 @@ impl Run<'_> {
             .corr
             .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
         bound.pts.extend(held.into_iter().map(Pt::Store));
+        if let crate::bind_lowering::FirstArm::CallRefJoin { base, .. }
+        | crate::bind_lowering::FirstArm::NullableCallJoin { base, .. }
+        | crate::bind_lowering::FirstArm::CallJoin { base, .. } = arm
+        {
+            bound.pts.extend(Self::join_adopts_slots(s, base, value));
+        }
         bound
+    }
+
+    /// The record a parameter's stored reference names (`Pt::Slot`) beside a join's witness
+    /// that does not name it: `OpBindOrCopy` compares store numbers, finds the linked record
+    /// outside the witness's store and ADOPTS it, so `x` names the caller's record from here
+    /// on (`@FR-H-RefHome`, loft#2916: a link read handed to a joining callee, the holder `g`
+    /// the witness).  A witness naming the slot itself — the link bound to a temp — copies it.
+    /// A join on no one base copies everything.  `LOFT_RECORDS_NO_JOIN_ADOPT_SLOT=1` reads
+    /// such a record as copied.
+    pub(super) fn join_adopts_slots(s: &State, base: u16, value: &Val) -> Vec<Pt> {
+        if base == u16::MAX
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ADOPT_SLOT").is_some())
+        {
+            return Vec::new();
+        }
+        let witness = Self::pts(s, base);
+        value
+            .pts
+            .iter()
+            .copied()
+            .filter(|p| matches!(p, Pt::Slot(..)) && !witness.contains(p))
+            .collect()
     }
 
     /// A runtime join copies only what lies in its witness's store and ADOPTS everything
@@ -1816,6 +1844,7 @@ impl Run<'_> {
                     .corr
                     .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
                 bound.pts.extend(held.into_iter().map(Pt::Store));
+                bound.pts.extend(Self::join_adopts_slots(&s, base, &value));
                 bound
             }
             ReArm::OpaqueCallRef { .. } => {

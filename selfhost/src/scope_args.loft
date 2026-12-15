@@ -1162,6 +1162,14 @@ fn lift_view_deps(b: ir::Bundle, arg: ir::Node) -> vector<integer>? {
         }
         return lift_view_deps(b, args[0]!);
       }
+      // A stored `reference<T>` read borrows what its holder borrows; the temp is the one name
+      // holding the linked store, the witness a call that may answer it needs (`@FR-H-RefHome`).
+      if def_name(b, def_nr) == "OpGetDbRef" && env_variable("LOFT_NO_LINK_ARG_LIFT") == null {
+        if len(args) == 0 {
+          return null;
+        }
+        return lift_view_deps(b, args[0]!);
+      }
       if env_variable("LOFT_NO_RETBUF_ARG_LIFT") != null {
         return null;
       }
