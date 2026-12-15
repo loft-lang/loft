@@ -19,7 +19,10 @@ use lower;
 use scope_buffers;
 
 struct Cx {
-  b: ir::Bundle,
+  // The program, shared and never copied: one of these is made for every definition, and a copy
+  // of the whole bundle each time was most of the pass.  Read only; the pass writes a
+  // definition's code back after its last read through this.
+  b: reference<ir::Bundle>,
   own_ops: own::Ops,
   defs: own::Defs,
   d: integer,
