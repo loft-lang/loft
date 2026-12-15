@@ -100,7 +100,7 @@ impl GuardFree {
     /// Answered for every function the question reaches at once, by its call graph's strongly
     /// connected components ([`call_sccs`], callees first): a component is guard-free when none
     /// of its members registers and every component it calls is.  Asked function by function
-    /// over the closure, a call chain re-walked everything below each function (@PLN229 A3).
+    /// over the closure, a call chain re-walked everything below each function.
     pub fn is_guard_free(&mut self, data: &Data, def_nr: u32) -> bool {
         if let Some(&v) = self.free.get(&def_nr) {
             return v;

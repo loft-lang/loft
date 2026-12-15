@@ -17,6 +17,8 @@ use el_types;
 use el_vars;
 use diagnostics;
 
+// A `const` local as its own initialising bind records it: that bind sets the value and is no
+// write `const` forbids (`@FR-Const-ConstructExempt`).
 struct ConstBind {
   name: text,
   kind: text, // "param" | "var" | "view_param"
@@ -207,6 +209,11 @@ fn find_const_bind(consts: vector<ConstBind>, nm: text) -> integer {
   -1
 }
 
+// The refusal of a write to a const binding names it by its declaration — a parameter, a local,
+// or a view of a const parameter — so a local promoted into a hidden return slot is still called
+// a variable, never a parameter of a function that has none (loft#1252).  A closure's body is
+// walked with its function's const bindings, so a capture is written no more than the binding
+// it shares may be (LOFT_LITERALS.md § Closures).
 fn emit_const_modify_err(e: el::El, at: integer, cb: ConstBind) {
   if cb.kind == "param" {
     el::diag_error(e, at, "Cannot modify const parameter '{cb.name}'");
@@ -634,8 +641,13 @@ fn walk_fn_syn_diags(
       }
     }
     SJump { at, kind, e: je } => {
+      // `@FR-G-Return`, valued spelling: a generator (`@FR-G-Call`) hands values out only
+      // through `yield`, and its end leaves the iterator done (`@FR-G-Done`).
+      // The bare spelling is the same act (`Parser::parse_return`): ending early is `break`.
       if kind == "return" && is_gen && je != null {
-        el::diag_error(cx, at, "a generator's body produces values only through `yield`");
+        el::diag_error(cx, at, "a generator has no `return` — it produces values only through `yield`, so this value would be discarded. Use `break` to end it early, or forward another generator's values with `for v in <generator>() {{ yield v; }}`");
+      } else if kind == "return" && is_gen {
+        el::diag_error(cx, at, "a generator has no `return` — use `break` to end it early, or forward another generator's values with `for v in <generator>() {{ yield v; }}`");
       }
       if je != null {
         walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
@@ -721,6 +733,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
+            // A link to a loop word is a write past it (`@FR-I-LoopWord`).
             if inner_u != null {
               lwa = loop_word_of(cx.p, b, def, inner_u!, st);
               if lwa != "" {
@@ -746,6 +759,8 @@ fn walk_fn_syn_diags(
       } else if !st.amp_vars.contains(lname) && !st.plain_vars.contains(lname) {
         st.plain_vars += [lname];
       }
+      // (A typed `const` local refuses every write, which for a scalar is both axes at once,
+      // `@FR-Const-ScalarCollapse`.)
       if fixed && existing_ci < 0 {
         st.consts += [ConstBind { name: lname, kind: "var", view_of: "", scalar: is_scalar_syn_type(cx.p, tp) }];
       }
@@ -815,7 +830,8 @@ fn walk_fn_syn_diags(
           el::diag_error(cx, self_at, "`{plain_lhs}` is read in the statement that binds it");
         }
       }
-      // Check rebinding a plain non-`&` variable to `&place` (`x = &p`):
+      // Check rebinding a plain non-`&` variable to `&place` (`x = &p`): a local keeps the
+      // spelling of its first bind, so a copy never also links a place (`@FR-B-Ref-Alias`):
       if is_amp_rhs {
         match tnd {
           SName { name: tn2 } => {
@@ -863,6 +879,7 @@ fn walk_fn_syn_diags(
     SUnary { at, op, e: ue } => {
       if op == "&" && !in_stmt_top {
         // An inline `&expr` outside a binding RHS, `return &expr`, or call argument is not a general unary operator!
+        // `&` binds a live reference, and only as a bind's whole right-hand side (@C77).
         el::diag_error(cx, at, "`&` is not a general operator");
       }
       if ue != null {
@@ -870,6 +887,8 @@ fn walk_fn_syn_diags(
       }
     }
     SCall { at: cat, f: cf, args } => {
+      // The callee is walked as a name read, so a fn-ref local called after its block ended
+      // is out of scope as any read of it is (loft#1679).
       if cf != null {
         walk_fn_syn_diags(cx, b, def, cf!, is_gen, false, st);
         check_loop_word_args(cx, b, def, cat, cf!, args, st);
@@ -1056,6 +1075,8 @@ fn walk_fn_syn_diags(
       for fi in fields {
         match cx.p.nodes[fi]! {
           SFieldInit { name: fnm, e: fe } => {
+            // `@FR-B-Ref-StoredRef`: a `&` is a field's value on the strength of the field's type
+            // alone (a `reference<τ>`), whichever field of the literal it is.
             allow_ref = sd < 0;
             if sd >= 0 {
               for fa in b.data.definitions[sd]!.attributes {
@@ -1394,8 +1415,26 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
 // port does not take — another library passing the name on (`hidden_import_provider`,
 // `unimported_provider`) and the registry's packages — keep the refusal (false); true where it
 // was reported, the stub then skipped by every later sweep.
+// loft#826 / @C98 (`release_unseen_stub` with `importer_boundary_note`): stub `d` names a type
+// declared by a file that `use`s the stub's own file — an import runs the other way, so the
+// name is reported at the stub with the import cure.  Asked first of an undefined type, and of
+// a stub a cycle's file left behind once every file is loaded.
+pub fn boundary_stub(e: el::El, d: integer) -> boolean {
+  note = importer_boundary_note(e, el::def(e, d).source, el::def(e, d).name);
+  if note == "" {
+    return false;
+  }
+  pos = el::def(e, d).position;
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", note, pos.file, pos.line, pos.pos);
+  e.speculative += [d];
+  true
+}
+
 pub fn undefined_type(e: el::El, d: integer) -> boolean {
   name = el::def(e, d).name;
+  if boundary_stub(e, d) {
+    return true;
+  }
   q = bare_use_provider(e, name);
   msg = if q != "" { "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`" } else { "" };
   if msg == "" {
@@ -1403,11 +1442,16 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
       if x.name == name && x.source != el::def(e, d).source && x.def_type != el::DT_UNKNOWN && x.pub_visible {
         return false;
       }
-      // A generic's type variable left as a stub is this port's gap, not the program's error.
+      // `@FR-G-Gen-Scope`: a header's type variable holds no name, so its spelling outside
+      // every header that declares it reaches here as undefined.
       if (x.name == name || x.name.starts_with("{name}#")) && el_types::is_type_var_placeholder(e, x#index) {
-        return false;
+        msg = "`{name}` is not a type here — a type variable is a type only inside the definition whose header declares it; declare it on this one (`fn f<{name}>(x: {name})`) or name a type";
       }
     }
+  }
+  if msg == "" {
+    // A newcomer's habit from another language is suggested, never legal (@C103,
+    // DESIGN_DECISIONS.md).
     alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
     cands: vector<text> = [];
     if alias == "" {
@@ -1425,6 +1469,41 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, pos.file, pos.line, pos.pos);
   e.speculative += [d];
   true
+}
+
+// port: importer_boundary_note with declared_by_importer — loft#826: `name`,
+// unresolved in source `me`, declared in the own file of a source that `use`s `me` (by names or
+// bare).  When `me` also `use`s that file bare, the cure is to import the name (@C98); else to
+// move it into a file both `use`.  "" when no importer declares it.
+fn importer_boundary_note(e: el::El, me: integer, name: text) -> text {
+  importers: vector<integer> = [];
+  for pi in e.applied_imports {
+    if pi.lib_source == me && pi.for_source != me {
+      importers += [pi.for_source];
+    }
+  }
+  for into in importers {
+    d = el::source_nr(e, into, name);
+    if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
+      continue;
+    }
+    file = el::def(e, d).position.file;
+    if len([for x in e.b.data.definitions if x.source == into && x.position.file == file { 1 }]) == 0 {
+      continue;
+    }
+    bare = if starts_with(name, "n_") { name[2..] } else { name };
+    parts = file.split('/');
+    shown = parts[len(parts) - 1] ?? file;
+    line = el::def(e, d).position.line;
+    for pi in e.applied_imports {
+      if pi.for_source == me && pi.lib_source == el::def(e, d).source && !pi.star && len(pi.names) == 0 {
+        q = qualifier_of(e, pi.lib_source);
+        return "`{bare}` is declared in {shown}:{line}, which this file `use`s bare — a bare `use {q};` brings in only the `{q}::` qualifier.  Import the name: `use {q}::*;` or `use {q}::({bare});`.";
+      }
+    }
+    return "`{bare}` is declared in {shown}:{line}, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `{bare}` into a file that BOTH `use`, and `use` it here.";
+  }
+  ""
 }
 
 // `Data::bare_use_provider`: the qualifier of a library this file `use`s bare (no `*`, no names)

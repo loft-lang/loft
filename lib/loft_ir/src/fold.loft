@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — constant folding (`src/const_eval.rs`): a literal, or a call of a foldable operator
+// @PLN91 — constant folding: a literal, or a call of a foldable operator
 // over foldable arguments, folded to its value.  Shared by the constant store (`consts`) and the
 // elaborator's domain proofs (`math_arg_in_domain`'s `const_f64`).
+// Part of the bytecode compiler's analyses every backend asks (`@I64`).
 use ir;
 
 // The 32-bit integer the IR's `Int` wraps at.
@@ -80,7 +81,8 @@ pub fn fold_op(name: text, a: vector<Folded>) -> Folded? {
       },
       VFloat { f } => match name {
         "OpMinSingleFloat" => VFloat { f: -f },
-        // `Value::int_const`: an `Int` where it fits 32 bits, else a `Long`.
+        // `Value::int_const`: an `Int` where it fits 32 bits, else a `Long` (`@PLN88`: a folded
+        // `float as integer` is a user value).
         "OpConvIntFromFloat" => if f == null || f - f != 0.0 {
           null
         } else {

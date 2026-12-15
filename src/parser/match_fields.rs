@@ -180,7 +180,7 @@ impl Parser {
         aliases.retain(|(name, _)| !copied.contains(name));
     }
 
-    /// @PLN35 Phase 3 (P-Multi) — parse the `{ field, … }` bindings of a NON-FIRST
+    /// @PLN35 Phase 3 (`@FR-P-Multi`) — parse the `{ field, … }` bindings of a NON-FIRST
     /// pattern in a comma-separated multi-pattern arm, REUSING the first pattern's
     /// capture slots (`shared`: name → (var, type)).  Whichever listed pattern
     /// matches assigns those shared slots from ITS OWN variant offsets, then the
@@ -459,10 +459,10 @@ impl Parser {
                 return None;
             };
             // The comparison is asked of the enum ITSELF, never of a `τ?` wrapper around it:
-            // `(L-Null)` gives the nullable spelling the same byte, and absence — 0 or the
+            // `@FR-L-Null` gives the nullable spelling the same byte, and absence — 0 or the
             // 255 sentinel — is no variant, so a nullable field simply fails every arm it is
             // not.  Asking the wrapper looked for an operator on `Color?` and `Color?` and
-            // refused the program (loft#1410); a dense field's `base()` is itself, so the
+            // refused the program; a dense field's `base()` is itself, so the
             // emission there is unchanged.
             let cmp_tp = field_type.base().clone();
             // Build equality: field_val == Enum(disc)
@@ -516,7 +516,7 @@ impl Parser {
         // ([`Self::parse_match_struct_arm`]).  It has no tag, so it adds only its fields'
         // conditions and bindings.  Unrecognised, the pattern fell to the scalar path below,
         // which BUILT an `S` and tested that record: the arm never matched and `--native`
-        // refused its own output (loft#1870).
+        // refused its own output.
         // A `S?` field holds no record when it is null, so its struct pattern FAILS there:
         // the pattern then also asks for presence — read through the tag of an inline
         // `__nullable<S>` slot, or of the pointer.  Unasked, a null field matched as a record
@@ -610,7 +610,7 @@ impl Parser {
         let (pat, pat_type) = self.parse_match_pattern(field_type, tmp);
         // A pattern that is already a test answers a boolean, nullable or not — a range over a
         // number is one.  Over a BOOLEAN subject a boolean pattern is a VALUE to compare: taken
-        // as the test, the literal `true` matched every value and `false` none (loft#2587).
+        // as the test, the literal `true` matched every value and `false` none.
         let subject_is_boolean = matches!(field_type.base(), Type::Boolean);
         if (!subject_is_boolean && matches!(pat_type.base(), Type::Boolean))
             || matches!(pat, Value::Block(_))
@@ -629,7 +629,7 @@ impl Parser {
 
     /// One operand of a scalar pattern — a literal, a constant, a range bound — parsed above the
     /// `|` level: in a pattern `|` separates alternatives (`@FR-P-Alt`), so `1..3 | 7` is a range
-    /// and a second alternative, never `1..(3 | 7)` (loft#2324).
+    /// and a second alternative, never `1..(3 | 7)`.
     fn pattern_operand(&mut self, val: &mut Value) -> Type {
         let mut parent_tp = Type::Null;
         self.parse_operators(
@@ -651,7 +651,7 @@ impl Parser {
         // useful diagnostic.  The range-pattern codegen further down assumes
         // both `lo` and `hi` are real values — an absent `lo` would be
         // silently encoded as Value::Null and either never match
-        // (interpreter) or crash native codegen (E0308: `()` vs i32).
+        // (interpreter) or crash native codegen.
         if self.lexer.peek_token("..") {
             // About the token the parser is HOLDING — the `..` that opens the pattern,
             // consumed just below.  So this site names its position rather than taking
@@ -724,7 +724,7 @@ impl Parser {
             Type::Boolean
         } else {
             // A constant or another operand (`@FR-P-Point`): read above the `|` level, which
-            // separates this pattern from the next alternative (loft#2324), and negated when a
+            // separates this pattern from the next alternative, and negated when a
             // `-` was written before it (loft#2323).
             let tp = self.pattern_operand(&mut lit);
             if negate && !self.first_pass {
@@ -1253,8 +1253,8 @@ impl Parser {
                 }
                 if fn_nr != u32::MAX {
                     // `@FR-N-Shape` — through the `?`: a sub-rule answers null for "no match",
-                    // so `-> N?` is its honest declaration, and `(N-Join)` warns a `-> N` whose
-                    // `_ => null` arm says otherwise (loft#1714).  The capture is bound only on
+                    // so `-> N?` is its honest declaration, and `@FR-N-Join` warns a `-> N` whose
+                    // `_ => null` arm says otherwise.  The capture is bound only on
                     // the arm where the rule matched, so it is the non-null `N`.
                     // `@FR-P-Rule` — the rule answers its node, of whatever type: a record, or
                     // an index into an arena the cursor carries.
@@ -1868,7 +1868,7 @@ impl Parser {
     }
 
     /// Refuse container reshapes while a `&` reference into the container is still live
-    /// ([loft#779](https://github.com/loft-lang/loft/issues/779)).
+    /// (`@FR-B-Ref-Reshape`).
     ///
     /// Runs post-parse after pass 2, like [`Self::check_subrule_wellformedness`], because
     /// inspecting a callee's body (*"does it remove from `&` parameter k?"*) requires all

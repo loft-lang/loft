@@ -4,10 +4,11 @@
 
 // @PLN91 strand 12 — the records and vectors of the function writer: `store_operator`,
 // `free_operator`, `database_operator`, `ref_operator`, `field_operator`, `narrow_operator`
-// and the plain arms of `vector_operator` of `src/c/body.rs`.
+// and the plain arms of `vector_operator`.
 //
 // Written with the rules of `cgen_w::PLAIN_SWITCHES` off: what a rule would write in their
 // place is not carried.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;
@@ -166,6 +167,8 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_free_ref(cx, {as_ref(w, r)})", kind: K_VOID };
   }
+  // The kept free, `OpFreeRefIfDistinct(v, OpNullRefSentinel())`: the plain free of the
+  // variable and its reset, with no identity test — freeing null is a no-op (`@FR-H-FreeNull`).
   if name == "OpFreeRefIfDistinct" && count == 2 {
     slot = loop_shape::var_of(loop_shape::unspan(args[0]));
     if slot >= 0 && (w.shapes[slot] ?? "") == "ref" {
@@ -227,7 +230,8 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_get_int(cx, {as_ref(w, r)}, {fld})", kind: K_INT };
   }
-  // `keep_room_operator`: the empty handle written into a room that was just minted.
+  // `keep_room_operator`: the empty handle written into a room that was just minted is the
+  // mint's own, kept with the room the vector reached (`@FR-H-KeepRoom`), and not written.
   if name == "OpSetInt4" && count == 3 {
     slot = match args[0] { NdVar { n } => n, _ => -1 };
     off = match args[1] { NdInt { n } => n, _ => -1 };
@@ -482,6 +486,7 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       line(w, ind, "loft_fill(cx, {t}, {cgen_tables::default_name(x, elem)}, {size});");
       return E { code: t, kind: K_REF };
     }
+    // `@FR-R-FieldAppend`: the plain vector's own append, its field resolved by `vector_place`.
     line(w, ind, "{t} = loft_vec_append(cx, {place}, {size});");
     if !(name == "OpNewRecordNP" || mint_complete(x.b, w, ptp)) {
       line(w, ind, "loft_fill(cx, {t}, {cgen_tables::default_name(x, elem)}, {size});");
@@ -573,7 +578,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     src = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     dst = as_ref(w, cgen_fn::arg(x, w, pair, 1, ind));
     // `fresh_default_tp`: a fresh destination whose source is absent takes the type's
-    // default image — unless that image is all zero, which the minted record already is.
+    // default image, as a claim promises no value (`@C137`) — unless that image is all zero,
+    // which the minted record already is.
     if fresh && struct_type && !default_is_zero_registered(x, tp) {
       s_held = temp(w, "ref");
       d_held = temp(w, "ref");
@@ -619,6 +625,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     home = cgen_fn::arg(x, w, pair, 1, ind);
     return E { code: "loft_evacuate(cx, loft_types, {tp}, {as_ref(w, holder)}, {fld}, {as_ref(w, home)}, {size}, {image}, {n}, {if foreign { 1 } else { 0 }})", kind: K_VOID };
   }
+  // `OpMoveRecord` (`@FR-R-MoveLast`) and `OpMoveField`: a record moved into the field `dst`
+  // names.
   if (name == "OpMoveRecord" || name == "OpMoveField") && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];
@@ -628,6 +636,8 @@ fn ref_ops_3(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     cgen_tables::copy_type(x, tp);
     return E { code: "{f}(cx, loft_types, {tp}, {as_ref(w, src)}, {as_ref(w, dst)})", kind: K_VOID };
   }
+  // A slice value appended to a place reaches here as `OpSliceVector` already
+  // (`@FR-R-SliceInto`).
   if (name == "OpPrependVector" || name == "OpAppendVector") && count == 3 {
     tp = cgen_fn::literal(w, args[2], "element type") ?? return none();
     if tp < 0 || tp >= len(x.b.types) {
@@ -798,7 +808,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_free_record_in(cx, loft_types, {tp}, {as_ref(w, r)})", kind: K_VOID };
   }
   // `OpSetKeyed(coll, value, tp, n, key…)` (`c[k…] = v`, `set_keyed`): the record copied into
-  // the collection at its keys; the type's high bit says the value is a temporary to free.
+  // the collection at its keys, a deep copy filed under the subscript (@FR-Col-Assign); the type's
+  // high bit says the value is a temporary to free.
   if name == "OpSetKeyed" && count >= 4 {
     in_place = false;
     placed = cgen_keyed::keyed_in_place(x, w, args, ind, in_place);
@@ -968,7 +979,16 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     tp = cgen_fn::literal(w, args[3], "type") ?? return none();
     reverse = if on & 64 != 0 { 1 } else { 0 };
     kind = on & 63;
-    call = if kind == 0 && !x.b.types[tp]!.linked { "loft_vec_walk_remove" } else if kind == 0 { "loft_array_walk_remove" } else if kind == 2 { "loft_sorted_walk_remove" } else if kind == 3 { "loft_ordered_walk_remove" } else { "" };
+    // @PLN217, `@FR-W-Count` — the runtime writes the walk's state through its address, so the
+    // address must be of what the state is held in: a vector walk's index, which a body under
+    // the 32-bit regime holds in 32 bits, takes the `…32` routine; a keyed walk's state packs
+    // two positions and is 64 bits everywhere.
+    narrow = (w.shapes[state] ?? "") == "int32";
+    if narrow && kind != 0 {
+      refuse(w, "a keyed walk whose state is held in 32 bits");
+      return none();
+    }
+    call = if kind == 0 && !x.b.types[tp]!.linked && narrow { "loft_vec_walk_remove32" } else if kind == 0 && !x.b.types[tp]!.linked { "loft_vec_walk_remove" } else if kind == 0 && narrow { "loft_array_walk_remove32" } else if kind == 0 { "loft_array_walk_remove" } else if kind == 2 { "loft_sorted_walk_remove" } else if kind == 3 { "loft_ordered_walk_remove" } else { "" };
     if kind == 1 {
       if keyed_kind(x.b, tp) == "" {
         refuse(w, "a keyed operation on another kind of type");
@@ -990,7 +1010,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     d = cgen_fn::expr(x, w, args[1], ind);
     return E { code: "{call}(cx, loft_types, {tp}, &{w.names[state]!}, {as_ref(w, d)}, {reverse})", kind: K_VOID };
   }
-  // `==` on two records by content, through the type's comparison (`eq.rs`).
+  // `==` on two records by content, through the type's comparison.
   if (name == "OpEqContent" || name == "OpNeContent") && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     why = cgen_eq::eq_type(x, tp);
@@ -1035,7 +1055,7 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_record_from_text(cx, loft_ptypes, {as_view(w, v)}, {tp})", kind: K_REF };
   }
-  // The out-of-line child records (`misc.rs`) and a buffer's own store.
+  // The out-of-line child records and a buffer's own store.
   if name == "OpStoreBufOnly" && count == 1 {
     v = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_store_buf_only(cx, {as_ref(w, v)})", kind: K_REF };
@@ -1048,6 +1068,8 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     a = cgen_fn::arg(x, w, pair, 1, ind);
     return E { code: "loft_release_rec_if_distinct(cx, loft_types, {tp}, {as_ref(w, r)}, {as_ref(w, a)})", kind: K_VOID };
   }
+  // The out-of-line field operators (`@PLN219`): the move, the in-place child, the demote and the
+  // slot tag.
   if name == "OpMoveChildRec" && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     cgen_tables::copy_type(x, tp);
@@ -1192,7 +1214,7 @@ fn ref_ops_5(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     return E { code: "loft_get_dir(cx, {as_view(w, a)}, {as_ref(w, b)}, {size})", kind: K_BOOL };
   }
   // `deliver(tag, value)` (`Stores::deliver_loopback`): the value's bytes through its layout,
-  // by the walker the unit writes for its type (`deliver.rs`).
+  // by the walker the unit writes for its type.
   if name == "OpDeliver" && count == 3 {
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
     tname = if tp >= 0 && tp < len(x.b.types) { x.b.types[tp]!.name } else { "#{tp}" };
@@ -1337,6 +1359,8 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     lo_c = as_int(w, cgen_fn::arg(x, w, three, 1, ind));
     hi_c = as_int(w, cgen_fn::arg(x, w, three, 2, ind));
     pushing = cgen_hoist::push_head(x, w, args[0]);
+    // `@FR-R-Refresh`'s keep-range clause: a push header on the path takes the clamped length at
+    // the op's own site.
     if pushing >= 0 {
       ph = w.push_heads[pushing].name;
       if (env_variable("LOFT_NO_PUSH_HEADER_KEEP") ?? "0") == "0" {
@@ -1350,6 +1374,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_slot_tag(cx, {as_ref(w, r)})", kind: K_REF };
   }
+  // A struct field's child record (a function value's closure, `@FR-L-CapOwn`).
   if name == "OpRefFromChildRec" && count == 1 {
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_ref_from_child_rec(cx, {as_ref(w, r)})", kind: K_REF };
@@ -1371,6 +1396,7 @@ fn ref_ops_6(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     line(w, ind, "{t} = loft_new_child_rec(cx, loft_types, {tp}, {as_ref(w, r)}, {cgen_tables::default_name(x, tp)}, {x.b.types[tp].size});");
     return E { code: t, kind: K_REF };
   }
+  // `@FR-B-OutOfLine`: a write into an out-of-line field.
   if name == "OpSetChildRec" && count == 3 {
     raw = cgen_fn::literal(w, args[2], "type") ?? return none();
     pair = [args[0], args[1]];
@@ -2524,7 +2550,8 @@ fn clear_releases_nothing(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 }
 
 // `clear_before_mint`: statement `i` of `ops[..end]` clears a vector local the next statement
-// mints a new room for.
+// mints a new room for — that mint empties the vector and releases what its elements owned
+// (`@FR-H-KeepRoom`'s prologue clause), so the clear is not written.
 pub fn clear_before_mint(b: ir::Bundle, w: W, ops: vector<ir::Node>, i: integer, end: integer) -> boolean {
   if (env_variable("LOFT_NO_PROLOGUE_CLEAR_DROP") ?? "0") != "0" {
     return false;
@@ -2620,7 +2647,8 @@ pub fn reserve_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: in
 }
 
 // `hash_reserve` (`@FR-R-PushFill`'s hash clause): a counted loop that files records into one
-// hash reserves the table's room for its trips before it runs.
+// hash reserves the table's room for its trips before it runs — capacity only, which a
+// collection's size may report (`@C150`).
 pub fn hash_reserve(x: Cx, w: W, lp: ir::Block, ind: integer) {
   if w.gen_elem != "" || cgen_transient::lean(w) || (env_variable("LOFT_NO_PUSH_FILL") ?? "0") != "0" || (env_variable("LOFT_NO_HASH_RESERVE") ?? "0") != "0" {
     return;

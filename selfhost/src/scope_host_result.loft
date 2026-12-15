@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/host_result.rs`'s admission transcribed: `@FR-R-HostStore`'s RESULT clause, a
-// recursion that answers the results of its own calls builds them all in one store.  The
-// rewrite itself (the split local, `place`, `adopt_and_release`, the frame laid out again) is
-// not transcribed: `check` asks `admits` of every settled function after `host_store` and
+// @PLN91 — the admission of `@FR-R-HostStore`'s RESULT clause
+// (`@PLN219`), a recursion that answers the results of its own calls builds them all in one
+// store.  The rewrite itself (the split local, `place`, `adopt_and_release`, the frame laid out
+// again) is not transcribed: `check` asks `admits` of every settled function after `host_store` and
 // refuses the function where it answers yes.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -56,7 +57,7 @@ fn make_ops(b: ir::Bundle) -> Ops {
   }
 }
 
-// port: host_result.rs fn rewrite_program's gate and `admit` — is `d_nr` admitted?
+// Is `d_nr` admitted: the switches allow the rewrite, and its body has the admitted shape?
 pub fn admits(b: ir::Bundle, d_nr: integer) -> boolean {
   if (env_variable("LOFT_NO_HOST_RESULT") ?? "0") != "0" || env_variable("LOFT_NO_ADOPT_FIRST_BIND") != null {
     return false;
@@ -142,7 +143,7 @@ fn var_of(v: ir::Node) -> integer {
   }
 }
 
-// port: host_result.rs fn tails — the values a node answers.
+// The values a node answers.
 fn tails(v: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(v);
   match u {
@@ -171,7 +172,7 @@ fn body_of(bl: ir::Block) -> vector<ir::Node> {
   [for o in bl.operators if !(scope_fn::unspan(o) is NdLine) { o }]
 }
 
-// port: host_result.rs fn literal_ref — a literal block `{ OpDatabase(w, tp); …; w }`: `w`.
+// A literal block `{ OpDatabase(w, tp); …; w }`: `w`.
 fn literal_ref(v: ir::Node, ops: Ops) -> integer {
   bl = match scope_fn::unspan(v) { NdBlock { block } => block[0]!, _ => return -1 };
   if bl.name != "Object" {
@@ -189,7 +190,7 @@ fn literal_ref(v: ir::Node, ops: Ops) -> integer {
   if w >= 0 && n > 0 && var_of(bl.operators[n - 1]!) == w { w } else { -1 }
 }
 
-// port: host_result.rs fn view_return_local — `{ OpDatabase(buf); OpCopyRecord(l, buf, tp);
+// `{ OpDatabase(buf); OpCopyRecord(l, buf, tp);
 // frees…; return buf }`: `l`.
 fn view_return_local(v: ir::Node, buf: integer, ops: Ops) -> integer {
   bl = match scope_fn::unspan(v) { NdBlock { block } => block[0]!, _ => return -1 };
@@ -245,7 +246,7 @@ fn all_vars(args: vector<ir::Node>) -> boolean {
   true
 }
 
-// port: host_result.rs fn plain_return
+// Does a function answering `t` answer no heap?
 fn plain_return(t: ir::TypeT) -> boolean {
   match t {
     TyOptional { inner } => plain_return(inner),
@@ -317,7 +318,8 @@ fn arg_walk(n: ir::Node, tracked: vector<integer>, st: Scan) {
   }
 }
 
-// port: host_result.rs fn once_per_path
+// Is every call to itself bound to a local no earlier call on the same path bound, and none inside
+// a loop?
 fn once_per_path(v: ir::Node, d_nr: integer, bound: vector<integer>) -> boolean {
   u = scope_fn::unspan(v);
   match u {
@@ -405,13 +407,14 @@ fn stray_mint(n: ir::Node, ops: Ops, minted: vector<integer>, buf: integer) -> b
   false
 }
 
-// port: host_result.rs fn admit
+// The shape of function `d_nr` the rewrite admits, or null where it declines.
 fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   d = b.data.definitions[d_nr]!;
   ba = binds::hidden_return_buffer_attr(d);
   if ba == null {
     return null;
   }
+  // A `-> τ?` delivers through its own synthetic enum: not admitted (`@FR-N-Shape`).
   td = match d.returned[0] ?? ir::TyVoid {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
     TyReference { n } => n,
@@ -714,7 +717,7 @@ fn is_tracked(cx: Check, v: ir::Node) -> boolean {
   x >= 0 && scope_fn::has(cx.tracked, x)
 }
 
-// port: host_result.rs fn Check::valid — is every mention of a result (or the buffer) one the
+// Is every mention of a result (or the buffer) one the
 // rewrite knows?
 fn valid(cx: Check, v: ir::Node) -> boolean {
   u = scope_fn::unspan(v);
@@ -792,7 +795,7 @@ fn valid_all(cx: Check, kids: vector<ir::Node>) -> boolean {
   true
 }
 
-// port: host_result.rs fn distinct_store_guard — `if OpDistinctStore(buf, entry)
+// `if OpDistinctStore(buf, entry)
 // OpFreeRefIfDistinct(buf, x)`.
 fn distinct_store_guard(cx: Check, c: ir::Node, t: ir::Node) -> boolean {
   if cx.entry < 0 {

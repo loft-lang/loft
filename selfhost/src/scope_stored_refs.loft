@@ -1,16 +1,17 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The parts of `src/scopes/stored_refs.rs` (`@FR-H-RefHome`) the scope pass runs on the
+// The parts of the stored-reference homes (`@FR-H-RefHome`) the scope pass runs on the
 // settled body: `insert_evacuations` and `keep_placed_results`.  The analysis itself
 // (`stored_reference_homes`) is the parser's, which leaves its facts in the image
-// (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).
+// (`Variable.place_buffer`, `Variable.ref_home`, `Definition.ref_evacuations`).  Part of the
+// scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
 use ir_pass_tree;
 
-// port: stored_refs.rs fn keep_placed_results — a variable bound to a call handed a place
+// A variable bound to a call handed a place
 // buffer holds the record claimed in the holder's store: the frees the pass emitted for it go.
 pub fn keep_placed_results(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   any = false;
@@ -93,7 +94,7 @@ struct EvacOps {
   drops: vector<integer>
 }
 
-// port: stored_refs.rs fn insert_evacuations — every free of a copied-out home's owner is
+// Every free of a copied-out home's owner is
 // preceded by the copy-out of each reference that may name one of its records,
 // `OpEvacuate(holder, fld, owner, tp)`; `evs` is `Function::ref_evacuations`, flattened.
 pub fn insert_evacuations(b: ir::Bundle, code: ir::Node, evs: vector<integer>) -> ir::Node {
@@ -198,7 +199,7 @@ fn visit_evacuations(node: ir::Node, evs: vector<integer>, ops: EvacOps) -> ir::
   ir_pass_tree::with_children(node, [for c in kids { visit_evacuations(c, evs, ops) }])
 }
 
-// port: stored_refs.rs fn drops_var — does `stmt` call a drop hook on `owner` itself?
+// Does `stmt` call a drop hook on `owner` itself?
 fn drops_var(stmt: ir::Node, owner: integer, drops: vector<integer>) -> boolean {
   u = scope_fn::unspan(stmt);
   match u {
@@ -215,7 +216,7 @@ fn drops_var(stmt: ir::Node, owner: integer, drops: vector<integer>) -> boolean 
   false
 }
 
-// port: stored_refs.rs fn not_evacuated — `stmt`, run only where `OpEvacuate(holder, fld, owner,
+// `stmt`, run only where `OpEvacuate(holder, fld, owner,
 // _)` copies nothing.
 fn not_evacuated(stmt: ir::Node, holder: integer, fld: integer, owner: integer, ops: EvacOps) -> ir::Node {
   target = ir::NdCall { def_nr: ops.get_db_ref, args: [ir::NdVar { n: holder }, ir::NdInt { n: fld }] };

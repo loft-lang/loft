@@ -87,9 +87,7 @@ pub fn calculate_positions(
                         // `@FR-L-Align` — the end of what is placed so far is not always a
                         // multiple of `al`: a linked group (an index's 9-byte link triple)
                         // ends where its size does.  Skip to the boundary and keep the bytes
-                        // skipped as a gap a smaller field can still use; a 2-byte field
-                        // after the triple sat at an odd offset, and the layout was refused
-                        // (loft#1911).
+                        // skipped as a gap a smaller field can still use.
                         let aligned = pos.div_ceil(u16::from(al)) * u16::from(al);
                         if aligned > pos {
                             gaps.insert(pos, aligned - pos);

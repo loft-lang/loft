@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/push_window.rs`: `@FR-R-PushFill`'s window, the counted loop
+// @I68 — the C generator's push and mint windows.
+// @PLN91 strand 12 — `@FR-R-PushFill`'s window, the counted loop
 // whose scalar pushes onto one path write through a window on that vector — one reservation
 // for its trips, the length written back at the loop's one exit.
 
@@ -20,7 +21,8 @@ use opt_writes;
 use types;
 
 // One counted push loop: the pushed path and its root, the vector's expression, the element
-// size, the range's end and counters, the pushes per pass, and whether the loop is one fill.
+// size, the range's end and counters, the pushes per pass, and whether the loop is one fill
+// (@PLN157 § V-am: the reserve form and the fill form).
 pub struct PushLoop {
   pub path: text,
   pub root: integer,
@@ -221,7 +223,9 @@ fn int_min(spec: ir::IntegerSpec, width: integer, nullable: boolean) -> integer 
   if reserves && spec.min < 0 { spec.min + 1 } else { spec.min }
 }
 
-// `Type::same_element_storage` over two scalar element types.
+// `Type::same_element_storage` over two scalar element types: one storage when their bytes mean
+// the same values — the same nullability and width, and below 8 bytes the same encoding base.
+// Element identity is decided on this storage (`@FR-C-Refl`).
 fn same_storage(a: ir::TypeT, c: ir::TypeT) -> boolean {
   a_null = a is TyOptional;
   c_null = c is TyOptional;
@@ -258,7 +262,8 @@ fn scalar_vector(t: ir::TypeT) -> boolean {
   hit && opt_writes::is_scalar(e)
 }
 
-// `scalar_vector_apart`: two vectors of scalars whose elements are stored differently.
+// `scalar_vector_apart`: two vectors of scalars whose elements are stored differently — never
+// one vector, since element storage is part of a vector's type (`@FR-C-Refl`).
 fn scalar_vector_apart(a: ir::TypeT, c: ir::TypeT) -> boolean {
   ha = false;
   ea = vector_elem(a, ha);
@@ -379,7 +384,8 @@ fn window_parts_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, parts: vec
   for v in d.variables.variables {
     x = v#index;
     tp = v.type_def[0] ?? ir::TyVoid;
-    // `@FR-R-Alias`: a variable the store facts prove apart from the root cannot view it.
+    // A variable the store facts prove apart from the root cannot view it: `@FR-R-Base`'s
+    // growth clause, or an `@FR-R-Alias` versioned copy's run-time test.
     if facts != null && opt_facts::enabled() && x != root && opt_facts::distinct(b, facts, x, root) {
       continue;
     }
@@ -399,7 +405,8 @@ fn window_parts_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, parts: vec
     if scalar_vector_apart(tp, root_tp) {
       continue;
     }
-    // A file the body only reads a scalar from, beside a root of scalars.
+    // A file the body only reads a scalar from, beside a root of scalars (`@FR-R-InPlace`'s
+    // read clause): the read moves the File's own cursor, never a vector's length.
     if scalar_vector(root_tp) {
       named = false;
       for part in parts {
@@ -651,7 +658,9 @@ pub fn mint_window_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, lp: ir:
       _ => {},
     }
   });
-  // `copies_heap_into_fresh`: a whole-record copy into the element that owns heap fields.
+  // `copies_heap_into_fresh`: a whole-record copy into the element that owns heap fields claims
+  // in the store whose base the window holds, so `@FR-R-PushFill`'s record clause keeps the
+  // header mints.
   heap = [false];
   opt_non_sentinel::walk(whole, fn(n: ir::Node) {
     match n {

@@ -1,2 +1,4 @@
-uncarried	9
+uncarried	0
 port	selfhost/src/store_records_decide.loft
+registered	@PLN239	the port owes it: the store records' `plain_records` for a null closure record; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2831	the port owes it: the store records' borrow-aware closure record (`record_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

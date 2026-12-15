@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-R-RetAdopt` (src/opt/ret_adopt.rs `ret_adopt`, and the interpreter's clause of it,
-// src/state/codegen.rs `retbuf_adopt`): a vector function that builds its answer in one local and
+// `@FR-R-RetAdopt` (`ret_adopt`, and the interpreter's clause of it, `retbuf_adopt`): a
+// vector function that builds its answer in one local and
 // copies it into the hidden return buffer at the end builds it IN the buffer instead.  The local
 // adopts the buffer: its witness `__vdb_N` is never minted nor zeroed, its bind takes the buffer
 // (minted where the caller offered none, emptied where it did), and the delivery's clear and

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-C-Var with @C157 — a bare variant two visible enums own, with nothing in its context to
+// pick one, is refused and the refusal names both enums.  Rust: objects.rs's no-context arm.
+// The loft-in-loft port bound the first-declared enum's `Red` silently (plan 246 Q17).  The
+// running half, where a context picks: q17-a-variant-two-enums-own-takes-its-context.loft.
+enum Hue { Red, Green }
+enum Light { Amber, Red }
+
+// @EXPECT_ERROR: ambiguous variant 'Red' (a variant of Hue, Light) — qualify it
+#test
+fn test_a_shared_name_alone() {
+  x = Red;
+  assert("{x}" == "Red", "unreached");
+}

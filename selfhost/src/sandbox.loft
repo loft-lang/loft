@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 / @PLN86 — `[sandbox]` policy parser and compile-time capability admission walk
-// (`src/sandbox.rs`, `src/parser/sandbox.rs`), enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
+// for `loft.toml` and the compiler, enforcing `@FR-Cap-Deny`, `@FR-Cap-Call`,
 // `@FR-Cap-Trusted`, `@FR-Cap-Own`, `@FR-Cap-Read`, `@FR-Cap-Write`, `@FR-Cap-Set`, and
 // `@FR-Cap-Safe`.
+// Part of the parser (`@I58`) and of the sandbox policy and its enforcement (`@I82`).
 
 use ir;
 use syntax;
@@ -157,7 +158,7 @@ fn ensure_profile(cfg: SandboxConfig, name: text) -> integer {
   len(cfg.profiles) - 1
 }
 
-// `src/sandbox.rs::parse_sandbox_config`: parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
+// Parse `[sandbox]` and `[profile.<name>]` from `loft.toml`.
 pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg = empty_sandbox_config();
   section = "";
@@ -206,7 +207,7 @@ pub fn parse_sandbox_config(content: text) -> SandboxConfig {
   cfg
 }
 
-// `src/test_runner.rs::sandbox_policy_for`: climb up to 4 parent directories for an active `[sandbox]`.
+// Climb up to 4 parent directories for an active `[sandbox]`.
 pub fn sandbox_policy_for(f: text, project_override: text) -> SandboxConfig {
   if project_override != "" {
     toml = "{project_override}/loft.toml";
@@ -776,6 +777,8 @@ fn check_sandboxed_syn_body(
               arg_nd = p.nodes[args[lk.param_idx]!]!;
               arg_e: integer? = match arg_nd { SArg { e: ae } => ae, _ => args[lk.param_idx]! };
               overridden = true;
+              // The default when the expression written folds to it: a local or a parameter is not,
+              // whatever it holds, as a narrowing's proof is not (`@FR-N-Arith`).
               if lk.has_default_int {
                 av = eval_const_syn_int(p, arg_e, cap_info.const_ints);
                 if av != null && av! == lk.default_int { overridden = false; }
@@ -1050,13 +1053,29 @@ fn check_reached_symbol(
 ) {
   _ = cfg;
   sym = b.data.definitions[sym_nr]!;
-  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || sym.name.starts_with("n_parallel_") {
+  // (`@FR-F-Std`, C23-R2: only the stdlib's own `parallel_…` builtin is the `par` construct the
+  // syntax walk below gates; a program's `parallel_peek` is an ordinary helper, walked as any.)
+  if sym.name.starts_with("Op") || sym.name.starts_with("n___") || (sym.name.starts_with("n_parallel_") && sym.source == el::STD_SOURCE) {
     return;
   }
   sym_name = display_def_name(sym.name);
   lib = def_lib_name(e, b, sym_nr);
   from_lib = def_lib_name(e, b, dfn.def_nr);
   if has_prof && profile_allows_lib(prof, lib) && lib != from_lib {
+    return;
+  }
+  // @PLN24 (`CapViolation::CBinding`) — a `#c` binding enters C with no marshalling layer, so it
+  // is gated on the profile's `native_ffi`, never on its `#cap` tag: a capability says what data
+  // the script may touch, not that machine code may run in the process.  (An allow-listed
+  // library still admits it, above: the host vetted the library as a unit.)
+  if sym.c_sig != "" {
+    if has_prof && prof.native_ffi {
+      return;
+    }
+    msg = "{pos_str}: sandboxed `{dfn.fn_name}` reaches `{sym_name}`, a `#c` binding to the C symbol `{sym.c_symbol}` — native code is not permitted (`native_ffi = false`).";
+    if !errors.contains(msg) {
+      errors += [msg];
+    }
     return;
   }
   cap = cap_of_def(b, sym_nr, cap_info);

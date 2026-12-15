@@ -12,8 +12,8 @@ use el_convert;
 use el_ex_vector;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
-// clause — an `if` with no else whose block cannot fall through — proves its condition false; an
-// `assert` proves its condition.
+// clause — an `if` with no else whose block cannot fall through — proves its condition false,
+// and so an `is not V` test proves the variant `V` (`@FR-E-Is`); an `assert` proves its condition.
 pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
   match el_ir::unspan(code) {
     NdInsert { items } => if len(items) > 0 && el_ir::unspan(items[0]!) is NdIf {

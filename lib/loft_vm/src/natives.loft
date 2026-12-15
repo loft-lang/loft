@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — what the bytecode runner (`fill_run.loft`, `state.loft`) calls that is no operator:
+// @PLN91 — what the bytecode runner (`fill_run.loft`, `state.loft`) calls that is no operator,
+// its native function registry (@I73):
 // the standard library's natives as `OpStaticCall` reaches them (`call_native`, each popping
 // its arguments from the stack store and pushing its answer, through the C runtime's
 // routines), the `par` scheduler (`par_start` / `par_return` / `par_buf`: a queue's or a
@@ -1803,7 +1804,8 @@ fn native_jv(nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: i
 // `call_native`'s branch for `nh == N_HASH_SORTED || nh == N_HASH_UNSORTED`.
 fn native_hash_sorted(nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, _sidecar_ix: vector<integer>, _ptold: vector<boolean>, _why: vector<text>) -> integer {
   sp = sp0;
-  // A hash's records as a vector, in key order or the hash's own (a scratch vector).
+  // A hash's records as a vector, in key order or the hash's own (a scratch vector): the unsorted
+  // twin, for a `par` walk or `unordered(h)`, skips the key sort (`@FR-Col-Unordered`).
   ensure_table(img.types, tl);
   htp = get(stk, sp - 8) ?? 0;
   crt::slot_ref(io, stk, sp - 24);
@@ -1821,6 +1823,7 @@ fn native_eprint(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>,
   sp0 - 16
 }
 
+// `path_sep()`: the separator of a loft path, `'/'` on every platform (`@FR-Path-Sep`).
 fn native_path_sep(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
   crt::stack_put(crt::SW_U32, stk, sp0, path_sep() as integer);
   sp0 + 8

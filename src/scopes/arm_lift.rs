@@ -340,7 +340,7 @@ impl Scopes<'_> {
     /// subject into — one surviving arm, spelled without a join.  Read as "not a branch" that
     /// arm never reached [`Self::arm_bind`], so a discharged projection kept aliasing a
     /// container across a `remove` that renumbered it while the `??`-with-default spelling of
-    /// the very same read materialised (loft#1401).  One arm is still a path.
+    /// the very same read materialised.  One arm is still a path.
     ///
     /// Only a tail naming a local the block ITSELF bound qualifies, never an arbitrary
     /// variable: the value has to be one computed here for a per-path binding to mean anything.
@@ -1023,9 +1023,8 @@ impl Scopes<'_> {
                     // A COLLECTION arm needs the copy EMITTED, not just a temp bound: the
                     // vector bind's copy-vs-view is decided at PARSE time, so a temp typed
                     // without deps arrives too late to be heard.  Same buffer-and-refill the
-                    // whole-vector copy takes (loft#1377's arm), reached here because the walk
-                    // NAMES a collection view on this tree — which is what made the same idea
-                    // inert where it does not (loft#1399).
+                    // whole-vector copy takes, reached here because the walk NAMES a
+                    // collection view on this tree — the same idea is inert where it does not.
                     Type::Vector(inner, _) => {
                         let wrapper = data.vector_wrapper_name(inner);
                         if data.name_type(&wrapper, data.def(self.d_nr).source) == u16::MAX {
@@ -1069,7 +1068,7 @@ impl Scopes<'_> {
                 // the temp the lowering hoisted it into — the arm right above copies that same
                 // projection when it is spelled inline — and `(H-Materialise)` gives the path
                 // a store of its own, which is what makes `c = v[1] ?? d` agree with `c = v[1]`
-                // across a disturbance of `v` (loft#1401).
+                // across a disturbance of `v`.
                 //
                 // Gated on the walk's answer and not on the shape, for the reason the
                 // projection arm states: a discharge whose container is NEVER disturbed must
@@ -1078,7 +1077,7 @@ impl Scopes<'_> {
                 // A hoist that holds a WHOLE local is the other exception, and it needs no walk:
                 // `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` hand the binding the local
                 // itself, which `(B-Copy)` copies wherever it is spelled — the temp only saved a
-                // second evaluation of the subject (loft#1752, `whole_value_hoists_in`).
+                // second evaluation of the subject (`whole_value_hoists_in`).
                 if function.is_compiler_generated(*x) && !self.whole_value_hoists.contains(x) {
                     if !((is_discharge_hoist(function, *x)
                         || self.arm_projection_temps.contains(x))
@@ -1103,11 +1102,10 @@ impl Scopes<'_> {
                 // rewrite for a multi-assigned binding on its own, so the copy lands and the
                 // other Sets keep the fact they had.  The PROJECTION arm above never asked
                 // this question, so a `c = Box{…}; c = v[1] ?? Box{…}` differed from its
-                // inline twin only in which of the two arms the projection was spelled in
-                // (loft#1401).
+                // inline twin only in which of the two arms the projection was spelled in.
                 // A whole-value hoist bound into a binding the parser typed as a VIEW is the
                 // same kind of fact: no runtime join bind copies into a borrow, so without the
-                // lift `t = S{…}; t = (if c { s } else { null }) ?? d` aliased `s` (loft#1752).
+                // lift `t = S{…}; t = (if c { s } else { null }) ?? d` aliased `s`.
                 // An owner-typed binding keeps the runtime copy it already gets.
                 // @FR-O-Proxy asks copy — chooses whether this arm copies; authorises no free.
                 let whole_into_view = (self.whole_value_hoists.contains(x)
@@ -1116,7 +1114,7 @@ impl Scopes<'_> {
                 // A binding's FIRST assignment is the exception: no other Set has given it a
                 // store yet, and the deps strip makes it an owner from here on, so a plain adopt
                 // of a variable's store would let its next rebind release that variable's — the
-                // caller's record for a parameter arm (`@FR-B-Copy`, loft#2398).  The lift copies
+                // caller's record for a parameter arm (`@FR-B-Copy`).  The lift copies
                 // the arm as the bare `at = a` copies it, and `lift_join_arm_tails` keeps the
                 // binding's own fact for a multi-assigned binding.  A WITNESSED binding lifts on
                 // every assignment (`@FR-O-Witness`, `@FR-B-Copy`): no runtime join bind copies
@@ -1228,8 +1226,8 @@ impl Scopes<'_> {
             crate::use_analysis::Own::Owned | crate::use_analysis::Own::Unknown => {
                 // ⚠ `Own::Owned` is ALSO the `CallRef` arm's fallback for a base it cannot
                 // name — its own doc says so — so at a site that frees it is not a verdict.
-                // A second hop reaches it: `fwd = fn(q) { inner(q) }` resolves (loft#1329
-                // made a fn-ref capture resolvable) and answers `Owned` because the base
+                // A second hop reaches it: `fwd = fn(q) { inner(q) }` resolves (a fn-ref
+                // capture is resolvable) and answers `Owned` because the base
                 // arrives through the capture, while the callee's own type says the return
                 // borrows `q`.  Taking that at face value gave the temp an unwitnessed free
                 // of the CALLER's collection, one per evaluation.

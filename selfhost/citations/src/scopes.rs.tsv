@@ -1,3 +1,11 @@
-uncarried	52
+uncarried	0
 port	selfhost/src/scope_check.loft
 port	selfhost/src/scope_scan.loft
+registered	@PLN166	The port keys its variable and definition maps as vectors indexed by number, so it has no hash table to pick.
+registered	loft#2620	A compile-speed memo the port does not keep: its `captured_record_stand_down` collects the fn-ref sets at each call, and it asks the parameter-write facts per callee.	selfhost/src/scope_get_free_vars.loft
+registered	loft#1665	The port refuses a text payload view that a disturbance materialises (`pre_scan_refusals`, "a text payload view"), so it has no report to deduplicate.	selfhost/src/scope_phase.loft
+registered	loft#721	The fn-ref target of a local is the ownership oracle's fact in the port (`fnref_target_set`).	lib/loft_ir/src/own.loft
+registered	@PLN94	The ownership-CFG oracle is an observer behind a switch that changes no IR; the port runs none of the scope pass's observers.
+registered	@PLN153	The null census is an observer behind a switch that changes no IR; the port runs none of the scope pass's observers.
+registered	@PLN35	The `..rest` store-lifetime oracle is an observer behind a switch that changes no IR; the port's confinement leaves its reporting halves out.	selfhost/src/scope_confinement.loft
+registered	@FR-B-Ref-Lvalue	The link-to-target interval extension is ported with the intervals (`extend_links_to_their_targets`).	selfhost/src/scope.loft

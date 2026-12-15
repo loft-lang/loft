@@ -38,7 +38,8 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
     el_trace::route(e, "materialize_return_into");
   }
   // (`leaving_branch`: a branch or a block — not a literal's `Object` — that holds a `return` is
-  // copied arm by arm too, the exit building into the buffer itself.)
+  // copied arm by arm too, the exit building into the buffer itself: the copy sits at each arm's
+  // end, after any `return` the source holds, so a path that leaves copies nothing, loft#2384.)
   ln = el_ir::unspan(n);
   leaving = (ln is NdIf || ln is NdInsert || match ln { NdBlock { block: lb } => lb[0].name != "Object" && lb[0].name != "EnumUnitLit", _ => false }) && returns_in([ln]) > 0;
   if leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n) {
@@ -193,12 +194,14 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
   copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [src, b, kt]), b], owned, "materialized_view_return");
-  // port: control.rs unless_source_is_buffer (loft#2673)
+  // A source that may be the buffer itself is copied only when it is another store (loft#2673).
   if may_alias && (el_ir::unspan(n) is NdVar) && len(binds) == 0 {
     copy = el_ir::v_if(el::cl(e, "OpDistinctStore", [x, b]), copy, b);
   }
   // The copy is bare only where its source is PROVEN present (`copy_source_is_present`); any
-  // other source with no user call in it is tested by reading it again.
+  // other source with no user call in it is tested by reading it again, so an absent source
+  // gives the sentinel, never an empty record (guard:
+  // `tests/scripts/2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is.loft`).
   guard = copy_needs_test(e, vars, x);
   if guard {
     copy = el_ir::v_if(el::cl(e, "OpRefIsNull", [if (x is NdVar) { x } else { src }]), el::cl(e, "OpNullRefSentinel", []), copy);
@@ -410,8 +413,9 @@ pub fn views_local(vars: el_vars::Vars, v: integer) -> boolean {
 // `rebind_safe_literal` (`@FR-R-Rebind`): a caller may hand a by-value parameter of the
 // result's record in as the return buffer, so the literal built into it must not read that
 // parameter after overwriting it — a vector field appended is replaced instead, its zeroing
-// dropped, and (pass 2) a field value reading the parameter, or anything viewing its store,
-// is computed into a `__stg_p2_N` before the build.
+// dropped (`OpReplaceVector` costs nothing when the two are one vector, `@FR-H-CopySelf`), and
+// (pass 2) a field value reading the parameter, or anything viewing its store, is computed into
+// a `__stg_p2_N` before the build (`@FR-R-InPlaceLiteral`'s staging clause).
 pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, buf: integer) -> vector<ir::Node> {
   td = heap_def(el_vars::tp(vars, buf));
   params: vector<integer> = [];
@@ -666,7 +670,8 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
     return true;
   }
   // A view of a collection's element may be absent (`r = v[0]` past the end: `@FR-N-Index` types a
-  // constant index non-null, and an overrun is still null, `@FR-N-Road`) — except a loop's own
+  // constant index non-null, and an overrun is still null — nothing stops a running calculation,
+  // `@C80` — so `r = v[0]; r` answers null for an empty `v`, `@FR-N-Road`) — except a loop's own
   // element, which the loop binds only to one that exists (`LOFT_NO_ELEMENT_VIEW_ABSENT` unset).
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
@@ -1243,6 +1248,10 @@ pub fn views_an_argument(vars: el_vars::Vars, v: integer) -> boolean {
   false
 }
 
+// The question is the ownership oracle's (`@FR-O-Oracle`), but the oracle classifies a finished
+// body and the elaborator asks before the body is finished, so this reads the deps instead: a
+// dep on a mint (`__vdb_N`, `__ref_N`) is the local's own store, a dep on any other local a
+// borrow (`@FR-O-Proxy`).
 pub fn views_a_local(vars: el_vars::Vars, v: integer) -> boolean {
   work: vector<integer> = [v];
   at = 0;

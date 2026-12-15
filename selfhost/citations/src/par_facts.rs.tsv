@@ -1,2 +1,3 @@
-uncarried	5
+uncarried	0
 port	lib/loft_bgen/src/bgen_image.loft
+registered	@FR-C-Det	The extra parameters' kinds are read when the worker runs (`parallel_natives.rs`), on the runtime; the run image the port writes does not carry them.

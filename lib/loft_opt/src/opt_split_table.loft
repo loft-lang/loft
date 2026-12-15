@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `opt::hoist::split_tables` (`@FR-R-SplitTable`) with `one_op_wrapper` of
-// `src/ir_shape.rs`: a local `vector<text>` bound once from the standard library's `split`
+// the IR shape tests: a local `vector<text>` bound once from the standard library's `split`
 // with a constant separator, every other mention of which is a read the table answers — its
 // length, an element read, or the alias a `for p in V` walk binds.  A declined bind keeps the
 // vector.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use own;
@@ -318,7 +319,10 @@ struct Bind {
   separator: integer,
 }
 
-// `split_tables`: the split tables of function `d`, by the local's number.
+// `split_tables`: the split tables of function `d`, by the local's number (`@FR-R-SplitTable`).
+// The hidden vector of a `for … in T.split(c)` is `@FR-R-LazySplit`'s, not a table; `len`
+// reaches the writer as its op through `@FR-R-Wrapper`, so with the wrapper kept a call no
+// table is admitted.
 pub fn split_tables(b: ir::Bundle, d: integer) -> vector<SplitTable> {
   out: vector<SplitTable> = [];
   def = b.data.definitions[d]!;

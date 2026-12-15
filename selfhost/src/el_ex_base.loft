@@ -213,7 +213,8 @@ pub fn sets_in(l: vector<ir::Node>, x: integer) -> integer {
   c
 }
 
-// `data::is_scalar`.
+// `data::is_scalar`: a value enum counts — `@FR-T-Ref-El` names it a scalar element, and its
+// slot is one byte read and written with the enum ops — so a `&` to one links as a scalar's.
 pub fn is_scalar(t: ir::TypeT) -> boolean {
   match t {
     TyInteger { spec: _ } => true,
@@ -529,7 +530,8 @@ pub const TEXT_DEST_NAMES = [
 ];
 
 // `is_text_dest_def`, `is_cdylib_text_call`, `is_c_text_call` (a library bridge's bufferless
-// text function is not reached here).
+// text function is not reached here).  A `#c` binding answering text is a value-position text
+// producer like the other two (@PLN24 arc D: a `char *` return crosses as `text`).
 pub fn text_dest_call(e: el::El, d: integer) -> boolean {
   def = el::def(e, d);
   rt = el_types::base(def.returned[0]);
@@ -645,7 +647,8 @@ pub fn mixed_mid_return(e: el::El, n: text) -> boolean {
 }
 
 // `RetPromotion::Rename` itself: the `__retbuf` attribute takes `v`'s name, the placeholder
-// stops being an argument, `v` becomes one, and the result's deps add the attribute.
+// stops being an argument and owns nothing from here on (loft#1651: a release of it would read
+// a slot no prologue reserves), `v` becomes one, and the result's deps add the attribute.
 pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
   d = e.context;
   // (A lambda's late buffer, reserved between the passes, is never renamed onto a local: Rust's
@@ -660,6 +663,16 @@ pub fn rename_onto(e: el::El, vars: el_vars::Vars, rb: integer, v: integer) {
     return;
   }
   a = attr_nr(el::def(e, d), "__retbuf");
+  // (`@FR-O-Borrow-Final`: a local pass 1 bound to a value it could not lower is not renamed
+  // on pass 1 — the buffer is copied into, `Bind`, and pass 2 decides on its own body.)
+  if el::unresolved_bind(e, v) {
+    el_trace::retpromo(e, vars, v, "Bind");
+    brt = el::def(e, d).returned[0];
+    if a >= 0 && !el_types::deps(brt).contains(a) {
+      e.b.data.definitions[d].returned = [el_types::with_deps(brt, el_types::deps(brt) + [a])];
+    }
+    return;
+  }
   el_trace::retpromo(e, vars, v, "Rename");
   e.b.data.definitions[d].attributes[a].name = el_vars::name_of(vars, v);
   e.b.data.definitions[d].attributes[a].name_made = el_vars::made(vars, v);
@@ -705,7 +718,8 @@ pub fn alloc_temps(e: el::El, n: ir::Node, v: integer, temps: vector<integer>) {
 
 // `deliver_mid_vector_walk`: each `return v` of a vector local other than the buffer becomes
 // `{ OpReplaceVector(buf, v, row); return buf }`, through blocks, loops, `if` arms, inserts and
-// a bind's value.
+// a bind's value.  A nullable vector local is the same local one `?` down (`el_types::base`):
+// read as optional it would be returned in the frame's own store (loft#1618).
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
@@ -729,7 +743,8 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
     },
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: mid_deliver(e, vars, inner, buf, row) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: mid_deliver(e, vars, t, buf, row), f: mid_deliver(e, vars, f, buf, row) },
-    // (Through a bind's value too: `h = if n == 0 { return [] } else { n / 2 }`.)
+    // (Through a bind's value too: `h = if n == 0 { return [] } else { n / 2 }` leaves the
+    // function as a statement's `return` does, and delivers the same way, loft#2555.)
     NdSet { var, inner } => ir::NdSet { var: var, inner: mid_deliver(e, vars, inner, buf, row) },
     NdInsert { items } => ir::NdInsert { items: [for x in items { mid_deliver(e, vars, x, buf, row) }] },
     NdBlock { block } => {
@@ -867,8 +882,9 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
 }
 
 // port: data.rs display_type_name (`type_name_with`, named)
-// A type as its reader writes it: an integer by its source spelling, an instance of a generic
-// struct as its template applied to its arguments, any other type by its name.
+// A type as its reader writes it: an integer by its source spelling, inside a collection or a
+// function type too (loft#1824); an instance of a generic struct as its template applied to its
+// arguments, never by its key, which no program can write (loft#2072); any other type by its name.
 pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => "{display_type_name(e, inner)}?",
@@ -910,7 +926,8 @@ pub fn instance_display(e: el::El, n: integer) -> text {
 
 // port: data.rs integer_spec_name
 // An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
-// source_name`), a width alias by its range, else an alias some source declares, else the range.
+// source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
+// an alias some source declares, else the range.
 pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if s.forced_size == 0 {
     if s.min == -2147483647 && (s.max == 2147483647 || s.max == 4294967295) {
@@ -934,7 +951,9 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
 
 // port: data.rs integer_alias_any_source (all sources)
 // The first type alias of exactly this range and width, the standard library's first; "" for
-// none.
+// none.  The range and the width identify the type (a slot's not-null claim does not), the width
+// the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
+// so a message names a spelling the reader can type back (loft#1641).
 pub fn integer_alias_any_source(e: el::El, s: ir::IntegerSpec) -> text {
   for pass in [true, false] {
     for d in e.b.data.definitions {
@@ -1028,7 +1047,8 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
 }
 
 // `Parser::reads_a_capture_whole` (loft#1489): `OpGetDbRef(__closure, off)` reading a capture's
-// pointer slot directly off the lambda's closure record.
+// pointer slot directly off the lambda's closure record: the captured collection a write lands
+// in, as `@PLN93` made a captured collection an append target.
 pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
   e.closure_var >= 0 && match el_ir::unspan(code) {
     NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },
@@ -1291,7 +1311,9 @@ pub fn reads_field(n: ir::Node, rec: integer, pos: integer) -> boolean {
   }
 }
 
-// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as.
+// `Data::is_nullable_wrapper`: the synthetic `__nullable<S>` an embedded `S?` slot is stored as —
+// the spelling of `τ?` that is not `TyOptional`, so a "may this be absent?" test that matched only
+// `TyOptional` would call a nullable type non-null (loft#1123).
 pub fn is_nullable_wrapper(e: el::El, t: ir::TypeT?) -> boolean {
   if t == null {
     return false;
@@ -1683,7 +1705,9 @@ pub fn generic_holder(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `Data::bound_stub_name`: a bound holder's method keyed per signature.
+// `Data::bound_stub_name`: a bound holder's method keyed per SIGNATURE, its arity in the key, as
+// `formal/interfaces.md` makes an interface a set of signatures (`@FR-G-Iface`); under the holder's
+// `#g` mark, which no loft identifier can spell, so no user type's method shares it (loft#1153).
 pub fn bound_stub_name(holder: text, method: text, arity: integer) -> text {
   h = "{holder}#g{arity}";
   "t_{len(h)}{h}_{method}"
@@ -2249,13 +2273,16 @@ pub fn linked_record(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 // Does `t` hold placeholder `h` only bare, if at all — the shapes `substitute` carries?
-pub fn bare_over(t: ir::TypeT, h: integer) -> boolean {
+// `tuples`: a tuple over `h` is carried too — a callback's result (`fn(T) -> (T, text)`, boxed
+// at the binding, `box_fn_tuple_return`) always, and a local's where the caller says so (the
+// stash a destructure of that callback's answer binds).
+pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
   match t {
     TyReference { n } => true,
     TyEnum { n } => true,
-    TyRewritten { inner } => bare_over(inner, h),
+    TyRewritten { inner } => bare_over(inner, h, tuples),
     TyVector { inner } => bare_over(inner, h),
-    TyOptional { inner } => bare_over(inner, h),
+    TyOptional { inner } => bare_over(inner, h, tuples),
     TyRefVar { inner } => bare_over(inner, h),
     TyIterator { step, inner } => bare_over(step, h) && bare_over(inner, h),
     TyFunction { args, result } => {
@@ -2264,7 +2291,18 @@ pub fn bare_over(t: ir::TypeT, h: integer) -> boolean {
           return false;
         }
       }
-      bare_over(result, h)
+      bare_over(result, h, true)
+    },
+    TyTuple { elems } => {
+      if !tuples {
+        return !type_mentions(t, h);
+      }
+      for m in elems {
+        if !bare_over(m, h) {
+          return false;
+        }
+      }
+      true
     },
     _ => !type_mentions(t, h)
   }
@@ -2817,6 +2855,11 @@ pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::No
     }
     nm = el_vars::name_of(vars, p);
     shadow = el_vars::add_variable(vars, "__tp_{nm}", ir::TyText { dep: [] }, el_vars::Made);
+    // A closure that captured the parameter now captures the shadow, so the shadow's release
+    // is the closure's, not the frame's (`@FR-L-CapOwn`).
+    if vars.vars[p]!.captured {
+      el_vars::set_captured(vars, shadow, "a text parameter's shadow");
+    }
     out = rename_var(out, p, shadow);
     match out {
       NdBlock { block } => {
@@ -3190,7 +3233,7 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
     return u;
   }
   // `ended_spelling`: a spelling whose earlier binding has ended names that binding again once
-  // the loop's body is read (`restore_loop_spelling`, in `pop_loop`).
+  // the loop's body is read (`restore_loop_spelling`, in `pop_loop`, loft#2321).
   prior = el_vars::var(vars, src_id);
   lv = el_vars::loop_variable(vars, id, t, el_vars::loop_kind(vars, id));
   if src_id != "_" && prior >= 0 && prior != lv && el_vars::binding_ended(vars, prior) {
@@ -3742,7 +3785,8 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   el_schema::schema_type(e, "vector<{nm}>")
 }
 
-// A plain element's read at offset 0 of `get` — a narrow integer's with its range's start.
+// A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its
+// range's start (`@FR-H-Stride`).
 pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
   args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
   match t {
@@ -3967,7 +4011,9 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
     }
   }
   // I8.1: an operand of a type variable takes its bound's stub, `t_<LEN><holder>#g<arity>_Op…`
-  // (`Data::bound_stub_name`), never a builtin; the first pass types it as the variable.
+  // (`Data::bound_stub_name`), never a builtin; the first pass types it as the variable.  The
+  // stub is keyed by this use's arity, so a bound declaring unary `-` offers no binary one
+  // (`@FR-G-Sat`: satisfaction is per signature).
   for t in types {
     tv = generic_holder(e, t);
     if tv >= 0 {
@@ -3982,7 +4028,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
           return r!;
         }
       }
-      // `!=` derives from the bound's `==`: `!(a == b)`.
+      // `!=` derives from the bound's `==`: `!(a == b)`, its exact complement with each operand
+      // read once (`@FR-E-Eq`).
       eq = el::def_nr(e, bound_stub_name(hn, "OpEq", 2));
       if op == "!=" && e.context >= 0 && eq >= 0 && has_bound_for_method(e, "OpEq", tv, 2) {
         r = call_nr(e, vars, eq, list, types);
@@ -4015,7 +4062,8 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
     }
   }
   // (No candidate on the first pass, an operand still holding a stub anywhere — `Unknown?`, a
-  // record declared below behind a `?`: undecidable until the second pass, which answers.)
+  // record declared below behind a `?`: undecidable until the second pass, which answers, so a
+  // program gets the diagnostics it would with the item declared above (`@FR-F-Order`).)
   if e.first_pass && len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -4069,7 +4117,8 @@ fn operator_form_of(spelled: text, n: integer) -> text {
 }
 
 // A program's own type an operand names (a struct or an enum outside the standard library and
-// not a type variable's placeholder); -1 for any other.
+// not a type variable's placeholder) — the left operand an `operator` definition can be given
+// for (`@FR-Op-Left`); -1 for any other.
 pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
   d = match el_types::base(el_types::unlink(t)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   if d < 0 || el::def(e, d).source == el::STD_SOURCE || el_types::is_type_var_placeholder(e, d) {
@@ -4078,7 +4127,7 @@ pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
   d
 }
 
-// `Parser::operator_cure` (C132): what a program writes to give its own type the operator
+// `Parser::operator_cure` (@C132): what a program writes to give its own type the operator
 // `spelled`; empty when the left operand is not a program's type.
 fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
   if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {

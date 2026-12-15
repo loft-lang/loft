@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/ends.rs` transcribed: `end`, `end_only`, `hold`,
-// `end_record_slots`, `end_slots`, `hand_on`, `leaving`, `exit`, and `normalize`.
+// @PLN237 — where the store records end a store: `end`, `end_only`, `hold`,
+// `end_record_slots`, `end_slots`, `hand_on`, `leaving`, `exit`, and `normalize`.  Part of the
+// scope and dependency/lifetime tracker (`@I60`).
 
 use ir;
 use own;
@@ -80,6 +81,7 @@ pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
   }
   st.slot_src = next_ss;
   st.points = vpts_rem(st.points, v);
+  st.linked = vpts_rem(st.linked, v);
 
   single = len(val.pts) == 1;
   for sk in stores_of(val.pts) {
@@ -140,7 +142,12 @@ pub fn use_points(r: Run, st: State, h: integer) {
   for sk in stores_of(pts) {
     info = info_of(st, sk);
     if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) {
-      add_finding(r, "use-after-end", skey_site(sk), "`{var_name(r, h)}` is read by a call after a record its reference names was freed");
+      detail = "`{var_name(r, h)}` is read by a call after a record its reference names was freed";
+      // The heap graphs follow no stored reference: they veto no such read (`Run::points_found`).
+      if !env_on("LOFT_RECORDS_VETO_POINT_READS") {
+        r.points_found += [Finding { kind: "use-after-end", site: skey_site(sk), detail: detail, line: r.line }];
+      }
+      add_finding(r, "use-after-end", skey_site(sk), detail);
     }
   }
 }
@@ -150,6 +157,10 @@ pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
 }
 
 #long "inherited"
+// End the stores `v` names (or `only` of them).  Every end is a free, which the runtime refuses
+// on a free slot (`@FR-H-FreeTwice`) and runs on whatever store took the slot since: a store a
+// join's answer may be, or one a variable names wherever it exists after another holder ended
+// it, is freed again on that path (loft#2474's elaborator shapes).
 pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_only: boolean, only: vector<integer>) {
   next_s0: vector<SInfo> = [];
   for info0 in st.stores {
@@ -372,6 +383,10 @@ fn slot_srcs_put(m: vector<StoreSlotSrcs>, sk: integer, at: integer, src: intege
 }
 
 #long "inherited"
+// The capture `OpSetDbRef(w, off, value)`: each record `w` names holds the value's stores in that
+// slot from here (a null empties it: the generator's give-up of a capture before a return,
+// `@FR-L-CapOne`).  A closure slot keeps the caller's store beside this frame's own, so the
+// record's cascade can be asked whether it ends one (loft#2504).
 pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: integer?) {
   uncover_all(st, value.pts);
   recs = stores_of(state_pts(st, w));
@@ -571,6 +586,8 @@ fn scope_has_int(xs: vector<integer>, x: integer) -> boolean {
   false
 }
 
+// A closure record's cascade that frees a slot holding the caller's store (a capture relayed out
+// of this lambda's own `__closure`, loft#2504) frees it under the record that owns it.
 fn report_cascade_param_ends(r: Run, st: State, w: integer) {
   for rk in stores_of(state_pts(st, w)) {
     sm = slot_map_get(st.slots, rk);
@@ -735,7 +752,7 @@ pub fn hand_on_var(st: State, x: integer?, val: Val) {
   }
 }
 
-// port: ends.rs fn holds_own — whether a store `pts` names holds, in a record's slot or through
+// Whether a store `pts` names holds, in a record's slot or through
 // a record such a slot names (a fn field's record by its `field_captures`), a store of this
 // frame live here or handed to the record that captured it.
 pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
@@ -776,7 +793,7 @@ pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
   false
 }
 
-// port: ends.rs fn held_in_answer — the stores a call's answer `x` names holds for its callee.
+// The stores a call's answer `x` names holds for its callee.
 pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
   out: vector<integer> = [];
   for k in stores_of(state_pts(st, x)) {
@@ -793,7 +810,7 @@ pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
   out
 }
 
-// port: ends.rs fn end_held — the free of `x`, whose store holds `held` for a callee: a held store
+// The free of `x`, whose store holds `held` for a callee: a held store
 // no path released before it (the answer's cascade) is lost with the record that held it.
 pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
   for h in held {
@@ -814,6 +831,8 @@ pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
 }
 
 #long "inherited"
+// A value leaves this frame's hands; a closure record that leaves takes what its slots hold with
+// it (`@FR-L-CapOne`).
 pub fn hand_on(st: State, val: Val) {
   uncover_all(st, val.pts);
   single = len(val.pts) == 1;
@@ -946,6 +965,9 @@ pub fn hand_on(st: State, val: Val) {
   }
 }
 
+// A closure record handed back takes its slots to the caller: a capture this frame already
+// released is read after its end there (loft#2210's owner-slot hand-off).  A holder that outlives
+// the frame keeps the references written into it (`@FR-H-RefHome`).
 pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   todo: vector<integer> = stores_of(value.pts);
   seen: vector<integer> = [];
@@ -969,6 +991,25 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
         }
         if slot_map_get(s.slots, sk) != null {
           todo += [sk];
+        }
+      }
+    }
+  }
+  // …and a parameter's own record a reference in another parameter names: the caller reads it
+  // as a link between the two arguments (`Run.links`, loft#2859).
+  if helper_links() {
+    for h in r.params {
+      for q in vpts_get(s.linked, h) ?? [] {
+        if q.kind == PT_PARAM && q.param != h {
+          from = -1;
+          for pp in r.params {
+            if pp == q.param && from < 0 {
+              from = pp#index;
+            }
+          }
+          if from >= 0 {
+            r.links_out = iset_add(r.links_out, from * 4096 + h#index);
+          }
         }
       }
     }

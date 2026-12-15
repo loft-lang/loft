@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN239 P4 S2 (`@FR-O-Buffer`) — `src/opt/param_rebind.rs` transcribed: a rebound
+// @I60 — the deps tracker: a guard whose answer the compiler knows.
+// @PLN91 / @PLN239 P4 S2 (`@FR-O-Buffer`) — a rebound
 // buffer parameter's store owned by its witness slot `w`, replacing runtime `OpFreeRefIfDistinct`
 // guards with compile-time `OpFreeRef(w)`.
 
@@ -61,6 +62,8 @@ fn call_is_1(v: ir::Node, op: integer, a0: integer) -> boolean {
   }
 }
 
+// The entry witnesses `OpPutRef(w, c)` of the hidden buffer parameters: a visible parameter is
+// never rebound (`@FR-F-ParamNoAssign`), so only a hidden one has a pair.
 fn collect_entry_witnesses(n: ir::Node, f: ir::Function, ops: Ops, out: &vector<WitnessPair>) {
   match n {
     NdCall { def_nr: g, args } => if g == ops.put && len(args) == 2 {
@@ -176,6 +179,8 @@ fn minted_only(b: ir::Bundle, code: ir::Node, d: integer, x: integer, ops: Ops) 
   !walk_minted_only(b, code, x, ops.mint)
 }
 
+// Is `val` another variable bound as the copy the bind lowering answers — a fresh store or null
+// (`@C181`, `@FR-B-Copy`)?
 fn is_var_copy_rebind(b: ir::Bundle, own_ops: own::Ops, d: integer, param: integer, val: ir::Node, src: integer) -> boolean {
   f = b.data.definitions[d]!.variables;
   if param < 0 || param >= len(f.variables) || src < 0 || src >= len(f.variables) || src == param {
@@ -303,6 +308,9 @@ fn walk_keep_uses(n: ir::Node, keep: integer, st: KeepScan) {
   }
 }
 
+// The rebind that ends with the deferred release `stmts[at]`: the keep takes `c`'s store, `c` is
+// detached and given its value, then the release reads the keep — the order a value reading
+// `c`'s store needs (`@FR-O-Detach`).
 fn deferred_at(b: ir::Bundle, code: ir::Node, d: integer, stmts: vector<ir::Node>, at: integer, param: integer, wit: integer, ops: Ops) -> DeferredRebind? {
   if at < 3 || at >= len(stmts) {
     return null;
@@ -362,6 +370,9 @@ fn mentions_var_node(n: ir::Node, c: integer) -> boolean {
   false
 }
 
+// Is a guard that rebinds nothing the frame's last word on `c` — only releases, then a `return`
+// or the body's end?  The plain free leaves `c` naming the freed store, so nothing may read `c`
+// after it, as a tail self-jump continuing the body would (`@FR-R-TailSelf`).
 fn exit_release(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, c: integer, top: boolean) -> boolean {
   total = len(stmts);
   for k in from..total {
@@ -566,6 +577,8 @@ fn replace_unspanned(op: ir::Node, rep: ir::Node) -> ir::Node {
   }
 }
 
+// Each guard of `c` becomes the plain `OpFreeRef(w)`: `w` holds exactly the store the guard
+// would free, or the sentinel, whose free is a no-op on both backends (`@FR-H-FreeNull`).
 fn apply_stmts(b: ir::Bundle, snapshot: ir::Node, d: integer, stmts: vector<ir::Node>, has_value: boolean, param: integer, wit: integer, ops: Ops) -> vector<ir::Node> {
   end = len(stmts) - (if has_value && len(stmts) > 0 { 1 } else { 0 });
   def_ats: vector<integer> = [];

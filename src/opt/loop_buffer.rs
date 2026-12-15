@@ -271,8 +271,7 @@ fn declaration(
 
 /// The buffers this pass kept in `code`: the `__vdb` local each `loop buffer mint` block mints.
 /// A kept buffer's mint and reset hold a fresh store or an emptied vector, which no record a
-/// hoisted scalar names can live in — what `(R-Mint)`'s rebound clause reads them as
-/// (`opt::hoist::HoistOwned::buffers`).  The pass's own output, read back here so a consumer
+/// hoisted scalar names can live in.  The pass's own output, read back here so a consumer
 /// does not re-derive it.
 #[must_use]
 pub fn kept(data: &Data, code: &Value) -> HashSet<u16> {

@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN239 P2 S2 — `src/scopes/alias_partition.rs` transcribed: the may-share partition
+// @PLN91 / @PLN239 P2 S2 — the may-share partition
 // of a function's record locals.  Two locals in different classes never name one store on any run.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -61,7 +62,7 @@ pub fn holds_store(f: ir::Function, v: integer) -> boolean {
   !is_scalar_or_text(f.variables[v]!.type_def[0] ?? ir::TyVoid)
 }
 
-// port: scan_set.rs `derived_locals`' `carries` — a variable that can hold a store's identity,
+// A variable that can hold a store's identity,
 // a `&` place counted as what it points at (a format buffer `&text` carries none).
 pub fn carries_store(f: ir::Function, v: integer) -> boolean {
   if v < 0 || v >= len(f.variables) {
@@ -212,6 +213,9 @@ fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle) {
   }
 }
 
+// `partition`: the may-share classes of `f`'s locals.  Every argument and every captured local
+// is one class: a caller can hand one store twice, or a buffer placed in another argument's store
+// (`@FR-R-HostStore`).
 pub fn partition(codes: vector<ir::Node>, f: ir::Function, b: ir::Bundle) -> Partition {
   n = len(f.variables);
   p = Partition { parent: [for i in 0..n { i }] };

@@ -3,14 +3,16 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its reassignments (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of
-// `State::generate_set_inner`'s branch for a local that already holds a value
-// (`src/state/codegen.rs`), on the decision `bind_lowering::re_bind` makes.  The facts are
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes a store into a local that
+// already holds a value as `State::generate_set_inner` does, on the decision
+// `bind_lowering::re_bind` makes.  The facts are
 // `binds.loft`'s and the oracle `own.loft`'s, each a port of the Rust fact of its name; the
 // order they are read in, and the arms, are the Rust's.
 //
 // An arm not written yet stops the function under its name, so the function is counted as not
-// written and never written wrong.
+// written and never written wrong.  The displaced store's free, the deferral of the re-init past
+// the call and the fresh copy are one pairing in three conditions (BRITTLE.md § 7b): none of
+// them moves alone.
 use ir;
 use own;
 use binds;
@@ -66,6 +68,8 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
   if stash {
     bgen::init_slot(g, v, "OpVarRef");
   } else if rb.free == "pre" {
+    // The displaced store released unless it is the witness's: a view whose container the
+    // statement re-minted in place displaces the container's store (loft#1523).
     bgen::init_slot(g, v, "OpVarRef");
     if rb.pre_witness >= 0 && rb.entry_w != null {
       bgen::init_slot(g, rb.pre_witness, "OpVarRef");
@@ -77,6 +81,8 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     } else {
       bgen::add_op(g, "OpFreeRef");
     }
+    // A pre-build free's local resets to the sentinel at its block's exit, so a loop's next
+    // pre-build free cannot free a reused slot again (@PLN118).
     g.owned_reassigned += [v];
   }
   if rb.arm == "R2c" {
@@ -108,6 +114,9 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
     call_copy(g, v, value, rb, stash);
     return;
   }
+  // An element or field read materialised into a store `v` owns — the reassignment twin of
+  // the first bind's (@PLN130 F1): bound as the pointer, the next turn's pre-free released the
+  // container `v` read from (loft#1184).
   if rb.arm == "R2d" {
     bgen::elem_copy(g, v, value, rb.rec, binds::value_can_exit(value) || rb.reads_v);
     if stash {
@@ -201,7 +210,9 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
 }
 
 // `set_var` for a link: the value written through the reference its slot holds — unless the
-// set re-points it (`@FR-B-Ref-Repoint`), when the reference goes into the slot itself.
+// set re-points it (`@FR-B-Ref-Repoint`), when the reference goes into the slot itself and
+// nothing is freed: a link owns nothing (`@FR-B-Ref-Alias`).  A scalar link re-points at every
+// width, a narrow integer's included (loft#1567).
 #long "inherited"
 fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   f = g.b.data.definitions[g.d]!.variables;
@@ -242,6 +253,8 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
       NdText { s } => s == "",
       _ => false,
     };
+    // `""` through a text link clears the buffer it names, which may be a reused work buffer
+    // (@P346).
     if empty {
       bgen::init_slot(g, v, "OpClearStackText");
       return;
@@ -258,6 +271,8 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     TyFunction { args: _, result: _, dep: _, consts: _ } => true,
     _ => false,
   };
+  // A function value is twenty bytes, past what the allow-list's ops move: the whole pair is
+  // pushed and written by the deref-and-write op keyed on the link's slot (loft#1443).
   if function {
     bgen::fn_ref_value(g, value);
     bgen::init_slot(g, v, "OpSetStackFnRef");
@@ -276,6 +291,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "OpSetStackRef" } else { "OpSetEnum" },
     TyReference { n: _, dep: _ } => "OpSetStackRef",
     TyVector { inner: _, dep: _ } => "OpSetStackRef",
+    // A keyed collection's slot holds a reference as a vector's does (loft#1292).
     TySorted { n: _, keys: _, dep: _ } => "OpSetStackRef",
     TyHash { n: _, names: _, dep: _ } => "OpSetStackRef",
     TyIndex { n: _, keys: _, dep: _ } => "OpSetStackRef",
@@ -340,7 +356,10 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
 }
 
 // `ReArm::CallCopy`: a call's record copied into `v`'s — in place, or into a store taken
-// after the call where the call may still read the old one.
+// after the call where the call may still read the old one (`@FR-O-Detach`).  The answer is
+// compared with every reference argument's store before it is given up, one list shared with
+// the source-free gate (`bracketed_ref_args`): a borrowed-view return may be the argument's
+// store or one the callee minted, decided per execution (loft#981).
 fn call_copy(g: bgen::Gen, v: integer, value: ir::Node, rb: binds::ReBind, stash: boolean) {
   known = g.b.data.definitions[rb.rec]!.known_type;
   bgen::reserve_ref_slot(g, v);

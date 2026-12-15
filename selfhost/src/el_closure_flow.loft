@@ -1,0 +1,287 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Closure flow — `@FR-L-Escape` (@C116, loft#2492): a capturing closure handed to a callee that
+// KEEPS the parameter beyond the call (writes it to a fn-ref slot as a function number alone, or
+// passes it on to a callee that does) is refused at the argument; and `@FR-G-Own` (loft#2909): a
+// parameter a generator YIELDS is kept too, since the consumer owns what an advance produces.
+// The arguments are recorded on pass 2 (`record_closure_arguments`) and checked once the whole
+// program is read (`check_closure_keeps`).  The rules: formal/closures.md.  Part of the parser
+// (@I58).
+
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_object;
+use scope_fn;
+use diagnostics;
+
+// `Parser::record_closure_arguments` — each argument of the call to `callee` that
+// may carry a closure record (`fn_ref_source_captures`), with where it was written: argument
+// `k`'s first token (`arg_toks`), else the call's.
+pub fn record_closure_arguments(e: el::El, vars: el_vars::Vars, callee: integer, actual: vector<ir::Node>, arg_toks: vector<integer>) {
+  if e.first_pass || callee < 0 || callee >= len(e.b.data.definitions) {
+    return;
+  }
+  for a in actual {
+    k = a#index;
+    if el_ex_object::fn_ref_source_captures(e, vars, a) {
+      xt = arg_toks[k] ?? -1;
+      at = if xt > 0 { xt } else { vars.call_at };
+      written_at = if at >= 0 { el::start_pos_at(e, at) } else { ir::Position { file: e.file, line: e.line, pos: 0 } };
+      e.ca_callee += [callee];
+      e.ca_arg += [k];
+      e.ca_at += [written_at];
+    }
+  }
+}
+
+// `sources` — the variable a value is: itself, or the one an `if` arm or a
+// block yields.
+fn sources(v: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(v) {
+    NdVar { n } => { out += [n]; },
+    NdIf { cond: _, t, f } => {
+      for b in [t, f] {
+        sources(b, out);
+      }
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 {
+      for lst in [el_ir::last(block[0]!.operators)] {
+        sources(lst, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// `reach_back` — `start` and every variable it was assigned from (`from_to`
+// / `from_x`: one `to = x` per pair), followed back through the assignments.
+fn reach_back(from_to: vector<integer>, from_x: vector<integer>, start: vector<integer>) -> vector<integer> {
+  seen: vector<integer> = [];
+  work: vector<integer> = [];
+  for s in start {
+    if !seen.contains(s) {
+      seen += [s];
+      work += [s];
+    }
+  }
+  i = 0;
+  #ends "each variable is added to the work list once"
+  while i < len(work) {
+    v = work[i]!;
+    i += 1;
+    for t in from_to {
+      x = from_x[t#index]!;
+      if t == v && !seen.contains(x) {
+        seen += [x];
+        work += [x];
+      }
+    }
+  }
+  seen
+}
+
+pub struct KeptWalk {
+  pub written: vector<integer>,
+  pub from_to: vector<integer>,
+  pub from_x: vector<integer>,
+  pub call_d: vector<integer>,
+  pub call_k: vector<integer>,
+  pub call_x: vector<integer>,
+  pub yields: vector<integer>,
+}
+
+// A capture's write: `OpSetInt4(record, pos, FnRefDnr(v))` into a `__closure_*` record — a lambda
+// capturing the parameter, whose record keeps the closure half beside it (`@FR-L-Fn`, loft#1869).
+fn into_record(e: el::El, f: ir::Function, args: vector<ir::Node>) -> boolean {
+  if len(args) != 3 || !(el_ir::unspan(args[2]!) is NdFnRefDnr) {
+    return false;
+  }
+  h = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+  if h < 0 || h >= len(f.variables) {
+    return false;
+  }
+  match el_types::base(f.variables[h]!.type_def[0] ?? ir::TyVoid) {
+    TyReference { n } => n >= 0 && n < len(e.b.data.definitions) && starts_with(el::def(e, n).name, "__closure_"),
+    _ => false
+  }
+}
+
+fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
+  n = el_ir::unspan(node);
+  match n {
+    NdFnRefDnr { n: v } => { k.written += [v]; },
+    NdYield { inner } => if env_variable("LOFT_NO_YIELD_FN_REFUSE") == null {
+      sources(inner, k.yields);
+    },
+    NdSet { var: to, inner } => {
+      s: vector<integer> = [];
+      sources(inner, s);
+      for x in s {
+        k.from_to += [to];
+        k.from_x += [x];
+      }
+    },
+    NdCall { def_nr: d, args } => {
+      if el::def(e, d).name == "OpSetInt4" && into_record(e, f, args) {
+        walk(e, f, args[0]!, k);
+        walk(e, f, args[1]!, k);
+        return;
+      }
+      for a in args {
+        match el_ir::unspan(a) {
+          NdVar { n: x } => {
+            k.call_d += [d];
+            k.call_k += [a#index];
+            k.call_x += [x];
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    walk(e, f, c, k);
+  }
+}
+
+fn is_fn_param(f: ir::Function, v: integer) -> boolean {
+  v >= 0 && v < len(f.variables) && f.variables[v]!.argument && el_types::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyFunction
+}
+
+pub struct Keeps {
+  // per function asked: its number, the parameters it keeps and the ones it yields, flattened
+  pub fn_nr: vector<integer>,
+  pub kept_fn: vector<integer>,
+  pub kept_param: vector<integer>,
+  pub yielded_fn: vector<integer>,
+  pub yielded_param: vector<integer>,
+  // each fn parameter handed on: (caller, param, callee, arg)
+  pub fw_caller: vector<integer>,
+  pub fw_param: vector<integer>,
+  pub fw_callee: vector<integer>,
+  pub fw_arg: vector<integer>,
+}
+
+fn kept_has(ks: Keeps, f: integer, p: integer) -> boolean {
+  for kf in ks.kept_fn {
+    if kf == f && ks.kept_param[kf#index]! == p {
+      return true;
+    }
+  }
+  false
+}
+
+fn yielded_has(ks: Keeps, f: integer, p: integer) -> boolean {
+  for yf in ks.yielded_fn {
+    if yf == f && ks.yielded_param[yf#index]! == p {
+      return true;
+    }
+  }
+  false
+}
+
+// `kept_here` — the fn-typed parameters of `function` its body KEEPS beyond
+// the call: written to a fn-ref slot as a function number alone (`FnRefDnr`), directly or through
+// a local assigned from the parameter, or YIELDED by a generator (`@FR-G-Own`, loft#2909).  Each
+// fn-typed parameter passed on as another call's argument is a forward, for the fixpoint.
+fn kept_here(e: el::El, function: integer, ks: Keeps) {
+  def = el::def(e, function);
+  f = def.variables;
+  k = KeptWalk { written: [] };
+  walk(e, f, def.code[0] ?? ir::NdNull, k);
+  seen = reach_back(k.from_to, k.from_x, k.written);
+  for v in reach_back(k.from_to, k.from_x, k.yields) {
+    if is_fn_param(f, v) {
+      ks.yielded_fn += [function];
+      ks.yielded_param += [v];
+      if !seen.contains(v) {
+        seen += [v];
+      }
+    }
+  }
+  for d in k.call_d {
+    x = k.call_x[d#index]!;
+    if is_fn_param(f, x) {
+      ks.fw_caller += [function];
+      ks.fw_param += [x];
+      ks.fw_callee += [d];
+      ks.fw_arg += [k.call_k[d#index]!];
+    }
+  }
+  for v in seen {
+    if is_fn_param(f, v) && !kept_has(ks, function, v) {
+      ks.kept_fn += [function];
+      ks.kept_param += [v];
+    }
+  }
+}
+
+// `Parser::check_closure_keeps` — refuse every recorded closure argument whose
+// callee keeps that parameter: in its own body, or by passing it on to a callee that keeps it
+// (a fixpoint over the forwards).
+pub fn check_closure_keeps(e: el::El) {
+  if len(e.ca_callee) == 0 {
+    return;
+  }
+  callees = e.ca_callee;
+  args = e.ca_arg;
+  ats = e.ca_at;
+  e.ca_callee = [];
+  e.ca_arg = [];
+  e.ca_at = [];
+  ks = Keeps { fn_nr: [] };
+  queue: vector<integer> = [for c in callees { c }];
+  #ends "each callee is asked once"
+  while len(queue) > 0 {
+    fq = queue[len(queue) - 1]!;
+    queue = [for q in queue if q#index < len(queue) - 1 { q }];
+    if ks.fn_nr.contains(fq) || fq < 0 || fq >= len(e.b.data.definitions) {
+      continue;
+    }
+    ks.fn_nr += [fq];
+    start = len(ks.fw_callee);
+    kept_here(e, fq, ks);
+    i = start;
+    #ends "the forwards are a finite list"
+    while i < len(ks.fw_callee) {
+      queue += [ks.fw_callee[i]!];
+      i += 1;
+    }
+  }
+  // A parameter handed on to a callee's kept parameter is kept too.
+  changed = true;
+  #ends "a fixpoint: each pass adds a kept parameter, of which there are finitely many"
+  while changed {
+    changed = false;
+    for caller in ks.fw_caller {
+      j = caller#index;
+      if kept_has(ks, ks.fw_callee[j]!, ks.fw_arg[j]!) && !kept_has(ks, caller, ks.fw_param[j]!) {
+        ks.kept_fn += [caller];
+        ks.kept_param += [ks.fw_param[j]!];
+        changed = true;
+      }
+    }
+  }
+  for c in callees {
+    i = c#index;
+    arg = args[i]!;
+    if !kept_has(ks, c, arg) {
+      continue;
+    }
+    def = el::def(e, c);
+    callee = if starts_with(def.name, "n_") { def.name[2..] } else { def.name };
+    param = if arg < len(def.variables.variables) { def.variables.variables[arg]!.name } else { "" };
+    at = ats[i]!;
+    if yielded_has(ks, c, arg) {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' yields it, and the consumer then owns the closure this caller still holds — pass a function that captures nothing, or let '{callee}' yield the lambda written in place", at.file, at.line, at.pos);
+      continue;
+    }
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' keeps it in a collection or a struct field, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", at.file, at.line, at.pos);
+  }
+}

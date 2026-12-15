@@ -1,10 +1,23 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F12 — Struct records: a struct's fields, their defaults, computed fields and limits
+// (`parse_struct`, `parse_fields`).
+// @F26 — Interfaces and bounded generics: an interface's members and the stubs a bounded
+// variable takes (`parse_interface`, `bound_stubs`).
+// @F13, @F14, @F15 — Enums: simple ones, struct variants with their own fields, and variant
+// names scoped to their enum (`parse_enum`, `parse_enum_values`).
+// @F46 — Type aliases, `type X = …` (`parse_typedef`).
+// @F16 — Functions and their declarations: `pub`, parameters, the result (`parse_function`).
+// @I58 — Parser (two-pass recursive descent to IR): a file's declarations and the `use`s that
+// import into it, read twice over one syntax tree.
 //
 // The declarations of a file (src/parser/definitions.rs and the item loop of src/parser/mod.rs
 // `parse_file`), elaborated from the syntax tree.  Each function is named after the Rust one it
 // ports, and keeps its order of effects: a definition is added where the Rust parser adds it,
 // at the position the Rust lexer stands on then (`el::pos_at` of the token it is peeking).
+// A file's `use` region and the libraries it loads are `el_def_package`.
+// @F19 — method dispatch via `self`: a function whose first parameter is `self` is a method,
+// keyed by its receiver's type.
 use ir;
 use el_vp_census;
 use lex::*;
@@ -15,6 +28,8 @@ use el_types;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
+use el_ex_member;
+use el_ex_generic;
 use el_ex_closure;
 use el_ex_base;
 use consts;
@@ -30,13 +45,19 @@ use el_ex_link;
 use el_walk_replace;
 use el_ir;
 use own;
+use el_def_package;
+use diagnostics;
+use el_keys;
 
 
 // `Parser::parse_file`'s definition loop, over the file's items in order.
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
 // `__tuple<…>` record instead, so the record delivery applies and every member is copied out.
-// A tuple of plain values, and one with a member not resolved yet, stays the tuple it is.
+// A tuple of plain values, and one with a member not resolved yet, stays the tuple it is: boxed,
+// it would claim and free a store record on every call (loft#808).  A generic template's result
+// is boxed alike where its shape names no type variable (`-> (text, text)`), so its instances
+// inherit the delivery (@PLN85 generic-tuple-return-fix.md).
 pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
@@ -69,7 +90,7 @@ pub fn elab_file(e: el::El, file: integer) {
         el::note_package_file(e, e.file);
       }
       claim_declared_type_names(e, items);
-      use_region(e, items);
+      el_def_package::use_region(e, items);
       for it in items {
         before = len(e.b.data.definitions);
         top_item(e, it);
@@ -97,6 +118,11 @@ pub fn elab_file(e: el::El, file: integer) {
   }
   if !e.default {
     el_dispatch::enum_fn(e);
+  }
+  // `check_key_is_text` / `check_key_is_value` (`@FR-Col-Key`), on the keys this pass's types
+  // named, once every declaration of the file is read.
+  if !e.first_pass {
+    el_keys::run_key_checks(e);
   }
 }
 
@@ -148,6 +174,8 @@ fn top_item(e: el::El, it: integer) {
     // `#width 32` narrows every integer operation of the file (`OpNarrow32`) and its integer
     // fields — not carried; the other directives leave the code as it is.
     SDirective { at, name, arg } => {
+      // `#cwd` in the program's own file opts it out of the program-relative default: a relative
+      // file path resolves against the process cwd (@PLN9).
       if name == "cwd" && e.source == el::MAIN_SOURCE {
         e.b.cwd = true;
       }
@@ -203,7 +231,8 @@ fn top_item(e: el::El, it: integer) {
 }
 
 // `Parser::resolve_deferred_unknowns`, after a pass: re-apply applied imports with overwrite
-// semantics and retry deferred imports from cyclic `use` partners; between the passes, rewrite
+// semantics and retry deferred imports from cyclic `use` partners — a library suspended at its
+// own `use` of this file had declared nothing yet (loft#1766); between the passes, rewrite
 // every adopted forward-reference stub in attributes, variable tables, and pending layouts.
 pub fn finish_deferred_imports(e: el::El) {
   for pi in e.applied_imports {
@@ -357,205 +386,6 @@ fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT?
 
 // ── the use region (src/parser/mod.rs `parse_file`, src/parser/imports.rs) ──
 
-// `parse_file`'s use region: a library is loaded the first time a `use` names it — elaborated
-// under a source of its own, ahead of this file's definitions, as the Rust parser switches to
-// it and resumes this file afterwards — and every `use` queues the import it makes, applied
-// once the region is read (`apply_pending_imports`).
-fn use_region(e: el::El, items: vector<integer>) {
-  for it in items {
-    match e.p.nodes[it] {
-      SUse { at } => { use_decl(e, it); },
-      _ => {}
-    }
-  }
-  apply_pending_imports(e);
-}
-
-#long "inherited"
-fn use_decl(e: el::El, it: integer) {
-  public = false;
-  own = false;
-  lib = "";
-  alias = "";
-  star = false;
-  names: vector<integer> = [];
-  match e.p.nodes[it] {
-    SUse { public: pb, own: ow, lib: lb, alias: al, star: st, names: ns } => {
-      public = pb;
-      own = ow;
-      lib = lb;
-      alias = al;
-      star = st;
-      names = ns;
-    },
-    _ => { return; }
-  }
-  root = package_root(e.file);
-  pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
-  if own {
-    if pkg == "" || (!star && len(names) == 0 && alias == "") {
-      el::refuse(e, "a `use self::` of a package's own module");
-      return;
-    }
-    own_mod = own_module_file(e, lib, root);
-    if own_mod == "" {
-      el::refuse(e, "a `use self::` of a package's own module");
-      return;
-    }
-    key = "{pkg}::{lib}";
-    if !el::use_exists(e, key) {
-      load_library(e, key, alias, own_mod);
-    } else if alias != "" {
-      el::use_alias(e, alias, el::get_source(e, key));
-    }
-    if !el::use_exists(e, key) {
-      return;
-    }
-    ksrc = el::get_source(e, key);
-    kimports: vector<el::ImportName> = [];
-    for kn in names {
-      match e.p.nodes[kn] {
-        SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
-        _ => {}
-      }
-    }
-    e.pending += [el::PendingImport { for_source: e.source, lib_source: ksrc, star: star, names: kimports, public: public }];
-    return;
-  }
-  // loft#976 (`bind_own_module`): inside a package, a bare `use <module>` that is neither the
-  // package's own name nor a declared dependency binds the package's own `<module>.loft`, keyed
-  // `<pkg>::<module>`; the short name stays a qualifier for it (an alias, a name of its own in
-  // the table — so the next library's source number is one further on, as Rust's).
-  if pkg != "" && lib != pkg && toml_raw("{root}/loft.toml", "[dependencies]", 0, lib) == "" {
-    own_mod = own_module_file(e, lib, root);
-    if own_mod != "" {
-      key = "{pkg}::{lib}";
-      if !el::use_exists(e, key) {
-        load_library(e, key, if alias != "" { alias } else { lib }, own_mod);
-      } else if !el::use_exists(e, lib) || alias != "" {
-        el::use_alias(e, if alias != "" { alias } else { lib }, el::get_source(e, key));
-      }
-      if !el::use_exists(e, key) {
-        return;
-      }
-      ksrc = el::get_source(e, key);
-      kimports: vector<el::ImportName> = [];
-      for kn in names {
-        match e.p.nodes[kn] {
-          SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
-          _ => {}
-        }
-      }
-      e.pending += [el::PendingImport { for_source: e.source, lib_source: ksrc, star: star, names: kimports, public: public }];
-      return;
-    }
-  }
-  if root != "" && !el::use_exists(e, lib) {
-    own_entry = package_lib_path(e, lib, root);
-    if own_entry == "" {
-      el::refuse(e, "a `use` inside a package (its manifest resolves it)");
-      return;
-    }
-    load_library(e, lib, alias, own_entry);
-    if !el::use_exists(e, lib) {
-      return;
-    }
-  }
-  if !el::use_exists(e, lib) {
-    f = lib_path(e, lib);
-    if f == "" {
-      el::refuse(e, "a library found only by a manifest or the registry");
-      return;
-    }
-    load_library(e, lib, alias, f);
-    if !el::use_exists(e, lib) {
-      return;
-    }
-  }
-  src = el::get_source(e, lib);
-  if alias != "" {
-    el::use_alias(e, alias, src);
-  }
-  imports: vector<el::ImportName> = [];
-  for n in names {
-    match e.p.nodes[n] {
-      SImport { name, alias: bind } => { imports += [el::ImportName { name: name, bind: if bind == "" { name } else { bind } }]; },
-      _ => {}
-    }
-  }
-  e.pending += [el::PendingImport { for_source: e.source, lib_source: src, star: star, names: imports, public: public }];
-}
-
-fn source_loaded_from(e: el::El, f: text) -> integer {
-  canon = el::absolute(f);
-  for sf in e.source_files {
-    if el::absolute(sf.name) == canon {
-      for u in e.use_names {
-        if u.source == sf.source {
-          return sf.source;
-        }
-      }
-    }
-  }
-  -1
-}
-
-// The library `id` read from `f` and elaborated (this pass) under a new source, then this
-// file's state back.
-fn load_library(e: el::El, id: text, alias: text, f: text) {
-  existing = source_loaded_from(e, f);
-  if existing >= 0 {
-    el::use_alias(e, id, existing);
-    if alias != "" {
-      el::use_alias(e, alias, existing);
-    }
-    return;
-  }
-  src = file(f).content() ?? "";
-  p = syntax::prepare(lex(src));
-  tree = syntax::parse_file(p);
-  if tree == null {
-    el::refuse(e, "a library that does not parse");
-    return;
-  }
-  // A copy (a record update), not `keep_p = e.p`: a struct field's plain bind views its place,
-  // which the library's tree is about to overwrite (`@FR-B-View`).
-  keep_p = syntax::Syntax { ..e.p };
-  keep_file = e.file;
-  keep_lines = e.lines;
-  keep_source = e.source;
-  keep_line = e.line;
-  e.loading += [keep_source];
-  el::use_add(e, id);
-  el::note_source_file(e, e.source, f);
-  if alias != "" {
-    el::use_alias(e, alias, e.source);
-  }
-  e.p = p;
-  e.file = f;
-  e.lines = [];
-  for ln in src.split('\n') {
-    e.lines += [ln];
-  }
-  e.line = 0;
-  e.decl_line = 0;
-  elab_file(e, tree!);
-  name_only_types(e, e.source);
-  e.p = keep_p;
-  e.file = keep_file;
-  e.lines = keep_lines;
-  e.source = keep_source;
-  e.line = keep_line;
-  e.loading = [for l in e.loading if l != keep_source { l }];
-}
-
-fn file_items(p: syntax::Syntax, tree: integer) -> vector<integer> {
-  match p.nodes[tree] {
-    SFile { items } => items,
-    _ => []
-  }
-}
-
 // A `#package` directive among a file's items.
 fn has_package_directive(p: syntax::Syntax, items: vector<integer>) -> boolean {
   for it in items {
@@ -569,719 +399,6 @@ fn has_package_directive(p: syntax::Syntax, items: vector<integer>) -> boolean {
     }
   }
   false
-}
-
-// `api_surface::name_only_defs` for library `lib`: the closure of the types its `pub`
-// definitions' signatures name (a result, a visible parameter, a `pub` field of a record, a
-// variant's `pub` field), within the library's own source; those not `pub` are NAME-ONLY and
-// pass on to an importer (`Data::passes_on`, @C140).
-fn name_only_types(e: el::El, lib: integer) {
-  work: vector<integer> = [for d in e.b.data.definitions if d.source == lib && d.pub_visible && surface_kind(d) { d#index }];
-  seen = work;
-  #ends "each round pops one; a definition is pushed only when it first enters `seen`"
-  while len(work) > 0 {
-    d = work[-1]!;
-    work = work[0..len(work) - 1];
-    for r in referenced_types(e, d) {
-      if r >= 0 && r < len(e.b.data.definitions) && el::def(e, r).source == lib && surface_kind(el::def(e, r)) && !seen.contains(r) {
-        seen += [r];
-        if !el::def(e, r).pub_visible && !e.name_only.contains(r) {
-          e.name_only += [r];
-        }
-        work += [r];
-      }
-    }
-  }
-}
-
-// `api_surface::classify` answers a kind: not a variant, a vector, a stub or an instance.
-fn surface_kind(d: ir::Definition) -> boolean {
-  d.instance_of < 0 && d.def_type != el::DT_ENUM_VALUE && d.def_type != el::DT_VECTOR && d.def_type != el::DT_UNKNOWN
-}
-
-// `referenced_defs_of(…, pub_fields_only)`.
-fn referenced_types(e: el::El, d: integer) -> vector<integer> {
-  def = el::def(e, d);
-  out: vector<integer> = [];
-  for t in def.returned {
-    type_defs(t, out);
-  }
-  record = def.def_type == el::DT_STRUCT || def.def_type == el::DT_ENUM_VALUE;
-  for a in def.attributes {
-    if !a.hidden && (!record || a.pub_field) {
-      type_defs(a.typedef[0] ?? ir::TyVoid, out);
-    }
-  }
-  if def.def_type == el::DT_ENUM {
-    for v in e.b.data.definitions {
-      if v.parent == d && v.def_type == el::DT_ENUM_VALUE {
-        for a in v.attributes {
-          if !a.hidden && a.pub_field {
-            type_defs(a.typedef[0] ?? ir::TyVoid, out);
-          }
-        }
-      }
-    }
-  }
-  out
-}
-
-// `collect_type_defs`.
-fn type_defs(t: ir::TypeT, out: &vector<integer>) {
-  match t {
-    TyReference { n } => { out += [n]; },
-    TyEnum { n } => { out += [n]; },
-    TyOptional { inner } => type_defs(inner, out),
-    TyVector { inner } => type_defs(inner, out),
-    TyRefVar { inner } => type_defs(inner, out),
-    TyRewritten { inner } => type_defs(inner, out),
-    TyTuple { elems } => { for m in elems { type_defs(m, out); } },
-    TySorted { n } => { out += [n]; },
-    TyIndex { n } => { out += [n]; },
-    TyRadix { n } => { out += [n]; },
-    TyHash { n } => { out += [n]; },
-    TyTrie { n } => { out += [n]; },
-    TyIterator { step, inner } => { type_defs(step, out); type_defs(inner, out); },
-    TyFunction { args, result } => { for m in args { type_defs(m, out); } type_defs(result, out); },
-    _ => {}
-  }
-}
-
-fn names_private_type(e: el::El, t: ir::TypeT, lib: integer) -> boolean {
-  match t {
-    TyReference { n } => private_type(e, n, lib),
-    TyEnum { n } => private_type(e, n, lib),
-    TyOptional { inner } => names_private_type(e, inner, lib),
-    TyVector { inner } => names_private_type(e, inner, lib),
-    _ => false
-  }
-}
-
-fn private_type(e: el::El, n: integer, lib: integer) -> boolean {
-  n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).source == lib && !el::def(e, n).pub_visible && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM || el::def(e, n).def_type == el::DT_TYPE)
-}
-
-// `Parser::apply_pending_imports`: the imports queued for this source.
-fn apply_pending_imports(e: el::El) {
-  cur = e.source;
-  now: vector<el::PendingImport> = [];
-  later: vector<el::PendingImport> = [];
-  for pi in e.pending {
-    if pi.for_source == cur {
-      now += [pi];
-    } else {
-      later += [pi];
-    }
-  }
-  e.pending = later;
-  if len(now) > 0 {
-    el::note_source_file(e, cur, e.file);
-  }
-  for pi in now {
-    e.applied_imports += [pi];
-    el::import_operators(e, pi.lib_source, cur);
-    if pi.star {
-      el::import_all(e, pi.lib_source, cur, pi.public);
-    } else {
-      suspended = e.loading.contains(pi.lib_source);
-      for n in pi.names {
-        if !el::import_name(e, pi.lib_source, cur, n.name, n.bind, pi.public) {
-          if suspended {
-            if e.first_pass {
-              e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
-            }
-          } else {
-            el::refuse(e, "an imported name the library does not pass on");
-          }
-        }
-      }
-    }
-  }
-}
-
-// One `key = value` line of the TOML file at `path`: the raw value (quotes kept, trimmed) of the
-// first `key` in a section named `section` (`[package]`, or `[[package]]` with `at` the index of
-// the block among those of that name), "" where there is none.  Only the shapes a manifest and a
-// lock are written in: one key per line, `#` comments, no multi-line values.
-pub fn toml_raw(path: text, section: text, at: integer, key: text) -> text {
-  cur = "";
-  block = -1;
-  for raw in (file(path).content() ?? "").split('\n') {
-    ln = raw.trim();
-    if starts_with(ln, "[") {
-      cur = ln;
-      if cur == section {
-        block += 1;
-      }
-      continue;
-    }
-    eq = ln.find("=");
-    if cur == section && block == at && eq != null && !starts_with(ln, "#") && ln[..eq!].trim() == key {
-      return ln[eq! + 1..].trim();
-    }
-  }
-  ""
-}
-
-// A raw TOML string value without its quotes ("" for no quoted string).
-pub fn toml_unquote(v: text) -> text {
-  q = v.find("\"");
-  if q == null {
-    return "";
-  }
-  rest = v[q! + 1..];
-  r = rest.find("\"");
-  if r == null { "" } else { rest[..r!] }
-}
-
-// `manifest::inline_field`: one `field = "…"` of an inline-table dependency value, "".
-fn inline_field(v: text, field: text) -> text {
-  body = v.trim();
-  if starts_with(body, "{{") {
-    body = body[1..];
-  }
-  if body.ends_with("}}") {
-    body = body[..len(body) - 1];
-  }
-  for part in body.split(',') {
-    eq = part.find("=");
-    if eq != null && part[..eq!].trim() == field {
-      return toml_unquote(part[eq! + 1..]);
-    }
-  }
-  ""
-}
-
-// `Parser::probe_own_package`: the entry file of the package at `root` when its manifest's
-// `[package] name` is `id`, where that file exists; else "".
-// `Parser::own_module_path`: the package's own `<id>.loft` beside the file, in its `lib/`, or in
-// the package's `src/`; "" where none is.
-fn own_module_file(e: el::El, id: text, root: text) -> text {
-  cur_dir = script_dir(e.file);
-  if cur_dir == "" {
-    return "";
-  }
-  for c in ["{cur_dir}/{id}.loft", "{cur_dir}/lib/{id}.loft", "{root}/src/{id}.loft"] {
-    if exists(c) {
-      return c;
-    }
-  }
-  ""
-}
-
-fn own_package_entry(root: text, id: text) -> text {
-  if toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) != id {
-    return "";
-  }
-  package_entry(root, id)
-}
-
-// `Parser::lib_path_manifest_resolve`'s entry: the package directory `dir`'s `[library] entry`,
-// else `src/<id>.loft` (`id` as the caller names the directory), where that file exists; else "".
-fn package_entry(dir: text, id: text) -> text {
-  entry = toml_unquote(toml_raw("{dir}/loft.toml", "[library]", 0, "entry"));
-  f = if entry != "" { "{dir}/{entry}" } else { "{dir}/src/{id}.loft" };
-  if exists(f) { f } else { "" }
-}
-
-// `Parser::probe_flag_lib_dirs`: the first `--lib` directory (`e.flag_lib_dirs`, then
-// `LOFT_ELAB_LIB`, in order) that answers `id` — its flat `<dir>/<id>.loft`, else the package
-// there (`lib_path_manifest`); "".
-fn flag_lib_entry(e: el::El, id: text) -> text {
-  for dir in e.flag_lib_dirs {
-    if dir != "" {
-      if exists("{dir}/{id}.loft") {
-        return "{dir}/{id}.loft";
-      }
-      pe = manifest_entry_in(dir, id);
-      if pe != "" {
-        return pe;
-      }
-    }
-  }
-  for dir in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
-    if dir != "" {
-      if exists("{dir}/{id}.loft") {
-        return "{dir}/{id}.loft";
-      }
-      pe = manifest_entry_in(dir, id);
-      if pe != "" {
-        return pe;
-      }
-    }
-  }
-  ""
-}
-
-// `Parser::lib_path_manifest_resolve`: the entry of package `id` found in `dir` — `dir` itself
-// when it is that package (its last name is `id` and it holds a manifest, loft#408), else
-// `<dir>/<id>` — where that directory and its entry exist; "".
-fn manifest_entry_in(dir: text, id: text) -> text {
-  last = if script_dir(dir) == "" { dir } else { dir[len(script_dir(dir)) + 1..] };
-  pkg = if last == id && exists("{dir}/loft.toml") { dir } else { "{dir}/{id}" };
-  if !exists(pkg) {
-    return "";
-  }
-  package_entry(pkg, id)
-}
-
-// `Parser::lib_path` for a `use` in a file inside the package at `root`, in its order (`@C173`):
-// the package's own name; a `--lib` directory (unless a module sits beside the file); a
-// `{ path = … }` dependency of the nearest manifest, then of the program's root manifest
-// (`probe_manifest_path_dep`, `probe_root_path_dep`); then, for a name the governing lock pins,
-// a module beside the file or that version's registry install (`resolve_pinned`); for any other
-// name the directory probes and the flat module beside the file.  Every candidate inside the
-// package passes the dependency-shadow guard (`blocked`).  "" where nothing answers, and where
-// a road this port does not carry could (`LOFT_LIB`, an installed package, an auto-install or
-// the registry cache's newest version) — the `use` is then refused.
-fn package_lib_path(e: el::El, id: text, root: text) -> text {
-  cur_dir = script_dir(e.file);
-  base_dir = tests_base_dir(cur_dir);
-  prog = if e.entry != "" { e.entry } else { e.file };
-  f = own_package_entry(root, id);
-  if f == "" && !exists("{beside_dir(e.file)}/{id}.loft") {
-    f = flag_lib_entry(e, id);
-  }
-  if f == "" {
-    f = path_dep_entry(root, id);
-  }
-  if f == "" && package_root(prog) != "" {
-    f = path_dep_entry(package_root(prog), id);
-  }
-  if shadowed(f, id, root) {
-    f = "";
-  }
-  if lock_pin_in_force(e, id) != "" {
-    beside = "{beside_dir(e.file)}/{id}.loft";
-    if f == "" && exists(beside) && !shadowed(beside, id, root) {
-      f = beside;
-    }
-    if f == "" {
-      f = pinned_entry(e, id);
-    }
-    return f;
-  }
-  if f != "" {
-    return f;
-  }
-  c = if exists("lib/{id}.loft") { "lib/{id}.loft" } else { "{id}.loft" };
-  if !exists(c) && cur_dir != "" {
-    c = "{cur_dir}/lib/{id}.loft";
-  }
-  if !exists(c) && base_dir != "" {
-    c = "{base_dir}/lib/{id}.loft";
-  }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  if !exists(c) {
-    sib = sibling_file(script_dir(root), id);
-    if sib != "" {
-      c = sib;
-    }
-  }
-  if !exists(c) && len(e.file) >= 5 {
-    c = "{e.file[..len(e.file) - 5]}/{id}.loft";
-  }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  dirs = program_lib_dirs(e, prog);
-  if !exists(c) {
-    for l in dirs {
-      if !exists(c) && exists("{l}/{id}.loft") {
-        c = "{l}/{id}.loft";
-      }
-    }
-  }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  if !exists(c) {
-    for l in dirs {
-      if !exists(c) {
-        pe = manifest_entry_in(l, id);
-        if pe != "" {
-          c = pe;
-        }
-      }
-    }
-  }
-  if !exists(c) && ((env_variable("LOFT_LIB") ?? "") != "" || exists("{home_dir()}/.loft/lib/{id}") || exists("{home_dir()}/.loft/lib/{id}.loft")) {
-    return "";
-  }
-  if !exists(c) && cur_dir != "" {
-    c = "{cur_dir}/{id}.loft";
-  }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  if !exists(c) && registry_has(id) {
-    return "";
-  }
-  if !exists(c) && base_dir != "" {
-    c = "{base_dir}/{id}.loft";
-  }
-  if shadowed(c, id, root) {
-    c = "";
-  }
-  if exists(c) { c } else { "" }
-}
-
-// `Parser::probe_manifest_path_dep` at the manifest in `dir`: where it declares `id` as a
-// `{ path = … }` dependency, that package's `[library] entry`, else `src/<id>.loft`; "".
-fn path_dep_entry(dir: text, id: text) -> text {
-  rel = inline_field(toml_raw("{dir}/loft.toml", "[dependencies]", 0, id), "path");
-  if rel == "" {
-    return "";
-  }
-  pkg = "{dir}/{rel}";
-  entry = toml_unquote(toml_raw("{pkg}/loft.toml", "[library]", 0, "entry"));
-  file = if entry != "" { "{pkg}/{entry}" } else { "{pkg}/src/{id}.loft" };
-  if exists(file) { file } else { "" }
-}
-
-// `lib_path`'s dependency-shadow guard (`blocked`): a candidate inside the package at `root` is
-// refused for a name its manifest declares as a dependency — that name must resolve as the
-// dependency, never as a same-named file of the package — unless it lies inside the directory
-// a `{ path = … }` declaration of it names (loft#963).
-fn shadowed(cand: text, id: text, root: text) -> boolean {
-  if cand == "" || toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
-    return false;
-  }
-  c = el::absolute(cand);
-  rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
-  if rel != "" && starts_with(c, "{el::absolute("{root}/{rel}")}/") {
-    return false;
-  }
-  starts_with(c, "{el::absolute(root)}/")
-}
-
-// `Parser::find_sibling_file`: package `id` beside the package, `<parent>/<id>/src/<id>.loft`,
-// else a flat `<parent>/<id>.loft`; "".
-fn sibling_file(parent: text, id: text) -> text {
-  if parent == "" {
-    return "";
-  }
-  if exists("{parent}/{id}/src/{id}.loft") {
-    return "{parent}/{id}/src/{id}.loft";
-  }
-  if exists("{parent}/{id}.loft") { "{parent}/{id}.loft" } else { "" }
-}
-
-// The run's `lib_dirs` (main.rs / test_runner.rs): `e.lib_dirs`, `LOFT_ELAB_LIB`, then, from the
-// program's own manifest (`add_package_paths`), its source directory — the `[library] entry`'s
-// directory, else `src` (`Manifest::source_dir`) — and the package's parent where it declares
-// dependencies.
-fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
-  out: vector<text> = [];
-  for d in e.lib_dirs {
-    if d != "" && !out.contains(d) {
-      out += [d];
-    }
-  }
-  for d in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
-    if d != "" && !out.contains(d) {
-      out += [d];
-    }
-  }
-  pr = package_root(prog);
-  if pr == "" {
-    return out;
-  }
-  entry = toml_unquote(toml_raw("{pr}/loft.toml", "[library]", 0, "entry"));
-  sd = if entry == "" { "src" } else { script_dir(entry) };
-  out += [if sd == "" { pr } else { "{pr}/{sd}" }];
-  if toml_has_keys("{pr}/loft.toml", "[dependencies]") && script_dir(pr) != "" {
-    out += [script_dir(pr)];
-  }
-  out
-}
-
-// Whether the TOML file at `path` has a `key = value` line in section `section`.
-fn toml_has_keys(path: text, section: text) -> boolean {
-  cur = "";
-  for raw in (file(path).content() ?? "").split('\n') {
-    ln = raw.trim();
-    if starts_with(ln, "[") {
-      cur = ln;
-    } else if cur == section && ln.find("=") != null && !starts_with(ln, "#") {
-      return true;
-    }
-  }
-  false
-}
-
-// `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
-fn home_dir() -> text {
-  h = env_variable("LOFT_HOME") ?? "";
-  if h == "" { env_variable("HOME") ?? "." } else { h }
-}
-
-// Whether the registry cache holds any version of `id` (`<home>/.loft/registry/<id>-<v>`), which
-// Rust's `probe_cache_newest` / `probe_auto_install` would answer and this port does not.
-fn registry_has(id: text) -> boolean {
-  for ent in file("{home_dir()}/.loft/registry").files() {
-    if starts_with(file_name_of(ent.path), "{id}-") {
-      return true;
-    }
-  }
-  false
-}
-
-// The last name of a path.
-fn file_name_of(p: text) -> text {
-  d = script_dir(p);
-  if d == "" { p } else { p[len(d) + 1..] }
-}
-
-// `Parser::beside_dir`: the importing file's directory, `.` for a file named without one.
-fn beside_dir(f: text) -> text {
-  d = script_dir(f);
-  if d == "" { "." } else { d }
-}
-
-// `resolution_scope::resolution_scope(..).governing_lock()`: the lock that decides the program's
-// registry versions — a `<program>.lock` beside it (`PinnedScript`), else its package root's
-// `loft.lock` (`Package`); "" in `Bare` scope, where nothing does.  Answered for the PROGRAM
-// (`Parser::program_entry`), never for the file that says `use`.
-fn governing_lock(e: el::El) -> text {
-  prog = if e.entry != "" { e.entry } else { e.file };
-  if exists("{prog}.lock") {
-    return "{prog}.lock";
-  }
-  root = package_root(prog);
-  if root == "" { "" } else { "{root}/loft.lock" }
-}
-
-// `ResolutionScope::pinned_version`: the version the governing lock records for `id`, "".
-fn pinned_version(e: el::El, id: text) -> text {
-  lock = governing_lock(e);
-  if lock == "" || !exists(lock) {
-    return "";
-  }
-  b = 0;
-  #ends "b counts the lock's [[package]] blocks: past the last one the name reads empty and the loop returns"
-  while true {
-    name = toml_raw(lock, "[[package]]", b, "name");
-    if name == "" {
-      return "";
-    }
-    if toml_unquote(name) == id {
-      return toml_unquote(toml_raw(lock, "[[package]]", b, "version"));
-    }
-    b += 1;
-  }
-  ""
-}
-
-// `manifest::extract_version_req` of `id`'s `[dependencies]` value in the manifest of the
-// package holding `f` ("" for none: no package, no declaration, or a declaration with no range).
-fn declared_range(f: text, id: text) -> text {
-  root = package_root(f);
-  if root == "" {
-    return "";
-  }
-  v = toml_raw("{root}/loft.toml", "[dependencies]", 0, id);
-  if starts_with(v, "{{") { inline_field(v, "version") } else { toml_unquote(v) }
-}
-
-// `Parser::lock_pin_in_force`: the pinned version while every declaration in force still
-// accepts it (`install::constraint_for` answers the pin) — the program root's range
-// (`root_dep_constraint`) and that of the package whose file says `use` (`declaring_range`).
-fn lock_pin_in_force(e: el::El, id: text) -> text {
-  pinned = pinned_version(e, id);
-  if pinned == "" {
-    return "";
-  }
-  root_range = declared_range(if e.entry != "" { e.entry } else { e.file }, id);
-  here_range = declared_range(e.file, id);
-  if (root_range == "" || satisfies(pinned, root_range)) && (here_range == "" || satisfies(pinned, here_range)) { pinned } else { "" }
-}
-
-// `Parser::probe_governing_lock` + `resolve_registry_installed`: the entry of the registry install
-// of the version the lock pins (`registry_index::extract_dir`: `<home>/.loft/registry/<id>-<v>`,
-// `<home>` = `LOFT_HOME`, else `HOME`), where it is installed; else "".  Rust's later legs
-// (`probe_auto_install`, `probe_cache_newest`) are not carried: they install or pick the newest.
-fn pinned_entry(e: el::El, id: text) -> text {
-  version = lock_pin_in_force(e, id);
-  if version == "" {
-    return "";
-  }
-  package_entry("{home_dir()}/.loft/registry/{id}-{version}", "{id}-{version}")
-}
-
-// `registry_index::compare_semver`'s parts: major, minor and patch (a patch's `-…` suffix
-// dropped), an unparseable part read as 0.
-fn semver_parts(v: text) -> vector<integer> {
-  out: vector<integer> = [];
-  i = 0;
-  for p in v.split('.') {
-    if i < 3 {
-      t = if i == 2 && p.find("-") != null { p[..p.find("-")!] } else { p };
-      out += [(t as integer?) ?? 0];
-    }
-    i += 1;
-  }
-  #decreases 3 - len(out)
-  while len(out) < 3 {
-    out += [0];
-  }
-  out
-}
-
-// `registry_index::compare_semver`: -1, 0 or 1.
-fn semver_cmp(a: text, b: text) -> integer {
-  pa = semver_parts(a);
-  pb = semver_parts(b);
-  for i in 0..3 {
-    if pa[i] < pb[i] {
-      return -1;
-    }
-    if pa[i] > pb[i] {
-      return 1;
-    }
-  }
-  0
-}
-
-// `registry_index::satisfies`: whether `version` meets `constraint` — empty or `*`, a comma list
-// (every part), `^x.y[.z]` and `~x.y[.z]` (both `[x.y.z, x.(y+1).0)`), `>=`, `>`, `<=`, `<`,
-// `=`, and a bare version (exact).
-fn satisfies(version: text, constraint: text) -> boolean {
-  c = constraint.trim();
-  if c == "" || c == "*" {
-    return true;
-  }
-  if c.find(",") != null {
-    for part in c.split(',') {
-      if !satisfies(version, part.trim()) {
-        return false;
-      }
-    }
-    return true;
-  }
-  if starts_with(c, "^") || starts_with(c, "~") {
-    ps: vector<integer> = [];
-    for p in c[1..].split('.') {
-      n = p as integer?;
-      if n != null {
-        ps += [n!];
-      }
-    }
-    if len(ps) < 2 {
-      return false;
-    }
-    lo = "{ps[0]}.{ps[1]}.{if len(ps) > 2 { ps[2] } else { 0 }}";
-    hi = "{ps[0]}.{ps[1] + 1}.0";
-    return semver_cmp(version, lo) >= 0 && semver_cmp(version, hi) < 0;
-  }
-  if starts_with(c, ">=") {
-    return semver_cmp(version, c[2..].trim()) >= 0;
-  }
-  if starts_with(c, ">") {
-    return semver_cmp(version, c[1..].trim()) > 0;
-  }
-  if starts_with(c, "<=") {
-    return semver_cmp(version, c[2..].trim()) <= 0;
-  }
-  if starts_with(c, "<") {
-    return semver_cmp(version, c[1..].trim()) < 0;
-  }
-  if starts_with(c, "=") {
-    return version == c[1..].trim();
-  }
-  version == c
-}
-
-// The directory holding a `loft.toml` at or above `f`'s, or "".
-pub fn package_root(f: text) -> text {
-  d = script_dir(f);
-  #decreases len(d)
-  while d != "" {
-    if exists("{d}/loft.toml") {
-      return d;
-    }
-    d = script_dir(d);
-  }
-  ""
-}
-
-// `packages::script_dir`: everything before the last `/`.
-fn script_dir(f: text) -> text {
-  i = len(f) - 1;
-  while i >= 0 && f[i] != '/' {
-    i -= 1;
-  }
-  if i < 0 { "" } else { f[..i] }
-}
-
-// `packages::tests_base_dir`: the directory above a `/tests/` in `dir`, or "".
-fn tests_base_dir(dir: text) -> text {
-  i = dir.find("/tests/");
-  if i == null { "" } else { dir[..i!] }
-}
-
-// `Parser::lib_path`'s probes a program outside a package reaches: the project's `lib/`, the
-// `lib/` beside the file and above its `tests/`, the directory named after the file, the file's
-// own directory, and the one above `tests/`.  "" where only a probe this port does not carry —
-// `LOFT_LIB`, an installed package, the registry — could answer.
-fn lib_path(e: el::El, id: text) -> text {
-  cur_dir = script_dir(e.file);
-  base_dir = tests_base_dir(cur_dir);
-  // `@C173` — `--lib` flag directories outrank `lib/` unless a module sits beside `e.file`.
-  f = "";
-  if !exists("{beside_dir(e.file)}/{id}.loft") {
-    f = flag_lib_entry(e, id);
-  }
-  if f == "" {
-    f = if exists("lib/{id}.loft") { "lib/{id}.loft" } else { "{id}.loft" };
-  }
-  if cur_dir != "" && !exists(f) {
-    f = "{cur_dir}/lib/{id}.loft";
-  }
-  if base_dir != "" && !exists(f) {
-    f = "{base_dir}/lib/{id}.loft";
-  }
-  if !exists(f) && len(e.file) >= 5 {
-    f = "{e.file[..len(e.file) - 5]}/{id}.loft";
-  }
-  if !exists(f) {
-    for l in e.lib_dirs {
-      if !exists(f) && exists("{l}/{id}.loft") {
-        f = "{l}/{id}.loft";
-      }
-    }
-  }
-  if !exists(f) {
-    for l in e.lib_dirs {
-      if !exists(f) {
-        pe = manifest_entry_in(l, id);
-        if pe != "" {
-          f = pe;
-        }
-      }
-    }
-  }
-  if !exists(f) {
-    fl = flag_lib_entry(e, id);
-    if fl != "" {
-      f = fl;
-    }
-  }
-  if !exists(f) && ((env_variable("LOFT_LIB") ?? "") != "" || exists("{home_dir()}/.loft/lib/{id}") || exists("{home_dir()}/.loft/lib/{id}.loft")) {
-    return "";
-  }
-  if cur_dir != "" && !exists(f) {
-    f = "{cur_dir}/{id}.loft";
-  }
-  if !exists(f) && registry_has(id) {
-    return "";
-  }
-  if base_dir != "" && !exists(f) {
-    f = "{base_dir}/{id}.loft";
-  }
-  if exists(f) { f } else { "" }
 }
 
 // The item's `pub` mark.
@@ -1333,7 +450,8 @@ fn publish(e: el::El, it: integer, before: integer) {
 // `Parser::claim_declared_type_names`: before the first pass reads a file, each type it
 // declares (`struct`, `enum`, `type`, a capitalised name) that would shadow a standard-library
 // name takes a stub of its own, so the file's lookups find it first and the declaration adopts
-// it — which numbers such a type ahead of every other definition of the file.
+// it — which numbers such a type ahead of every other definition of the file.  So an enum or a
+// type alias of the program's own shadows the prelude's (@PLN22 Phase 2).
 fn claim_declared_type_names(e: el::El, items: vector<integer>) {
   if !e.first_pass || e.source == el::STD_SOURCE {
     return;
@@ -1353,8 +471,8 @@ fn claim_declared_type_names(e: el::El, items: vector<integer>) {
 
 #long "inherited"
 fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
-  // (A `value struct` is a struct as any other in the parsed image: its register treatment is
-  // a later pass's.)
+  // (A `value struct` is a struct as any other in the parsed image, marked a value kind once its
+  // definition is confirmed (@PLN101): its register treatment is a later pass's.)
   if len(tvars) > 0 {
     if value {
       el::refuse(e, "a value struct or a struct template");
@@ -1444,6 +562,8 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
     return;
   }
   nt = el::name_tok(e, at, name);
+  // A struct of the program's own shadows a standard-library or imported one of the same name
+  // (@PLN22 Phase 2): it is a new definition, not a clash.
   d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
   if e.first_pass {
     // A stub this file claimed for the name (`claim_declared_type_names`) is adopted — and so is
@@ -1503,7 +623,8 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           // minted here on the first pass and re-read into it on the second; the stored default
           // is the call (`default_value_fn`).  A template's field is not hoisted.
           // (A default reading `$` that no construction site can replay — anything but plain
-          // arithmetic over the record's fields — is a function OF THE RECORD in Rust,
+          // arithmetic over the record's fields — is a function OF THE RECORD
+          // (`@FR-F-Default-Field`) in Rust,
           // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
           // the default itself not carried.)
           if e.first_pass && reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
@@ -1561,7 +682,8 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           continue;
         }
         tp = t!;
-        // A pointer field (`reference<T>`, the marker dep) holds null whatever it is spelled.
+        // A field is nullable as it is declared, of every kind (loft#995): `τ?` is, `τ` is not —
+        // and a pointer field (`reference<T>`, the marker dep) holds null whatever it is spelled.
         nullable = tp is TyOptional || el_types::is_pointer(tp);
         match tp {
           TyInteger { spec } => {
@@ -1580,10 +702,11 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           a.value = [dv!];
         }
         a.nullable = nullable;
+        // A `pub` field is readable and writable wherever its type is visible (`@FR-F-Visible`).
         a.pub_field = public;
         // `Parser::mark_const_field` (src/parser/definitions.rs ~7615): a `const` field that is not
-        // computed is write-once, and the image says so (`Attribute::const_field`) for the
-        // passes and backends that read it.  A computed (virtual) field is refused above.
+        // computed is write-once at construction (@PLN40), and the image says so
+        // (`Attribute::const_field`) for the passes and backends that read it.  A computed (virtual) field is refused above.
         a.const_field = fixed;
         a.value_const = field_value_const(e, mods);
         // (A computed field holds no slot: its value is its expression, read on the second pass.)
@@ -1685,6 +808,8 @@ fn computed_value(e: el::El, cx: integer, ft: ir::TypeT) -> ir::Node? {
   el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false)
 }
 
+// A `const` before the field's type (`v: const T`): the field's contents are read-only, deep —
+// apart from the `const` before its name, which freezes the slot (@PLN40 Phase 2).
 fn field_value_const(e: el::El, mods: vector<integer>) -> boolean {
   for m in mods {
     match e.p.nodes[m] {
@@ -1711,6 +836,9 @@ fn field_init_node(e: el::El, mods: vector<integer>) -> integer? {
 // `default_replayable_in_place`, read off the syntax for the kinds carried: a vector literal for
 // a vector field, a text with a hole for a text field, a struct literal or a call for a field of
 // a plain struct — none of them reading `$` (that one is a method of the record: not carried).
+// A default is replayed where it stands or lowered into a function of its own, and neither
+// changes what it answers (`@FR-F-Default`, `@FR-F-Default-Field`): what decides is whether it
+// builds a value no replay site can build in place.
 fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if reads_dollar(e, init) {
     return false;
@@ -1729,8 +857,9 @@ fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
     return true;
   }
   // (`takes_checked_narrow`: a nullable narrow integer field — `u8?`, `i32?` — takes its default
-  // through the checked narrowing, which only a function of its own carries; any value but
-  // `null`, a literal included.  An `integer?` field narrows nothing.)
+  // through the checked narrowing (`@FR-I-Narrow-Opt`), which only a function of its own carries; any value but
+  // `null`, a literal included — read off the syntax, so a call to a function declared below is
+  // hoisted as one above is (`@FR-F-Order`).  An `integer?` field narrows nothing.)
   match t {
     TyOptional { inner: ni } => match el_types::base(ni) {
       TyInteger { spec: nsp } => {
@@ -1850,7 +979,9 @@ fn reads_dollar(e: el::El, n: integer) -> boolean {
 
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
-// delivered through its hidden buffer).  Answers the call that stands for the default.
+// delivered through its hidden buffer).  Answers the call that stands for the default: every
+// temporary the default needs is numbered in that function's own variables, so none crosses into
+// the frame that replays it (`@FR-F-Default-Field`).
 fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
   // (An `if` or a `match` default stands at its keyword.)
   at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, _ => leftmost_token(e, init) };
@@ -1967,9 +1098,22 @@ fn null_literal(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// `parse_stored_default`: a field's `= expr`, read against the field's declared type
+// (`argument_hint`, `@FR-T-Chk`) — a bare variant resolves in the field's enum first (@PLN22
+// Phase 1), and a short lambda is typed by the field's `fn(…)` as the same lambda passed as an
+// argument is — then converted to it, a value it does not take reported as `expected …, got …`.
 fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   vars = field_table(e);
+  match el_types::base(ft) {
+    TyEnum { n: fen, is_ref: fer } => if !fer { vars.enum_hint = fen; },
+    TyFunction { } => if e.p.nodes[init] is SLambda {
+      vars.lambda_node = init;
+      vars.lambda_hint = el_types::base(ft);
+    },
+    _ => {}
+  }
   x = el_ex_assign::expression(e, vars, init);
+  vars.enum_hint = -1;
   if x.tp is TyNull {
     return ir::NdNull;
   }
@@ -1985,7 +1129,10 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   // (A struct enum's unit variant, `EnumUnitLit`, replays in place: it builds in a work ref of
   // its own, never through the record.)
   unit_variant = match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } || (e.first_pass && el_types::struct_enum_def(el_types::base(x.tp)) >= 0 && e.p.nodes[init] is SName);
-  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || (el_types::base(x.tp) is TyText && el_ir::unspan(x.code) is NdText);
+  // (A lambda with no capture is the function itself — its definition's number, `Int(d)` — a
+  // value replayed in place.)
+  fn_value = el_types::base(x.tp) is TyFunction && el_ir::unspan(x.code) is NdInt;
+  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || fn_value || (el_types::base(x.tp) is TyText && el_ir::unspan(x.code) is NdText);
   // (`Var(0)` is the record `$` reads, which the construction site supplies.)
   slot = false;
   for v in 1..len(vars.vars) {
@@ -2005,7 +1152,21 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
   if unit_variant {
     return x.code;
   }
-  el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false)
+  if fn_value && el_types::base(ft) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(ft)) {
+    return x.code;
+  }
+  // A literal text into a text field is the store as it is (`validate_convert`'s `is_equal`):
+  // `convert` answers for plain scalars only.
+  if el_types::base(x.tp) is TyText && el_types::base(ft) is TyText {
+    return x.code;
+  }
+  // A default is a store into the field, so it meets the field's conversion (`@FR-C-Num`); one
+  // it does not take is the program's error (`validate_convert`, "on default value").
+  cv = el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false);
+  if cv == null {
+    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value");
+  }
+  cv
 }
 
 // `parse_arguments`' `= default` for a constant: a plain scalar, a literal text or `null`, read
@@ -2018,11 +1179,18 @@ fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<Argu
     el_vars::become_argument(vars, ev);
   }
   base_vars = len(vars.vars);
+  // A lambda default is typed by its parameter's function type, as the same lambda passed as
+  // the argument is (`@FR-F-Default`).
   if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
     vars.lambda_node = init;
     vars.lambda_hint = el_types::base(pt);
   }
+  // …and a bare variant default resolves in its parameter's enum, as the same variant passed as
+  // the argument does (`argument_hint`, `@FR-T-Chk-Var`): `fn f(p: B = X)`.
+  vars.enum_hint = el_types::enum_context(e, pt);
   x = el_ex_assign::expression(e, vars, init);
+  vars.enum_hint = -1;
+  // A `null` default is the parameter's absent value, held in band (@C80), for any type.
   if x.tp is TyNull {
     return ir::NdNull;
   }
@@ -2131,7 +1299,9 @@ fn fold_text(e: el::El, n: integer) -> text? {
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
-// which every use inlines.  The value is read with no frame of its own.  A declared type, and a
+// which every use inlines.  The value is read with no frame of its own, on both passes, and the
+// second pass's value and type replace the first's, which read an incomplete definition table
+// (`@FR-F-Order`).  A declared type, and a
 // value other than a plain scalar or a literal text — a vector, a record, a text assembled in a
 // buffer, anything that names a slot — are refused by name.
 #long "inherited"
@@ -2221,7 +1391,7 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     el::set_returned(e, d, ctp);
     e.b.data.definitions[d].code = [x.code];
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
-    // never read back as null.)
+    // never read back as null at every use, loft#1090.)
     if !e.first_pass && consts::literal(e.b, d) == null {
       el::refuse(e, "a vector constant with an element the constant store cannot build");
     }
@@ -2254,15 +1424,18 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     x = el_ex_base::Ex { code: cx!, tp: declared! };
   }
   // A text built by `+` from literals and other text constants folds to its literal (Rust's
-  // constant is `"hi!"` for `T_BASE + "!"`, whichever is declared first).
+  // constant is `"hi!"` for `T_BASE + "!"`, whichever is declared first).  The fold reads the
+  // built IR (`fold_text_constant`, `consts::fold_text` — the one home a constant-store element
+  // shares, loft#1090), so a format string over constants (`"{A}c"`) folds as `A + "c"` does.
   if el_types::base(x.tp) is TyText && !(el_ir::unspan(x.code) is NdText) {
-    ft = fold_text(e, value!);
+    ft = consts::fold_text(e.b, x.code) ?? fold_text(e, value!);
     if ft != null {
       x = el_ex_base::Ex { code: ir::NdText { s: ft! }, tp: ir::TyText { dep: [] } };
     }
   }
   plain = el_convert::plain_scalar(x.tp) || (x.tp is TyText && el_ir::unspan(x.code) is NdText);
-  // A value that names a slot of the scratch frame needs a temporary the use site does not have.
+  // A value that names a slot of the scratch frame needs a temporary the use site does not have
+  // (loft#744).
   slot = false;
   for v in 0..len(vars.vars) {
     if el_ir::reads_var(x.code, v) {
@@ -2385,17 +1558,53 @@ fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer
     }
   }
   if size != null && e.first_pass {
+    width = -1;
+    sat = at;
     match e.p.nodes[size ?? 0] {
-      SInt { v } => {
-        if v == 1 || v == 2 || v == 4 || v == 8 {
-          e.b.data.definitions[d].forced_size = v;
-        }
+      SInt { at: sa, v } => {
+        width = v;
+        sat = sa;
       },
       _ => {}
+    }
+    check_declared_size(e, d, width, sat);
+    if width == 1 || width == 2 || width == 4 || width == 8 {
+      e.b.data.definitions[d].forced_size = width;
     }
   }
   if e.first_pass {
     el::complete_definition(e, d);
+  }
+}
+
+// `Parser::check_declared_size` (`@FR-L-Narrow-Decode`, `@FR-L-Narrow-Enc`, loft#1501): a
+// declared `size(n)` of an integer type must hold every value its range admits — the narrow
+// encodings store the offset `value - min`, so a range of `max - min + 1` values needs that many
+// codes (a nullable one a code more) — and at four bytes, which store the value itself, the
+// range must sit inside one of the two 4-byte encodings.  Only integer types are judged.
+fn check_declared_size(e: el::El, d: integer, width: integer, at: integer) {
+  declared = el::def(e, d).returned[0] ?? ir::TyVoid;
+  nullable = declared is TyOptional;
+  if !(el_types::base(declared) is TyInteger) {
+    return;
+  }
+  spec = match el_types::base(declared) { TyInteger { spec: s } => s, _ => ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 } };
+  if !(width == 1 || width == 2 || width == 4 || width == 8) {
+    el::diag_error(e, at, "a narrow integer is 1, 2, 4 or 8 bytes wide — `size(…)` names one of those");
+    return;
+  }
+  range = spec.max - spec.min + 1;
+  codes = 1 << (8 * width);
+  if width >= 8 || range + (if nullable { 1 } else { 0 }) <= codes {
+    if width == 4 && spec.min < 0 && spec.max > 2147483647 {
+      el::diag_error(e, at, "`size(4)` stores a range inside -2147483647..2147483647 or one from 0 to 4294967295, and `limit({spec.min}, {spec.max})` is neither — drop the `size(…)`, which stores it in 8 bytes, or narrow the limit");
+    }
+    return;
+  }
+  if spec.min == -2147483647 && spec.max == 2147483647 {
+    el::diag_error(e, at, "`size({width})` holds {codes} values and a plain `integer` has more — say which values this type holds with `limit(lo, hi)`, or drop the `size(…)`");
+  } else {
+    el::diag_error(e, at, "`size({width})` holds {codes} values and `limit({spec.min}, {spec.max})` needs {range} — widen the size or narrow the limit");
   }
 }
 
@@ -2463,6 +1672,8 @@ fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, varian
     }
   }
   parse_enum_values(e, d, variants);
+  // An instance the template's own variants minted takes the fields read after that mention
+  // (loft#2171).
   if len(tvars) > 0 {
     if !e.first_pass || template_is_regular(e, d, [], variants, true, at) {
       el_types::refresh_instances(e, d);
@@ -2652,6 +1863,8 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
           }
           e.b.data.definitions[v].parent = d;
         } else {
+          // The second pass finds the variant through its enum, never through the bare name
+          // (@PLN22 Phase 1).
           v = el::variant_of(e, d, name);
         }
         if len(fields) > 0 {
@@ -2784,6 +1997,8 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
   for m in members {
     match e.p.nodes[m] {
       SIType { at: mat, name: aname, bounds: abounds } => {
+        // An associated type, `<Interface>.<Name>`: a type variable the interface owns, given the
+        // stubs its bounds declare as a bounded `<T: I>` is (@PLN125 arc A).
         if e.first_pass && d >= 0 {
           an = "{el::def(e, d).name}.{aname}";
           if el::def_nr(e, an) < 0 {
@@ -2868,6 +2083,8 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
               }
             }
           }
+          // The member's stub, keyed by its arity; one written `operator` is marked so, and only an
+          // `operator` definition of a type meets it (`@FR-Op-Iface`, @PLN182).
           stub = "__iface_{d}#{len(params)}_{member}";
           if el::def_nr(e, stub) < 0 {
             sn = el::add_def(e, stub, el::pos_at(e, mend), el::DT_FUNCTION);
@@ -2878,6 +2095,8 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
+          // An `operator` member stands for its symbol too: `operator compare` brings `OpLt`,
+          // `operator plus` brings `OpAdd`, so a generic body's `a < b` reaches it (`@FR-Op-Bound`).
           sym = symbolic_member(method, len(params));
           if kind == "operator" && sym != "" {
             alias = "__iface_{d}#{len(params)}_{sym}";
@@ -3277,18 +2496,23 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // method of its name, marked (`operator_form`) so the form it backs reaches it.
   // `parse_type_var_header` (@F25): each header variable bound to its placeholder before the
   // parameters are read, so `parse_type` resolves its spelling.
+  header: vector<el::TypeVar> = [];
   for tv in tvars {
     match e.p.nodes[tv] {
       STVar { at: tat, name: tn, bounds } => {
-        h = header_var(e, tn, bounds, el::pos_at(e, el_ex_object::after_paren(e, tat)));
+        h = header_var(e, tn, bounds, el::pos_at(e, el_ex_member::after_paren(e, tat)));
         if h < 0 {
           return "";
         }
         e.type_vars += [el::TypeVar { spelling: tn, holder: h }];
+        header += [el::TypeVar { spelling: tn, holder: h }];
       },
       _ => {}
     }
   }
+  // The variables are made anew on each pass, so the type pass 1 gave a local it could not type
+  // yet (an append's destination bound to a call declared below) never reaches pass 2, where
+  // the bind says what kind of collection it is (`@C168`).
   vars = el_vars::new_vars(name, e.file);
   arguments: vector<Argument> = pre_args;
   // A short lambda's parameters: each typed as the hint's argument at its place, `const` where
@@ -3351,7 +2575,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if init != null {
           // A default that builds a value is hoisted (`n___dflt_<fn>_<param>`), minted here —
           // before the function it belongs to — where it reads none of the earlier parameters
-          // (those it would take as arguments of its own: not carried).
+          // (those it would take as arguments of its own: not carried).  A call site cannot
+          // replay a value built in this function's frame, so the function of its own is what
+          // lets the default answer what the same expression passed as the argument would
+          // (`@FR-F-Default`).  Lowered, it answers what
+          // the same argument would (`@FR-F-Default`): it takes the earlier parameters it names,
+          // and a method's is named by its owner, as the method is.
           // (A `&` parameter keeps its default raw, and an untyped `[]` builds nothing: the
           // default is the "built nothing" marker, the parameter's own slot — `Var(<index>)`.)
           empty_amp = amp && match e.p.nodes[init!] { SVecLit { items: dvi } => len(dvi) == 0, _ => false };
@@ -3375,8 +2604,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             }
             used_args: vector<Argument> = [];
             call_args: vector<ir::Node> = [];
+            // The second pass takes the first pass's decision and signature, so a name declared
+            // below the default reads the same either way (`@FR-F-Order`); a hidden attribute
+            // is the minted function's return buffer, no parameter (`@FR-T-Syn`).
             if !e.first_pass {
               md = el::made_nr(e, "n_{dflt_nm}");
+              // A default inside a method may be a method too: a miss on the plain key asks
+              // the key `fn_key` gives it (loft#1086).
               if md < 0 && len(arguments) > 0 {
                 mk = fn_key(e, dflt_nm, [arguments[0]]);
                 if mk != "" {
@@ -3491,6 +2725,29 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       after = si;
     }
   }
+  // The entry point takes nothing, or the invocation arguments as one `vector<text>`: the
+  // runner fills that one shape alone, so any other is refused rather than read empty or worse
+  // (loft#1172).
+  if !e.default && !e.first_pass && name == "main" && !made {
+    visible = [for a in arguments if !starts_with(a.name, "__work_") && !starts_with(a.name, "__ref_") { a.typedef }];
+    supported = len(visible) == 0 || (len(visible) == 1 && match visible[0]! { TyVector { inner } => el_types::base(inner) is TyText, _ => false });
+    if !supported {
+      el::diag_error(e, after, "`main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse");
+    }
+  }
+  // `D-Every-Var` (@C126, @PLN165 C1): every declared type variable appears in SOME parameter,
+  // which is where a call infers it from; a generic with no parameter infers nothing.
+  if len(header) > 0 && !e.first_pass {
+    if len(arguments) > 0 {
+      unnamed = [for hv in header if len([for a in arguments if el_types::type_mentions(e, a.typedef, hv.holder) { 1 }]) == 0 { hv.spelling }];
+      if len(unnamed) > 0 {
+        u = unnamed[0]!;
+        el::diag_error(e, after, "type variable {u} of `{name}` appears in no parameter — a call infers a type variable from its arguments, so each must name one (`fn {name}<{u}>(x: {u}, …)`)");
+      }
+    } else {
+      el::diag_error(e, after, "Generic function must have at least one parameter of type {header[0]!.spelling}");
+    }
+  }
   // `@FR-Disp-Key`: a definition of a name that is (or now becomes) an overload set is keyed by
   // its full parameter spelling.
   if !std_op {
@@ -3505,8 +2762,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if std_op {
     e.context = if e.first_pass { add_op(e, name, arguments, el::pos_at(e, after)) } else { el::def_nr(e, name) };
   } else if e.first_pass {
+    if !made && !is_op && !e.default {
+      one_body_per_receiver(e, name, arguments, after);
+    }
     // (`Data::add_def`'s dual-definition guard is per source: a library's or the program's
-    // own `chr` beside the standard library's is a definition of its own.)
+    // own `chr` beside the standard library's is a definition of its own.  A library's names
+    // are module-scoped, so the standard library can grow without breaking one (@C97).)
     if el::source_nr(e, e.source, el::made_key(key, made)) >= 0 {
       el::refuse(e, "a function over an existing name: {name}");
       return "";
@@ -3552,7 +2813,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     declared = t!;
     if ret_amp {
-      // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.
+      // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.  The
+      // `base` peel meets no `?` on a tuple, which is never nullable (`@FR-T-Absent`).
       rb0 = el_types::base(t!);
       if rb0 is TyTuple {
         rel0 = match rb0 { TyTuple { elems } => elems, _ => [] };
@@ -3574,8 +2836,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           }
         }
       }
-    } else {
+    } else if !mentions_type_var(e, t!) {
       rt = boxed_tuple_return(e, t!);
+    } else {
+      // `generic_return_promotable` (@PLN85, loft#1365): a template whose result's SHAPE depends
+      // on its variable (`-> (T, integer)`) defers the boxing to each instance, whose own tuple
+      // `tuple_return_rewrite` decides (`signature_instance`).
+      rt = t!;
     }
   }
   // `@FR-Op-Def` — checked where it is written, once the result type is read.
@@ -3652,6 +2919,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if vars.vars[v].uses > 0 {
           el_vars::in_use(vars, v, false);
         }
+        // A `p: const T` parameter is value-const from the first pass on, a read-only borrow
+        // that a rebind may still re-point (@PLN40 const-model.md).
         if a.constant {
           el_vars::set_value_const(vars, v, lam_site);
         }
@@ -3695,8 +2964,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // A template whose result depends on its variable takes no buffer: its instances decide
     // their own delivery (`generic_return_promotable`).
     // A lambda's is reserved between the passes (`reserve_late_return_buffers`).
-    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base`, `buffered_payload`); a nullable
-    // vector's delivery is not carried: refused by name.
+    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base` peels the `?` for the buffer,
+    // loft#938; `buffered_payload`); a nullable vector's delivery is not carried: refused by name.
     rp = match rt { TyOptional { inner } => inner, _ => rt };
     dflt_boxed_tuple = (made && starts_with(name, "__dflt_")) && match el_types::base(rp) { TyReference { n: drn } => starts_with(el::def(e, drn).name, "__tuple<"), _ => false };
     if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && starts_with(name, "__lambda_")) && !dflt_boxed_tuple {
@@ -3833,7 +3102,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         it = el_types::with_deps(it, ds);
       }
-      if !(ib is TyText) && !el_ex_object::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
+      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
       el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });
@@ -3887,6 +3156,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       withdraw_written_text_buffers(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
       el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!);
+      reject_shared_mutable_scalar_captures(e, vars, e.context);
     }
     // `infer_function_null_safe` (@PLN46 W3): a function whose every parameter is null-guarded
     // at its entry (`if p == null { return … }`) is `#null_safe` without saying so.
@@ -3953,7 +3223,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   el::body_end(e, e.context);
-  if len(annots) > 0 && !apply_annotations(e, e.context, annots) {
+  if len(annots) > 0 && !apply_annotations(e, e.context, annots, body != null) {
     e.context = -1;
     return "";
   }
@@ -3966,14 +3236,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
 // operator's body for the loft runner (`el::El.loft_ops`), `#native` the
 // symbol a native crate answers (the function's own name where none is given), `#c` a C
 // binding, `#hot` / `#cold` an operator's dispatch class, `#null_safe`, `#builtin`,
-// `#superseded`, `#pure` and `#impure(category)` (`purity_code`: 0 none, 1 pure, 2 + the
+// `#superseded` (the successor a superseded callable steers to, @PLN102 arc C), `#pure` and `#impure(category)` (`purity_code`: 0 none, 1 pure, 2 + the
 // category).  The templates and `#builtin` are the standard library's alone; anything else is
 // refused by name.  False where refused.
-fn apply_annotations(e: el::El, d: integer, annots: vector<integer>) -> boolean {
+fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: boolean) -> boolean {
   for a in annots {
     match e.p.nodes[a] {
-      SAnnot { name, args } => {
-        // `@C87`: the templates are the standard library's own; a program's is its error.
+      SAnnot { at, name, args } => {
+        // `@C87`: the templates are the standard library's own; a program's is its error.  It
+        // is also the door a program would observe representation through, kept shut (@C135).
         if (name == "rust" || name == "iterator") && !e.default {
           if !e.first_pass {
             el::diag_error(e, -1, if name == "rust" { "#rust is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" } else { "#iterator is the standard library's own Rust template, not a library route; a library's native part is C: bind the function with `#c \"<symbol>\" \"<signature>\"` and list its source under `[c] shim`" });
@@ -4002,6 +3273,17 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>) -> boolean 
         } else if name == "native" {
           e.b.data.definitions[d].native = if len(args) > 0 { args[0] ?? "" } else { el::def(e, d).name };
         } else if name == "c" || name == "c_twin" {
+          // `parse_rust` (@PLN24): a `#c` binding IS the implementation, so it has no loft body;
+          // a `#c_twin` is a C version of one, so it has a body.
+          if !e.first_pass && name == "c" && has_body {
+            el::diag_error(e, at, "a `#c` binding has no body — the C symbol is the function; for a C version of a loft body, which the C backend calls instead, write `#c_twin`");
+          }
+          if !e.first_pass && name == "c_twin" && !has_body {
+            el::diag_error(e, at, "a `#c_twin` is a C version of a loft body, and this function has none — to bind a C symbol as the whole function, write `#c`");
+          }
+          if !e.first_pass {
+            c_binding_arity(e, d, name, args, at);
+          }
           e.b.data.definitions[d].c_symbol = args[0] ?? "";
           e.b.data.definitions[d].c_sig = args[1] ?? "";
         } else if name == "hot" {
@@ -4038,6 +3320,59 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>) -> boolean 
     }
   }
   true
+}
+
+// `parse_c_binding` → `c_signature::check_for` (@PLN24 arc A), its arity half
+// (`PlanFailure::Arity`): each loft parameter takes one C position, a vector one or two (the
+// bare element pointer, or the pointer AND a count).  (Its per-position type check, the float
+// refusals and the return check are not carried.)
+fn c_binding_arity(e: el::El, d: integer, name: text, args: vector<text>, at: integer) {
+  cn = c_param_count(args[1] ?? "");
+  if cn == null {
+    return;
+  }
+  lmin = 0;
+  lmax = 0;
+  for pa in el::def(e, d).attributes {
+    if !starts_with(pa.name, "__") && !starts_with(pa.name, "#") {
+      lmin += 1;
+      lmax += if el_types::base(pa.typedef[0] ?? ir::TyVoid) is TyVector { 2 } else { 1 };
+    }
+  }
+  // @C106 — one `#c` arity ceiling for both backends (`c_signature::MAX_C_ARITY`, the use
+  // analysis): past 32 C slots no backend can make the call.  Said where the binding is
+  // declared, as the plain Rust run says it for the program's own code.
+  if name == "c" && cn! > 32 && (e.source == el::MAIN_SOURCE || e.source == el::STD_SOURCE) {
+    cbn = el::def(e, d).name;
+    cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
+    el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{args[0] ?? ""}` with `#c`, which no backend can call: it takes {cn!} C arguments and a `#c` binding covers 0..=32");
+  }
+  if cn! < lmin || cn! > lmax {
+    el::diag_error(e, at, if lmin == lmax { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs {lmin} (a `text` is one `const char*`)" } else { "#c \"{args[0] ?? ""}\": the C signature takes {cn!} parameter(s), the loft declaration needs between {lmin} and {lmax} — a `vector` crosses as a bare element pointer, or as a pointer AND a count where the C signature has an integer for it" });
+  }
+}
+
+// The number of parameters a `#c` signature `ret(p, …)` lists (`CSignature::parse`: `()` and
+// `(void)` list none), or null where it does not parse as one — no `(…)`, an empty piece, or a
+// variadic `...`.
+pub fn c_param_count(sig: text) -> integer? {
+  t = sig.trim();
+  open = t.find("(") ?? -1;
+  if open < 0 || !t.ends_with(")") {
+    return null;
+  }
+  inner = t[open + 1..len(t) - 1].trim();
+  if inner == "" || inner == "void" {
+    return 0;
+  }
+  n = 0;
+  for piece in inner.split(',') {
+    if piece.trim() == "..." || piece.trim() == "" {
+      return null;
+    }
+    n += 1;
+  }
+  n
 }
 
 // `add_capture_owner_slots` (`@FR-L-CapOwn`, `@FR-O-Witness`), at a function's pass-1 body end:
@@ -4096,6 +3431,27 @@ fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) {
         o.hidden = true;
         e.b.data.definitions[rec].attributes += [o];
       }
+    }
+  }
+}
+
+// `reject_shared_mutable_scalar_captures` (loft#314, GOALS.md § "Stability trumps features"), at a
+// function's pass-1 body end, once its boxed scalars are final: a scalar a closure writes, which
+// two or more of the closures it made capture, is refused — at the SECOND capturing closure,
+// the one that makes it shared (loft#2089).
+fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent: integer) {
+  for sb in el::def(e, parent).scalars_to_box {
+    capturing: vector<integer> = [];
+    for rec_nm in vars.lambda_recs {
+      rec = el::made_nr(e, rec_nm);
+      if rec >= 0 && len([for a in el::def(e, rec).attributes if a.name == sb.name { 1 }]) > 0 {
+        capturing += [el::made_nr(e, "n___lambda_{rec_nm[10..]}")];
+      }
+    }
+    if len(capturing) >= 2 {
+      lam = capturing[1]!;
+      pos = if lam >= 0 { el::def(e, lam).position } else { el::def(e, parent).position };
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{sb.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {sb.name}: ... }}` captured by all closures)", pos.file, pos.line, pos.pos);
     }
   }
 }
@@ -4164,11 +3520,15 @@ pub fn placeholder_key(e: el::El, d: ir::Definition) -> text {
   bounds_key(names)
 }
 
+// A header introduces its variables (`@FR-G-Gen`), and a placeholder is reused only under the
+// same bound set, for it is what keys the bound-method stubs.
 // `Parser::bind_header_var`: the placeholder the spelling already has under these bounds — the
 // lowest-numbered `<spelling>#n` definition whose own bounds key is `key`
 // (`holder_for_spelling`), minted by any earlier header, the standard library's included — or,
 // on the first pass, for an unbounded variable, a new `<spelling>#n` under the first `n` no
-// source holds, a struct answering a record of itself.  A new bounded one needs the bound's
+// source holds, a struct answering a record of itself.  No source can write `<spelling>#n`, so
+// the placeholder holds no spelling and a declaration's lookup of a name never meets it
+// (`@FR-G-Gen-Scope`).  A new bounded one needs the bound's
 // method stubs (`create_bound_method_stubs`): refused by name.  -1 where none exists on the
 // second pass (the first refused the header).
 fn header_var(e: el::El, spelling: text, bounds: vector<text>, pos: ir::Position) -> integer {
@@ -4225,7 +3585,12 @@ fn placeholder_taken(e: el::El, name: text) -> boolean {
 // `Parser::create_bound_method_stubs` for a header's bounded variable: each method an interface
 // of its bounds declares gets a stub on the holder, `t_<LEN><holder>#g<arity>_<method>`
 // (`bound_stub_name`), the interface method's signature with `Self` replaced by the holder
-// (`set_bound_stub_signature`) and no body, at `pos` — made once, on the first pass.
+// (`set_bound_stub_signature`) and no body, at `pos` — made once, on the first pass.  A stub is
+// keyed by its holder's placeholder name, `<spelling>#n`, which no source spells, so a struct
+// named like the variable keeps its own methods (`@FR-G-Gen-Scope`); and by the method's arity,
+// for a bound is met per signature (`@FR-G-Sat`): two arities of one named method are refused,
+// an operator's two (`-a` beside `a - b`) are two stubs.  The stub keeps its member's `operator`
+// mark, so a generic handing its own `U: Printable` on meets `operator to_text` (`@FR-Op-Iface`).
 fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
   self_nr = el::def_nr(e, "Self");
   if self_nr < 0 {
@@ -4328,14 +3693,20 @@ pub fn interface_method_name(name: text) -> text {
 // a computed value, an owned local (its number in `marks[3]`), or only `null` exits with no
 // single parameter to tie them to.
 const PLACE_UNREAD = 1;
+
 const PLACE_TEMP = 2;
+
 const PLACE_LOCAL = 3;
+
 const PLACE_NO_PARAM = 4;
+
 // An exit `refuse_binder_link` refused: told already.
 const PLACE_REFUSED = 5;
+
 // An exit rooted in a by-value parameter no place can root (a scalar, a text, a value struct),
 // or in a `const` parameter of a writable `-> &T`: the parameter's number in `marks[3]`.
 const PLACE_BYVAL = 6;
+
 const PLACE_CONST = 7;
 
 // Is `v` bound, in `env`, to a call that returns a place (`x = first(s)`)?
@@ -4735,8 +4106,8 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   }
   td = el::def(e, tn);
   // port: data.rs key_type_name — a variant keys on its own name, as any type does.  An
-  // instance keys on its template, `t_4Grid_at`, and its member slot is the template's
-  // (`method_family`).
+  // instance keys on its template, `t_4Grid_at`, as a `vector<τ>` receiver keys on `vector`
+  // (loft#1539), and its member slot is the template's (`method_family`).
   if td.instance_of >= 0 {
     td = el::def(e, td.instance_of);
   }
@@ -4746,6 +4117,67 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // program's own types do: `t_7integer_double`, the member on the type's definition.)
   sig = if el_types::unlink(t) is TyOptional { "{td.name}?" } else { td.name };
   "t_{len(sig)}{sig}_{name}"
+}
+
+// `Data::add_fn`'s `shadowed_method` / `shadowed_free` — `@FR-F-OneBody`: one name has ONE
+// body per receiver type, whichever spelling calls it, so `x.name()` and `name(x)` must not reach
+// two different functions.  A plain function declared after a `self` method on its first
+// parameter's type — a standard-library method included, which a MAIN definition would shadow
+// in silence (@C95, loft#863) — is refused, and so is a `self` method declared after a plain
+// function of its name on that type.  `@FR-N-Shape`: `τ` and `τ?` are one receiver here.  A
+// library's names are module-scoped (@C97), so there only its own source is asked.
+fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, after: integer) {
+  if len(arguments) == 0 {
+    return;
+  }
+  is_self = arguments[0].name == "self";
+  scoped = e.source != el::STD_SOURCE && e.source != el::MAIN_SOURCE;
+  first = arguments[0].typedef;
+  twin = if el_types::unlink(first) is TyOptional { el_types::peel_link(first) } else { ir::TyOptional { inner: el_types::peel_link(first) } };
+  other = -1;
+  if !is_self {
+    for tp in [first, twin] {
+      key = fn_key(e, name, [Argument { name: "self", typedef: tp, constant: false, dflt: ir::NdNull }]);
+      if other < 0 && key != "" {
+        other = if scoped { el::source_nr(e, e.source, key) } else { el::written_nr(e, key) };
+      }
+    }
+  } else {
+    key = fn_key(e, name, [Argument { name: "self", typedef: first, constant: false, dflt: ir::NdNull }]);
+    if key == "" {
+      return;
+    }
+    own_of = if scoped { el::source_nr(e, e.source, "n_{name}") } else { el::written_nr(e, "n_{name}") };
+    candidates = [own_of];
+    bare = if scoped { el::source_nr(e, e.source, name) } else { el::written_nr(e, name) };
+    if bare >= 0 && el::def(e, bare).def_type == el::DT_DYNAMIC {
+      for a in el::def(e, bare).attributes {
+        match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+          TyRoutine { n: rn } => { candidates += [rn]; },
+          _ => {}
+        }
+      }
+    }
+    for c in candidates {
+      if other < 0 && c >= 0 && len(el::def(e, c).attributes) > 0 {
+        p = el::def(e, c).attributes[0]!;
+        if p.name != "self" && p.name != "both" {
+          pt = p.typedef[0] ?? ir::TyVoid;
+          ptwin = if el_types::unlink(pt) is TyOptional { el_types::peel_link(pt) } else { ir::TyOptional { inner: el_types::peel_link(pt) } };
+          for q in [pt, ptwin] {
+            if fn_key(e, name, [Argument { name: "self", typedef: q, constant: false, dflt: ir::NdNull }]) == key {
+              other = c;
+            }
+          }
+        }
+      }
+    }
+  }
+  if other < 0 {
+    return;
+  }
+  op = el::def(e, other).position;
+  el::diag_error(e, after, "Cannot redefine '{name}' (already defined at {op.file}:{op.line}:{op.pos}) — a name has one body per receiver type, and `x.{name}(…)` and `{name}(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one");
 }
 
 // `Data::add_fn` for a key no definition holds yet.

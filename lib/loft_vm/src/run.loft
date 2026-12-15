@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The run loop (@PLN91 S1.2, S2.2): the ops `lower.loft` makes, executed by one loop over
-// explicit stacks — one per kind of value, as `lower.loft` sorts them — so a deep recursion in
-// the program is never a deep recursion here.  An operator is loft's own operator, so its
+// The run loop (@PLN91 S1.2, S2.2) of the bytecode executor (@I66): the ops `lower.loft` makes,
+// executed by one loop over explicit stacks — one per kind of value, as `lower.loft` sorts them —
+// so a deep recursion in the program is never a deep recursion here.  An operator is loft's own operator, so its
 // overflow and null are the language's.  What the interpreter does not carry is answered as
 // `refused`, by name, never as a guessed value.
 use ir;
@@ -308,9 +308,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
   sp_text = 0;
   // The entry's frame at the foot of the stack store: its visible arguments the given integers,
   // a hidden vector buffer handed in as a caller hands it — minted before the call
-  // (`owned_vector_null`) and released after it.  A frame's locals are not started: each
-  // first assignment's positional init writes its slot, as the Rust interpreter's do
-  // (`OpReserveFrame` moves the top only).
+  // (`owned_vector_null`, the entry's hidden return buffer of @PLAN59) and released after it.
+  // A frame's locals are not started: each first assignment's positional init writes its
+  // slot, as the Rust interpreter's do (`OpReserveFrame` moves the top only).
   if first.frame_bytes > stk_cap {
     stk_cap = first.frame_bytes * 2;
     crt::stack_grow(stk, stk_cap);
@@ -1364,7 +1364,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
       // The store (S3): each op calls the C runtime's routine of its operator through `crt`.
       // A reference is three integers, the store part under the record and the position.
       // An op that writes a variable hands its three parts over and writes back what the
-      // routine left there.  `OpDatabase` (`alloc_record_at`, `state/io.rs:888`): the store the
+      // routine left there.  `OpDatabase` (`alloc_record_at`): the store the
       // variable names is made again IN PLACE, whoever else names it; a fresh one only from
       // the sentinel; a struct-enum variant at its enum's size; a vector wrapper keeps a buffer
       // that is a place.
@@ -1411,7 +1411,7 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         sp_int -= 6;
         crt::free_displaced(ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, ints[sp_int + 3] ?? NULL_STORE, ints[sp_int + 4] ?? 0, ints[sp_int + 5] ?? 0);
       }
-      // `OpFreeRefUnlessEntry` (`fill.rs:3650`): the displaced value, the witness, the entry
+      // `OpFreeRefUnlessEntry`: the displaced value, the witness, the entry
       // witness — freed as `OpFreeRefIfDistinct` unless it is the entry's store.
       FreeRefUnlessEntry => {
         sp_int -= 9;
@@ -1419,9 +1419,10 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           crt::free_displaced(ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, ints[sp_int + 3] ?? NULL_STORE, ints[sp_int + 4] ?? 0, ints[sp_int + 5] ?? 0);
         }
       }
-      // `OpBindOrCopy(v, tp)` (`state/io.rs:2018`): the call's result and the witness it may
-      // borrow from.  In the witness's store: `OpDatabase` on `v`, then the copy (the flags
-      // carry its source free); otherwise adopted — `v` takes it, nothing freed.  `b` is the
+      // `OpBindOrCopy(v, tp)`: the call's result and the witness it may
+      // borrow from — the `??` join's witness, which no static fact can settle (@PLN85).  In the
+      // witness's store: `OpDatabase` on `v`, then the copy (the flags carry its source free);
+      // otherwise adopted — `v` takes it, nothing freed.  `b` is the
       // type plus 65536 times the copy's flags.
       BindOrCopy => {
         sp_int -= 6;
@@ -1441,8 +1442,10 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           store_slot_ref(ints, sp_int, stk, at);
         }
       }
-      // `OpCopyRefOrNull(v, tp)` (`state/io.rs:1961`): an absent result (`rec == 0`) releases
-      // the record `v` was given and binds the sentinel; any other is copied into it.
+      // `OpCopyRefOrNull(v, tp)`: an absent result (`rec == 0`) releases
+      // the record `v` was given and binds the sentinel, so `v == null` holds and no store is
+      // left behind (`@FR-L-Null`: absence is the record part, whatever the store part says);
+      // any other is copied into it.
       CopyRefOrNull => {
         sp_int -= 3;
         at = base + op.a;
@@ -1593,7 +1596,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
         sp_int += 1;
       }
       // `OpCastTextFromEnum` (`Stores::enum_val`): the absent discriminant (0, 255, null) casts
-      // to the null text, a value past the names to "null", any other to its variant's name.
+      // to the null text — variants are numbered from 1 and a written null is 255, so neither
+      // byte names one (`@FR-L-Enum`) — a value past the names to "null", any other to its
+      // variant's name.
       EnumName => {
         sp_int -= 1;
         ev = ints[sp_int];

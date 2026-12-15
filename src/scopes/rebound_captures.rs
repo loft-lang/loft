@@ -760,7 +760,7 @@ fn keep_leaving_captures(code: &mut Value, facts: &Rebound, leaving: &HashSet<u1
         // store a BACKING minted (`c = OpGetField(__vdb_N, …)`) only ever names a backing's
         // store, and that backing's own release, decided here the same way, frees it.  Its
         // release would free the same store a second time where the leaving record holds an
-        // earlier pass's store, not the last one (loft#2357's `branch`).
+        // earlier pass's store, not the last one.
         if facts.slots.contains_key(&x)
             && !facts.unbacked.contains(&x)
             && facts

@@ -3,7 +3,8 @@
 //
 // A name or a type as a value: `sizeof` and the sizes it reads, `type_name_of`, an `is` test
 // and its capture, a global or a local named (`global_name`, `name_expression`), a unit
-// variant.
+// variant.  `sizeof` / `type_name` / `typedef` read a type as the compiler does: feature @F45.
+// The `is` test is a part of pattern matching, feature @F29.
 // A part of `el_ex_assign`.
 use el_ex_base::*;
 use ir;
@@ -27,8 +28,10 @@ use binds;
 use el_ex_place;
 use scope_pure;
 use el_ex_object;
+use el_ex_member;
 use el_ex_call;
 use el_ex_null;
+use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
 use el_ex_vector;
@@ -369,7 +372,9 @@ fn is_field_read(e: el::El, vars: el_vars::Vars, vd: integer, a: integer, stable
   ex(read!, ft)
 }
 
-// `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`.
+// `Parser::parse_is_variant`: `x is [not] V1 [{ f }] | V2 [{ f }] …`, the variant test of
+// `@FR-E-Is`; its captures are bound forward, and a negated test whose failing side cannot
+// continue binds them for the rest of the block (`@FR-N-Guard`).
 #long "inherited"
 pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps: vector<text>, has_caps: boolean, negated: boolean = false, arms: vector<integer> = []) -> Ex {
   if ie == null {
@@ -699,14 +704,98 @@ pub fn reads_only_value(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// port: refuse_ambiguous_import — loft#788: a bare name two imports both bind is
+// refused, naming both packages and what to write instead; the binding stays first-wins, so this
+// refusal is all that stands between a program and a line whose meaning depends on the order
+// of its `use` block.  Reported at the USE of the name (two packages may share a name the
+// program never writes bare), once per name, in whichever pass reaches it first.  An unresolved
+// forward-reference stub is no declaration (loft#826): fewer than two real ones is no collision.
+pub fn refuse_ambiguous_import(e: el::El, at: integer, name: text, winner: integer) {
+  if winner < 0 || e.ambiguity_reported.contains(name) {
+    return;
+  }
+  rivals = el::ambiguous_with(e, name);
+  if len(rivals) == 0 {
+    return;
+  }
+  real: vector<integer> = [];
+  for d in [winner] + rivals {
+    if el::def(e, d).def_type != el::DT_UNKNOWN && (len(real) == 0 || real[-1]! != d) {
+      real += [d];
+    }
+  }
+  if len([for d in real if d != real[0]! { d }]) == 0 {
+    return;
+  }
+  e.ambiguity_reported += [name];
+  spellings: vector<text> = [];
+  for d in real {
+    q = el_schema::qualified_type_name(e, d).replace("::n_", "::");
+    if !spellings.contains(q) {
+      spellings += [q];
+    }
+  }
+  spellings.sort();
+  bare = if starts_with(name, "n_") { name[2..] } else { name };
+  scoped = [for s in spellings if len(s.split(':')) > 3 { s }];
+  if len(scoped) == 0 {
+    el::diag_error(e, at, "`{bare}` is declared by more than one package here — write {join(spellings, " or ")} to say which");
+    return;
+  }
+  parts = scoped[0]!.split(':');
+  module = if len(parts) > 2 { parts[2]! } else { "that module" };
+  el::diag_error(e, at, "`{bare}` is declared by more than one module here — {join(spellings, " and ")}. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::{module} as m;` then `m::{bare}`), or import the other one by name so only one `{bare}` is in scope");
+}
+
+// port: enums_with_variant — every enum with a variant named `name`, in definition order.
+fn enums_with_variant(e: el::El, name: text) -> vector<integer> {
+  [for d in e.b.data.definitions if d.def_type == el::DT_ENUM && el::variant_of(e, d#index, name) >= 0 { d#index }]
+}
+
+// port: sole_visible_variant_enum (@C157) — the one enum among `owners` this file's own
+// lookup reaches (its definitions, its imports, the stdlib), or -1 when none or several do, or one
+// is a generic enum's instance.
+fn sole_visible_variant_enum(e: el::El, owners: vector<integer>) -> integer {
+  found = -1;
+  for o in owners {
+    nm = el::def(e, o).name;
+    if nm.find("<") != null {
+      return -1;
+    }
+    if el::def_nr(e, nm) != o {
+      continue;
+    }
+    if found >= 0 {
+      return -1;
+    }
+    found = o;
+  }
+  found
+}
+
+// The context picks the enum of a bare variant: the expected enum (`enum_hint`) or the
+// expected type's enum declares a variant of that name.
+fn variant_in_context(e: el::El, vars: el_vars::Vars, name: text) -> boolean {
+  if vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 {
+    return true;
+  }
+  en = el_types::enum_context(e, vars.expect);
+  en >= 0 && el::variant_of(e, en, name) >= 0
+}
+
 // A name that is no local, as a value (`parse_var`'s global arms): an enum's value, a constant,
 // a function; of library `source` for a qualified `lib::name`, else (-1) as a bare name resolves.
 #long "inherited"
 pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) -> Ex {
   // A plain enum's value: its ordinal under the enum's store type (the attribute's value).
-  d = el_ex_object::look(e, source, name);
+  d = el_ex_member::look(e, source, name);
+  // loft#788 — THE bare-name chokepoint: no qualifier is the only spelling an ambiguity bites.
+  if source < 0 {
+    refuse_ambiguous_import(e, -1, name, d);
+  }
   // (An expected enum declaring the name takes it first: `enum_hint` — also where the reading
-  // source declares no such name, a used library's enum's variant, `level == Fatal`.)
+  // source declares no such name, a used library's enum's variant, `level == Fatal`.  Variants
+  // are scoped to their enum, @PLN22 Phase 1.)
   if d < 0 && vars.enum_hint >= 0 && source < 0 {
     d = el::variant_of(e, vars.enum_hint, name);
   }
@@ -714,6 +803,18 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     hd = el::variant_of(e, vars.enum_hint, name);
     if hd >= 0 {
       d = hd;
+    }
+  }
+  // …and, where no hint names it, the enum of the type the read is expected to answer
+  // (`parent_tp`, `@FR-T-Chk-Var`): `l = Red` with `l: Light`, a `match` arm the other arms
+  // typed — never the first-declared enum that also owns the name.
+  if source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && !(vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0) {
+    xen = el_types::enum_context(e, vars.expect);
+    if xen >= 0 && el::def(e, d).parent != xen {
+      xd = el::variant_of(e, xen, name);
+      if xd >= 0 {
+        d = xd;
+      }
     }
   }
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE {
@@ -726,6 +827,23 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
       }
     } else if el_types::is_unknown(vars.expect) || (vars.expect is TyVoid) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  }
+  // @C157 (`@FR-C-Var`, the no-context arm): a bare variant two visible enums own,
+  // with nothing in its context to pick one, is refused, naming both — never silently the
+  // first-declared enum's value.  The first pass leaves it untyped, so an `if` / `match` can
+  // take its type from the other arms and the second pass resolves the name against it.
+  if source < 0 && d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && !variant_in_context(e, vars, name) {
+    owners = enums_with_variant(e, name);
+    if len(owners) > 1 && sole_visible_variant_enum(e, owners) < 0 {
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      first = owners[0]!;
+      enum_name = el::def(e, first).name;
+      declared = enum_name.split('<')[0] ?? enum_name;
+      el::diag_error(e, -1, "ambiguous variant '{name}' (a variant of {join([for o in owners { el::def(e, o).name }], ", ")}) — qualify it, e.g. '{declared}.{name}'");
+      d = el::variant_of(e, first, name);
     }
   }
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 {
@@ -784,7 +902,8 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   }
   // A vector constant (`parse_var_inner`'s constant arm, loft#1686): a view of the constant
   // store, `OpConstRef(d)`, borrowing a skip-free `const_view` anchor of this function that is
-  // never assigned — nothing in this frame owns what it reads.
+  // never assigned — nothing in this frame owns what it reads, and every reader of the dep finds
+  // a variable of this function, never the constant's own declaration's (loft#1936, loft#666).
   if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 && el_types::base(el_types::unrewritten(el::def(e, d).returned[0])) is TyVector {
     vct = el_types::without_deps(el_types::unrewritten(el::def(e, d).returned[0]));
     anchor = el_vars::create_unique(vars, "const_view", vct);
@@ -814,7 +933,9 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }
   // A name declared below its use (a constant, a function) is unknown on the first pass alone:
-  // untyped there, resolved — or refused — on the second.  (`parse_var_inner`'s unresolved arm:
+  // untyped there, resolved — or refused — on the second.  A forward stub answers `Unknown`,
+  // not a value of type null, so no pass-1 error names a type the author never wrote
+  // (loft#803).  (`parse_var_inner`'s unresolved arm:
   // the first pass makes a variable of that name, user-named, the forward reference it most
   // likely is — the second pass resolves the name past it, `name_expression`.)
   if e.first_pass && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
@@ -913,7 +1034,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   v = el_vars::var(vars, name, el_vars::node_kind(made));
   // (The first pass's variable for a name it could not resolve — a function or a constant
   // declared further down — never bound and never typed: the second pass resolves the name.)
-  if v >= 0 && !e.first_pass && el_types::is_unknown(el_vars::tp(vars, v)) && !el_vars::was_defined(vars, v) && !vars.vars[v].argument && (el_ex_object::look(e, -1, name) >= 0 || el_ex_object::look(e, -1, "n_{name}") >= 0) {
+  if v >= 0 && !e.first_pass && el_types::is_unknown(el_vars::tp(vars, v)) && !el_vars::was_defined(vars, v) && !vars.vars[v].argument && (el_ex_member::look(e, -1, name) >= 0 || el_ex_member::look(e, -1, "n_{name}") >= 0) {
     v = -1;
   }
   // A user's mention names the variable (loft#1834) — only where it IS the name written: a
@@ -957,6 +1078,10 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         }
         // A shared record or vector reads as the captured value's own type; a NULLABLE one as
         // its closure-record field, the dense pointer borrowing `__closure` (`closure_capture_read`).
+        // A heap capture is shared as its dense twin is (`@FR-L-CapHeap`), a collection through the
+        // record's pointer (@PLN93), and the body sees the collection the source wrote, never the
+        // attribute's element reference — a `vector<T>?` through `base` (loft#1209), a `&vector<T>`
+        // because the capture holds its pointee (`@FR-L-CapRef`).
         if el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
           if c.tp is TyOptional {
             return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(c.tp)), [e.closure_var]));
@@ -1005,7 +1130,10 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   if vars.present.contains(v) {
     t = el_types::base(t);
   }
-  // port: objects.rs parse_var_inner (`Value::Var(into)` copy arm)
+  // A whole heap local bound into a heap destination is a copy, made independent of its
+  // source.  Only the bare name gets `copy_into`: a `.f`, `[i]`, `#attr` or `as` after it is
+  // another node, a projection that stays a view of its place (`@FR-H-View`), and a method
+  // call's receiver keeps the deps its `[self]` return borrows (loft#1407).
   if copy_into >= 0 {
     dd = heap_def(el_vars::tp(vars, copy_into));
     vd = heap_def(el_vars::tp(vars, v));
@@ -1021,7 +1149,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
 // `Parser::emit_variant_value` for unit variant `vd` of struct enum `en`: on the second pass a
 // record of the variant made in a `__ref_N` work reference with its omitted fields — its
 // `enum` ordinal — written ("EnumUnitLit", borrowing the reference); on the first, the
-// variant's ordinal.  Typed as the enum.
+// variant's ordinal.  Typed as the enum; the block names the work reference it fills, which is
+// how a call site finds the literal's owner and hoists it out of an argument (loft#2385).
 pub fn unit_variant(e: el::El, vars: el_vars::Vars, en: integer, vd: integer) -> Ex {
   ret = ir::TyEnum { n: en, is_ref: true, dep: [] };
   if e.first_pass || el::def(e, vd).known_type == el_schema::NO_TYPE {
@@ -1156,6 +1285,10 @@ fn unwrap_sarg(e: el::El, n: integer) -> integer {
   }
 }
 
+// The two reflection calls, their type id a constant resolved here, so no backend looks a name
+// up at run time: `type_of(x)`, the declared shape of x's type (@PLN127), and
+// `field_value(x, position)`, the value at a position (@PLN23 S5) — a vector of positions
+// reading through inline records to a greater depth (@PLN23 S7b).
 pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, args: vector<integer>) -> Ex {
   if name == "type_of" && len(args) == 1 {
     ti = el::def_nr(e, "TypeInfo");
@@ -1642,7 +1775,7 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   e.context = d;
   built = el_ex_deliver::build_into_buffer(e, pv, code, rb, ret);
   if built == null {
-    built = el_ex_null::bind_tail_call(e, pv, code, rb);
+    built = el_ex_return::bind_tail_call(e, pv, code, rb);
   }
   if built != null {
     code = el_ex_deliver::literal_exits_into_buffer(e, pv, built!, rb, ret);

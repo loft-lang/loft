@@ -4,11 +4,12 @@
 //
 // Rendering a value of the C runtime's stores as text, the `{v}` of a record, an enum, a vector
 // or a hash (`OpFormatDatabase`, doc/claude/plans/91-self-host/1b-s3.md § Rendering a value).
-// The C generator writes one `loft_show{tp}` per type from the schema (`src/c/show.rs`, the C
-// port of `ShowDb`, `src/database/format.rs`); this is that STRUCTURE as a walk over the image's
+// The C generator writes one `loft_show{tp}` per type from the schema (the C form of
+// `ShowDb`); this is that STRUCTURE as a walk over the image's
 // schema.  Every value read from the store is the runtime's own helper (`crt::show_leaf`); the
 // frame pieces (`loft_show_open`, `_sep`, `_name`, `_close`, `loft_nl`) only write characters,
 // so they are ported here beside the walk that calls them.
+// @I70 — the database subsystem's text form of a stored value.
 use ir;
 use crt;
 use ptypes;
@@ -82,7 +83,7 @@ fn nl_text(ind: integer) -> text {
   out
 }
 
-// One render's state (`RefRender`, `RENDER_TAIL` and `RENDER_CLOSERS` of `database/format.rs`).
+// One render's state (`RefRender`, `RENDER_TAIL` and `RENDER_CLOSERS` of `ShowDb`).
 // `on`: the value can reach a stored reference, so every reference is written as a pointer
 // (`@FR-F-Render-Ref`): `path` is where the walk is, `at_*` the pointer of every record it has
 // written (the first one wins), `targets` every reference it met as store, record, position and
@@ -178,7 +179,8 @@ fn place_of(c: Ctx, s: integer, r: integer, p: integer) -> text? {
 // The value of type `tp` at `at`, appended to `o` (`Stores::render_top`): every reference as a
 // pointer to its target, `{"$ref":"#/leaves/1"}`, and the targets the value does not reach
 // under `$refs` — an object gains it as its last member, any other value is wrapped as
-// `{"$value": …, "$refs": […]}`.  A value that reaches no reference renders as it is.
+// `{"$value": …, "$refs": […]}` (`@FR-F-Render-Refs`).  A value that reaches no reference
+// renders as it is.
 pub fn render(ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
   c = Ctx { on: reaches_reference(ts, tp, []), path: [], at_key: [], at_ptr: [], targets: [], buf: [for _ in 0..64 { 0 as u8 }] };
   if !c.on {
@@ -433,7 +435,8 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
     PtChildRec { content } => {
       child = crt::get_w(8, s, r, p, 0, 0) ?? 0;
       if child != 0 && child_is_value(ts, content) {
-        // An out-of-line child that is a value of its own: the record it names.
+        // An out-of-line child that is a value of its own renders as the value it holds, the
+        // record it names (`@FR-L-OutOfLine`).
         out += [step(J_VALUE, "", content, crt::Pos { s: s, r: child, p: 8 }, ind, 0)];
       } else {
         o += crt::show_leaf_in(c.buf, crt::SHOW_CHILD, s, r, p, fmt, 0, false);
@@ -449,13 +452,14 @@ fn child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
 }
 
 // A reference field as a marker its target's pointer replaces at the end of the render
-// (`write_reference_marker`); false for a null one, which renders as any reference does.
+// (`write_reference_marker`); false for a null one, which renders as any reference does, and
+// for a generator's handle, which renders as its kind on either backend (loft#1585).
 fn reference_marker(c: Ctx, at: crt::Pos, target: integer, o: &text) -> boolean {
   store_nr = (crt::get_w(8, at.s, at.r, at.p, 0, 0) ?? 65535) & 65535;
   rec = crt::get_w(8, at.s, at.r, at.p, 4, 0) ?? 0;
   pos = crt::get_w(8, at.s, at.r, at.p, 8, 0) ?? 0;
   // A null reference, a generator's handle and a reference to a removed record render as any
-  // reference does (`null`, `iterator`).
+  // reference does (`null`, `iterator`): a removed target reads null (`@FR-H-Removed`).
   if rec == 0 || store_nr >= 65534 || crt::ref_removed(store_nr, rec) {
     return false;
   }
@@ -464,11 +468,12 @@ fn reference_marker(c: Ctx, at: crt::Pos, target: integer, o: &text) -> boolean 
   true
 }
 
-// `write_struct` over `fields` (`loft_showf{tp}`): the fields `show.rs` keeps — not the enum tag,
+// `write_struct` over `fields` (`loft_showf{tp}`): the fields the C writer keeps — not the enum tag,
 // not a hidden `#` field, not a link — framed as `loft_show_open`, `_sep`, `_name` and `_close`
 // frame them.  `complex` is the rendered type's.
 // Is field `f` one a record's text shows: not the enum tag, not a `#` field, not a linked
-// group's view member.
+// group's view member.  Every other field is shown, a null one as `null`
+// (`@FR-F-Render-Fields`, `@C143`).
 fn shown_field(f: const ir::DbField) -> boolean {
   f.name != "enum" && !f.name.starts_with("#") && (f.other_indexes[0] ?? 0) != 65535
 }
@@ -514,8 +519,10 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
 }
 
 // An enum `t` by its tag byte: the variant's name, and a struct variant's fields after it; JSON
-// wraps a variant as `{"Name": …}`.  A `__nullable<S>` renders the value its present variant
-// carries.
+// wraps a variant as `{"Name": …}`, as a variant held as itself is, so the text reads back
+// (loft#768).  A `__nullable<S>` renders the value its present variant carries, with no
+// wrapper (`@PLN25` single payload): the linked child a recursive struct's `S?` field holds
+// (`@C182`).
 fn show_enum(c: Ctx, ts: vector<ir::DbType>, t: ir::DbType, at: crt::Pos, fmt: integer, ind: integer, o: &text, out: vector<Job>) {
   name = t.name;
   if name == "JsonValue" && (fmt & 2 != 0) {

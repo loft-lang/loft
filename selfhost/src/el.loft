@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Elaboration (@PLN91 stage 1, doc/claude/plans/91-self-host/1a-parser.md): the port of
-// `src/parser/`'s semantics over the syntax tree.  It walks the tree in source order, twice —
+// Elaboration (@PLN91 stage 1, doc/claude/plans/91-self-host/1a-parser.md): the parser's
+// semantics over the syntax tree.  It walks the tree in source order, twice —
 // the Rust parser's first and second pass — and builds the same definitions, variable tables
 // and IR the Rust parser builds while it reads tokens, as the compiler's own IR records
 // (`ir.loft`).  This module holds the state (`El`, the Rust `Parser`'s fields that elaboration
-// needs) and the definition table (`src/data.rs`'s `Data`); the walk is in the `el_*` modules,
-// each named after the Rust file it ports.
+// needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
+// subject each.
 use ir;
 use lex::*;
 use syntax::*;
@@ -124,8 +124,33 @@ pub struct PreloadedUse {
   pub source: integer
 }
 
+// A `??` default with the type it had before it was brought to the result's
+// (`Parser::coalesce_defaults`): the narrow-slot check of a discharge asks it.
+pub struct CoalesceDefault {
+  pub node: ir::Node,
+  pub tp: ir::TypeT
+}
+
 // A plain `use`'s binding in its importer, `"{source}\t{key}"` -> definition: kept from whoever
 // imports that importer in turn (`Data::private_imports`).
+// A key field a keyed collection type names: `content`'s field `field`, for a `kind` collection
+// written at token `at`; `text_key` for a `spatial` / `trie` key (`check_key_is_text`), else a
+// value key (`check_key_is_value`).
+pub struct KeyCheck {
+  pub at: integer,
+  pub content: integer,
+  pub field: text,
+  pub kind: text,
+  pub text_key: boolean
+}
+
+// Queue a key for `el_keys::run_key_checks`; pass 2 only, as the checks are.
+pub fn queue_key_check(el: El, at: integer, content: integer, field: text, kind: text, text_key: boolean) {
+  if !el.first_pass {
+    el.key_checks += [KeyCheck { at: at, content: content, field: field, kind: kind, text_key: text_key }];
+  }
+}
+
 pub struct PrivateImport {
   pub key: text,
   pub nr: integer
@@ -252,6 +277,12 @@ pub struct El {
   // to the number of definitions then.  A definition below it answers for what its fn fields'
   // closure records hold (`owns_droppable`'s `fn_field_record` arm); 0 before.
   pub fn_fields_settled: integer,
+  // `Parser::closure_arguments` (`@FR-L-Escape`): each call argument that may carry a closure
+  // record, recorded on pass 2 — the callee, the argument's number and where it was written —
+  // for `el_closure_flow::check_closure_keeps`.
+  pub ca_callee: vector<integer>,
+  pub ca_arg: vector<integer>,
+  pub ca_at: vector<ir::Position>,
   // `Parser::declared_fn_names` for the file being read (`fn_words_file`): every word that
   // follows the word `fn` in its text, as often as it does (`file_has_pending_fn`).
   pub fn_words_file: text,
@@ -371,6 +402,12 @@ pub struct El {
   // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
   pub name_only: vector<integer>,
+  // loft#788 (`Data::ambiguous`, `Parser::ambiguity_reported`): per `"{into}\t{name}"` the
+  // definitions a second import wanted to bind there too, and the names already refused.
+  pub ambiguous: vector<PrivateImport>,
+  pub ambiguity_reported: vector<text>,
+  // The keys `type_of` met this pass, judged for their type at the pass's end (`el_keys`).
+  pub key_checks: vector<KeyCheck>,
   // The forward references' stubs a declaration adopted this pass (`Data::adopted_stubs`).
   pub adopted: vector<integer>,
   // The stubs a CONSTRUCTION or a bare type-spelled name left (`speculative_type_refs`): never
@@ -380,6 +417,11 @@ pub struct El {
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
   pub referenced_locals: vector<integer>,
+  // `referenced_members` / `referenced_members_seen` (`@FR-H-RefHome`): a tuple local's member a
+  // stored reference names, `"{context}:{t}:{k}"` — met on either pass, and met on the second
+  // pass so far (`el_ex_into::note_member_home`).
+  pub referenced_members: vector<text> = [],
+  pub referenced_members_seen: vector<text> = [],
   // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
   // what `isolate_replaced_walk_sources` rewrites once every body exists.
   pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
@@ -390,6 +432,10 @@ pub struct El {
   pub ret_site_unsettled: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
+  // `Parser::pass1_unresolved` / `pass1_unresolved_binds` (`@FR-O-Borrow-Final`, loft#2912):
+  // the constructs pass 1 could not lower, and the locals ("<context>:<var>") a bind gave one.
+  pub pass1_unresolved: integer = 0,
+  pub pass1_unresolved_binds: vector<text> = [],
   pub par_deferred: vector<DeferredPar>,
   pub pending_reflect_types: vector<ir::TypeT> = [],
   pub forward_bound_holders: vector<integer> = [],
@@ -402,6 +448,7 @@ pub struct El {
   pub flag_lib_dirs: vector<text> = [],
   pub preloaded_uses: vector<PreloadedUse> = [],
   pub nstore_what: text = "",
+  pub coalesce_defaults: vector<CoalesceDefault> = [],
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
   pub refused_type_templates: vector<integer> = [],
@@ -430,7 +477,7 @@ pub const NONE = 4294967295;
 // `u16::MAX`, the "no type" sentinel of `known_type`.
 pub const NO_TYPE = 65535;
 
-// `DefType`'s ordinals (src/data.rs).
+// `DefType`'s ordinals.
 pub const DT_UNKNOWN = 0;
 pub const DT_FUNCTION = 1;
 pub const DT_DYNAMIC = 2;
@@ -525,6 +572,9 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     deferred_imports: [],
     loading: [],
     name_only: [],
+    ambiguous: [],
+    ambiguity_reported: [],
+    key_checks: [],
     adopted: [],
     speculative: [],
     loft_ops: [],
@@ -542,6 +592,30 @@ pub fn body_end(el: El, d: integer) {
   if el.first_pass && d >= 0 && !el.pass1_ended.contains(d) {
     el.pass1_ended += [d];
   }
+}
+
+// `@FR-O-Borrow-Final` — pass 1 met a construct it cannot lower because a type is not declared
+// yet (a call to a function declared below, a `match` over a subject typed by an enum declared
+// below): a bind of its value is one pass 2 alone lowers (`Parser::note_pass1_unresolved`).
+pub fn note_pass1_unresolved(el: El) {
+  if el.first_pass {
+    el.pass1_unresolved += 1;
+  }
+}
+
+// …and the bind of local `v` read one when the count moved past `mark`: pass 1 never renames
+// the return buffer onto it (`Parser::note_unresolved_bind`, loft#2912).
+pub fn note_unresolved_bind(el: El, v: integer, mark: integer) {
+  if el.first_pass && el.pass1_unresolved > mark && el.context >= 0 && len(env_variable("LOFT_NO_UNRESOLVED_BIND")) == 0 {
+    key = "{el.context}:{v}";
+    if !el.pass1_unresolved_binds.contains(key) {
+      el.pass1_unresolved_binds += [key];
+    }
+  }
+}
+
+pub fn unresolved_bind(el: El, v: integer) -> boolean {
+  el.first_pass && el.pass1_unresolved_binds.contains("{el.context}:{v}")
 }
 
 pub fn mark_site_unsettled(el: El, key: text, mark: integer) -> boolean {
@@ -716,7 +790,7 @@ pub fn name_tok(el: El, from: integer, name: text) -> integer {
   from
 }
 
-// ── the definition table (src/data.rs `Data`) ─────────────────────────────────────────────
+// ── the definition table (the Rust `Data`) ────────────────────────────────────────────────
 
 fn key(source: integer, name: text) -> text {
   "{source}\t{name}"
@@ -842,7 +916,7 @@ pub fn rename_def(el: El, d: integer, name: text) {
   el.b.data.definitions[d].name = name;
 }
 
-// ── the libraries (src/data.rs `use_names`, the imports) ──────────────────────────────────
+// ── the libraries (`use_names`, the imports) ──────────────────────────────────────────────
 
 // `Data::reset`'s part for the libraries: a pass loads them again, under the same sources.
 pub fn freeze_uses(el: El) {
@@ -1082,6 +1156,43 @@ fn passes_on(el: El, d: integer) -> boolean {
   def(el, d).pub_visible || def(el, d).def_type == DT_UNKNOWN || el.name_only.contains(d)
 }
 
+// port: qualified_refusal / surface_refusal — loft#1848, @FR-F-Surface: `lib::name`
+// reaches only what `use lib::*` would, so a name `lib` has but does not pass on is refused, ""
+// when it passes on (or `lib` lacks it, or is the standard library).  A pass-1 forward stub is
+// not judged.  The owner of a private import is named by the source of the definition it binds.
+pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, user_file: text) -> text {
+  if lib_source < 0 || lib_source == STD_SOURCE {
+    return "";
+  }
+  spelling = "`{lib}::{name}`";
+  for k in [name, "n_{name}"] {
+    d = source_nr(el, lib_source, k);
+    if d < 0 {
+      continue;
+    }
+    if (passes_on(el, d) && !is_private_import(el, lib_source, k, d)) || def(el, d).def_type == DT_UNKNOWN {
+      return "";
+    }
+    if is_private_import(el, lib_source, k, d) {
+      owner = "";
+      for u in el.use_names {
+        if owner == "" && u.source == def(el, d).source {
+          owner = u.name;
+        }
+      }
+      if owner != "" {
+        return "{spelling} reaches a name `{lib}` only imports for its own use — it is `{owner}`'s, and `{lib}` does not pass it on.\n  fix: write `{owner}::{name}` after `use {owner};` (or pass it on in `{lib}` with `pub use {owner}::({name});`)";
+      }
+      return "{spelling} reaches a name `{lib}` only imports for its own use, and does not pass on.\n  fix: pass it on in `{lib}` with `pub use`";
+    }
+    // `@FR-F-Package` — a mate of a `#package` file reads its items as `pub`.
+    if !def(el, d).pub_visible && !shares_internals(el, def(el, d).position.file, user_file) {
+      return "`{name}` is not `pub` in `{lib}`, so {spelling} cannot reach it: a library's surface is its `pub` items.\n  fix: declare it `pub` in `{lib}`, or use something `{lib}` does publish";
+    }
+  }
+  ""
+}
+
 // `Data::exported_names`: every key of `lib` that passes on, with its definition.
 pub fn exported_names(el: El, lib: integer) -> vector<DefName> {
   prefix = "{lib}\t";
@@ -1116,6 +1227,31 @@ pub fn bind_import(el: El, name: text, into: integer, d: integer, public: boolea
   }
 }
 
+// port: note_ambiguity — loft#788: remember that a second import wanted to bind `name`
+// in `into` too.  Only a collision between two IMPORTS counts: a name the importing source
+// defines itself is the local-wins shadowing, and binding the same definition twice is no
+// question at all.
+fn note_ambiguity(el: El, name: text, into: integer, d: integer) {
+  sitting = el.names[key(into, name)];
+  if sitting == null || sitting!.nr == d || def(el, sitting!.nr).source == into {
+    return;
+  }
+  k = key(into, name);
+  for a in el.ambiguous {
+    if a.key == k && a.nr == d {
+      return;
+    }
+  }
+  el.ambiguous += [PrivateImport { key: k, nr: d }];
+}
+
+// port: ambiguous_with — the definitions a bare `name` could ALSO have meant in the
+// current source (the winner is not among them).
+pub fn ambiguous_with(el: El, name: text) -> vector<integer> {
+  k = key(el.source, name);
+  [for a in el.ambiguous if a.key == k { a.nr }]
+}
+
 // `Data::importable_names`: everything `lib` passes on, plus `#package` items shared with `into`.
 pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> {
   r = exported_names(el, lib);
@@ -1136,12 +1272,14 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
 // `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
 pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stub: boolean = false) {
   for n in importable_names(el, lib, into) {
+    note_ambiguity(el, n.key, into, n.nr);
     bind_import(el, n.key, into, n.nr, public, over_stub: over_stub);
   }
 }
 
 // `Data::import_operators`: the `operator` definitions `lib` publishes, bound privately in
-// `into` under their own keys, whatever the `use` lists (`@FR-Op-Left`).
+// `into` under their own keys, whatever the `use` lists (`@FR-Op-Left`) — the per-type keys
+// `@FR-Op-Home` places in the type's own source, which no name the importer declares can take.
 pub fn import_operators(el: El, lib: integer, into: integer) {
   for n in exported_names(el, lib) {
     if def(el, n.nr).operator_form {
@@ -1168,7 +1306,8 @@ fn method_name_of_key(k: text) -> text {
 }
 
 // `Data::import_name`: one name of `lib` bound in `into` as `bind` — the definition, the
-// function (`n_<name>`), and, imported under its own name, every `pub` method of that name.
+// function (`n_<name>`), and, imported under its own name, every `pub` method of that name: a
+// method is filed under its receiver's key and has no bare-name definition to find (@C123).
 // False when the library passes on none of them.
 pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, public: boolean, over_stub: boolean = false) -> boolean {
   plain = el.names[key(lib, name)];
@@ -1191,12 +1330,15 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     return false;
   }
   for m in methods {
+    note_ambiguity(el, m.key, into, m.nr);
     bind_import(el, m.key, into, m.nr, public, over_stub: over_stub);
   }
   if found_plain >= 0 {
+    note_ambiguity(el, bind, into, found_plain);
     bind_import(el, bind, into, found_plain, public, over_stub: over_stub);
   }
   if found_fn >= 0 {
+    note_ambiguity(el, "n_{bind}", into, found_fn);
     bind_import(el, "n_{bind}", into, found_fn, public, over_stub: over_stub);
   }
   true
@@ -1428,7 +1570,7 @@ pub fn complete_definition(el: El, d: integer) {
 
 // ── the standard library as a loaded base (the Rust warm start, `Data::rebuild_indices`) ──
 
-// The operator names `Data::possible` collects candidates under (src/data.rs `OPERATORS`).
+// The operator names `Data::possible` collects candidates under (`OPERATORS`).
 pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "OpNot", "OpBitNot", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAppend", "OpConv", "OpCast"];
 
 // `Definition::is_operator`: a function named `Op` and a capital.

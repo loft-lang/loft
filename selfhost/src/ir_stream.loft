@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/stream.rs` transcribed (`@FR-R-Stream`): a vector that a comprehension
+// @I64 — the analyses every backend asks.
+// @PLN91 — `@FR-R-Stream`: a vector that a comprehension
 // builds and one forward walk then reads, and that nothing else names, is not built — the
 // walk's body runs at the push, its element bound to the pushed value.  The shape, in any
 // statement list: `V = {Vector comprehension}`, `I = -1`, the walk over `V` at `I`.  Admitted
@@ -18,7 +19,7 @@ use scope_move_elide;
 
 COMPREHENSION = "Vector comprehension";
 
-// The operators that neither write a store nor raise (`stream.rs`'s `PURE`), matched by family;
+// The operators that neither write a store nor raise (`PURE`), matched by family;
 // `OpNew…` is none of them.
 PURE = ["OpGet", "OpLength", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAdd", "OpMin", "OpMul", "OpNeg", "OpAbs", "OpNot", "OpAnd", "OpOr", "OpXor", "OpConvFloatFrom", "OpConvLongFromInt", "OpConvBoolFrom", "OpConvTextFrom"];
 
@@ -33,7 +34,7 @@ fn nonzero_literal(v: ir::Node) -> boolean {
   }
 }
 
-// port: stream.rs fn pure_op — the operator neither writes a store nor raises.
+// The operator neither writes a store nor raises.
 fn pure_op(name: text, args: vector<ir::Node>) -> boolean {
   if name.starts_with("OpDiv") || name.starts_with("OpRem") {
     return len(args) > 1 && nonzero_literal(args[1]!);
@@ -156,7 +157,7 @@ fn count_names(n: ir::Node, v: integer) -> integer {
   k
 }
 
-// port: stream.rs fn match_walk — the walk over `vec` at index `idx` the loop `lp` is.
+// The walk over `vec` at index `idx` the loop `lp` is.
 fn match_walk(ops: Ops, lp: ir::Block, vec: integer, idx: integer) -> WalkAt? {
   st = statements(lp.operators);
   if len(st) < 2 {
@@ -224,7 +225,7 @@ fn match_walk(ops: Ops, lp: ir::Block, vec: integer, idx: integer) -> WalkAt? {
   WalkAt { elm: elm, get: get, body_at: last + 1 }
 }
 
-// port: stream.rs fn comprehension_result — the result variable and its store, or null.
+// The result variable and its store, or null.
 fn comprehension_result(ops: Ops, comp: ir::Block) -> vector<integer>? {
   st = statements(comp.operators);
   if len(st) == 0 {
@@ -249,7 +250,7 @@ fn comprehension_result(ops: Ops, comp: ir::Block) -> vector<integer>? {
   null
 }
 
-// port: stream.rs fn record_push — the record append at statement `k` of `list`, ending the
+// The record append at statement `k` of `list`, ending the
 // list (the last three statements, or those and one free); `ok` false otherwise.
 fn record_push(ops: Ops, list: vector<ir::Node>, st: vector<integer>, k: integer, r: integer, p: vector<integer>) -> PushAt {
   no = PushAt { path: p, op: ops.new_record, ok: false, built: -1, finish_at: -1, tp: 0 };
@@ -326,7 +327,7 @@ fn find_push(ops: Ops, list: vector<ir::Node>, r: integer, depth: integer, loop_
   }
 }
 
-// port: stream.rs fn push_site — the one push of `r`, last in a loop's own list, in no other
+// The one push of `r`, last in a loop's own list, in no other
 // loop of the comprehension; null otherwise.
 fn push_site(ops: Ops, comp: ir::Block, r: integer) -> PushAt? {
   out: vector<PushAt> = [];
@@ -389,7 +390,7 @@ fn node_at(list: vector<ir::Node>, path: vector<integer>, k: integer) -> ir::Nod
   }
 }
 
-// port: stream.rs fn breaks_out — a `break` that leaves the walk's loop.
+// A `break` that leaves the walk's loop.
 fn breaks_out(n: ir::Node, depth: integer) -> boolean {
   u = scope_fn::unspan(n);
   match u {
@@ -456,7 +457,7 @@ fn push_targets(ops: Ops, n: ir::Node, x: integer) -> integer {
   k
 }
 
-// port: stream.rs fn walk_not_local — why the walk body is not LOCAL against the producer.
+// Why the walk body is not LOCAL against the producer.
 fn walk_not_local(b: ir::Bundle, ops: Ops, f: ir::Function, body: vector<ir::Node>, elm: integer, hidden: vector<integer>, fresh: vector<integer>, p_named: vector<integer>, p_set: vector<integer>) -> text {
   named: vector<integer> = [];
   set: vector<integer> = [];
@@ -555,7 +556,7 @@ fn own(x: integer, r: integer, store: integer, inside: vector<integer>, counts: 
   x == r || x == store || (inside[x] ?? 0) == (counts[x] ?? 0)
 }
 
-// port: stream.rs fn producer_not_local — why the producer is not LOCAL (a walk that breaks):
+// Why the producer is not LOCAL (a walk that breaks):
 // it calls only operators that neither write nor raise, and writes only `r`, its store and
 // variables named nowhere outside it.
 fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store: integer, counts: vector<integer>) -> text {
@@ -564,7 +565,7 @@ fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store
   producer_effect(b, ops, prod, r, store, inside, counts)
 }
 
-// port: stream.rs fn fuse_list — every pattern in `list` whose parts pass, fused.
+// Every pattern in `list` whose parts pass, fused.
 #long "inherited"
 fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
   list = list_in;
@@ -687,6 +688,8 @@ fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>
     for o in body {
       with += [o];
     }
+    // The element and the body's own locals belong to the walk's scope, whose loop goes: they keep
+    // it as a block at the push, so every use stays inside its scope (`@FR-B-Scope`).
     moved = ir::NdBlock { block: [ir::Block { name: "stream walk", operators: with, result: [ir::TyVoid], scope: lp.scope, var_size: 0 }] };
     new_a = sub_replace(list[a]!, path, 0, [moved], ps!.finish_at);
     out: vector<ir::Node> = [];
@@ -707,7 +710,7 @@ fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list_in: vector<ir::Node>
   list
 }
 
-// port: stream.rs fn rewrite — bottom-up, so a chain fuses stage by stage; `fresh` the results
+// Bottom-up, so a chain fuses stage by stage; `fresh` the results
 // of the comprehensions enclosing the node.
 fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>, scope: integer) -> ir::Node {
   inner_fresh = fresh;
@@ -754,7 +757,7 @@ fn see(n: ir::Node, fnr: integer, p: integer, top_ok: boolean, sn: Seen) {
   }
 }
 
-// port: stream.rs fn walker_param — `p` when `f` is a WALKER of its parameter `p`, else the
+// `p` when `f` is a WALKER of its parameter `p`, else the
 // reason it is not, as `why`.
 fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
   def = b.data.definitions[fnr]!;
@@ -815,7 +818,7 @@ fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
   -1
 }
 
-// port: stream.rs fn reads_store — does `v` read a store (an element, a field, a length)?
+// Does `v` read a store (an element, a field, a length)?
 fn reads_store(b: ir::Bundle, v: ir::Node) -> boolean {
   match v {
     NdCall { def_nr } => {
@@ -856,7 +859,7 @@ fn quiet(b: ir::Bundle, v: ir::Node) -> boolean {
   true
 }
 
-// port: stream.rs fn prologue_not_quiet — why the statements of a walker before its walk could
+// Why the statements of a walker before its walk could
 // be seen running before the producer, or "".
 fn prologue_not_quiet(b: ir::Bundle, stmts: vector<ir::Node>, p: integer, prod_local: boolean) -> text {
   for s in stmts {
@@ -879,7 +882,7 @@ fn prologue_not_quiet(b: ir::Bundle, stmts: vector<ir::Node>, p: integer, prod_l
   ""
 }
 
-// port: stream.rs fn renamed — `v` over the caller's names (`map[x]`, -1 for none), each block
+// `v` over the caller's names (`map[x]`, -1 for none), each block
 // in `scope`, the callee's line markers dropped.
 fn renamed(v: ir::Node, map: vector<integer>, scope: integer) -> ir::Node {
   w = match v {
@@ -918,7 +921,7 @@ fn mapped(map: vector<integer>, x: integer) -> integer {
 // The comprehension still to be placed: `has` until the walk's source takes it.
 struct Source { has: boolean, node: ir::Node }
 
-// port: stream.rs fn place_source — `X = p` becomes `X = A`.
+// `X = p` becomes `X = A`.
 fn place_source(v: ir::Node, p: integer, src: Source) -> ir::Node {
   if !src.has {
     return v;
@@ -937,7 +940,7 @@ fn place_source(v: ir::Node, p: integer, src: Source) -> ir::Node {
   ir_pass_tree::with_children(v, [for k in kids { place_source(k, p, src) }])
 }
 
-// port: stream.rs fn typed_null — the typed null a parameter of type `t` is filled with, for
+// The typed null a parameter of type `t` is filled with, for
 // the value types whose null is a sentinel of their own; `NdNull` for any other type.
 fn typed_null(b: ir::Bundle, t: ir::TypeT) -> ir::Node {
   op = match scope_fn::base(t) {
@@ -985,7 +988,7 @@ fn comp_sets(n: ir::Node, t: integer) -> integer {
   k
 }
 
-// port: stream.rs fn walker_call — the WALKER clause at `v`: a call of a walker whose argument
+// The WALKER clause at `v`: a call of a walker whose argument
 // for the walked parameter is a comprehension becomes the walker's body over fresh locals, when
 // the walk then fuses.
 #long "inherited"
@@ -1156,7 +1159,7 @@ fn walker_decline(fname: text, callee: text, why: text) {
   }
 }
 
-// port: stream.rs fn rewrite_program — every admitted pattern in the program fused; answers how
+// Every admitted pattern in the program fused; answers how
 // many vectors are no longer built.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_STREAM") ?? "0") != "0" {

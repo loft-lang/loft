@@ -102,7 +102,7 @@ fn key_descriptor_for_content(content: u16, types: &[Type]) -> (i8, i32) {
         // The unsigned 4-byte encoding is its own key kind: reading it under `Int`'s
         // signed `get_i32_raw` orders and hashes a `u32` at or above 2147483648 as a
         // negative number, so a keyed lookup answered `null` for a record its own
-        // iteration yields (loft#1437).  Raw like `Int`, so the shift is 0.
+        // iteration yields.  Raw like `Int`, so the shift is 0.
         Parts::IntRaw(_, _) => (12, 0),
         _ => (7, 0),
     }
@@ -336,7 +336,7 @@ impl Stores {
             // A group needs a KEYED member: two plain vectors over one element type must NOT
             // be linked, because inserting into one must not propagate to the other.  A trie
             // and a spatial are keyed collections like the rest, so they join on the same
-            // terms (loft#927).
+            // terms.
             //
             // The test is on the PAIR, not on the field being ADDED.  Asking it only of the
             // new field made group formation depend on which member came first:
@@ -344,10 +344,9 @@ impl Stores {
             // `{ look: sorted<E[k]>, data: vector<E> }` was two independent collections,
             // because the keyed field arrived first and found no sibling and the vector then
             // arrived and never ran the search.  Both spellings say the same thing, so both
-            // must mean the same thing (loft#1158).  It is the one-way `others` link below
-            // (loft#843) one level up and the missing `trie`/`spatial` kinds (loft#927) one
-            // level over: every one of the three failed SILENTLY, by building a second
-            // collection whose `len` is a legal `0`.
+            // must mean the same thing.  It is the one-way `others` link below one level up
+            // and a missing `trie`/`spatial` kind one level over: each fails SILENTLY, by
+            // building a second collection whose `len` is a legal `0`.
             // The keyed test is on the STRUCT, not on the pair.  `(Col-Group)` reads *"two or
             // more collections over ONE element type in ONE struct are several routes to a
             // single record set, provided at least one of THEM is keyed"* — `them` is every
@@ -360,7 +359,7 @@ impl Stores {
             // so `{ a: vector<E>, b: vector<E>, h: hash<E[k]> }` made the hash a HUB rather
             // than the group a set: a write through `h` reached both vectors, a write through
             // either vector reached only `h`, and each vector held its own entries plus what
-            // came in through the hash (loft#1375, silent on both backends — `len` of the
+            // came in through the hash (silent on both backends — `len` of the
             // short member is a legal value, the failure shape this rule's own paragraph
             // warns about).
             //
@@ -394,8 +393,7 @@ impl Stores {
                 }
                 // Link BOTH ways so neither field's declaration order is privileged:
                 // two keyed collections over one element type are two VIEWS of one
-                // set, and an insert spelled through either field maintains the other
-                // (loft#843).
+                // set, and an insert spelled through either field maintains the other.
                 others.push(f_nr as u16);
                 matched.push(f_nr as u16);
                 linked
@@ -409,8 +407,8 @@ impl Stores {
             // struct held no key and the two vectors were correctly INDEPENDENT; the key
             // arrives afterwards and makes them one set.  Without this, membership depended on
             // where the keyed member was WRITTEN — `{h, a, b}` and `{a, h, b}` formed the group
-            // and `{a, b, h}` did not — which is the declaration-order dependence loft#843 and
-            // loft#1158 already removed for the pairwise case.
+            // and `{a, b, h}` did not — the declaration-order dependence `@FR-Col-Group` rules
+            // out for the pairwise case too.
             if new_is_keyed {
                 for &x in &matched {
                     for &y in &matched {
@@ -502,7 +500,7 @@ impl Stores {
     }
 
     #[must_use]
-    /// loft#1152 — is this collection a KEYED kind, the sort that can index a shared
+    /// Is this collection a KEYED kind, the sort that can index a shared
     /// record set?  The one home for the question the group test asks of BOTH sides.
     ///
     /// A `vector` is not one: two `vector<T>` fields must stay independent, because
@@ -661,7 +659,7 @@ impl Stores {
         let mut linked = HashSet::new();
         // The collection types of every field that belongs to a linked GROUP —
         // two or more collections over one element type in one struct, auto-linked
-        // by `add_field` into several routes to a SINGLE record set (loft#843).
+        // by `add_field` into several routes to a SINGLE record set (`@FR-Col-Group`).
         let mut grouped = Vec::new();
         let mut referenced = Vec::new();
         for t_nr in 0..self.types.len() {
@@ -711,7 +709,7 @@ impl Stores {
                 vectors.insert(*v);
             }
         }
-        // loft#901 — every member of a group names its elements by a 4-byte record
+        // Every member of a group names its elements by a 4-byte record
         // id: a hash slot encodes `rec.rec` (`hash::SLOT_RECORD`), an `array` /
         // `ordered` slot stores it raw and reads it back at a hard-coded payload
         // start, and an `index` node holds the record number beside a key part.
@@ -719,7 +717,8 @@ impl Stores {
         // hash-arena slot or an inline `sorted` row), so every grouped element type
         // must be record-backed (`linked`): `record_new` then claims one record per
         // entry instead of an arena slot, and `finish_type` promotes `vector` →
-        // `array` and `sorted` → `ordered`.
+        // `array` and `sorted` → `ordered` (DATABASE_INDEXES.md § Entries live in a
+        // chunked arena).
         for c in grouped {
             let elem = self.content(c);
             if elem != u16::MAX {
@@ -893,7 +892,7 @@ impl Stores {
         }
     }
 
-    /// #686 — lay out a SINGLE closure record on demand (field positions + size), the
+    /// loft#686 — lay out a SINGLE closure record on demand (field positions + size), the
     /// sibling of [`Stores::lay_out_synth`] and deferred for the same reason: a capture
     /// whose type was a FORWARD reference in pass 1 can only be typed during pass-2 body
     /// parse, and the lambda's body bakes the field offsets into its IR right then — so
@@ -1248,9 +1247,8 @@ impl Stores {
     /// bakes the comparison descriptors, and [`Stores::get_keys`], which tells `read_key`
     /// how many stack values a lookup pushed.  They MUST agree: `read_key` pops one value
     /// per entry, so a list one short leaves a key value on the stack and the very next
-    /// `get_stack::<DbRef>()` reads it as the collection (loft#720 is the same failure for
-    /// `spatial<T[x,y]>`, and a tuple key reproduced it exactly — `h[(3, 4)]` looked up in
-    /// store #4).  Deriving the arity twice is what let them disagree, so there is one
+    /// `get_stack::<DbRef>()` reads it as the collection (a `spatial<T[x,y]>` and a tuple key
+    /// both did — `h[(3, 4)]` looked up in store #4).  Deriving the arity twice is what let them disagree, so there is one
     /// derivation and two consumers.
     pub(crate) fn key_contents_for_field(&self, content: u16, position: u16) -> Vec<(u16, u16)> {
         if (content as usize) < self.types.len()
@@ -1358,7 +1356,7 @@ impl Stores {
             _ => (),
         }
         // `LOFT_TRACE_KEYS=1` prints the baked comparison descriptors per collection.  Worth
-        // its ten lines: key ARITY has desynchronised from the lookup twice now (loft#720's
+        // its ten lines: key ARITY has desynchronised from the lookup twice now (a
         // `spatial<T[x,y]>`, and a tuple key field), and both times the symptom was a
         // collection read from the wrong store rather than anything naming the keys.
         if crate::env_once!(std::env::var_os("LOFT_TRACE_KEYS").is_some())
@@ -2560,9 +2558,9 @@ impl Stores {
     /// `OpConvBoolFromEnum`'s `@v1 != 255 && @v1 != 0`, and [`enum_val`](Self::enum_val)
     /// already answers `"null"` for both.  A reader that restates it as `disc == 0`
     /// therefore renders 255 through `enum_val`'s own fallback and prints `Col.null`
-    /// — a variant path taken for a value that has no variant (loft#1459).  `255` is
+    /// — a variant path taken for a value that has no variant.  `255` is
     /// safe to reject because it is not a variant of any enum, and neither is `0`
-    /// (variants are numbered from 1).
+    /// (variants are numbered from 1, `@FR-L-Enum`).
     #[must_use]
     pub const fn enum_is_null(disc: u8) -> bool {
         disc == 0 || disc == u8::MAX
@@ -2627,7 +2625,7 @@ impl Stores {
                 0 => store.get_int(rec, pos) == i64::MIN,
                 // `character` — 4 bytes, and its in-band sentinel is CODEPOINT 0, which
                 // `formal/types.md` reserves even for a non-null slot (`0 as character`
-                // reads null) and loft#1014 made every other site agree on.
+                // reads null), and every other site agrees on.
                 //
                 // This arm sat under `known_type < 6` and so could never run, and the
                 // `u32::MAX` it tested was not the sentinel either — two ways of being
@@ -2906,8 +2904,8 @@ impl Stores {
             // `@FR-L-Sound` — a variant names its TYPE where the type's name is not the
             // variant's own: variant names collide across enums, the second and later types
             // are disambiguated (`src1::Item`), and a line naming only `Item` let two programs
-            // with the variants swapped record one identity and misread each other's stores
-            // (loft#2096).  Every other line is unchanged, so no other recorded identity moves.
+            // with the variants swapped record one identity and misread each other's stores.
+            // Every other line is unchanged, so no other recorded identity moves.
             Parts::Enum(vs) => {
                 let inner: Vec<String> = vs
                     .iter()

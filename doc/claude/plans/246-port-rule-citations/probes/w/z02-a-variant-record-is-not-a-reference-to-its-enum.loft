@@ -1,0 +1,25 @@
+// @FR-C-Var — a variant's record widens to its ENUM (`Reference(S) ⤳ Enum(E)`), and a value of a
+// struct enum meets `reference<E>` as its own record (`@FR-L-Ref`).  `⤳` does not chain, so a
+// variant's record into a `reference<E>` field is refused: the program names an `E` (`z: Expr =
+// Lit { … }`) and stores `&z`, never the bare variant (loft#1870's `Add { l: Lit { v: 0 } }`).
+// @falsified-at: none — plan 246 P3 settle (p1870): the port stored the variant and answered
+//   a=1007 b=7.
+// @EXPECT_ERROR: Cannot assign Lit to field Add.l of type Expr
+enum Expr {
+  Lit { v: integer },
+  Add { l: reference<Expr>, r: reference<Expr> }
+}
+
+fn eval(e: Expr) -> integer {
+  match e {
+    Lit { v } => v,
+    Add { l: Lit { v: 0 }, r } => 1000 + eval(r),
+    Add { l, r } => eval(l) + eval(r)
+  }
+}
+
+fn main() {
+  s: Expr = Lit { v: 7 };
+  a = Add { l: Lit { v: 0 }, r: &s };
+  println("a={eval(a)}");
+}

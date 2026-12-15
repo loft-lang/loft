@@ -2,13 +2,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/text_replace.rs` transcribed (scope-pass-port.md step 3):
+// @PLN91 —
 // `@FR-H-TextReplace`, which text-field assignments release the text they replace, decided by
 // `check` after its loop on the settled bodies.  A site whose place is owned by a local is
 // decided in its own frame; one owned by a parameter asks the greatest fixpoint over every
 // call of the function (`safe_params`).  A caller the pass refused has no settled body, so the
 // fixpoint is taken twice — its calls refuting, and its calls holding — and a site the two
-// answer differently is refused by name.
+// answer differently is refused by name.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -24,7 +24,7 @@ struct CallRec {
   unknown: boolean
 }
 
-// port: text_replace.rs fn admit — over the functions `check` covers; `settled[d]` is true where
+// The text-replace decision over the functions `check` covers; `settled[d]` is true where
 // `d` was laid out.  Rewrites each declined site of a settled function to `OpSetText` and returns
 // the settled functions whose sites the refused callers decide.
 pub fn admit(b: ir::Bundle, from: integer, settled: vector<boolean>) -> vector<integer> {
@@ -123,7 +123,7 @@ fn mark_fn_refs(n: ir::Node, out: vector<boolean>) {
   }
 }
 
-// port: text_replace.rs fn visit — the node with each declined replace turned into a set.  A
+// The node with each declined replace turned into a set.  A
 // `CallRef`, `Parallel` or `Iter` evaluates its parts under a held argument; every other node
 // passes `under_call` on.  (Each variant is rebuilt in place, as `scope_wrapper` does: a generic
 // children-then-rebuild walk freed one store twice, `doc/claude/plans/91-self-host/scope-pass-port.md`.)
@@ -168,7 +168,8 @@ fn visit(b: ir::Bundle, n: ir::Node, u: boolean, at: Site, f: ir::Function) -> i
   }
 }
 
-// port: text_replace.rs fn borrows_text
+// Can evaluating `n` leave a borrowed text on the evaluation stack: a call answering `text`, or a
+// read of a `text` parameter?
 fn borrows_text(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   match n {
     NdCall { def_nr } => {
@@ -190,7 +191,7 @@ fn borrows_text(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: use_analysis.rs fn place_root — -1 for none.
+// The variable a place is rooted at; -1 for none.
 fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdVar { n: v } => v,
@@ -198,7 +199,10 @@ fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
-// port: text_replace.rs `Facts::owner_of` — -1 for a chain that branches or cycles.
+// The local at the end of `v`'s dep chain; -1 for a chain that branches or
+// cycles.  A text
+// variable is no borrow on this walk: a local `text` is an owned copy, and the native slices
+// that borrow a store's text (`@FR-R-TextBorrow`) are declined where a release can run.
 fn owner_of(f: ir::Function, v: integer) -> integer {
   at = v;
   n = scope_fn::count(f);
@@ -218,7 +222,7 @@ fn owner_of(f: ir::Function, v: integer) -> integer {
   -1
 }
 
-// port: text_replace.rs fn admitted — notes an answer the two fixpoints disagree on.
+// Is the replace at `at` admitted?  Notes an answer the two fixpoints disagree on.
 fn admitted(b: ir::Bundle, args: vector<ir::Node>, at: Site, f: ir::Function) -> boolean {
   if len(args) == 0 {
     return false;
@@ -242,7 +246,8 @@ fn admitted(b: ir::Bundle, args: vector<ir::Node>, at: Site, f: ir::Function) ->
   in_lo
 }
 
-// port: text_replace.rs fn safe_params — `unknown_holds` says whether a call from a refused
+// The parameters every call keeps free of a borrow.  `unknown_holds` says whether a call from a
+// refused
 // caller keeps a parameter safe (the upper fixpoint) or strikes it (the lower one).  Pairs are
 // `f * 65536 + v`.
 fn safe_params(b: ir::Bundle, fresh: vector<integer>, settled: vector<boolean>, replace: integer, escaped: vector<boolean>, calls: vector<CallRec>, unknown_holds: boolean) -> vector<integer> {
@@ -291,7 +296,7 @@ fn has_calls(calls: vector<CallRec>, f: integer) -> boolean {
   false
 }
 
-// port: text_replace.rs fn holds
+// Does every call of `f` keep parameter `v` free of a borrow above `f`?
 fn holds(b: ir::Bundle, f: integer, v: integer, calls: vector<CallRec>, safe: vector<integer>, unknown_holds: boolean) -> boolean {
   def = b.data.definitions[f]!;
   nm = scope_fn::name(def.variables, v);
@@ -333,7 +338,8 @@ fn holds(b: ir::Bundle, f: integer, v: integer, calls: vector<CallRec>, safe: ve
   true
 }
 
-// port: text_replace.rs fn collect_calls
+// Every direct call of a function in `fresh` inside `n`, with whether an enclosing call holds an
+// argument that may borrow a text while it runs.
 fn collect_calls(b: ir::Bundle, n: ir::Node, under_call: boolean, caller: integer, fresh: vector<boolean>, unknown: boolean, out: vector<CallRec>) {
   match n {
     NdSpan { inner } => collect_calls(b, inner, under_call, caller, fresh, unknown, out),
@@ -355,7 +361,9 @@ fn collect_calls(b: ir::Bundle, n: ir::Node, under_call: boolean, caller: intege
   }
 }
 
-// port: text_replace.rs fn value_only_text_params
+// Is no `text` parameter of `def` read after a
+// text-field assignment could have released a block it borrows?  The reads are counted per path
+// and in order (loft#2310), an `if` taking the worse arm and a loop body walked twice.
 fn value_only_text_params(def: ir::Definition, replace: integer) -> boolean {
   f = def.variables;
   for x in f.variables {
@@ -377,7 +385,10 @@ struct ReadAfterRelease {
   read_after: boolean
 }
 
-// port: text_replace.rs `ReadAfterRelease::value`
+// The read-after-release walk over `n`: answers whether the text is released after `n`,
+// given `released` before it.  The replace's own value argument is trusted
+// wherever it stands: a text argument viewing a store the callee writes is copied at the call
+// (`@FR-F-ParamText`).
 fn rar_value(w: ReadAfterRelease, n: ir::Node, released: boolean) -> boolean {
   match n {
     NdSpan { inner } => { return rar_value(w, inner, released); },

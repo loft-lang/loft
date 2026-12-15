@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-RecPtr` in the function writer: `bind_param_ptrs`,
-// `bind_record_ptr`, `record_ptr_line` and `rec_ptr_access` of `src/c/body.rs`.  A plain
+// `bind_record_ptr`, `record_ptr_line` and `rec_ptr_access`.  A plain
 // record view whose remainder only writes in place takes its record's address once; its
 // scalar field reads and in-place writes then go through that address.
 //

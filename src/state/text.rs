@@ -308,7 +308,7 @@ impl State {
         let v1 = self.string_mut(off);
         let owned = Self::aliased_source(dst_at, dst_cap, text.str());
         let before = (v1.as_ptr() as usize, v1.capacity());
-        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null (loft#1924).
+        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null.
         ops::append_text(v1, owned.as_deref().unwrap_or(text.str()));
         if let Some(fn_nr) = tl_fn {
             text_tl_grow(
@@ -462,7 +462,7 @@ impl State {
         let owned = Self::aliased_source(dst_at, dst_cap, text.str());
         let v1 = self.string_ref_mut(off);
         let before = (v1.as_ptr() as usize, v1.capacity());
-        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null (loft#1924).
+        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null.
         ops::append_text(v1, owned.as_deref().unwrap_or(text.str()));
         if let Some(fn_nr) = tl_fn {
             text_tl_grow(
@@ -678,7 +678,7 @@ impl State {
     }
 
     /// `OpTextWalkStep` — one step of a `for c in T` walk: the parser's `for text next` block
-    /// (the shape `opt::char_walk::char_walks` matches for `--native`'s `(R-CharWalk)`) in one op.
+    /// (the shape `opt::char_walk::char_walks` matches for `--native`'s `@FR-R-CharWalk`) in one op.
     /// `index = next`; the character at `next`; `next`
     /// advanced by the character's UTF-8 width; `next = index + 1` when that did not move it;
     /// `c` bound to the character.  The same functions as the unfused ops, in the same order.

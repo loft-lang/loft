@@ -173,7 +173,7 @@ fn arm_bind_backing(arm: &Value, v: u16, function: &Function, data: &Data) -> Op
 impl Scopes<'_> {
     /// A new variable for a later binding of `ov` (`(B-Scope)`: the earlier one's scope has
     /// ended).  The view walk ran on the body BEFORE any split and judged the NAME, so a copy it
-    /// ordered for `ov` (`(B-View)`'s materialise clause, `@FR-B-Disturb`) is the split's too:
+    /// ordered for `ov` (`@FR-B-View`'s materialise clause, `@FR-B-Disturb`) is the split's too:
     /// two loops binding `e` to elements of `a` and then of `b`, where `b` grows, are one `e`
     /// to the walk, and the copy landed on the first loop's bind only — the second kept a plain
     /// view and read its fields after the growth moved them.  A disturbance (`(B-Disturb)`)
@@ -649,7 +649,7 @@ impl Scopes<'_> {
             }
             // A nested `if`'s TEST is part of this branch too: a path that skips the branch
             // skips the test, so a name the test binds first — a guarded match arm's bindings,
-            // `if (cmp && { bindings; guard })` (`(M-Once)`) — is pre-inited here like one its
+            // `if (cmp && { bindings; guard })` (`@FR-M-Once`) — is pre-inited here like one its
             // arms bind.  Left out, its init landed in the test and its free at the scope's
             // end ran on the path that never reached the test: a free of whatever the slot
             // held (`OpFreeText`, a stale text of an earlier call).

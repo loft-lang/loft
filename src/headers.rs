@@ -148,6 +148,7 @@ impl Rows {
     }
 }
 
+#[cfg(feature = "mmap")]
 impl<'a> Numbers<'a> {
     /// A mapping between numbers of one program, where a type row stays as it is.
     pub(crate) fn plain(
@@ -160,7 +161,9 @@ impl<'a> Numbers<'a> {
             rows: None,
         }
     }
+}
 
+impl Numbers<'_> {
     /// `u32::MAX` names no definition and stays as it is.
     fn def_nr(&mut self, n: &mut u32) {
         if *n != u32::MAX {

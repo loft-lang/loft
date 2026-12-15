@@ -467,8 +467,8 @@ pub(super) fn construction_work_refs(rhs: &Value, function: &Function, data: &Da
 /// A projection reaches a site either as a bare `TupleGet` or as a lowered block whose TAIL is
 /// one: `t.0.0.0` materialises each level into a temp, so the second level's source is a block
 /// ending in the first level's read.  Both spellings name the same member, and a site that
-/// matched only the bare one saw a nested projection as naming nothing (`formal/heap.md`
-/// D-heap-1: a nested member RETURNED released twice).
+/// matched only the bare one saw a nested projection as naming nothing (a nested member
+/// RETURNED released twice).
 ///
 /// Lives here rather than beside `Value` in `data.rs` so the `unspan` audit can see it — that
 /// audit skips `data.rs`, and a shape-discriminating helper hidden from the instrument that

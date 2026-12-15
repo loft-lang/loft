@@ -82,7 +82,7 @@ impl Parser {
         // position reads it as present.  With no element type to size a store it parses to the
         // value-less placeholder (`parse_vector`), which reached the condition as nothing at
         // all: the interpreter's jump read a stack byte (and the next local took the damage)
-        // and `--native` emitted `if ()` (loft#1919).  The literal has no effect to keep.
+        // and `--native` emitted `if ()`.  The literal has no effect to keep.
         if !self.first_pass && Self::is_untyped_empty_literal(code, tp) {
             *code = Value::Boolean(true);
             return true;
@@ -91,7 +91,7 @@ impl Parser {
         // is read, and a condition reads one: it is materialised exactly as a bind would
         // (`iterator_as_vector`) and then tested like any vector.  Left an iterator, its
         // `Value::Iter` reached the scopes pass outside the loop its `break` belongs to — an
-        // internal compiler error on both backends (loft#1922).
+        // internal compiler error on both backends.
         if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
@@ -1174,7 +1174,7 @@ impl Parser {
         {
             return true;
         }
-        // @FR-N-Reserve (loft#1796) — a CONSTANT stored into a NULLABLE narrow slot must lie in
+        // @FR-N-Reserve — a CONSTANT stored into a NULLABLE narrow slot must lie in
         // its usable range: one code at the edge is the slot's null, so `255` into a `u8?`, or
         // `300`, could only ever be stored as null.  Asked at the top because a literal that
         // fits the FULL width (`255`) needs no narrowing and takes no later branch; the
@@ -1217,7 +1217,7 @@ impl Parser {
         {
             return false;
         }
-        // @PLAN48 P2: implicitly narrowing a loft `integer` to a smaller explicit
+        // Implicitly narrowing a loft `integer` to a smaller explicit
         // width (e.g. `integer` → `i32`) loses data and must be an explicit `as`.
         // A constant that provably fits is exempt.  Emit here, then fall through to
         // the `is_equal` accept — the Error fails compilation, and returning via
@@ -1226,7 +1226,7 @@ impl Parser {
         // `null` is not a narrowing store: there is no value to lose, and whether the
         // target may HOLD null is the separate (N-Store) nullability rule.  It reaches
         // here typed as the full `integer` — a nullable narrow field left out of a struct
-        // literal takes its default this way — so the widened width test (loft#931) would
+        // literal takes its default this way — so the widened width test would
         // otherwise refuse `n.c = null` and `N { t: 1 }` on an `i32?` field.
         // @PLN152 — an author-written `??` names what happens when the value does not fit,
         // so a discharged store is not an unanswered narrowing.  The guard goes inside the
@@ -1240,7 +1240,7 @@ impl Parser {
         } else {
             Self::is_narrowing_int_store(is_type, should)
         } && !self.is_null_source(code)
-            // @PLN204 — a plain `integer` into an `i32` under the 32-bit regime is narrowed.
+            // A plain `integer` into an `i32` under the 32-bit regime is narrowed (`@FR-W-Store`).
             && (self.first_pass
                 || self.in_explicit_cast
                 || !self.width32_narrow_store(code, is_type, should));
@@ -1294,7 +1294,7 @@ impl Parser {
                 return true;
             }
         }
-        // loft#1529 — an `E?` slot value meeting an `E?` store is the pointer on the far side
+        // An `E?` slot value meeting an `E?` store is the pointer on the far side
         // (`(L-Null-Which)`).  Asked before the equality accept, which is the path it takes:
         // the two types are the same and nothing else would convert it.  Only a STORE: a
         // comparison or a null test asks the slot itself.
@@ -1394,7 +1394,7 @@ impl Parser {
             // the `Some` payload without consulting the discriminant, and a sub-ref into an
             // absent slot is a perfectly valid `DbRef` — so `null` arrived as a record of
             // zeroes at every function boundary, in the argument position and the return
-            // position alike (loft#1138).  Read through the tag, which answers the reference
+            // position alike.  Read through the tag, which answers the reference
             // null sentinel: what `S?` means once it is out of the slot.
             //
             // Only the NULLABLE target takes this route.  A DENSE `S` target keeps the bare
@@ -1426,7 +1426,7 @@ impl Parser {
             // A LINK to a nullable is the same source read through `(C-Ref)`: `&integer?` is
             // `RefVar(Optional(Integer))`, and peeling the target alone sent it to a dense
             // `integer`, reporting a store no program makes — formatting `"{e}"` with
-            // `e = &z; z: integer?` warned that a nullable "becomes null there" (loft#1614).
+            // `e = &z; z: integer?` warned that a nullable "becomes null there".
             if let Type::RefVar(pointee) = is_type.base()
                 && pointee.peel_optional().1
             {
@@ -1550,12 +1550,12 @@ impl Parser {
             };
             let mut all_compatible = true;
             // @FR-N-Store — a tuple stores ELEMENT-WISE, so each member is its own slot and
-            // the diagnostic names which (`element 0 of the field`); the six tuple-literal
-            // cells loft#1366 lists were silent because nothing named them.
-            // With no enclosing store named, a member is still a SLOT (`(N-Reserve)`, and
-            // `(L-Tuple)` lays it out as a field), so a narrow one keeps `(N-Store)`'s hard
+            // the diagnostic names which (`element 0 of the field`); the tuple-literal
+            // cells were silent while nothing named them.
+            // With no enclosing store named, a member is still a SLOT (`@FR-N-Reserve`, and
+            // `@FR-L-Tuple` lays it out as a field), so a narrow one keeps `@FR-N-Store`'s hard
             // error: `never_error` defaulted to true here, and `t: (integer, u8) = (1, x as
-            // u8?)` warned and stored null into the non-null `u8` (loft#1815).  Only a narrow
+            // u8?)` warned and stored null into the non-null `u8`.  Only a narrow
             // integer member is affected — a heap member never escalates either way.
             let (what, at, lenient, dense) = match self.store_ctx.last() {
                 Some(c) => (c.what.clone(), c.at, c.never_error, c.dense),
@@ -1590,7 +1590,7 @@ impl Parser {
             // `@FR-N-Reserve` — and so is one whose member meets a slot that BOUNDS it: an
             // `integer?` member stored into a `u8?` one keeps the same stack word, so nothing
             // above rebuilt it, and `(255, 1)` held as `(integer?, integer)` read `255` out of
-            // the `u8?` member it was stored into (loft#2074).  The member's own `convert`
+            // the `u8?` member it was stored into.  The member's own `convert`
             // applies the guard.
             if all_compatible
                 && !literal
@@ -1663,7 +1663,7 @@ impl Parser {
                 // types re-derives the SAME def the value is stored in, and each member's
                 // declared type is what tells the unboxer to read a tagged slot through its
                 // tag.  Offsets and types then come from one def, which is the same rule the
-                // write side answers (loft#1134).
+                // write side answers.
                 let dst_elems = match should {
                     Type::Tuple(elems) => elems.clone(),
                     _ => self.stored_tuple_elements(is_type),
@@ -1736,7 +1736,7 @@ impl Parser {
         // (`OpGetEnum` @ offset 0, which has the rec==0 null-record guard, so an
         // ABSENT lookup result — rec 0 — reads disc 0 = not present), mirroring the
         // inline branch of `null_check_builder`.  Without this the raw nullable
-        // DbRef reaches the bool context and native emits `(DbRef) as u8` (E0605);
+        // DbRef reaches the bool context and native emits `(DbRef) as u8`;
         // a dense `Reference` lookup gets `OpConvBoolFromRef` on the same path.
         if let (Type::Enum(enum_d, true, _), Type::Boolean) = (is_type, should)
             && self.data.def(*enum_d).name.starts_with("__nullable<")
@@ -1856,7 +1856,7 @@ impl Parser {
         {
             // `@FR-T-Ref-Src` — a vector element or a struct field of tuple type, read with
             // its address: the parameter names that record, through a borrowed work-ref as
-            // any `&S` argument that is not a variable is passed (loft#1883).
+            // any `&S` argument that is not a variable is passed.
             if !self.first_pass
                 && let Some(dbref) = Self::stored_tuple_dest(code)
                 && dbref.is_place_read(&self.data)
@@ -1896,7 +1896,7 @@ impl Parser {
             }
             return true;
         }
-        // loft#1372 — matched through the SLOT.  A `&τ?` parameter's referent is
+        // Matched through the SLOT.  A `&τ?` parameter's referent is
         // `Optional(τ)` while the argument expression reads as plain `τ` (`Optional(τ)`
         // shares `τ`'s storage, and the read yields the base), so an exact comparison
         // answered no and the argument was passed BY VALUE with no `OpCreateStack` — the
@@ -2146,10 +2146,10 @@ impl Parser {
         // once `T` is concrete, exactly as loft#1016 does for that declaration's DEFAULT
         // and loft#1020 for its `== null`.  Re-running the same dispatch rather than
         // answering here is what keeps one spelling of "what is `τ`'s null?" — minting a
-        // second is the defect loft#1014 was.  The wrapped sentinel keeps the template's
+        // second would answer it twice (`formal/types.md`).  The wrapped sentinel keeps the template's
         // own IR as well-formed as it was — a template is type-checked and slot-allocated
         // even though it never runs — and the rewrite discards it.
-        // loft#1372 — a bare `null` written THROUGH a `&` link is a null value of the SLOT
+        // A bare `null` written THROUGH a `&` link is a null value of the SLOT
         // (`@FR-C-Ref` on the write side: a `&τ` reads and writes as its referent).  Asked
         // against the LINK type, no `OpConv…FromNull` returns a `&integer?`, the conversion
         // failed, and the whole store was dropped in silence — `q = null` through a link
@@ -2274,9 +2274,8 @@ impl Parser {
     /// rather than as the fresh value it is. A borrow crossing a function
     /// return is then delivered as one, and the return-buffer machinery renames its
     /// source onto `__retbuf`: a text local retyped to the record type and sharing
-    /// its slot (loft#867 — the #306 guard then SIGSEGV on the interpreter, four
-    /// rustc E0308s on native), or a lifted temp bound as the buffer with the cast's
-    /// value dropped on the floor (loft#866 — an empty vector, silently).
+    /// its slot, or a lifted temp bound as the buffer with the cast's value dropped on the
+    /// floor (an empty vector, silently).
     ///
     /// The return-buffer decisions run on PASS 1 and freeze the signature, so this
     /// must be set on both passes. A pass-2-only correction arrives after the text
@@ -2432,7 +2431,7 @@ impl Parser {
             {
                 return true;
             }
-            // loft#824 — the mirror of that arm, on the argument side.  `convert` peels a
+            // `@FR-C-Ref` — the mirror of that arm, on the argument side.  `convert` peels a
             // `RefVar` SOURCE before deciding (a `&τ` value satisfies whatever `τ` does),
             // and this predicate has to answer the same question or the two disagree.  They
             // did: `len(h)` on `h: &hash<Row[id]>` needs no conversion op — a bare
@@ -2460,7 +2459,7 @@ impl Parser {
             // positions all accept `Named { … }` where a `Tagged` is declared, so a
             // predicate that answers *"may this value satisfy that slot"* has to say the
             // same — asked from a fourth position it said no, and the caller then read a
-            // legal value as unrelated to the slot it was going into (loft#1215).
+            // legal value as unrelated to the slot it was going into (`@FR-C-Var`).
             if let (Type::Reference(v_nr, _), Type::Enum(e_nr, _, _)) = (test_type, should)
                 && self.data.def_type(*v_nr) == crate::data::DefType::EnumValue
                 && self.data.def(*v_nr).parent == *e_nr
@@ -2642,7 +2641,7 @@ impl Parser {
                     )
                 };
                 // @C101 — the program's type shadows a standard-library one wherever the bare
-                // name is written; `std::` names the standard library's (loft#1882).
+                // name is written; `std::` names the standard library's.
                 let std_cure = if self.data.def(have_nr).source == crate::data::STD_SOURCE
                     || self.data.def(want_nr).source == crate::data::STD_SOURCE
                 {

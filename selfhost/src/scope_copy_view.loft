@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/copy_view.rs` transcribed: `@FR-R-CopyView`, a read-only copy of a record nothing can
+// `@FR-R-CopyView`: a read-only copy of a record nothing can
 // disturb is a view of it.  A plain bind `t = a` becomes `t = OpGetField(a, 0, tp)`, a join's
 // arms drop their `__lift_N` copies, and the walk clause makes a cursor rebound only to a child
 // of itself a view of what it walks; `t`'s deps name its sources, and frees for the elided
-// copies are stripped.  Run by `check` on the settled body after `literal_append`.
+// copies are stripped.  Run by `check` on the settled body after `literal_append`.  Part of the
+// scope and lifetime tracker (@I60).
 
 use ir;
 use scope_fn;
@@ -21,7 +22,7 @@ struct Cx {
   get_field: integer
 }
 
-// port: const_fn.rs fn free_ops
+// The ops that release a buffer, by def number: a mention inside one is not a use.
 fn free_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
   for n in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefUnlessEntry", "OpFreeRecordIn"] {
@@ -45,7 +46,10 @@ fn sources(s: Shape) -> vector<integer> {
   if s.plain >= 0 { [s.plain] } else { s.srcs }
 }
 
-// port: copy_view.rs fn rewrite — every admitted copy of the body; `f` is changed in place.
+// Every admitted copy of the body; `f` is changed in place.  A
+// bind of a record copies it (@FR-B-Copy); where `t` is only read and nothing in its live range
+// can disturb its sources, no program can tell the copy from a view.  Decided on the settled IR,
+// beside @FR-R-Const, and spelled in the IR so both backends read it.
 pub fn rewrite(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_COPY_VIEW") != null {
     return code;
@@ -100,7 +104,8 @@ fn candidates(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, ts: vector<in
   }
 }
 
-// port: copy_view.rs fn shape_of
+// The shape of a right-hand side the rewrite admits: a plain variable, or a join whose arms each
+// bind and answer a lift.
 fn shape_of(rhs: ir::Node) -> Shape? {
   match scope_fn::unspan(rhs) {
     NdVar { n: a } => Shape { plain: a, lifts: [], srcs: [] },
@@ -112,7 +117,7 @@ fn shape_of(rhs: ir::Node) -> Shape? {
   }
 }
 
-// port: copy_view.rs fn join_arms — an arm `{ L = a; L }`, or a nested `if` of such arms.
+// An arm `{ L = a; L }`, or a nested `if` of such arms.
 fn join_arms(arm: ir::Node, out: Shape) -> boolean {
   match scope_fn::unspan(arm) {
     NdBlock { block } => {
@@ -141,7 +146,9 @@ fn join_arms(arm: ir::Node, out: Shape) -> boolean {
   }
 }
 
-// port: copy_view.rs fn record_of — the plain record `tp` holds (-1 for a nullable one or none).
+// The plain record `tp` holds (-1 for a nullable one or none).
+// The nullability question is asked on its own (@FR-N-Shape): a `τ?` keeps its copy, since a view
+// of an absent record would have to answer the absence the copy's store answered.
 fn record_of(t: ir::TypeT) -> integer {
   match t {
     TyReference { n } => n,
@@ -156,13 +163,13 @@ fn record_deps(t: ir::TypeT) -> vector<integer> {
   }
 }
 
-// port: copy_view.rs fn owned_record — a plain record with no deps.
+// A plain record with no deps.
 fn owned_record(f: ir::Function, v: integer) -> integer {
   t = scope_fn::tp(f, v);
   if record_of(t) >= 0 && len(record_deps(t)) == 0 { record_of(t) } else { -1 }
 }
 
-// port: copy_view.rs fn admit — the record type `t` holds, -1 for a decline.
+// The record type `t` holds, -1 for a decline.
 fn admit(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, shape: Shape) -> integer {
   if scope_fn::is_argument(f, t) || scope_fn::is_captured(f, t) {
     return -1;
@@ -204,6 +211,8 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
     if record_of(scope_fn::tp(f, a)) != rd {
       return -1;
     }
+    // A parameter source is @FR-R-ValueRecord's: a small record parameter crosses the call as a
+    // tuple of its fields, so a view would need the store the tuple removed.
     if scope_fn::is_argument(f, a) {
       return -1;
     }
@@ -226,7 +235,8 @@ fn admit(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
   rd
 }
 
-// port: copy_view.rs fn roots_are_parameters
+// Does every dep chain of `a` end in a parameter (or is `a` one), so the record it views lives in a
+// store the caller owns for the whole call?
 fn roots_are_parameters(f: ir::Function, a: integer) -> boolean {
   seen: vector<integer> = [];
   stack: vector<integer> = [a];
@@ -254,7 +264,7 @@ fn roots_are_parameters(f: ir::Function, a: integer) -> boolean {
   true
 }
 
-// port: copy_view.rs fn set_counts, for one variable — its `Set`s but a null init.
+// How many times `n` sets `v`, a null init not counted.
 fn set_count(n: ir::Node, v: integer) -> integer {
   k = match n {
     NdSet { var, inner } => if var == v && !(scope_fn::unspan(inner) is NdNull) { 1 } else { 0 },
@@ -273,7 +283,7 @@ fn is_free(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node) -> boolean {
   }
 }
 
-// port: copy_view.rs fn non_free_mentions — reads and non-null `Set`s of `x` but as a free's
+// Reads and non-null `Set`s of `x` but as a free's
 // operand (a span and the node under it each count, as Rust's walk counts them).
 fn non_free_mentions(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, x: integer) -> integer {
   if is_free(b, f, cx, n) {
@@ -291,7 +301,7 @@ fn non_free_mentions(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, x: int
   k
 }
 
-// port: parser/work_buffer.rs fn is_scalar_accessor
+// A getter or setter of a scalar at a place: the place is consumed, never kept.
 fn is_scalar_accessor(nm: text) -> boolean {
   for x in ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetCharacter", "OpGetSingle", "OpGetFloat", "OpGetByte", "OpGetByteNullable", "OpGetEnum", "OpGetBoolean", "OpGetShort", "OpGetShortRaw", "OpGetShortSpare", "OpGetShortFull", "OpSetInt", "OpSetInt4", "OpSetInt4Raw", "OpSetCharacter", "OpSetSingle", "OpSetFloat", "OpSetByte", "OpSetByteNullable", "OpSetShort", "OpSetShortRaw", "OpSetEnum", "OpSetBoolean"] {
     if x == nm {
@@ -301,7 +311,8 @@ fn is_scalar_accessor(nm: text) -> boolean {
   false
 }
 
-// port: copy_view.rs fn only_read
+// Is every mention of `t` a read (the first operand of a scalar getter, possibly through field
+// projections) or an operand of a free the rewrite removes?
 fn only_read(b: ir::Bundle, f: ir::Function, cx: Cx, node: ir::Node, t: integer, under: boolean) -> boolean {
   u = scope_fn::unspan(node);
   match u {
@@ -332,7 +343,7 @@ fn only_read(b: ir::Bundle, f: ir::Function, cx: Cx, node: ir::Node, t: integer,
   true
 }
 
-// port: copy_view.rs fn live_range — the statements after `t`'s first `Set` to its last
+// The statements after `t`'s first `Set` to its last
 // mention, in the block that binds it; null when `t` is mentioned outside them.
 fn live_range(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer) -> vector<ir::Node>? {
   found = find_bind(code, t);
@@ -391,7 +402,7 @@ fn find_bind(n: ir::Node, t: integer) -> Found? {
   null
 }
 
-// port: copy_view.rs struct Reach — can a value of `t` hold a record of type `rd`?
+// Can a value of `t` hold a record of type `rd`?
 fn reaches(b: ir::Bundle, t: ir::TypeT, rd: integer, seen: vector<integer>) -> boolean {
   match t {
     TyOptional { inner } => return reaches(b, inner, rd, seen),
@@ -420,7 +431,7 @@ fn reaches(b: ir::Bundle, t: ir::TypeT, rd: integer, seen: vector<integer>) -> b
   false
 }
 
-// port: data.rs fn heap_def_nr — through `base()`, -1 for none.
+// The record definition a heap type names, through `base()`; -1 for none.
 fn heap_def_nr(t: ir::TypeT) -> integer {
   match scope_fn::base(t) {
     TyReference { n } => n,
@@ -429,7 +440,7 @@ fn heap_def_nr(t: ir::TypeT) -> integer {
   }
 }
 
-// port: data.rs fn heap_dep `.is_some()` — through `base()`.
+// Is `t`, through `base()`, a heap type: one that carries a dep list?
 fn has_heap_dep(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyReference => true,
@@ -458,7 +469,7 @@ fn arg_reaches(b: ir::Bundle, f: ir::Function, cx: Cx, a: ir::Node, rd: integer)
   }
 }
 
-// port: copy_view.rs fn disturbs — why statement `s` may disturb a record of type `rd`, "" for
+// Why statement `s` may disturb a record of type `rd`, "" for
 // none.
 fn disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, rd: integer) -> text {
   if n is NdSpan {
@@ -507,7 +518,7 @@ fn disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args: vect
   ""
 }
 
-// port: copy_view.rs fn apply — rewrite the admitted bind of `t` into a view and strip frees
+// Rewrite the admitted bind of `t` into a view and strip frees
 // for the elided copies.
 fn apply(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, shape: Shape, rd: integer) -> ir::Node {
   tp_nr = b.data.definitions[rd]!.known_type;
@@ -523,7 +534,8 @@ fn apply(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, sha
   out
 }
 
-// The BIND is rewritten, never `t`'s null-init: the first non-null `Set(t, …)` in walk order.
+// The BIND is rewritten, never `t`'s null-init: the first non-null `Set(t, …)` in walk order.  A
+// view of a loop variable declared ahead of the loop that binds it keeps its bind (loft#2265).
 fn view_bind(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, t: integer, shape: Shape, tp_nr: integer, done: vector<boolean>) -> ir::Node {
   if done[0] {
     return n;
@@ -568,7 +580,7 @@ fn join_view(rhs: ir::Node, lifts: vector<integer>) -> ir::Node {
   }
 }
 
-// port: copy_view.rs fn rewrite_arm
+// `arm` with each `{ L = a; L }` of a lift in `lifts` replaced by `a`.
 fn rewrite_arm(arm: ir::Node, lifts: vector<integer>) -> ir::Node {
   u = scope_fn::unspan(arm);
   match u {
@@ -587,7 +599,7 @@ fn rewrite_arm(arm: ir::Node, lifts: vector<integer>) -> ir::Node {
   arm
 }
 
-// port: copy_view.rs fn strip — every statement that frees one of `dead` or null-inits one.
+// Every statement that frees one of `dead` or null-inits one.
 fn strip(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, dead: vector<integer>) -> ir::Node {
   m = n;
   match n {
@@ -617,7 +629,7 @@ fn def_named(b: ir::Bundle, f: ir::Function, cx: Cx, d: integer, nm: text) -> bo
   ir_pass_tree::def_name(b, d) == nm
 }
 
-// port: copy_view.rs fn is_self_step — `OpRefFromChildRec(OpGetField(t, …))`.
+// `OpRefFromChildRec(OpGetField(t, …))`.
 fn is_self_step(b: ir::Bundle, f: ir::Function, cx: Cx, rhs: ir::Node, t: integer) -> boolean {
   match scope_fn::unspan(rhs) {
     NdCall { def_nr, args } => {
@@ -633,7 +645,7 @@ fn is_self_step(b: ir::Bundle, f: ir::Function, cx: Cx, rhs: ir::Node, t: intege
   }
 }
 
-// port: copy_view.rs fn walk_record — the record a walk cursor holds, nullable or not; -1 none.
+// The record a walk cursor holds, nullable or not; -1 none.
 fn walk_record(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => walk_record(inner),
@@ -680,7 +692,7 @@ fn other_set(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, p: integer, t:
   false
 }
 
-// port: copy_view.rs fn step_locals — null for a decline.
+// Null for a decline.
 fn step_locals(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, rd: integer) -> vector<integer>? {
   found: vector<integer> = [];
   self_step_sets(b, f, cx, code, t, found);
@@ -700,7 +712,8 @@ fn step_locals(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: intege
   found
 }
 
-// port: copy_view.rs fn steps_inside
+// A step local views what its cursor views, so it lives inside the cursor's live range: is every
+// mention of each one there?
 fn steps_inside(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, range: vector<ir::Node>, steps: vector<integer>) -> boolean {
   for p in steps {
     inside = 0;
@@ -740,14 +753,14 @@ fn source_sets(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, t: integer, 
   }
 }
 
-// port: copy_view.rs fn walk_sources — null for a decline.
+// Null for a decline.
 fn walk_sources(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, steps: vector<integer>) -> vector<integer>? {
   out = Sources { srcs: [], steps: 0, ok: true };
   source_sets(b, f, cx, code, t, steps, out);
   if out.ok && out.steps > 0 && len(out.srcs) > 0 { out.srcs } else { null }
 }
 
-// port: copy_view.rs fn walk_only_read — `w` the owner witness (-1 none), `into` the cursor of a
+// Is every mention of `t` a read?  `w` is the owner witness (-1 none), `into` the cursor of a
 // step local (-1 none).
 fn walk_only_read(b: ir::Bundle, f: ir::Function, cx: Cx, node: ir::Node, t: integer, w: integer, into: integer, under: boolean) -> boolean {
   u = scope_fn::unspan(node);
@@ -814,7 +827,8 @@ fn rebinds_or_frees(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, a: inte
   false
 }
 
-// port: copy_view.rs fn walk_source_ok
+// A source the walk may view: the caller's records, a parameter whose record holds out-of-line
+// children, or an owner local the walk's live range neither rebinds nor frees.
 fn walk_source_ok(b: ir::Bundle, f: ir::Function, cx: Cx, rd: integer, a: integer, range: vector<ir::Node>) -> boolean {
   t = scope_fn::tp(f, a);
   if walk_record(t) != rd {
@@ -844,7 +858,7 @@ struct WalkCx {
   rd: integer
 }
 
-// port: copy_view.rs fn walk_disturbs — "" for none.
+// What in `n` disturbs the walk's sources in its live range, as a reason; "" for nothing.
 fn walk_disturbs(b: ir::Bundle, f: ir::Function, cx: Cx, n: ir::Node, wx: WalkCx, sources: vector<integer>) -> text {
   if n is NdSpan {
     return walk_disturbs(b, f, cx, scope_fn::unspan(n), wx, sources);
@@ -908,7 +922,8 @@ fn walk_disturbs_call(b: ir::Bundle, f: ir::Function, cx: Cx, op: integer, args:
   disturbs_call(b, f, cx, op, args, wx.rd)
 }
 
-// port: copy_view.rs fn walk_clause
+// The walk clause: every candidate a verdict admits reads its records in place instead of copying
+// them.
 fn walk_clause(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node) -> ir::Node {
   if env_variable("LOFT_NO_COPY_VIEW_WALK") != null {
     return code;
@@ -1020,7 +1035,8 @@ fn walk_verdict(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integ
   Walk { rd: rd, sources: srcs!, steps: steps! }
 }
 
-// port: copy_view.rs fn apply_walk
+// `code` with walk candidate `t` and its step locals reading in place: their binds rewritten, their
+// witnesses and frees removed.
 fn apply_walk(b: ir::Bundle, f: ir::Function, cx: Cx, code: ir::Node, t: integer, wk: Walk) -> ir::Node {
   tp_nr = b.data.definitions[wk.rd]!.known_type;
   out = walk_binds(b, f, cx, code, t, tp_nr);
@@ -1064,7 +1080,7 @@ fn names_w(n: ir::Node, w: integer) -> boolean {
   scope_fn::reads_var(n, w)
 }
 
-// port: copy_view.rs fn strip_mentions — `about`: a statement ABOUT the witness `w`.
+// Is `op` a statement ABOUT the witness `w`?
 fn about(op: ir::Node, w: integer) -> boolean {
   match scope_fn::unspan(op) {
     NdSet { var: y } => y == w,

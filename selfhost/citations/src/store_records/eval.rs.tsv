@@ -1,3 +1,6 @@
-uncarried	23
+uncarried	0
 port	selfhost/src/store_records_call.loft
 port	selfhost/src/store_records_eval.loft
+registered	@FR-O-Witness	the port owes it: the store records' fresh copy for a witnessed local's rebind; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2831	the port owes it: the store records' fn-ref borrow on a bind to a factory's answer, and `check_fn_lambda`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2907	the port owes it: the store records' points a bind or a call answering its argument carries, and element hosts; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

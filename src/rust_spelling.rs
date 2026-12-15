@@ -6,7 +6,7 @@
 //! How a loft type is spelled in the Rust the native generator emits.  The generator asks it
 //! at every declaration; the parser asks it too — a fn-ref call's dispatch arms are the
 //! definitions whose Rust signature matches (`fnref`) — so it sits in the core layer with
-//! the types it spells (@PLN191).
+//! the types it spells.
 
 use crate::data::{Context, Type};
 
@@ -39,7 +39,7 @@ pub fn rust_type(tp: &Type, context: &Context) -> String {
         // explicit `as u16` / `as u8` cast (see `narrow_int_cast`).
         //
         // WHICH narrow type is `native_narrow_int`'s answer, shared with `narrow_int_cast` so
-        // the signature and the cast at the return site cannot disagree (loft#1255).
+        // the signature and the cast at the return site cannot disagree.
         Type::Integer(s)
             if context == &Context::Result && native_narrow_int(s).is_some() =>
         {
@@ -108,7 +108,8 @@ pub fn rust_type(tp: &Type, context: &Context) -> String {
         // null sentinel alongside the full value range (`u8?` must keep 255-as-value
         // distinct from null). Non-Result contexts already map a narrow Integer to i64,
         // so this only corrects the Result (function-return) signature to match the i64
-        // the body yields — else a `-> u8` header over a `return <i64>` body is rustc E0308.
+        // the body yields — else a `-> u8` header over a `return <i64>` body is a rustc type
+        // mismatch.
         Type::Optional(inner) if matches!(inner.base(), Type::Integer(_)) => {
             return "i64".to_string();
         }
@@ -137,8 +138,8 @@ pub(crate) fn link_base_type(inner: &Type) -> String {
 /// Every `&τ` PARAMETER is a raw `*mut T` on native, as every local link is.  `(B-Ref-Alias)`
 /// lets one place reach a call through two `&` parameters (`add2(x, x)`, `twice(m, m)`,
 /// `add2(v[i], v[j])` with `i == j`), and a `&mut T` parameter promises Rust the opposite:
-/// two of them to one local is a borrow error (E0499), and to one store place undefined
-/// behaviour (loft#1605, loft#2136).  A raw pointer may alias, so a local, a link and a
+/// two of them to one local is a borrow error, and to one store place undefined
+/// behaviour.  A raw pointer may alias, so a local, a link and a
 /// forwarded parameter all pass as one pointer, and a rebind through one parameter is seen
 /// through the other.
 #[must_use]
@@ -160,18 +161,18 @@ pub(crate) fn is_raw_scalar_ref(tp: &Type) -> bool {
 /// does not.  A body of `350` came back as `94` on `--native` and `350` on `--interpret`,
 /// silently, on every build back to the last release; `limit(70000, 70100)` is the cell that
 /// shows it is not a u8-vs-u16 boundary question at all, since a 101-wide range picked `u8`
-/// for a five-digit number (loft#1255).
+/// for a five-digit number.
 ///
-/// `formal/layout.md` is why the answer is the values: the packed encoding is a STORAGE fact,
+/// `@FR-L-Narrow-Decode` is why the answer is the values: the packed encoding is a STORAGE fact,
 /// so the span belongs to `bytes_for_range` and never to a register.  A value in flight is
 /// its plain number, which is what the interpreter's i64 slot already does.
 pub(crate) fn native_narrow_int(s: &crate::data::IntegerSpec) -> Option<&'static str> {
     // ⚠ A NULLABLE spec never reaches here — `rust_type`'s Result arms peel the `Optional`
-    // first — which is what makes the declared range the whole answer.  Between loft#1634 and
-    // C127 a non-nullable spec that left a code spare inside its width carried one more value
+    // first — which is what makes the declared range the whole answer.  Before C127 a
+    // non-nullable spec that left a code spare inside its width carried one more value
     // in flight than its range held (the null its overflow answered), so this returned `None`
     // for those; C127 retired that null, so the range is again exactly what a value of the
-    // type can be.  loft#1634's guard keeps the cell either way: what changes is the value
+    // type can be.  The cell's guard holds either way: what changes is the value
     // every frame boundary must agree on, from null to the type's default.
     let (min, max) = (i64::from(s.min), s.max);
     if min >= 0 && max <= 255 {

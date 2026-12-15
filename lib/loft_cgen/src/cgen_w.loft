@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/c/body.rs`'s writer state: one function's writer (`FnWriter`, here
+// @PLN91 strand 12 — the function writer's state: one function's writer (`FnWriter`, here
 // `W`) with the records its rules keep, a C expression and its kind (`E`, `K`), and the leaf
 // routines over them — a shape's C type and null, a line, a temporary, the conversions
-// (`as_int` …), the range proof's questions.  The unit's context (`Cx`) is `src/c/mod.rs`'s,
+// (`as_int` …), the range proof's questions.  The unit's context (`Cx`) is
 // in `cgen.loft`.
 
 use ir;
@@ -269,7 +269,8 @@ pub struct W {
   names: vector<text>,
   params: vector<boolean>,
   // Each parameter's declaration by variable ("" for a local), for a `parallel` arm that reads
-  // one; the arms' functions written so far (`FnWriter::arm_fns`).
+  // one; the arms' functions written so far (`FnWriter::arm_fns`), each `parallel` arm a
+  // function of its own that the site runs on threads at once (`@FR-C-Arms`).
   param_decls: vector<text>,
   arm_fns: vector<ArmFn>,
   // The function's facts as `opt_range` reads them.
@@ -385,7 +386,9 @@ pub struct W {
   windows: vector<Window>,
   text_windows: vector<TextWindow>,
   file_holds: vector<FileHold>,
-  // The function's length locals, `[n0, v0, …]`, and whether they were asked yet.
+  // The function's length locals, `[n0, v0, …]` — the locals `@FR-N-Index` trusts as a
+  // vector's length, shared with `@FR-R-InRange`, which `@FR-R-Base`'s counter clause reads —
+  // and whether they were asked yet.
   length_locals: vector<integer>,
   length_asked: boolean,
   grid_facts: vector<GridFact>,
@@ -523,7 +526,8 @@ pub fn cx_params(params: vector<text>) -> text {
 }
 
 // A function epilogue's place in the body while it is being written (`EPILOGUE_MARK`): a line
-// no C statement can be, replaced by the frees when the function is assembled.
+// no C statement can be, replaced by the frees when the function is assembled — a `return`
+// inside a loop comes before temporaries a later statement of that loop declares (loft#2313).
 EPILOGUE_MARK = "@@loft-epilogue@@";
 
 // A text variable this function holds as a `loft_text` (`text_held`): a local that is no view.

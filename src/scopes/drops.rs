@@ -41,7 +41,7 @@ impl Scopes<'_> {
     pub(super) fn scope_end_drop(&self, function: &Function, v: u16, data: &Data) -> Option<Value> {
         // Two facts stop a release, and both are read.  `drop_transferred` holds the
         // hand-offs made on EVERY path, so a variable in it releases nothing.  A variable a copy
-        // in a branch arm stops (loft#1515: its source, or its destination when the copy is off
+        // in a branch arm stops (`@FR-H-Spent`: its source, or its destination when the copy is off
         // a parameter) keeps its release and guards it on the flag that records whether that
         // copy ran — the copy never enters the static set, so a later unconditional hand-off of
         // the same variable still reaches it here.
@@ -59,7 +59,7 @@ impl Scopes<'_> {
     /// The scope-end hook for `v` at THIS exit, or `None` where the exit has already placed it.
     ///
     /// One home for the two ways a hook can already be accounted for at a sweep: the per-arm
-    /// rewrite of loft#1515 shape 2 put it inside the arms of a join, where the arm is the
+    /// rewrite of a join-return (`@FR-H-Spent`) put it inside the arms of a join, where the arm is the
     /// path; and the ordinary case, where [`Self::scope_end_drop`] answers with whatever skip
     /// this exit's own copy earned. Kept together because every one of the four release legs
     /// in [`Self::get_free_vars`] must ask the same question — a leg that asked only the
@@ -442,7 +442,7 @@ impl Scopes<'_> {
     ///
     /// The promoted local IS the caller's buffer, so every rebind refills that one store in
     /// place — a call copies into it or is handed it, a literal or `[]` clears it
-    /// (`OpClearVector`) and appends — and the old elements go with no hook (`(H-Drop-Not)`).
+    /// (`OpClearVector`) and appends — and the old elements go with no hook (`@FR-H-Drop-Not`).
     /// They are copied into a fresh vector before the statement (`OpAppendVector` takes their
     /// heap along) and released from the copy after the new value, which `waits` for the
     /// statement's end when the statement is a clear that its literal fills after.  The FIRST
@@ -577,7 +577,7 @@ impl Scopes<'_> {
     /// `OpDrop` runs *"when the value's OWNER dies"* (INTERFACES.md), and a reassignment is
     /// that death for the record it displaces: its store is freed (a displaced free) or
     /// rebuilt in place, and either way the resource it held is gone with no hook run.  A
-    /// file opened into a local that is later reassigned was never closed (loft#1362).
+    /// file opened into a local that is later reassigned was otherwise never closed.
     ///
     /// The release is taken on a SNAPSHOT: a fresh temp is deep-copied from `v` before the
     /// statement (null-safe — nothing is copied from an absent local), and the hook runs on
@@ -666,7 +666,7 @@ impl Scopes<'_> {
             ),
         ]);
         // A source whose per-path copy ran has handed this record's resource to that copy
-        // (loft#1515): no snapshot on that path, so the release after the statement finds
+        // (`@FR-H-Spent`): no snapshot on that path, so the release after the statement finds
         // nothing.  The flag is read HERE, before the statement, because the same statement
         // resets it to `false` before that release runs.
         let take = v_if(live, snapshot, Value::Null);
@@ -701,8 +701,7 @@ impl Scopes<'_> {
 /// COMPUTES the fact.  The ownership model decides per binding whether this scope owns the
 /// value and whether it dies here, which is what puts an `OpFreeRef` in this list; a
 /// returned or borrowed value is already excluded, and the early-`return`, `break` and
-/// return-out-of-a-loop paths are already handled here (loft#731 exists because a hand-
-/// rolled version of exactly those went wrong).  So the drop DERIVES from the borrow model
+/// return-out-of-a-loop paths are already handled here.  So the drop DERIVES from the borrow model
 /// rather than sitting beside it: there is one answer to "when does this run", not two that
 /// can drift.
 ///
@@ -738,10 +737,10 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // `Reference` here is why an enum's cascade was synthesized and then never called
         // (@PLN139 stage D).
         Type::Reference(d, _) | Type::Enum(d, true, _) => data.drop_cascade_nr(*d),
-        // `@FR-H-Drop` / D-heap-13 (loft#1551) — and reading only those two is why a COLLECTION a call
+        // `@FR-H-Drop` / D-heap-13 — and reading only those two is why a COLLECTION a call
         // answers released nothing: its backing is the callee's return buffer, typed as the
-        // bare collection, so this gate turned it away.  `(H-Move)` makes `d = mkv()` a move
-        // and `(H-Drop)` owes its elements a release at the owner's scope end.
+        // bare collection, so this gate turned it away.  `@FR-H-Move` makes `d = mkv()` a move
+        // and `@FR-H-Drop` owes its elements a release at the owner's scope end.
         //
         // The cascade called is the COLLECTION's own (`collection_def_nr`), not the wrapper
         // record's, and that is measured rather than stylistic: handing the wrapper's
@@ -752,7 +751,7 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // than an offset).  A collection cascade walks `self`, so one IR releases on both.
         Type::Vector(elem, _) => data.drop_cascade_nr(data.collection_def_nr(elem)),
         // loft#1601, @FR-G-Hold — a keyed collection whose records hold a generator releases
-        // their frames through its type's walk; its records run no hook (`(H-Drop-Not)`).
+        // their frames through its type's walk; its records run no hook (`@FR-H-Drop-Not`).
         keyed if data.keyed_holds_generator(keyed) => data.def_nr(&data.keyed_frames_name(keyed)),
         _ => return None,
     };
@@ -760,8 +759,8 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         return None;
     }
     // D-heap-13 — the cascade runs over the BINDING the buffer delivered to, where there is
-    // one.  `(H-Drop)` names the owner, and for a collection a call answers that is the
-    // author's local: `(H-Move)` places the fresh result where it is produced.  It also has
+    // one.  `@FR-H-Drop` names the owner, and for a collection a call answers that is the
+    // author's local: `@FR-H-Move` places the fresh result where it is produced.  It also has
     // to be the local for the release to happen at all on the INTERPRETER, and that is
     // measured: `OpDatabase`'s reuse arm claims a FRESH record in the cleared store there
     // while native re-establishes record 1, so after the callee fills it the caller's buffer
@@ -813,12 +812,12 @@ pub(super) fn scope_hook_var(op: &Value, data: &Data) -> Option<u16> {
 }
 
 /// `@FR-H-Drop` / D-heap-13 — the local a return BUFFER delivered its collection to: the one
-/// whose type borrows `buffer` and is a collection itself.  `(H-Move)` places a fresh call
+/// whose type borrows `buffer` and is a collection itself.  `@FR-H-Move` places a fresh call
 /// result where it is produced, so that local is the owner whose scope end the hook belongs to.
 ///
 /// `None` unless there is exactly one.  Two bindings naming one buffer cannot both be the
-/// owner `(H-Drop)` asks for, and releasing through a guess would double a drop — which
-/// `(H-Drop)` rules out more firmly than it rules out losing one — so the ambiguous case
+/// owner `@FR-H-Drop` asks for, and releasing through a guess would double a drop — which
+/// `@FR-H-Drop` rules out more firmly than it rules out losing one — so the ambiguous case
 /// keeps the buffer as the subject and behaves as it did before.
 pub(super) fn delivered_binding(function: &Function, buffer: u16) -> Option<u16> {
     // A hidden RETURN buffer only (`__ref_N`).  A local's own `__vdb_N` backing already
@@ -851,7 +850,7 @@ pub(super) fn delivered_binding(function: &Function, buffer: u16) -> Option<u16>
 ///
 /// A record type with no cascade releases nothing.  A CLOSURE record's rebuild releases the
 /// stores its previous run adopted only where every capture has an owner witness, and that is
-/// the rebuild PREFIX's to do (`@FR-L-CapRebind`, loft#1388).  A capture with none — a vector,
+/// the rebuild PREFIX's to do (`@FR-L-CapRebind`).  A capture with none — a vector,
 /// which may be a call buffer the frame rotates and writes again on the next pass — stays the
 /// frame's.  So a closure record snapshots only when its cascade has HOOKS to run (a droppable
 /// capture's walk, loft#1606).

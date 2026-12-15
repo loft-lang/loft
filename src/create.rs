@@ -134,7 +134,7 @@ pub fn generate_layout_to(data: &Data, path: &str) -> std::io::Result<String> {
 /// Write `op_layout.rs` content to an arbitrary writer (no rustfmt): the loft name of every
 /// operator slot, in slot order, and the two class sizes `Data::op_code` numbers a
 /// declaration from.  Its own file because `Data` (core) and the stdlib check read them,
-/// and the table they describe sits in the interpreter, above both (@PLN191).
+/// and the table they describe sits in the interpreter, above both.
 /// # Errors
 /// When the writer reports an error.
 pub fn generate_layout_into(data: &Data, into: &mut dyn Write) -> std::io::Result<()> {

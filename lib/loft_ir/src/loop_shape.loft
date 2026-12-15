@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the C generator in loft: the shape of a counted `for` loop in the IR
-// (src/loop_shape.rs): its counters and its stop guard.  A pure reading of the tree the parser
+// @PLN91 strand 12 — the C generator in loft: the shape of a counted `for` loop in the IR:
+// its counters and its stop guard.  A pure reading of the tree the parser
 // lowered.
+// Part of the native C generator (`@I68`).
 
 use ir;
 
@@ -71,9 +72,9 @@ fn break_test(v: ir::Node) -> ir::Node? {
   }
 }
 
-// The `if index == hi { break }` an INCLUSIVE range emits before its step — the stop decided
-// on the value just yielded, so `hi + 1` never has to exist.  Recognised by shape: the range's
-// own test compares with `OpLtInt` / `OpLeInt`; only the stop guard is `==`.
+// The `if index == hi { break }` an INCLUSIVE range emits before its step (loft#1525) — the stop
+// decided on the value just yielded, so `hi + 1` never has to exist.  Recognised by shape: the
+// range's own test compares with `OpLtInt` / `OpLeInt`; only the stop guard is `==`.
 fn is_inclusive_stop_guard(v: ir::Node, defs: vector<ir::Definition>) -> boolean {
   cond = break_test(v) ?? return false;
   call_arity(cond) == 2 && call_name(defs, cond) == "OpEqInt"

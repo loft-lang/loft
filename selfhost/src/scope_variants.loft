@@ -2,13 +2,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@PLN239` P4 S4–S5c — `src/variants.rs` transcribed: one compiled body per use of a call.
+// `@PLN239` P4 S4–S5c — one compiled body per use of a call.
 // A call site names one body, chosen at compile time from the source definition and one mode per
 // parameter: the shared body (`@FR-F-ParamHeap`), the MOVED variant `<key>@mv<mask>` that owns
 // the stores of the parameters in `mask`, or the COPY variant `<key>@cp<mask>` whose exits copy
 // those parameters into the return buffer.  A variant is taken only where no program can tell
 // (`@FR-O-Move`), and only where it costs less than what it displaces: `@FR-R-Rebind`'s site
-// and `@FR-R-LoopRecord`'s kept record stay shared (S5c).
+// and `@FR-R-LoopRecord`'s kept record stay shared (S5c).  Part of the scope and lifetime
+// tracker (@I60).
 //
 // Two things differ from the Rust because the image differs:
 //   - Rust names the statement the spent walk asks about by its address; here the candidate
@@ -98,7 +99,7 @@ struct Cx {
   // The `Set`s met so far, in pre-order: a bound move's statement is marked by its number.
   setk: integer,
   // The caller's definitions, walked once per function: every site's ownership question
-  // reads them (variants.rs opens the defs memo over the deciding walk for the same reason).
+  // reads them (the Rust pass opens the defs memo over the deciding walk for the same reason).
   defs: own::Defs,
   // The caller's locals whose binds mix ownership, read by the first site that asks
   // (`mixes_ownership`).
@@ -106,7 +107,7 @@ struct Cx {
   mixed_read: boolean
 }
 
-// port: variants.rs fn SiteCx::mixes_ownership — `@FR-O-Witness`: some bind of `v` hands it a
+// `@FR-O-Witness`: some bind of `v` hands it a
 // store of its own and another a view of other storage, so its store is not always the frame's
 // to hand over: a callee that took it would free a view (another place's record), or a store
 // the local's witness releases again.  The move is declined; the shared body's after-call test
@@ -133,7 +134,7 @@ struct Built {
   def: integer
 }
 
-// port: variants.rs fn rewrite_program — retarget every site of the functions from `from` on
+// Retarget every site of the functions from `from` on
 // (and of the variants this builds, closed under their own calls) where the move or the copy
 // cannot be observed.
 pub fn rewrite_program(b: ir::Bundle, from: integer) {
@@ -227,7 +228,7 @@ fn var_name(f: ir::Function, v: integer) -> text {
   scope_fn::name(f, v)
 }
 
-// port: variants.rs fn sites — one decision per `Set` and per argument site, in the order
+// One decision per `Set` and per argument site, in the order
 // `retarget` meets them.
 fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, node: ir::Node) {
   // `@FR-O-Move` — the parser's `return_source` block copies a call's answer into the buffer it
@@ -314,7 +315,7 @@ fn sites(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, n
   }
 }
 
-// port: variants.rs fn answers_no_store — a call or operator whose answer holds no store.
+// A call or operator whose answer holds no store.
 fn answers_no_store(b: ir::Bundle, p: integer) -> boolean {
   if p < 0 || p >= len(b.data.definitions) {
     return false;
@@ -345,7 +346,7 @@ fn retarget_call(n: ir::Node, t: integer) -> ir::Node {
   }
 }
 
-// port: variants.rs fn retarget — the same walk as `sites`, writing each taken decision's
+// The same walk as `sites`, writing each taken decision's
 // callee into its call and placing a bound move's let-go after its statement.
 fn retarget(b: ir::Bundle, node: ir::Node, targets: vector<integer>, let_go: vector<vector<integer>>, rt: Retarget) -> ir::Node {
   if is_return_source(node) {
@@ -521,7 +522,7 @@ fn returns_in(n: ir::Node, out: vector<ir::Node>) {
   }
 }
 
-// port: variants.rs fn movable_callee — a function of this compilation with a body of its own
+// A function of this compilation with a body of its own
 // that a variant can copy.
 fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
   if g < from || g >= len(b.data.definitions) {
@@ -540,7 +541,7 @@ fn movable_callee(b: ir::Bundle, from: integer, g: integer) -> boolean {
     && !has_yield(body_of(b, g))
 }
 
-// port: variants.rs fn fills_plain_retbuf — `@FR-R-Rebind`'s callee: a dense local handed to a
+// `@FR-R-Rebind`'s callee: a dense local handed to a
 // function that fills an unpromoted `__retbuf`.
 fn fills_plain_retbuf(b: ir::Bundle, f: ir::Function, v: integer, g: integer) -> boolean {
   if tp(f, v) is TyOptional {
@@ -551,7 +552,7 @@ fn fills_plain_retbuf(b: ir::Bundle, f: ir::Function, v: integer, g: integer) ->
   i >= 0 && own::attr_label(def.attributes[i]!) == "__retbuf"
 }
 
-// port: variants.rs fn owns_store — an owner, read as the emitted bind will read it.
+// An owner, read as the emitted bind will read it.
 fn owns_store(f: ir::Function, v: integer, fn_ref: boolean) -> boolean {
   for d in depend(tp(f, v)) {
     if d != v && !(fn_ref && (d & 32768) != 0) {
@@ -561,7 +562,9 @@ fn owns_store(f: ir::Function, v: integer, fn_ref: boolean) -> boolean {
   !scope_fn::is_skip_free(f, v) && !scope_fn::is_captured(f, v) && !binds::rebind_keeps_displaced(f, v)
 }
 
-// port: variants.rs fn fnref_shared — can a name other than `v` hold the closure `v` holds?
+// Can a name other than `v` hold the closure `v` holds?  A
+// closure another local of the frame may share is kept by the frame (@FR-L-CapKeep), so the
+// move is taken only where `v` is its one name.
 fn fnref_shared(f: ir::Function, v: integer) -> boolean {
   for u in 0..scope_fn::count(f) {
     if u != v && (scope_fn::fn_label(f, u).starts_with("___clos_") || (is_fn_ref(tp(f, u)) && contains(depend(tp(f, u)), v))) {
@@ -573,7 +576,7 @@ fn fnref_shared(f: ir::Function, v: integer) -> boolean {
 
 // ---- S4: a local stored back ---------------------------------------------------------------
 
-// port: variants.rs fn decide — `v = val` takes the moved variant: a call to a user function
+// `v = val` takes the moved variant: a call to a user function
 // handed `v` once at a visible by-value record parameter, `v` a local owning its store, and the
 // callee answering that parameter only as itself.
 fn decide(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, v: integer, val: ir::Node) -> Dec {
@@ -652,7 +655,7 @@ fn writes_slot_anywhere(b: ir::Bundle, n: ir::Node, slot: integer, skip_null_set
   false
 }
 
-// port: variants.rs fn handed_at — the one parameter the call hands `v`, where moving `v`'s store
+// The one parameter the call hands `v`, where moving `v`'s store
 // into it cannot be observed.
 fn handed_at(b: ir::Bundle, caller: integer, f: ir::Function, g: integer, v: integer, args: vector<ir::Node>, fn_ref: boolean) -> At {
   attrs = b.data.definitions[g]!.attributes;
@@ -690,7 +693,7 @@ fn handed_at(b: ir::Bundle, caller: integer, f: ir::Function, g: integer, v: int
   At { why: "", i: at }
 }
 
-// port: variants.rs fn answers_param_whole_in — does every exit of `g` answer parameter `i` as
+// Does every exit of `g` answer parameter `i` as
 // itself, or a value that does not borrow it?  "" yes, else why not.
 fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, fn_ref: boolean) -> text {
   def = b.data.definitions[g]!;
@@ -701,10 +704,10 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
       return "the return may answer another parameter";
     }
   }
-  // port: variants.rs — a parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee
+  // A parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee
   // whose body still writes the parameter's slot (a lowering of the compiler's) stays shared.  A call through
   // a fn-ref writes every slot a closure captured, so a fn-ref parameter no closure captured is
-  // not reached that way.
+  // not reached that way (@FR-L-CapWrite).
   uncaptured = fn_ref && !scope_fn::is_captured(def.variables, p);
   body = body_of(b, g);
   if writes_slot_anywhere(b, body, p, false, uncaptured) {
@@ -739,7 +742,8 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
   if answered || fn_ref { "" } else { "no exit answers the parameter" }
 }
 
-// port: variants.rs fn leaf_answers — `whole`: `val` is an exit's value as it is, not an arm of
+// Does exit value `val` answer parameter `p`?  `whole`: `val` is an exit's value as it is, not
+// an arm of
 // a value `if`, which the scope pass delivers through a join temporary that COPIES.
 fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p: integer, val: ir::Node, whole: boolean) -> boolean {
   u = scope_fn::unspan(val);
@@ -770,7 +774,7 @@ fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p:
 
 // ---- S5: a local bound from a call ---------------------------------------------------------
 
-// port: variants.rs fn decide_bound — `u = f(t)` takes the moved variant where nothing can tell:
+// `u = f(t)` takes the moved variant where nothing can tell:
 // `t` owns its store, is handed once, and is not read after the statement on any path.
 fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Function, u: integer, val: ir::Node, set_k: integer) -> Dec {
   if bound_move_off() {
@@ -807,6 +811,7 @@ fn decide_bound(b: ir::Bundle, ops: own::Ops, from: integer, cx: Cx, f: ir::Func
   if contains(cx.kept, t) {
     return no("a record the loop may keep across its passes");
   }
+  // A droppable's hook runs at the local's block end (@FR-H-Drop), not at the callee's exit.
   if opt_vr_leaves::owns_droppable(b, scope_fn::base(tp(f, t))) {
     return no("the store owns a droppable: its hook runs at the local's end");
   }
@@ -881,14 +886,14 @@ fn real_var(x: integer) -> integer {
   if x >= MARK { x - MARK } else { x }
 }
 
-// port: variants.rs fn holders — every slot that holds the store `t` hands the moved variant:
+// Every slot that holds the store `t` hands the moved variant:
 // `t`, and the hidden return buffer of the call whose binding of `t` reaches the statement.
 fn holders(b: ir::Bundle, f: ir::Function, marked: ir::Node, t: integer) -> vector<integer> {
   r = reaching_buffer(b, f, marked, t, -1);
   if r >= 0 { [t, r] } else { [t] }
 }
 
-// port: variants.rs fn reaching_buffer — the buffer of the binding of `t` that reaches the
+// The buffer of the binding of `t` that reaches the
 // marked statement inside `node`, entered with `cur`; -1 none (or outside).
 fn reaching_buffer(b: ir::Bundle, f: ir::Function, node: ir::Node, t: integer, cur: integer) -> integer {
   if is_at(node) {
@@ -921,7 +926,7 @@ fn reaching_buffer(b: ir::Bundle, f: ir::Function, node: ir::Node, t: integer, c
   -1
 }
 
-// port: variants.rs fn buffer_of — the compiler buffer a call is handed as its return buffer.
+// The compiler buffer a call is handed as its return buffer.
 fn buffer_of(b: ir::Bundle, f: ir::Function, rhs: ir::Node) -> integer {
   match scope_fn::unspan(rhs) {
     NdCall { def_nr: g, args } => {
@@ -997,7 +1002,7 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: loop_records.rs fn record_candidate — a record local `@FR-R-LoopRecord` may keep: not a
+// A record local `@FR-R-LoopRecord` may keep: not a
 // compiler name, not captured, not nullable, a struct.
 fn record_candidate(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   if scope_fn::fn_label(f, v).starts_with("__") || scope_fn::is_captured(f, v) || tp(f, v) is TyOptional {
@@ -1009,7 +1014,7 @@ fn record_candidate(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   }
 }
 
-// port: variants.rs fn loop_kept — `@FR-R-LoopRecord`'s candidates on the parser's body: each
+// `@FR-R-LoopRecord`'s candidates on the parser's body: each
 // record local every mention of which lies inside one outermost loop, minted in place by a
 // record literal or bound once from a constructor `@FR-R-CtorLiteral` turns into its literal.
 fn loop_kept(b: ir::Bundle, caller: integer, from: integer) -> vector<integer> {
@@ -1042,7 +1047,7 @@ fn loop_kept(b: ir::Bundle, caller: integer, from: integer) -> vector<integer> {
   kept
 }
 
-// ---- The spent walk, for one candidate move (port: spent.rs fn read_after_move) ------------
+// ---- The spent walk, for one candidate move (`read_after_move`) ------------
 
 // A state: unreachable, or the names spent so far.
 struct St {
@@ -1145,6 +1150,8 @@ fn holds_statements(ops: vector<ir::Node>) -> boolean {
   false
 }
 
+// A statement ends at the `Line` marker after it: `h = mk(); h2 = h; h.tag` on one line is three
+// statements, so the read after the move is seen (loft#2283).
 fn flow_block(fl: Flow, ops: vector<ir::Node>, st0: St) -> St {
   st = st0;
   gr = new_group();
@@ -1273,6 +1280,7 @@ fn nested_exits(fl: Flow, node: ir::Node, st: St, inner: integer) {
     },
     _ => {}
   }
+  // The loops of the expression itself between `node` and the exit have exits of their own (loft#2837).
   deeper = if node is NdLoop { inner + 1 } else { inner };
   for c in scope_fn::children(node) {
     nested_exits(fl, c, st, deeper);
@@ -1334,7 +1342,7 @@ fn collect_walk(n: ir::Node, t: integer, moved: vector<integer>, refilled: vecto
   }
 }
 
-// port: spent.rs fn read_after_move — would moving `t` at the marked statement be read after?
+// Would moving `t` at the marked statement be read after?
 // 1 yes, 0 no, -1 the statement is not one this walk reads as one.
 fn read_after_move(b: ir::Bundle, f: ir::Function, marked: ir::Node, t: integer) -> integer {
   fl = Flow { f: f, t: t, loops: [], found: false, met: false };
@@ -1354,7 +1362,7 @@ fn retbuf_var(b: ir::Bundle, g: integer) -> integer {
   if v < 0 || v >= scope_fn::count(def.variables) { -1 } else { v }
 }
 
-// port: variants.rs fn decide_copy — `u = f(…)` takes the copy variant: the call is a run-time
+// `u = f(…)` takes the copy variant: the call is a run-time
 // JOIN (or a bind whose copy keeps a bracket) and the callee answers the joined parameters only
 // as themselves.
 fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, defs: own::Defs, f: ir::Function, v: integer, val: ir::Node, stored_back: boolean) -> Dec {
@@ -1421,7 +1429,7 @@ fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, def
   taken(g, mask, [], true)
 }
 
-// port: variants.rs fn answers_params_whole — `answers_param_whole` for parameter `i` of a copy
+// `answers_param_whole` for parameter `i` of a copy
 // variant copying every parameter in `mask`.
 fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, arms: boolean) -> text {
   body = body_of(b, g);
@@ -1489,7 +1497,7 @@ fn binds_from_if(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: variants.rs fn view_locals — the locals typed as a view of a masked parameter, not bound
+// The locals typed as a view of a masked parameter, not bound
 // from a value `if` (whose arms the scope pass delivers through a copying join temporary).
 fn view_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
@@ -1527,7 +1535,7 @@ fn count_reads(n: ir::Node, j: integer) -> integer {
   c
 }
 
-// port: variants.rs fn join_locals — the compiler's join locals over masked parameters, bound
+// The compiler's join locals over masked parameters, bound
 // from a value `if` and read only as an exit.
 fn join_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
@@ -1568,7 +1576,7 @@ fn is_projection(b: ir::Bundle, op: integer) -> boolean {
   false
 }
 
-// port: variants.rs fn projection_root — the root variable of a projection chain; -1 none.
+// The root variable of a projection chain; -1 none.
 fn projection_root(b: ir::Bundle, v: ir::Node) -> integer {
   match scope_fn::unspan(v) {
     NdVar { n: x } => x,
@@ -1585,7 +1593,7 @@ struct Leaves {
   arms: boolean
 }
 
-// port: variants.rs fn copy_leaf_answers — a leaf of a copy variant's exit the copy can answer
+// A leaf of a copy variant's exit the copy can answer
 // for: a masked parameter or a view of one, null, or a store the callee makes.
 fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: ir::Node, whole: boolean) -> boolean {
   u = scope_fn::unspan(val);
@@ -1655,7 +1663,7 @@ fn join_sets_answer(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, n: ir:
   true
 }
 
-// port: variants.rs fn join_answers — every value bound to join local `j` answers something the
+// Every value bound to join local `j` answers something the
 // copy can place: each arm of its value `if` a whole leaf.
 fn join_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, j: integer) -> boolean {
   join_sets_answer(b, ops, g, lv, body_of(b, g), j)
@@ -1688,7 +1696,9 @@ fn call(d: integer, args: vector<ir::Node>) -> ir::Node {
   ir::NdCall { def_nr: d, args: args }
 }
 
-// `CopyOps::mint` — the statements that leave the buffer `w` naming a live record.
+// `CopyOps::mint` — the statements that leave the buffer `w` naming a live record.  A live
+// buffer the caller made arrives cleared (@FR-H-ClearRelease), as a literal written into it
+// expects, so the guarded mint reuses it.
 fn mint(co: CopyOps, w: integer, kt: integer) -> vector<ir::Node> {
   db = call(co.db, [ir::NdVar { n: w }, ir::NdInt { n: kt }]);
   if len(co.masked) == 0 {
@@ -1699,7 +1709,8 @@ fn mint(co: CopyOps, w: integer, kt: integer) -> vector<ir::Node> {
 }
 
 // `CopyOps::guard_null` — the copy of `leaf` into the buffer, behind a null test unless the
-// answer is dense.
+// answer is dense: a dense parameter may hold null (@FR-N-Store), and the copy of nothing
+// would be an empty record.
 fn guard_null(co: CopyOps, leaf: ir::Node, copy: ir::Node) -> ir::Node {
   if co.dense && len(co.masked) > 0 {
     return copy;
@@ -1718,7 +1729,7 @@ fn copy_root(b: ir::Bundle, v: ir::Node) -> integer {
   projection_root(b, v)
 }
 
-// port: variants.rs fn copy_leaf — the leaves of an answer, through the arms and blocks that
+// The leaves of an answer, through the arms and blocks that
 // pass a value up: a copied parameter, or a view of one, becomes its copy in the buffer `w`.
 fn copy_leaf(b: ir::Bundle, node: ir::Node, params: vector<Param>, w: integer, co: CopyOps) -> ir::Node {
   match node {
@@ -1776,7 +1787,7 @@ fn copy_leaf(b: ir::Bundle, node: ir::Node, params: vector<Param>, w: integer, c
   node
 }
 
-// port: variants.rs fn copy_returns — every `return x`: its leaves that answer a copied
+// Every `return x`: its leaves that answer a copied
 // parameter answer the copy.
 fn copy_returns(b: ir::Bundle, node: ir::Node, params: vector<Param>, w: integer, co: CopyOps) -> ir::Node {
   n = match node {
@@ -1790,7 +1801,7 @@ fn copy_returns(b: ir::Bundle, node: ir::Node, params: vector<Param>, w: integer
   ir_pass_tree::with_children(n, [for c in kids { copy_returns(b, c, params, w, co) }])
 }
 
-// port: variants.rs fn copy_joins — the binds of join local `j`: each arm's leaf is copied.
+// The binds of join local `j`: each arm's leaf is copied.
 fn copy_joins(b: ir::Bundle, node: ir::Node, j: integer, params: vector<Param>, w: integer, co: CopyOps) -> ir::Node {
   match node {
     NdSet { var: x, inner: val } => if x == j { return ir::NdSet { var: x, inner: copy_leaf(b, val, params, w, co) }; },
@@ -1803,7 +1814,8 @@ fn copy_joins(b: ir::Bundle, node: ir::Node, j: integer, params: vector<Param>, 
   ir_pass_tree::with_children(node, [for c in kids { copy_joins(b, c, j, params, w, co) }])
 }
 
-// A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.
+// A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.  A variant is a
+// twin (@FR-Fact-Twin) whose key — the source definition and the mask — is spelled into its name.
 fn add_twin(b: ir::Bundle, g: integer, name: text, why: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[g]!];
@@ -1819,7 +1831,7 @@ fn kept_deps(t: ir::TypeT, mask: integer) -> ir::TypeT {
   ir_pass_tree::with_deps(t, [for d in depend(t) if d == NONE || !has_bit(mask, d) { d }])
 }
 
-// port: variants.rs fn copy_variant — `g`'s copy variant for the parameters in `mask`: each
+// `g`'s copy variant for the parameters in `mask`: each
 // exit answering one of them answers a copy of it in the return buffer.
 fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> integer {
   v = add_twin(b, g, "{def_name(b, g)}@cp{mask}", "a parameter answered by a copy (@PLN239 P4 S5)");
@@ -1884,7 +1896,7 @@ fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> inte
 
 // ---- S4: the moved variant -----------------------------------------------------------------
 
-// port: variants.rs fn variant — `g`'s variant with the parameters in `mask` moved in: each is
+// `g`'s variant with the parameters in `mask` moved in: each is
 // bound at entry to an owned local (`_mv_N = OpRefAlias(param)`) read everywhere the parameter
 // was, and the return names none of them.
 fn variant(b: ir::Bundle, g: integer, mask: integer) -> integer {

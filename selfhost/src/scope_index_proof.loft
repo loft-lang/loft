@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// port: src/scopes/index_proof.rs, its followed-move half (`followed_moves`, `spared_by`) —
+// The index proof's followed-move half (`followed_moves`, `spared_by`) —
 // `@FR-I-Item`, `@FR-B-Disturb`: a move the elaborator FOLLOWED (a removal inside its `walk
 // follow remove` block, an insert whose next statement is its `walk follow insert` fix-up) had
 // the walk's loop variables re-aimed beside it, so it moves nothing they name and they keep
@@ -149,6 +149,8 @@ struct Seen {
   copies: vector<LoopView>
 }
 
+// The walks of the body: a plain walk that follows its moves without the table steps its index in
+// its `iter next` header and reads the element at it there (@PLN241 P1b step b).
 fn collect(b: ir::Bundle, n: ir::Node, s: Seen) {
   u = scope_fn::unspan(n);
   if is_named_block(u, "iter next") {
@@ -201,7 +203,8 @@ fn set_var(n: ir::Node) -> integer {
   match scope_fn::unspan(n) { NdSet { var } => var, _ => -1 }
 }
 
-// `followed_moves`: key each followed removal and insert to its walk index.
+// `followed_moves`: key each followed removal and insert to its walk index, whose loop variables
+// the builder re-aimed beside the move (`@FR-I-Index`).
 fn followed(b: ir::Bundle, n: ir::Node, p: Proven) {
   u = scope_fn::unspan(n);
   if is_named_block(u, "walk follow remove") {
@@ -248,7 +251,7 @@ fn mark_removals(b: ir::Bundle, n: ir::Node, ix: integer, p: Proven) {
   }
 }
 
-// port: index_proof.rs fn ProvenRemovals::of — read `code` once; empty for a function without
+// Read `code` once; empty for a function without
 // a walk (`LOFT_NO_INDEX_PROOF=1` empties it too).
 pub fn of(b: ir::Bundle, code: ir::Node, f: ir::Function) -> Proven {
   n = scope_fn::count(f);
@@ -532,7 +535,7 @@ fn moves_ix(b: ir::Bundle, p: Proven, n: ir::Node, acc: integer) -> integer {
   r
 }
 
-// port: index_proof.rs fn spared_by — the loop variables `stmt`'s moves do not move: every move
+// The loop variables `stmt`'s moves do not move: every move
 // in it is followed for one walk index, on the vector that walk walks.  Empty where any is not.
 pub fn spared(b: ir::Bundle, p: Proven, stmt: ir::Node) -> vector<integer> {
   if len(p.views) == 0 {

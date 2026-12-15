@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/frame_calls.rs`: which IR makes a FRAME.  The call-site line a
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — which IR makes a FRAME.  The call-site line a
 // compiled target records (`loft_frame_site`) and the frame's buffer guard (`@FR-R-GuardFree`)
 // ask it.
 
@@ -29,6 +30,7 @@ fn has_code(d: ir::Definition) -> boolean {
 
 // `calls_a_frame`: does `code` make a call that can enter a frame — a user function, a method
 // or free overload with a loft body, a call through a function value, `parallel` or a `yield`?
+// A statement that makes one first records the line it calls from (loft#1753).
 pub fn calls_a_frame(b: ir::Bundle, code: ir::Node) -> boolean {
   hit = [false];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {

@@ -2,9 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect` parity with the Rust interpreter
-// (`src/log_config.rs`, `src/compile.rs::show_code`, `src/state/debug.rs::dump_code` /
-// `execute_log`, `src/database/format.rs::dump_compact`, and `src/introspect.rs`).
+// @PLN91 — Debug logging (`LOFT_LOG`) and `loft introspect`: the same configuration, code dump,
+// execution trace, compact store dump and introspection report the Rust interpreter prints
+// (`show_code`, `dump_code`, `execute_log`, `dump_compact`, `emit_all`).
+// Part of the logger runtime (`@I76`) and of introspection (`@F50`); its code dump and trace are
+// the executor's (@I66).
 
 use ir;
 use crt;
@@ -361,6 +363,8 @@ fn instruction_len(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, pc
   cur - pc
 }
 
+// The positions the gotos and fused jumps of `code[start..end_pos]` land on; a word goto
+// carries a 32-bit displacement (loft#654).
 fn collect_jump_targets(b: ir::Bundle, op_defs: vector<integer>, code: vector<u8>, start: integer, end_pos: integer) -> vector<integer> {
   targets: vector<integer> = [];
   pc = start;
@@ -426,7 +430,9 @@ fn fn_d_nr_for_pos(b: ir::Bundle, starts: vector<u32>, pos: integer) -> integer 
   -1
 }
 
-// Read and format a constant attribute from `code` at `cur[0]`, advancing `cur[0]`.
+// Read and format a constant attribute from `code` at `cur[0]`, advancing `cur[0]`.  The `size(4)`
+// rung reads a four-byte constant (every narrow field op's `min` bias) as the four bytes it is
+// emitted as, or the dump walks off into the next operand (loft#1620).
 fn dump_const_attr(code: vector<u8>, code_held: integer, cur: &vector<integer>, tp: ir::TypeT) -> text {
   p = cur[0] ?? 0;
   match tp {
@@ -753,7 +759,7 @@ fn show_ir_only_str(b: ir::Bundle, cfg: LogConfig) -> text {
   r
 }
 
-// ── Compact store value dumper (`Stores::dump_compact`, `src/database/format.rs:2800`) ──
+// ── Compact store value dumper (`Stores::dump_compact`) ──
 
 fn shown_dump_field(f: ir::DbField) -> boolean {
   f.name != "enum" && !f.name.starts_with("#")
@@ -785,6 +791,8 @@ fn dump_child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
   !nm.starts_with("__closure_")
 }
 
+// The value of type `tp` at `(store_nr, rec, pos)` in the dump's compact form, appended to `o`.
+// A boolean's byte 255 is its null, the three-state boolean of `@PLN17` (`@C73`).
 #long "inherited"
 fn dump_compact_at(buf: &vector<u8>, ts: vector<ir::DbType>, store_nr: integer, rec: integer, pos: integer, tp: integer, indent: integer, max_depth: integer, max_elems: integer, o: &text) {
   if rec == 0 {
@@ -1213,7 +1221,7 @@ fn format_log_step(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: 
       }
     }
   }
-  // Pop mutable stack operands in reverse attribute order (`src/state/debug.rs:1798`).
+  // Pop mutable stack operands in reverse attribute order.
   a_rev = n_attrs - 1;
   while a_rev >= 0 {
     a = odef.attributes[a_rev]!;
@@ -1258,7 +1266,7 @@ fn format_log_result(b: ir::Bundle, st: bgen_image::Stream, s: state::State, ode
   " -> {v}[{after}]"
 }
 
-// Run entry definition `d` under `LOFT_LOG` (`src/test_runner.rs:2034` + `State::execute_log`).
+// Run entry definition `d` under `LOFT_LOG`, as the test runner does with `State::execute_log`.
 pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, s: state::State, d: integer, fn_name: text, cfg: LogConfig, emit_header: boolean) -> boolean {
   if emit_header {
     eprintln("=== {fn_name} ===");
@@ -1352,7 +1360,7 @@ pub fn run_def_logged(b: ir::Bundle, img: ir::RunImage, st: bgen_image::Stream, 
   s.fault == ""
 }
 
-// ── `loft introspect` report (`src/introspect.rs::emit_all`) ──
+// ── `loft introspect` report (`emit_all`) ──
 
 fn json_escape_str(s: text) -> text {
   out = "\"";

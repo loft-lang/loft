@@ -3,10 +3,12 @@
 //
 // A program IMAGE (`loft --emit-image`) opened as the compiler's own IR records (`ir.loft`),
 // and the first questions asked of it.  The interpreter's first module (@PLN91 S0.3).
+// @I63 — the store-resident IR, read in place: no reader rebuilds it.
 use ir;
 
 // The image at `path`, or null when it is missing, written under another layout, or not an
-// image at all: `store_load` refuses each, and says why on stderr.
+// image at all: `store_load` refuses each, and says why on stderr (`@PLN11` arc E).  It is the
+// program image a backend that is a separate part reads (`@PLN205`).
 pub fn load(path: text) -> ir::Bundle? {
   b = ir::empty_bundle();
   if !store_load(b, path) {

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/lower/hand_over.rs`: `@FR-R-HandOver`'s rotate clause, an append to
+// @PLN91 strand 12 — `@FR-R-HandOver`'s rotate clause: an append to
 // a full vector beside the drop of its oldest element as one step on the elements already
 // there; and `Stores::plain_vectors_of`, the per-type plan the rotate copies by.
 //
@@ -10,6 +10,7 @@
 // when the vector is full the copy goes into the oldest element and the slots rotate, S runs,
 // then `g`'s body without its keep (`g__nk`).  `g`'s early returns are PROVED false for `n = 1`
 // and `len = K >= 1`; a condition this cannot prove declines the site.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;
@@ -107,7 +108,8 @@ fn field_of(b: ir::Bundle, v: ir::Node, p: integer) -> vector<integer> {
   [pos!, tp!]
 }
 
-// A length of the field `(pos, tp)` of `Var(p)`: `len(…)` or `OpLengthVector(…)`.
+// A length of the field `(pos, tp)` of `Var(p)`: `len(…)` or the `OpLengthVector(…)`
+// `@FR-R-Wrapper` makes of it.
 fn is_len(b: ir::Bundle, v: ir::Node, p: integer, field: vector<integer>) -> boolean {
   found = false;
   a = call(b, v, "t_6vector_len", found);
@@ -272,8 +274,8 @@ fn keep_in(b: ir::Bundle, then: ir::Node) -> vector<integer> {
 
 // `keep_of`: the suffix keep callee `f` makes of its first parameter's vector field, as
 // `[pos, field tp, element tp]`; empty unless the body is null inits of locals, early returns
-// proved false at a rotate's call, ONE keep, and statements that read neither the field nor
-// anything a call could reach.
+// proved false at a rotate's call, ONE `@FR-R-Compact` keep, and statements that read neither the
+// field nor anything a call could reach.
 fn keep_of(b: ir::Bundle, f: integer) -> vector<integer> {
   vars = b.data.definitions[f]!.variables.variables;
   if len(vars) < 2 || !vars[0]!.argument || !vars[1]!.argument {

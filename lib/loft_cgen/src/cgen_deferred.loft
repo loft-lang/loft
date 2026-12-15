@@ -2,15 +2,17 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-DeferredCopy` as `src/c/body/deferred.rs` writes it: a record local
-// bound by a COPY that the function only reads takes the copy where it could first be observed.
-// The bind takes the source's reference and raises `loft_dcv<x>`; before each statement that may
-// write a store not proven apart from the source's, the copy is taken if the flag is still up.
+// @PLN91 strand 12 — `@FR-R-DeferredCopy` in the C: a record local
+// bound by a COPY that the function only reads takes the copy where it could first be
+// observed.  The bind takes the source's reference and raises `loft_dcv<x>`; before each statement
+// that may write a store not proven apart from the source's, the copy is taken if the flag is still
+// up.  It stays a copy under `@FR-B-Copy`: a later write to the source must not reach the local.
 //
 // The Rust plan keys binds and statements by node address.  Here a function with an owner
 // witness (`__own_<x>`) has its statements numbered before it is written (`number`, a DC ID
 // span each, `opt_lease::dc_id`), and the plan and the writer key by those IDs: `stmt` hands the
 // ID of the span it unwraps to the statement inside it (`W.dc_pending`).
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;
@@ -74,8 +76,8 @@ fn tp_of(f: ir::Function, v: integer) -> ir::TypeT {
 
 // ---- numbering ----------------------------------------------------------------------------
 
-// Does function `d` hold an owner witness `__own_<x>` beside its `x`?  Only such a function can
-// defer a copy, so only it is numbered.
+// Does function `d` hold an owner witness `__own_<x>` beside its `x` (`@FR-O-Witness`)?  Only such
+// a function can defer a copy, so only it is numbered.
 fn has_witness(d: ir::Definition) -> boolean {
   for v in d.variables.variables {
     if v.name.starts_with("__own_") {
@@ -971,6 +973,9 @@ fn path_var(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
+// Is source `t` a record claimed in the store of `host` (`t = OpPlaceRecord(host, …)`,
+// `@FR-R-Place`)?  Two owners this activation created, minted or placed, own disjoint records
+// whichever store they share.
 fn placed_in(b: ir::Bundle, code: ir::Node, t: integer, host: integer) -> boolean {
   hit = [false];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
@@ -1281,6 +1286,8 @@ fn materialise(x: Cx, w: W, dv: DcVar, ind: integer, ks: vector<ir::Node>, index
   line(w, ind + 1, "{name} = loft_dcc;");
   line(w, ind + 1, "{own} = loft_dcc;");
   line(w, ind + 1, "{flag} = 0;");
+  // An address held for the local or a view derived from it is taken again from the copy
+  // (`@FR-R-RecPtr`).
   for r in w.rec_ptrs {
     if r.var == dv.x || has_int(dv.derived, r.var) {
       line(w, ind + 1, "{r.pa} = loft_rec_ptr(cx, {w.names[r.var]!});");

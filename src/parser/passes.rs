@@ -488,6 +488,11 @@ impl Parser {
         types: &[Type],
         ret: &Type,
     ) {
+        // A call pass 1 could not type builds nothing pass 2 will: a bind of its answer is
+        // lowered on pass 2 alone (`note_pass1_unresolved`).
+        if c == u32::MAX && ret.is_unknown() {
+            self.note_pass1_unresolved();
+        }
         if !self.first_pass
             || self.context == u32::MAX
             || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
@@ -519,6 +524,31 @@ impl Parser {
         });
         if unsettled && local_ref {
             self.unsettled_calls += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — pass 1 met a construct it cannot lower because a type is not
+    /// declared yet (a call to a function declared below, a `match` over a subject typed by an
+    /// enum declared below): what pass 1 builds for it is a placeholder, so a bind of its value
+    /// is one pass 2 alone lowers (`pass1_unresolved_binds`).
+    pub(super) fn note_pass1_unresolved(&mut self) {
+        if self.first_pass {
+            self.pass1_unresolved += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — on pass 1, the bind of local `v` read a value pass 1 could not
+    /// lower when `pass1_unresolved` moved past `mark` (`pass1_unresolved_binds`).  The local is then never renamed onto
+    /// the return buffer on pass 1: the rename rests on every bind building into the buffer in
+    /// place, which only pass 2's body can show (loft#2912).  `LOFT_NO_UNRESOLVED_BIND=1`
+    /// records none.
+    pub(super) fn note_unresolved_bind(&mut self, v: u16, mark: u32) {
+        if self.first_pass
+            && self.pass1_unresolved > mark
+            && self.context != u32::MAX
+            && !crate::env_once!(std::env::var_os("LOFT_NO_UNRESOLVED_BIND").is_some())
+        {
+            self.pass1_unresolved_binds.insert((self.context, v));
         }
     }
 
@@ -1499,7 +1529,7 @@ impl Parser {
             // not, and the difference is a fact about the two legs rather than an omission: a
             // `-> S` return DELIVERS a copy (#306 materialises the view into the buffer), while
             // `-> vector<…> { q.xs }` hands back the capture's own store and has nothing to
-            // place (loft#1182, `formal/closures.md` D-clo-14).
+            // place (loft#1182, `formal/closures-history.md` D-clo-14).
             //
             // A lambda pass 1 already served carries a hidden heap attribute and is skipped by
             // the guard below, so this cannot mint a second buffer.

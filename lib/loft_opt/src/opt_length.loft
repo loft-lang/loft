@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/parser/length_locals.rs` over the IR: the locals of a function that
+// @PLN91 strand 12 — the length locals, over the IR: the locals of a function that
 // hold the length of a vector of its own from their one assignment on (`n = len(v)`, `n`
 // assigned once, nothing that can run after it writing `v`).  Read by `@FR-R-Base`'s counter
 // clause for a range end copied from such a local, and of each vector it moves in lockstep with.
@@ -19,7 +19,8 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
   if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
 }
 
-// `is_len_call`
+// A collection's length, in both its spellings: the `len` method (`t_<LEN><Type>_len`, CODE.md)
+// and the operator `@FR-R-Wrapper` turns it into.
 fn is_len(name: text) -> boolean {
   name == "n_len" || name == "OpLengthVector" || (name.starts_with("t_") && name.ends_with("_len"))
 }
@@ -294,7 +295,8 @@ fn stable_after(b: ir::Bundle, d: ir::Definition, code: ir::Node, n: integer, ba
   !hit[0]!
 }
 
-// `own_vector`: a vector no user parameter can name.
+// `own_vector`: a vector no user parameter can name — a local, or a `@FR-R-WorkBuffer` parameter (a
+// scratch store the caller supplies).
 fn own_vector(d: ir::Definition, v: integer) -> boolean {
   f = d.variables;
   seen: vector<integer> = [v];
@@ -352,7 +354,8 @@ fn captured(d: ir::Definition, v: integer) -> boolean {
   v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.captured
 }
 
-// `empty_slot::clear_of`: the vector variable a clear empties, -1 for any other statement.
+// `empty_slot::clear_of`: the vector variable a clear empties, -1 for any other statement.  A clear
+// is `t_6vector_clear(v)` or the `OpClearVector(v)` `@FR-R-Wrapper` makes of it.
 fn clear_of(b: ir::Bundle, x: ir::Node) -> integer {
   match loop_shape::unspan(x) {
     NdCall { def_nr, args } => {
@@ -809,7 +812,8 @@ fn lockstep_twins(b: ir::Bundle, d: ir::Definition, code: ir::Node, v: integer) 
   out
 }
 
-// `own_length_locals`: (length local, vector) pairs flat — `[n0, v0, n1, v1, …]`.
+// `own_length_locals`, the length-local form `@FR-R-Base` and `@FR-R-InRange` read: (length local,
+// vector) pairs flat — `[n0, v0, n1, v1, …]`.
 #long "inherited"
 pub fn own_length_locals(b: ir::Bundle, vd: integer) -> vector<integer> {
   out: vector<integer> = [];

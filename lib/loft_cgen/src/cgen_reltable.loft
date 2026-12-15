@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// `@FR-R-CTable` (src/c/reltable.rs): a parted function's runs of releases are written as data.
+// `@FR-R-CTable`: a parted function's runs of releases are written as data.
 //
 // A function `@FR-R-CSplit` writes in parts keeps its locals in a frame struct (`loft_fr`), and
 // each exit of a part releases what the function still owns, one statement per variable.  This
@@ -11,6 +11,7 @@
 // another run reusing that run's tail.  The loop runs the statements the run held, in their
 // order, so the pass changes where a release is written, never which releases run.
 // `LOFT_NO_C_RELTABLE=1` turns it off.
+// Part of the native C generator (`@I68`).
 
 // The shortest run written as a table: below it the statements cost less than the loop.
 MIN_RUN = 8;
@@ -230,9 +231,9 @@ fn trim_end(s: text) -> text {
 }
 
 // `parts` — the text `@FR-R-CSplit` wrote for function `fr` (its frame struct `<fr>__frame`) — with
-// every run of `MIN_RUN` or more releases written as one `loft_release_run` call over tables
-// placed after the frame struct.  `parts` as it is when the pass is off, finds no run, or cannot
-// place its tables.
+// every run of `MIN_RUN` or more releases written as one `loft_release_run` call over tables placed
+// after the frame struct.  `parts` as it is when the pass is off, finds no run, or cannot place its
+// tables.  Which releases run, and in which order, is kept: the invariant of `@FR-R-CTail`.
 pub fn tables(fr: text, parts: text) -> text {
   if (env_variable("LOFT_NO_C_RELTABLE") ?? "") != "" {
     return parts;

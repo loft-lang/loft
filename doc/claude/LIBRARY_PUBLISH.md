@@ -85,9 +85,11 @@ $ loft publish
   "url": "https://github.com/<org>/<chunk>/releases/download/<name>-v0.1.0/<name>-0.1.0.tar.gz",
   "sha256": "<sha>",
   "size": <bytes>,
-  "loft": ">=0.8",
+  "loft": ">=2026.10.0",
+  "api_compatible_with": "0.1.0",
+  "data_compatible_with": "0.1.0",
   "subpath": "<name>",
-  "deps": { ... from your loft.toml ... },
+  "deps": { ... the registry deps your loft.toml declares ... },
   "published": "<now ISO-8601>"
 }
 
@@ -100,6 +102,27 @@ get-url origin`, verifies the GitHub release exists with the
 expected asset, re-packages locally to compute the sha256 +
 size (no chance of hash mismatch), and emits the
 index.json-ready entry.
+
+- **The compatibility levels are checked first.**  A package that has not declared its three
+  levels ([LIBRARY_AUTHORING.md](LIBRARY_AUTHORING.md), "Declare your three compatibility
+  levels first") is refused before the GitHub release is looked up, so the author learns it
+  while the fix is still a commit, not after tagging and releasing.  The levels travel in the
+  entry (`loft`, `api_compatible_with`, `data_compatible_with`), so a resolver reads a
+  release's promises from the index without unpacking its tarball.
+- **`deps` is read from `loft.toml` alone**, its registry dependencies only (a `path =` dep is
+  left out).  An empty `deps` is a claim of "none", but in a multi-package repo it can mean
+  "not stated here": such a repo keeps its registry deps out of `loft.toml` on purpose,
+  because declared there they resolve from the registry instead of the `--lib` path.  So when
+  the manifest declares none, `publish` reads the package's `src/*.loft` for a `use` of a
+  package that is neither the package itself nor one of its own modules, and names each one
+  it finds.  Copy `deps` from the package's earlier index entries before pasting
+  then: an entry with empty deps installs a version that resolves none of them.
+- **stdout is the entry, every note is on stderr.**  A script parses stdout as JSON, and JSON
+  has no comments: a note between the members makes the whole entry unparseable, after the
+  GitHub release has already been cut.  The first stderr line of the missing-deps note,
+  `[publish] deps-incomplete: <a>, <b>`, is the machine-readable half —
+  `registry_maintain.sh` reads it to reconcile `deps` against the previous entry; the rest is
+  for whoever pastes by hand.
 
 Flags:
 

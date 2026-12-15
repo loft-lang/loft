@@ -1,0 +1,24 @@
+// @FR-T-Cons — a tuple is built from its members' values; a struct enum's UNIT variant (`Eof`) is
+// the record it builds, a fresh value the tuple holds as it is, beside the variants with fields.
+// The tuple read through `&(T, k)` asks each member as a direct subject does (loft#1526).
+// Values by hand: r1 = 10 + 7, r2 = 1 - 4, r3 = the wildcard's 5.
+// @falsified-at: none — plan 246 P3 settle (p1526): the port refused the program ("a tuple with a
+//   member of this type: TyEnum") on both halves.
+enum Tok { Num { n: integer }, Neg { m: integer }, Eof }
+
+fn pick(t: (Tok, integer)) -> integer {
+  match t {
+    (Num { n }, k) => n + k,
+    (Neg { m }, k) => k - m,
+    _ => 5
+  }
+}
+
+fn main() {
+  a: (Tok, integer) = (Num { n: 10 }, 7);
+  b: (Tok, integer) = (Neg { m: 4 }, 1);
+  c: (Tok, integer) = (Eof, 9);
+  r = "r1={pick(a)} r2={pick(b)} r3={pick(c)} k={c.1}";
+  assert(r == "r1=17 r2=-3 r3=5 k=9", r);
+  println(r);
+}

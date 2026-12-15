@@ -1,3 +1,17 @@
-uncarried	25
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@FR-F-Package	A `#package` file's internals shown to its directory are the port's `note_package_file` and `shares_internals`.	selfhost/src/el.loft
+registered	loft#826	The port refuses a name nothing binds with `Unknown function` / `Unknown variable` and does not take the importer's note (`unknown_function`, `unknown_variable`), so it keeps no stub out of an ambiguity it does not report.
+registered	tests/package_layout.rs	The guard tests the importer's note, which the port does not take: it keeps the refusal (`unknown_function`).
+registered	tests/load.loft	An example of a package's own test file in prose, not a pointer to a file of the repo.
+registered	tests/lower.loft	An example of a package's own test file in prose, not a pointer to a file of the repo.
+registered	loft#2393	the port owes it: a missing error hint (the package whose trigger provides a method); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	tests/fixtures/libs/graphics	the port owes it: a missing warning and advice (`module-name-shadowed`, which this fixture exercises); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#788	A bare name two imports bind is refused at its use, naming both packages, by the port's `refuse_ambiguous_import` over the ambiguities `note_ambiguity` records; the plan 246 cell w60 passes both halves.	selfhost/src/el_ex_name.loft
+registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`) and refused only at a bare use (`refuse_ambiguous_import`), so a program that never writes the shared name bare compiles.	selfhost/src/el_ex_name.loft
+registered	@FR-Disp-Trigger	the port owes it: no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
+registered	@PLN179	the port owes it: the trigger map, and with it the type triggers of a registry dependency read through the catalogue; with no trigger map no dependency is loaded unasked (p3/settle/w58 answers `Unknown function bag`) — loft-in-loft parity, @PLN91
+registered	loft#1761	the port owes it: the trigger map's scan of a library directory's packages (`packages_in`), whose hidden entries this skips; with no trigger map the port scans no library directory for triggers (p3/settle/w58 answers `Unknown function bag`) — loft-in-loft parity, @PLN91

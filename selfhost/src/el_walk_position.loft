@@ -2,11 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-I-Position`, `@FR-R-WalkPlain` — `src/parser/walk_position.rs` transcribed:
+// `@FR-I-Position`, `@FR-R-WalkPlain` — a walk's position kept against moves:
 // Refuse visible non-terminal vector reorders (`sort`, `sort_by`, `reverse`) under an active walk,
 // follow in-frame holder / body element moves in plain walks where sound, and register vector or
 // slice walks (`OpWalkBegin` / `OpWalkStep` / `OpWalkVec` / `OpWalkEnd`) whenever an element move,
-// opaque `CallRef`, or `yield` can reach the walk.
+// opaque `CallRef`, or `yield` can reach the walk.  Part of the parser (@I58).
 
 use ir;
 use el;
@@ -306,6 +306,9 @@ fn lookup_effects(map: vector<FnEffects>, d_nr: integer) -> vector<EffectEntry> 
   []
 }
 
+// A write's effect on a parameter or a capture, by slot and steps.  An effect deeper than any
+// walked place still changes a store under the parameter, which another parameter may name
+// (@FR-F-ParamHeap): it is kept by its root, cut at the bound, which also bounds the fixpoint.
 fn record_param_or_capture_effect(
   d_nr: integer,
   place: el_walk_rec::ReplacePlace,
@@ -1627,6 +1630,9 @@ fn is_strict_holder_prefix(b: ir::Bundle, gp: el_walk_rec::ReplacePlace, src_pla
   false
 }
 
+// Does a write at `p` reach a walk over `src_places` through a parameter store they share?  Two
+// heap parameters may name one store (@FR-F-ParamHeap), and where in the other it sits is not
+// known, so a write rooted at one reaches a walk rooted at the other whatever the steps.
 fn shares_a_param_store(e: el::El, d_nr: integer, p: el_walk_rec::ReplacePlace, src_places: vector<el_walk_rec::ReplacePlace>) -> boolean {
   others = el_walk_places::store_sharing_params(e, d_nr, p.root);
   if len(others) == 0 {
@@ -2376,6 +2382,8 @@ fn walked_chain(e: el::El, f: ir::Function, expr: ir::Node, env: FnWalkEnv, dept
   }
 }
 
+// Does `mover` name the vector `vec_expr` walks, by the same chain of reads?  Both are read through
+// the compiler's views and links, never through a user's bind, which copies (@C181).
 fn names_exactly(e: el::El, f: ir::Function, mover: ir::Node, vec_expr: ir::Node, body: vector<ir::Node>, env: FnWalkEnv) -> boolean {
   ca = walked_chain(e, f, mover, env, 0);
   cb = walked_chain(e, f, vec_expr, env, 0);
@@ -2468,6 +2476,9 @@ fn arg_reaches_walk(
   !p.valid || mp_affects_walk(e.b, p, src_places)
 }
 
+// Whether a walk body's moves can be followed: a body that clears, cuts, sorts or reverses the
+// walked vector is never followed, so after a clear `x#index` still reads the position x stood at
+// rather than the -1 the clear leaves (`@FR-I-Index`).
 fn scan_followable_body_node(
   e: el::El,
   f: ir::Function,
@@ -3368,6 +3379,9 @@ fn rewrite_walks_in_value(
   }
 }
 
+// Decide each vector and slice walk's form (@C195): the plain step where no move can reach it, the
+// fix-ups beside the moves its body or holder makes, and the active-walk table for every walk none
+// of those can be proved for.  Run once every body of the unit exists (@FR-F-Order).
 pub fn register_moved_vector_walks(e: el::El) {
   op_ids = lookup_walk_op_ids(e);
   if !op_ids.valid {
@@ -3788,6 +3802,9 @@ fn walk_cursor_replace_calls(
   }
 }
 
+// `@FR-I-Replace`, `@FR-B-Ref-Reshape` (`Parser::report_cursor_replace_cross_args`): a call
+// handed both a cursor viewing `c` and `c` (or its holder) at a parameter the callee replaces
+// with `=` is refused.
 fn check_cursor_replace_cross_args(e: el::El) {
   any_cursor = false;
   fn_links: vector<FnLinkTable> = [];

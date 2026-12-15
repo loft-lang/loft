@@ -67,6 +67,10 @@ optimisation that relied on the unwrapped shape.
 `python3 scripts/ir_walker_audit.py unspan` reports it; `quality_unspan_table_matches_the_audit`
 holds this row.  Origin: [QUALITY-history.md § B4f](QUALITY-history.md).
 
+The deliberate exception is a walker that NUMBERS the nodes it visits: there a `Span` is a
+node of its own, numbered before the node it wraps, as the visit meets it, so the walker
+reads a statement list off the node itself, not off its unspan (`rebind_place::number`).
+
 ### `spellings` — who sees both spellings of a projection
 
 A projection has two IR spellings: the call (`OpGet…`) and `Value::TupleGet`.  A function that

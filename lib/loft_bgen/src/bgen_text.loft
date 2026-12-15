@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its text calls that answer into a destination (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes them as
 // `try_text_dest_pass`, `gen_text_dest_call`, `gen_cdylib_text_dest_call` and `set_var`'s
-// text-call arms (`src/state/codegen.rs`), on the predicates of `src/text_calls.rs`.
+// text-call arms do, on the same text-call predicates.
 use ir;
 use bgen;
 use bgen_natives;
@@ -45,6 +45,9 @@ fn library_text_lib(g: bgen::Gen, op: integer) -> integer {
   if def.native != "" && text { native_nr(g, def.native) } else { -1 }
 }
 
+// The name is not the native: a library may define a free function under a standard-library name
+// (`@C97`), so the definition decides — the standard library's own, or a declared `#native`
+// (loft#2318).
 fn dest_text_lib(g: bgen::Gen, op: integer) -> integer {
   def = bgen::def_of(g, op);
   file = def.position.file;
@@ -157,7 +160,9 @@ fn set_text_call(g: bgen::Gen, v: integer, value: ir::Node, clear: text) -> bool
 }
 
 // `try_text_dest_pass`: `OpAppendText(dest, call)` where the call can write into `dest`
-// itself — a C binding's, a library's, then the `_dest` twin.  True when it was written.
+// itself — a C binding's (@PLN24 arc D: a `#c` binding has no non-dest sibling to fall back
+// to), a compiled library's through its bridge (@PLN199 A2), then the `_dest` twin.  True when
+// it was written.
 fn text_dest_pass(g: bgen::Gen, args: vector<ir::Node>) -> boolean {
   dest = match bgen::unspan(args[0] ?? ir::NdNull) {
     NdVar { n } => n,

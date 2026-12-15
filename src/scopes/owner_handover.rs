@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I60 — Scope & dependency/lifetime tracker (deps)
 
-//! loft#2363 — a closure record that OWNS a capture through its owner slot hands that
+//! A closure record that OWNS a capture through its owner slot hands that
 //! ownership to another record holding the same store when it is released first.
 //!
 //! A local re-assigned after its build takes the owner-witness path (`@FR-O-Witness`): the
@@ -188,7 +188,7 @@ fn insert_handovers(code: &mut Value, holds: &HashMap<u16, Vec<Hold>>, data: &Da
     code.for_each_child_mut(&mut |ch| insert_handovers(ch, holds, data));
 }
 
-/// loft#2363 over every function holding one capture in two records' owner slots.  Runs after
+/// The hand-over, over every function holding one capture in two records' owner slots.  Runs after
 /// the scope pass, which placed every record's release.
 pub(super) fn hand_over_owned_captures(data: &mut Data, fresh: &[u32]) {
     if crate::env_once!(std::env::var_os("LOFT_NO_OWNER_HANDOVER").is_some()) {

@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/in_range.rs` transcribed (`@FR-R-InRange`): a record element its loop proves in
+// @PLN91 — `@FR-R-InRange`: a record element its loop proves in
 // range needs no null discharge.  `v[i]?` over a vector of records lowers to a discharge block;
 // inside `for i in 0..len(v)` whose body can neither resize `v` nor assign `i` (the check
 // `@FR-R-ForwardWalk` makes, `ir_forward_walk::check_body`), every `i` is in range, so the
 // discharge block is the read alone.  The range end may also be a local `n` bound by `n = len(v)`
 // as the statement before the loop, or a length local (`opt_length::own_length_locals`).  Its
 // field clause, `field_decline`, is what `ir_forward_walk` asks for a walk over a record's field.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -30,7 +31,7 @@ struct FieldWalk {
   lv: integer
 }
 
-// port: in_range.rs fn field_decline — why the body might resize `d.f` or move the counter, or
+// Why the body might resize `d.f` or move the counter, or
 // "".  `d` is named only through its fields, never assigned, handed bare to a call or captured;
 // the walked field is named only as the vector a read operator reads; a `&` parameter that could
 // be `d` itself declines, and so does any vector local that is a view into `d`.
@@ -311,7 +312,7 @@ fn is_length(ops: Ops, cn: Counter, d: ir::Node) -> boolean {
 }
 
 // An index inside `v` for every turn: a counter, or a counter wrapped at the length
-// (`loop_shape::wrapped_counter`).
+// (`loop_shape::wrapped_counter`), whose value is in `[0, n)` so `@FR-R-InRange` drops its `??`.
 fn in_range(b: ir::Bundle, ops: Ops, cn: Counter, at: ir::Node) -> boolean {
   u = scope_fn::unspan(at);
   match u {
@@ -397,7 +398,9 @@ fn wrapped_discharge(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter) -> ir
 }
 
 // The record element read a discharge block wraps, when it reads `v` at an index the loop keeps
-// inside it (`NdNull` for none).
+// inside it (`NdNull` for none).  Never a scalar element: `v[i]?` also discharges an element whose
+// value is null (a non-null scalar type can hold the sentinel, `@C80`), which no loop bound rules
+// out.
 fn record_discharge(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter) -> ir::Node {
   x = ncc(node);
   if x.t < 0 || ir_pass_tree::call_def(x.read) < 0 {
@@ -433,7 +436,8 @@ fn strip(b: ir::Bundle, ops: Ops, node: ir::Node, cn: Counter, c: Count) -> ir::
   n2
 }
 
-// The length local a `for i in 0..n` block's end `n` is, as aliases (`own` the pairs flat).
+// The length local a `for i in 0..n` block's end `n` is, as aliases (`own` the pairs flat): the
+// length-local form, which `@FR-R-Base` reads too.
 fn length_local_aliases(stmt: ir::Node, own: vector<integer>) -> vector<LenBind> {
   fb = match scope_fn::unspan(stmt) { NdBlock { block } => block[0]!, _ => return [] };
   if fb.name != "For block" {
@@ -473,7 +477,7 @@ fn sets(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: in_range.rs fn rewrite_for — one `for` block: its in-range discharges dropped when the
+// One `for` block: its in-range discharges dropped when the
 // range and the body allow.
 fn rewrite_for(b: ir::Bundle, ops: Ops, f: ir::Function, bl: ir::Block, alias: LenBind, c: Count) -> ir::Block {
   r = match_range(ops, bl, alias);
@@ -569,7 +573,7 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, own: vector<integer>, no
   ir::NdBlock { block: [rewrite_for(b, ops, f, ir_pass_tree::with_operators(bl, st), LenBind { n: -1, s: no_src() }, c)] }
 }
 
-// port: in_range.rs fn rewrite_program — the discharge of every in-range record element read
+// The discharge of every in-range record element read
 // dropped; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_IN_RANGE") ?? "0") != "0" {

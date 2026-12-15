@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/handles.rs` transcribed: generator HANDLES — which locals and tuple
+// @PLN91 — generator HANDLES: which locals and tuple
 // members own a handle, which only view a member's handle, and the retain that keeps a handle
 // alive while a second holder shares it (`@FR-G-Hold`, `retain_shared_handles`, run by `check`
-// on each body before its scan, as Rust's is).
+// on each body before its scan, as Rust's is).  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -13,7 +13,7 @@ use binds;
 use own;
 use ir_pass_tree;
 
-// port: handles.rs fn is_handle_projection — a generator handle read out of a field or an
+// A generator handle read out of a field or an
 // element (`OpGetDbRef`), a VIEW of a member's handle (loft#1585).
 fn is_handle_projection(b: ir::Bundle, rhs: ir::Node) -> boolean {
   match scope_fn::unspan(rhs) {
@@ -22,7 +22,7 @@ fn is_handle_projection(b: ir::Bundle, rhs: ir::Node) -> boolean {
   }
 }
 
-// port: handles.rs fn handle_leaves — the values a handle right-hand side can deliver: the tails
+// The values a handle right-hand side can deliver: the tails
 // of a value `if` and of a block, each arm on its own path.
 fn handle_leaves(rhs: ir::Node, out: &vector<ir::Node>) {
   u = scope_fn::unspan(rhs);
@@ -48,7 +48,7 @@ fn handle_leaves(rhs: ir::Node, out: &vector<ir::Node>) {
   }
 }
 
-// port: handles.rs fn handle_rhs_kinds — does the right-hand side deliver a member's handle on
+// Does the right-hand side deliver a member's handle on
 // some path (`[0]`), and one of its own on some path (`[1]`)?
 pub fn handle_rhs_kinds(b: ir::Bundle, rhs: ir::Node) -> vector<boolean> {
   leaves: vector<ir::Node> = [];
@@ -62,7 +62,7 @@ pub fn handle_rhs_kinds(b: ir::Bundle, rhs: ir::Node) -> vector<boolean> {
   [views > 0, views < len(leaves)]
 }
 
-// port: handles.rs fn tag_handle_leaves — `rhs` with the handle's per-path `flag` written in
+// `rhs` with the handle's per-path `flag` written in
 // every arm that delivers one: `true` where the arm delivers a member's handle.
 pub fn tag_handle_leaves(b: ir::Bundle, rhs: ir::Node, flag: integer) -> ir::Node {
   match rhs {
@@ -108,7 +108,7 @@ fn tag(b: ir::Bundle, leaf: ir::Node, flag: integer) -> ir::Node {
   scope_fn::v_set(flag, ir::NdBoolean { b: is_handle_projection(b, leaf) })
 }
 
-// port: handles.rs fn owned_handle_members's `fresh`.
+// Does member `idx` of the tuple `rhs` answers hold a fresh handle, one no other holder shares?
 fn fresh(b: ir::Bundle, rhs: ir::Node, idx: integer) -> boolean {
   match scope_fn::unspan(rhs) {
     // A tuple a call answers (a generator's advance included) is the caller's whole.
@@ -188,7 +188,7 @@ fn member_verdicts(b: ir::Bundle, n: ir::Node, f: ir::Function, vs: Verdicts) {
   }
 }
 
-// port: handles.rs fn owned_handle_members — the `(tuple, member)` pairs (keyed
+// The `(tuple, member)` pairs (keyed
 // `v * 65536 + i`) whose every assignment is a fresh handle.
 pub fn owned_handle_members(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   vs = Verdicts { keys: [], owned: [] };
@@ -221,7 +221,7 @@ fn handle_view_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, views: &vector<
   }
 }
 
-// port: handles.rs fn mixed_handle_views — the generator locals assigned both a member's handle
+// The generator locals assigned both a member's handle
 // and a value of their own, sorted.
 pub fn mixed_handle_views(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   views: vector<integer> = [];
@@ -252,7 +252,7 @@ struct RetainCx {
   get_dbref: integer
 }
 
-// port: handles.rs fn retain_shared_handles — `@FR-G-Hold`, loft#1708: a generator handle that
+// `@FR-G-Hold`, loft#1708: a generator handle that
 // lands in a SECOND holder while its source keeps its own hold takes a hold on the frame
 // (`OpCoroutineRetain`).
 pub fn retain_shared_handles(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
@@ -308,7 +308,9 @@ fn wrap_link_rhs(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> i
   }
 }
 
-// port: handles.rs fn RetainCx::kept — a handle whose source keeps its own hold.
+// A handle whose source keeps its own hold: a parameter, a
+// view or a member read.  An owned local placed in a field MOVES there (`@FR-H-Move`) and is not
+// retained.
 fn kept(b: ir::Bundle, f: ir::Function, cx: RetainCx, val: ir::Node) -> boolean {
   match scope_fn::unspan(val) {
     NdVar { n: x } => is_handle_link(f, x) || (is_handle_var(f, x) && (scope_fn::is_argument(f, x) || scope_fn::is_skip_free(f, x))),
@@ -324,7 +326,7 @@ fn kept(b: ir::Bundle, f: ir::Function, cx: RetainCx, val: ir::Node) -> boolean 
   }
 }
 
-// port: handles.rs fn RetainCx::handle_field — `OpGetDbRef(rec, off)` reads a generator-handle
+// `OpGetDbRef(rec, off)` reads a generator-handle
 // field.
 fn handle_field(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>) -> boolean {
   if len(args) < 2 {
@@ -348,7 +350,7 @@ fn handle_field(b: ir::Bundle, f: ir::Function, args: vector<ir::Node>) -> boole
   false
 }
 
-// port: database/types.rs fn Stores::position — 65535 where the field is not there.
+// The position of `field` in type `tp`; 65535 where the field is not there.
 pub fn position(b: ir::Bundle, tp: integer, field: text) -> integer {
   t = b.types[tp];
   if tp < 0 || t == null {
@@ -379,7 +381,7 @@ fn is_generator(b: ir::Bundle, d: integer) -> boolean {
   binds::is_loft_defined(def!) && len(def!.code) > 0 && !(def!.code[0]! is NdNull) && scope_fn::base(def!.returned[0] ?? ir::TyVoid) is TyIterator
 }
 
-// port: handles.rs fn RetainCx::rewrite_tuple_members
+// The tail tuple of `v` with each kept generator-handle member wrapped.
 fn rewrite_tuple_members(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Node {
   match v {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_tuple_members(b, f, cx, inner) },
@@ -394,7 +396,7 @@ fn rewrite_tuple_members(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::No
   }
 }
 
-// port: handles.rs fn RetainCx::rewrite — children first, then the node.
+// `v` with every shared generator handle retained, children first, then the node.
 fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Node {
   kids = scope_fn::children(v);
   n = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for c in kids { rewrite(b, f, cx, c) }]) };
@@ -438,7 +440,7 @@ fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Nod
   }
 }
 
-// port: handles.rs fn Scopes::tuple_handle_frees — the frees of the generator-handle members
+// The frees of the generator-handle members
 // tuple `v` owns (`owned`, keyed `v * 65536 + i`), in reverse index order.
 pub fn tuple_handle_frees(b: ir::Bundle, owned: vector<integer>, v: integer, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];

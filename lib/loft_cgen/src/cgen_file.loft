@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-FileHold` (`src/lower/file_hold.rs`, `src/c/body/files.rs`): a
+// @PLN91 strand 12 — `@FR-R-FileHold` in the C: a
 // loop that reads one `File` nothing else in it can see holds the file's cursor for its run
 // and gives it back on every exit; its typed reads go through the held cursor.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

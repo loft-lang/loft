@@ -67,7 +67,7 @@ pub(crate) struct FieldSinks {
     /// or runs code that must precede the release the rebuild makes: the literal is parsed
     /// again, built apart and bound (`parse_object`'s retry).
     build_apart: bool,
-    /// loft#2117 — a COLLECTION field's value, built in the field itself, reads the
+    /// `@FR-R-InPlaceLiteral` — a COLLECTION field's value, built in the field itself, reads the
     /// projection place the literal is written into: the literal is parsed again, built apart
     /// and copied in (`Parser::inplace_place_declined`).
     decline_place: bool,
@@ -185,10 +185,10 @@ impl Parser {
         out
     }
 
-    /// @P387 / @P383 — the user-facing argument types of a fn used as a
+    /// The user-facing argument types of a fn used as a
     /// first-class `fn` value.  Excludes the SYNTHETIC return buffer the fn-ref
     /// dispatch injects: `__work_ret` / `__retbuf` while still `__`-prefixed, AND
-    /// the @PLAN59 signature-time `__retbuf` after it's renamed to the returned
+    /// the signature-time `__retbuf` after it's renamed to the returned
     /// local's name (the return type's deps still name that attr).  Without this
     /// a value-returning fn mis-types as `fn(integer, S) -> S` and can't be used
     /// as a `fn` value.
@@ -356,7 +356,7 @@ impl Parser {
         // marked `hidden`, so excluding by `hidden` drops exactly them — and,
         // unlike the old "in the return deps" test, KEEPS a genuinely-returned
         // parameter (`fn f(s: text) -> text { s }` has `s` in its return deps
-        // but `s` is a real, non-hidden arg — @P387 case 2).
+        // but `s` is a real, non-hidden arg).
         (0..n_args)
             .filter(|&a| {
                 !self.data.def(fn_d_nr).attributes()[a].hidden
@@ -398,7 +398,7 @@ impl Parser {
     /// A captured collection is stored in the closure record as a `Reference` DbRef, so
     /// the body must recover its real (collection) type from `capture_context` to keep
     /// `h[key]` / iteration typed correctly.
-    /// loft#1071 — does this value view a collection ELEMENT SLOT that may be absent?
+    /// `@FR-L-Null` — does this value view a collection ELEMENT SLOT that may be absent?
     ///
     /// A `for e in v` loop variable is a sub-reference INTO `v`'s element slot rather than
     /// a handle of its own, so absence lives in the four-byte word at that slot and not in
@@ -458,7 +458,7 @@ impl Parser {
         false
     }
 
-    /// loft#1071 — the `(base, field)` an INLINE struct-enum slot read addresses, when
+    /// `@FR-L-Null` — the `(base, field)` an INLINE struct-enum slot read addresses, when
     /// `v` is such a read.
     ///
     /// A struct-enum FIELD stores a four-byte record pointer, and `0` is how absence is
@@ -697,6 +697,16 @@ impl Parser {
         )) != u16::MAX
     }
 
+    /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a
+    /// body local bound again in ANOTHER loop, at a known type, after the binding it ended
+    /// was left untyped by pass 1.  Pass 1 splits it; pass 2 needs no answer of its own,
+    /// because `start_loop` re-points the spelling at the binding pass 1 gave each loop
+    /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
+    /// known value type.
+    pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
+        self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+    }
+
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
     /// starts a NEW binding, and where it has another type it gets a variable of its own, as
     /// a `for` loop's and a pattern's do; the spelling names it until the enclosing block
@@ -812,14 +822,15 @@ impl Parser {
             // A package qualifying a call with its OWN name means "in this file".
             // `use_names` never holds the main file, so the lookup above misses and
             // the code below would report "Unknown library" for the library being
-            // read right now (loft#656).  Resolving to the current source is what
-            // the author wrote: those definitions are already parsed.
+            // read right now.  Resolving to the current source is what the author wrote
+            // (`@FR-F-Surface`: such a qualifier means "in this file"): those definitions
+            // are already parsed.
             if source == u16::MAX && self.own_lib.as_deref() == Some(name) {
                 source = self.data.source;
             }
             if let Some((id, id_pos)) = self.lexer.has_identifier_pos() {
                 call_pos = id_pos;
-                // loft#1848 — `lib::name` reaches only what `use lib::*` would.
+                // `@FR-F-Surface` — `lib::name` reaches only what `use lib::*` would.
                 if source != u16::MAX
                     && source != self.data.source
                     && let Some(msg) =
@@ -1134,7 +1145,7 @@ impl Parser {
             // backends then disagreed about what that meant.  The interpreter re-typed
             // the slot per assignment and ran; native takes the Rust local's type from
             // the FIRST assignment, so `_ = delete(…); _ = flag(); _ = delete(…)` emitted
-            // a `bool` lowering into a `u8` slot and the program did not compile (E0308).
+            // a `bool` lowering into a `u8` slot and the program did not compile.
             // Three assignments were needed — two types alternating is what breaks it —
             // which is why a discard-heavy function could work for a long time and then
             // stop when one more `_` was added.
@@ -1267,9 +1278,9 @@ impl Parser {
                 // storage behind a nullability marker — and matching the wrapper-free
                 // spelling alone left the destination DEPENDING on the source, which is an
                 // alias: `bns = ns; ns.v = 99` then read 99 through `bns`, and the same for
-                // a nullable `vector` (loft#1319).  Nullability is not one of `(B-Copy)`'s
-                // three exceptions — `(B-View)` is a struct PROJECTION, `(B-View-Base)` a
-                // borrowed base, `(B-View-Depth)` an index or nested read — and this is a
+                // a nullable `vector`.  Nullability is not one of `@FR-B-Copy`'s
+                // three exceptions — `@FR-B-View` is a struct PROJECTION, `@FR-B-View-Base` a
+                // borrowed base, `@FR-B-View-Depth` an index or nested read — and this is a
                 // whole value off an owned local.
                 //
                 // And through `heap_def_nr()`, the one home for "is this a heap RECORD":
@@ -1359,7 +1370,7 @@ impl Parser {
             // as the type the source wrote: the shared reference is the sharing mechanism,
             // not the type.  Collections have always been in this set; a nullable heap
             // value joins it, because `S?` is a `DbRef` whose `rec == 0` means absent and
-            // it shares exactly as its dense twin does (loft#1114).
+            // it shares exactly as its dense twin does (`@FR-L-CapHeap`).
             // `.base()`, because this is the READING half of the same fact `closure_attr_type`
             // decides the STORAGE half of, and the two must agree about what a nullable
             // collection is.  Asked unpeeled, a `vector<τ>?` / `hash<τ[k]>?` capture answered
@@ -1374,7 +1385,7 @@ impl Parser {
             // attribute's own `Reference(elem)` type, and `p += [9]` inside the lambda
             // reported *"No matching operator 'Add' on 'integer' and 'integer'"* — the
             // ELEMENT's type, for an append to the collection.  That is loft#1209's shape
-            // exactly, reached through `&` instead of through `?` (loft#1276).
+            // exactly, reached through `&` instead of through `?`.
             let ctype = match ctype {
                 Type::RefVar(inner) => *inner,
                 other => other,
@@ -1423,7 +1434,7 @@ impl Parser {
                 t = t.depending(self.closure_param);
             }
         } else if qualified && source != u16::MAX && self.data.source_nr(source, &nm) != u32::MAX {
-            // loft#1039 — a library-qualified name in VALUE position resolves in the
+            // `@FR-F-Surface` — a library-qualified name in VALUE position resolves in the
             // source the qualifier names, exactly as it already does in TYPE position
             // (`f: std::Format = NotExists`) and for a qualified call (`std::abs(-5)`)
             // or constant (`stage::LOOP`).  The branch below asks `def_nr(name)`, and
@@ -1527,7 +1538,7 @@ impl Parser {
                 DefType::Function | DefType::EnumValue
             )
         {
-            // @P335: functions are stored mangled as `n_<name>` and are reached
+            // Functions are stored mangled as `n_<name>` and are reached
             // ONLY via the `n_`+ident lookup below — never by matching the RAW
             // identifier here.  Without this guard a user variable spelled
             // `n_day` raw-matches function `day` (stored `n_day`) and the
@@ -1569,7 +1580,7 @@ impl Parser {
                 // errors.  And only when no `.` follows: that is the field/qualifier
                 // form, which has its own report.
                 //
-                // The `Unknown(0)` above is what the assignment's @P376 poison keys on,
+                // The `Unknown(0)` above is what the assignment's poison keys on,
                 // so the root error lands and the cascade it used to hide behind
                 // ("missing argument for parameter 'v1' of `OpLtInt`" — an internal
                 // opcode name reaching the user) stays suppressed.
@@ -1629,7 +1640,7 @@ impl Parser {
                         );
                     }
                     // Now that the root error is reported, poison the type so nothing
-                    // downstream re-reports it — the same `Never` @P376 uses on an
+                    // downstream re-reports it — the same `Never` the assignment uses on an
                     // errored assignment RHS.  `Unknown(0)` is what the arity check
                     // reads as "no argument supplied", which is where
                     // "missing argument for parameter 'v1' of `OpLtInt`" came from.
@@ -1755,7 +1766,7 @@ impl Parser {
                 // `@FR-F-Std`: a function the program names, not a private stdlib item.
                 let nr = self.written_def(&prefixed);
                 if nr == u32::MAX {
-                    // @P335: the RAW fallback resolves names stored un-prefixed,
+                    // The RAW fallback resolves names stored un-prefixed,
                     // but must NOT match a FUNCTION — otherwise a user identifier
                     // spelled `n_<x>` aliases function `<x>` (stored `n_<x>`).
                     // Functions are only reachable via the `n_`+ident form above.
@@ -1788,16 +1799,13 @@ impl Parser {
             // The refusal was never a namespace rule, only this path: `for turn`
             // and `fn go(turn: integer)` accepted the name throughout.
             //
-            // The typed local is what @P392 added: without it the form produced a
+            // The typed local is what makes the form parse: without it the form produced a
             // function-ref `Value::Int`, back in parse_assign the `if let
             // Value::Var(_) = code` arm did not match, the `:` was never consumed,
             // and the user saw a confusing `Expect token ;`.  Binding yields the
-            // `Value::Var` that arm needs, so the form parses.  It lived here as a
-            // local `peek_token(":")` beside `at_binding_name` until loft#1079,
-            // where the flat-`def_nr` site ABOVE — which has only the one
-            // predicate — returned first for a `both:` function and reproduced the
-            // exact `Expect token ;` @P392 had cured here.  Now all three forms
-            // come from `at_binding_name`, so the sites cannot disagree again.
+            // `Value::Var` that arm needs, so the form parses.  All three forms come
+            // from `at_binding_name`, the flat-`def_nr` site above included, so the
+            // sites cannot disagree.
             if fn_d_nr != u32::MAX
                 && matches!(self.data.def_type(fn_d_nr), DefType::Function)
                 && !self.at_binding_name()
@@ -2540,8 +2548,8 @@ impl Parser {
     /// it wrong" and was walked around rather than reported.
     ///
     /// The peel lives here, in the ONE predicate both callers share, rather
-    /// than at any single question site — the shape of loft#740, where two
-    /// guards decided one question and only one of them peeled.
+    /// than at any single question site, so no two guards decide the question
+    /// apart, one peeling and the other not.
     pub(crate) fn is_file_var_type(&self, tp: &Type) -> bool {
         let file_def = self.data.def_nr("File");
         matches!(tp.peel_link(), Type::Reference(d, _) if *d == file_def)
@@ -3227,7 +3235,7 @@ impl Parser {
                 }
                 // Recover as the `::` road's unknown variant does (#493): a null value typed
                 // as the enum, so a read of it afterwards is an ordinary error — a `Never`
-                // here met the two-pass contract's refusal (loft#2171).
+                // here met the two-pass contract's refusal.
                 *code = Value::Null;
                 return self.data.def(template).returned().clone();
             }
@@ -3583,7 +3591,7 @@ impl Parser {
                     break; // no forward progress (EOF) — bail rather than spin
                 }
             }
-            // @P376 — POISON the errored construction, PASS 2 ONLY.
+            // POISON the errored construction, PASS 2 ONLY.
             //
             // Pass 1 must DEFER as `Unknown(0)`: the construction may be a
             // forward / cross-package `Cell { … }` (or `[Cell { … }]`) whose
@@ -3712,7 +3720,7 @@ impl Parser {
     }
 
     /// Report a name READ that resolves to nothing; answers whether it reported, so a caller
-    /// that goes on to use the value can poison it (@P376) instead of explaining it again.
+    /// that goes on to use the value can poison it instead of explaining it again.
     pub(crate) fn known_var_or_type(&mut self, code: &Value, pos: &Position) -> bool {
         if let Value::Var(nr) = code {
             if !self.vars.exists(*nr) {
@@ -3860,7 +3868,7 @@ impl Parser {
         let mut arg_expr = Value::Null;
         let arg_tp = self.expression(&mut arg_expr);
         self.lexer.token(")");
-        // loft#2079 — `T.parse(…)` answers a T, so a field the parse can leave without a value
+        // `T.parse(…)` answers a T, so a field the parse can leave without a value
         // (a bare enum with no default, `@FR-D-NoEnumF`) is refused here as `text as T` is.
         if !self.first_pass {
             let target = if self.data.def_type(d_nr) == DefType::Enum {
@@ -4022,7 +4030,7 @@ impl Parser {
             // type does not reach into it: `q: SqlText = "{"seed"}"` hands "seed" to the hole as
             // a value, never builds a second `SqlText`.  The channel is CLEARED for the hole
             // rather than gated, because a call inside it sets the channel for its own
-            // arguments, and those do target (`"{take("x{n}")}"`, loft#2064).
+            // arguments, and those do target (`"{take("x{n}")}"`).
             let saved_in_fmt = self.in_format_expr;
             self.in_format_expr = true;
             let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
@@ -4055,7 +4063,7 @@ impl Parser {
             // keeps the plain op, so `"{a / b}"` and `"{v[9]}"` log their line.  A `??` inside
             // the hole still takes the silent peer.
             self.un_ref(&mut tp, &mut format);
-            // @P376 — the format expression resolved to `Unknown`: a directly
+            // The format expression resolved to `Unknown`: a directly
             // interpolated unresolved name (`print("{zzz}")`, zzz undefined)
             // whose root "Unknown variable 'zzz'" already fired.  Returning
             // `Void` here aborted mid-placeholder — the lexer never entered
@@ -4175,8 +4183,8 @@ impl Parser {
                         // accept whatever that expression produced.  `{n:0>5}` — the
                         // zero-pad-right spelling a Rust reader writes — parsed `0 > 5`
                         // as a comparison and handed a BOOLEAN to the width: no padding
-                        // at all on `--interpret`, and `E0308 expected i64, found bool`
-                        // straight from rustc on `--native`.  Neither named the spec.
+                        // at all on `--interpret`, and a type error on `--native`.
+                        // Neither named the spec.
                         //
                         // It is the residual of the defect `string_states` closed for the
                         // FLAGS.  A pad character is claimed before the flags, but only
@@ -4188,7 +4196,7 @@ impl Parser {
                         // LITERAL, which `append_data_fp` splits into width and
                         // precision; a float VARIABLE is not that spelling and is refused
                         // with the rest.
-                        // `never` is a width that already reported (@P376).
+                        // `never` is a width that already reported.
                         let width_is_a_number =
                             matches!(w_tp, Type::Integer(_) | Type::Unknown(_) | Type::Never)
                                 || (matches!(w_tp, Type::Float)
@@ -4453,7 +4461,7 @@ impl Parser {
         }
         // @FR-F-Target — `lit` is what makes the type a target, so a `lit` of another shape is
         // refused here rather than skipped: skipped, every literal run of the template was
-        // dropped and only the holes reached the target (loft#2056).
+        // dropped and only the holes reached the target.
         if self.data.attributes(d_nr) != 2 {
             // Once per template: every literal run reaches the same `lit`, so a second refusal
             // says nothing the first did not.
@@ -4529,8 +4537,8 @@ impl Parser {
                 Self::hole_kind(self.data.def(*d_nr).name())
             }
             Type::Enum(d_nr, _, _) => Self::hole_kind(self.data.def(*d_nr).name()),
-            // `Never` is a poisoned hole whose own diagnostic already fired
-            // (@P376); adding a second one would bury the root error.
+            // `Never` is a poisoned hole whose own diagnostic already fired;
+            // adding a second one would bury the root error.
             Type::Never | Type::Unknown(_) => return,
             _ => {
                 if !self.first_pass {
@@ -4572,7 +4580,7 @@ impl Parser {
         // @FR-F-Target-Kind — a hole IS a call of the target's method, so it is checked and
         // converted as one: emitted bare, a text into an `integer` parameter crashed the
         // interpreter and failed rustc, a 300 reached a `u8` parameter, and an `integer?` hole
-        // into an `integer` parameter gave no `(N-Store)` warning (loft#2056).
+        // into an `integer` parameter gave no `(N-Store)` warning.
         let self_tp = self.vars.tp(var).clone();
         let mut call = Value::Null;
         self.call_nr(
@@ -4998,7 +5006,7 @@ impl Parser {
     }
 
     /// The set a format loop runs before its walk: a keyed source's snapshot (`keyed_snapshot`, as a
-    /// `for` statement and a comprehension take it), or — loft#2579, `@FR-I-For` — the hold of a
+    /// `for` statement and a comprehension take it), or — `@FR-I-For` — the hold of a
     /// vector or ordered keyed source that runs a call (`hold_loop_source`), which was handed to
     /// every step, so `"{for p in mk(c) { … }}"` called `mk` per element.  `None` for every other
     /// source, which reads the same place each step.
@@ -5024,7 +5032,7 @@ impl Parser {
     )]
     pub(crate) fn iter_for(&mut self, val: &mut Value, append_value: &mut u16) -> Type {
         if let Some(src_id) = self.lexer.has_identifier() {
-            // loft#915 — the name this loop BINDS; its companions hang off it too.
+            // `@FR-B-Scope` — the name this loop BINDS; its companions hang off it too.
             let id = self.vars.loop_binding(&src_id);
             // Create {id}#index first (always needed, regardless of type).
             let index_var = self.create_var(
@@ -5036,6 +5044,8 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
+            Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
             let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
@@ -5058,7 +5068,7 @@ impl Parser {
             let var_tp = self.for_type(&in_type);
             *append_value = self.create_unique("val", &Type::Unknown(0));
             let for_var = self.create_loop_var(&id, &var_tp);
-            // The body reads the name the program wrote (loft#915).
+            // The body reads the name the program wrote.
             if id != src_id {
                 self.vars
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
@@ -5073,7 +5083,7 @@ impl Parser {
                 Value::Null
             };
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
-            // length (loft#1000), as the statement `for` and the comprehension end.
+            // length (`@FR-I-For`), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
             super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
@@ -5208,10 +5218,10 @@ impl Parser {
     }
 
     /// Where a format string's `for` ends — where a comprehension's does (`vectors.rs`): a text
-    /// on its position (loft#755), a vector on its length (loft#1000), anything else on its
+    /// on its position (`@FR-I-Text`), a vector on its length, anything else on its
     /// item's null test (`item_absent`, `@FR-I-For`) — never on the item's truthiness, which
-    /// stopped a `boolean` walk at its first `false` and refused a vector or struct-enum item
-    /// (loft#2415).  `source` is the text the walk reads, or the vector as written before
+    /// stopped a `boolean` walk at its first `false` and refused a vector or struct-enum item.
+    /// `source` is the text the walk reads, or the vector as written before
     /// `iterator` rewrote it; `cursor` is the walk's counter and a text walk's index.
     fn iter_for_end(
         &mut self,
@@ -5249,7 +5259,7 @@ impl Parser {
     /// counts from the end (`b + len`), an inclusive end is shifted to its
     /// exclusive form (`b + 1`) so a single clamp path serves both, and the
     /// result is clamped into range.  This keeps a vector slice's iteration
-    /// endpoints in bounds so it never runs off either side — see loft#384.
+    /// endpoints in bounds so it never runs off either side (`@FR-Slice-Value`).
     /// `len_var` must already hold `OpLengthVector(base)`; `bound` should be a
     /// `Var` so the duplicated reads below cost nothing and re-run no effects.
     fn slice_clamp_bound(&mut self, bound: Value, len_var: u16, inclusive_end: bool) -> Value {
@@ -5374,12 +5384,12 @@ impl Parser {
         // O8.5 (`@FR-I-Comp`): capture range bounds for const-unroll detection — of a RANGE
         // only.  A slice's bounds (`data` set) are positions in a vector, an end below zero
         // counting from its end; read as the integers `0..-1` they made
-        // `[for x in v[..-1] { x }]` an empty range, folded to `[]` (loft#2344).
+        // `[for x in v[..-1] { x }]` an empty range, folded to `[]` (`@FR-Slice-Value`).
         let pure_range = *data == Value::Null;
         self.last_range_from = pure_range.then(|| expr.clone());
         let mut till = Value::Null;
         // `@FR-I-RangeFrom` — `for i in a.. { … }` has no end: it counts up until the body
-        // leaves (`break`, `return`), as a Rust `RangeFrom` does (loft#1813).  With nothing
+        // leaves (`break`, `return`), as a Rust `RangeFrom` does.  With nothing
         // sliced, a `{` right after the `..` is the loop's body, never a bound — read as
         // the bound, it made the body an expression (`break` "outside a loop") and compared
         // the counter with its value.  Lowered as `a..=MAX`: `(I-RangeIncl)` already stops
@@ -5679,7 +5689,7 @@ impl Parser {
                 iter_prelude.push(v_block(guard, Type::Void, crate::data::RANGE_NULL_GUARD));
             }
         }
-        // loft#384: a vector slice (`data` present, not a pure `0..n` range) must
+        // `@FR-Slice-Value`: a vector slice (`data` present, not a pure `0..n` range) must
         // resolve negative bounds from the end and clamp into `[0, len]`, else the
         // iteration endpoints run off an edge: a negative end breaks immediately
         // (silent empty), a negative start wraps past the end, and an over-range
@@ -5914,7 +5924,7 @@ impl Parser {
                 in_type.clone(),
                 self.count_type(),
             );
-            // `@FR-I-RangeIncl` (loft#1525) — an INCLUSIVE range stops on the value it just
+            // `@FR-I-RangeIncl` — an INCLUSIVE range stops on the value it just
             // yielded, BEFORE the step, so it never has to represent `till + 1`.  The overshoot
             // test below cannot do that job when `till` is the type's maximum: the step
             // overflows to the null sentinel (`i64::MIN` for `integer`), and `till < null` is
@@ -6005,7 +6015,7 @@ impl Parser {
         };
         // @FR-I-RangeNull — a null bound empties the range before the first round, so the value
         // a round yields is never null: the loop variable takes the bound's type without its
-        // `?` (loft#2036).  The counter above keeps `in_type`, whose null is its not-started
+        // `?`.  The counter above keeps `in_type`, whose null is its not-started
         // state.
         // `@FR-I-Range` — the values run from the start to the end, so the loop variable's type
         // holds both bounds: an integer range's type is the UNION of its bounds' types
@@ -6319,8 +6329,8 @@ impl Parser {
                     // and is REFUSED"*.  So the refusal is right and only its WORDING was
                     // wrong: `rev()` on a `sorted<…>?` reported *"must wrap a sorted, index, or
                     // vector collection"* about a receiver that IS one, and said nothing about
-                    // the `?` that is the actual problem.  Same shape as loft#1453 for `for` /
-                    // `map` / `filter`, and the same one home answers it.
+                    // the `?` that is the actual problem.  `for`, `map` and `filter` are
+                    // answered by the same one home.
                     if !self.nullable_collection_refusal(
                         &in_type,
                         "reverse",
@@ -6433,8 +6443,7 @@ impl Parser {
     /// arrives through the TYPED accessors (`bx.tag` is `OpGetText(bx, 28)`), whose second
     /// argument is a field offset for some and a SIZE for others (`OpGetVector(v, size,
     /// index)`) — telling them apart needs a list of ops that reads offsets, and a list like
-    /// that drifts silently against a new op, which is the failure mode PERFORMANCE-history.md § Design
-    /// P8 records for the five mutation deny-lists.  So a sibling read spelled with a typed
+    /// that drifts silently against a new op.  So a sibling read spelled with a typed
     /// accessor stages a temp it does not need.  That is the cheap mistake, it is bounded by
     /// the literal's own field count, and closing it wants the field's declared SPAN rather
     /// than another list.
@@ -6520,7 +6529,7 @@ impl Parser {
                 Some(Value::Int(o)) if u32::try_from(*o).is_ok_and(|o| o == off)))
     }
 
-    /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` (loft#2117) — what a field
+    /// `@FR-R-InPlaceLiteral`'s staging clause under `@FR-B-Copy` — what a field
     /// initialiser stages for a literal written into a PROJECTION place must be the VALUE the
     /// copy road would have read.  Bound to a temp, an embedded record's read is a VIEW
     /// (`@FR-B-View-Base`), and the field writes then overwrite what it names: a swap of two
@@ -6923,17 +6932,17 @@ impl Parser {
             }
             let td = self.data.attr_type(td_nr, nr);
             // @PLN25 — whether the field carries a record-pointer HEADER is a question
-            // about its storage, and `Optional(τ)` shares τ's storage exactly.  Peel the
+            // about its storage, and `Optional(τ)` shares τ's storage exactly (`@FR-L-Null`).  Peel the
             // marker for that question only; the checks further down (`n_store_violation`,
             // `convert`, the sentinel hint) read `td` itself, because those ARE about
             // nullability.  Unpeeled, a nullable collection field was not recognised as one:
             // it built through a standalone temp instead of in place, and that temp — minted
             // with a dep on the struct it sits in — skipped the `vector_db` that would have
-            // defined it, so it reached codegen with no stack slot at all (loft#909).
+            // defined it, so it reached codegen with no stack slot at all.
             let td_base = td.base().clone();
             let pos = self.field_position(td_nr, &field);
             found_fields.insert(field.clone());
-            // `@FR-B-Ref-StoredRef` (loft#2166) — only a `&` this field's own value spells is
+            // `@FR-B-Ref-StoredRef` — only a `&` this field's own value spells is
             // this field's to resolve.  A `&` reaching the literal from outside (`&Lit { v: 1 }`
             // as another field's value) is refused by `parse_operators` as a non-place once the
             // literal is read; the fields inside it must not read it as their own.
@@ -7108,7 +7117,7 @@ impl Parser {
                 // gives `τ?` the same bytes as `τ`, so `reference<T>?` asks for the
                 // same `&` binding `reference<T>` does.  Matching the unpeeled type
                 // refused the terminator-carrying spelling of the very idiom this arm
-                // exists for (loft#1316).
+                // exists for.
                 self.amp_head = if matches!(td.base(), Type::Reference(_, _)) {
                     AmpHead::StoredRefField
                 } else {
@@ -7119,8 +7128,8 @@ impl Parser {
                 // `takes(|x| { x * 2 })` says, and used to be refused only because the `⇐`
                 // channel was never pushed here. `var_tp` (`td`, below) already carries the
                 // type for everything that reads it, but `lambda_hint` reads the channel.
-                // loft#2337 — and a COLLECTION field's type is what an empty `[]` inside the
-                // value builds (`(T-Chk-Vec)`): an `if`'s then arm `[]` asks this channel for its
+                // And a COLLECTION field's type is what an empty `[]` inside the
+                // value builds (`@FR-T-Chk-Vec`): an `if`'s then arm `[]` asks this channel for its
                 // element, as it does under a declared local or a field assignment, which push it.
                 let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
                 let saved_anon = std::mem::replace(&mut self.in_anonymous_object, false);
@@ -7221,7 +7230,7 @@ impl Parser {
                 // binding (`b: Box = Hold { l: &leaf }`), which then read itself as `b = &…`,
                 // took the link marker and was never given a stack slot.
                 //
-                // `@FR-B-Ref-StoredRef` (loft#2166) — the head above opens for every record
+                // `@FR-B-Ref-StoredRef` — the head above opens for every record
                 // field, and only a `reference<T>` field (the pointer marker) can hold the
                 // link; an inline record field holds the record itself, so a `&` there is
                 // refused — as the assignment `d.o = &p` is — never copied in silence.
@@ -7259,7 +7268,7 @@ impl Parser {
                 sinks.build_apart = true;
                 sinks.apart_reason = "release_before_call";
             }
-            // loft#2117 — for a PROJECTION place, a staged heap read is a copy, not a view.  A
+            // `@FR-R-InPlaceLiteral` — for a PROJECTION place, a staged heap read is a copy, not a view.  A
             // COLLECTION field is primed: its value is built in the field after every
             // collection header of the place was zeroed, so one that reads the place cannot be
             // staged at all, and the literal declines to the copy road instead.
@@ -7353,8 +7362,7 @@ impl Parser {
                 // (measured: exempting every borrowing work-ref at the exit leaked one), which
                 // is why the mark lives here and not in the scope pass.
                 // The fact is the staged EXPRESSION and its type alone — a struct projection
-                // mints no store whatever its base, so the temp's deps are not consulted
-                // (`@FR-O-Proxy` is not asked here).
+                // mints no store whatever its base, so the temp's deps are not consulted.
                 let staged_view = !self.first_pass
                     && matches!(value.unspan(), Value::Call(d, _)
                         if crate::use_analysis::is_projection_op(&self.data, *d))
@@ -7459,7 +7467,7 @@ impl Parser {
     /// values report is reported by that second read.  `None` when a variable stays unbound
     /// or two fields bind it to two types: the first read was the literal's whole read, and
     /// on pass 2 the refusal names the variable and the annotation that cures it, unless a
-    /// value already reported (@P376: the site is poisoned, not explained twice).
+    /// value already reported (the site is poisoned, not explained twice).
     ///
     /// The first read leaves no trace, because pass 2 may not repeat it: a bound variable's
     /// pass-1 type is the literal's expected instance there.  Whatever it numbers per pass
@@ -7581,7 +7589,7 @@ impl Parser {
                     continue;
                 }
                 // `null`, a call answering nothing and a value poisoned by its own report
-                // (@P376) name no type; they bind nothing.
+                // name no type; they bind nothing.
                 let got = Self::resolve_type_var(&self.data, declared, v, value);
                 if got.is_unknown() || matches!(got.base(), Type::Null | Type::Void | Type::Never) {
                     continue;
@@ -7863,7 +7871,7 @@ impl Parser {
             }
             // An ENUM instance is registered as an enum and laid out through its variants;
             // handed to `fill_database` it took a record's row, and the end of the pass then
-            // stamped its variants onto a type that is no enum (loft#2547).
+            // stamped its variants onto a type that is no enum.
             if self.data.def_type(inst) == crate::data::DefType::Enum {
                 crate::typedef::lay_out_late_enum(&mut self.data, &mut self.database, inst);
                 return;
@@ -8516,7 +8524,7 @@ impl Parser {
             self.inplace_hint_declined = outer;
             return tp;
         }
-        // loft#2117 — a collection field built in place read the place it is written into, and
+        // `@FR-R-InPlaceLiteral` — a collection field built in place read the place it is written into, and
         // the in-place road zeroes that place's collection headers before any field value runs:
         // parse the literal again, built apart, so the assignment copies it in as `o.f = r`
         // copies a record — the element clause's decline, asked per literal.
@@ -9052,8 +9060,8 @@ impl Parser {
         // A postfix on the literal (`m = S { … }.f(…)`) makes it a sub-expression, which the
         // user's variable is not the destination of (loft#1304): built again as a temporary.
         // So is an update whose field value reads the destination (`p = P { x: p.y, y: p.x,
-        // ..p }`): each value reads what `p` held, never the half-written copy (`@FR-B-Copy`,
-        // loft#2368), so the copy is built apart and then bound.
+        // ..p }`): each value reads what `p` held, never the half-written copy (`@FR-B-Copy`),
+        // so the copy is built apart and then bound.
         let ends_here = self.lexer.peek_token(";")
             || self.lexer.peek_token("}")
             || self.lexer.peek_token(",")
@@ -9639,7 +9647,7 @@ impl Parser {
         groups
     }
 
-    /// loft#2563 — a whole KEYED value a literal (or a field default) writes into a member
+    /// A whole KEYED value a literal (or a field default) writes into a member
     /// of a linked group reaches the group's other members (`@FR-Col-Group`): the member's
     /// `OpReplaceKeyed` becomes the group's fill ([`Parser::keyed_group_fill`]).
     ///
@@ -9951,12 +9959,12 @@ impl Parser {
     }
 
     /// An OMITTED nullable USER struct-enum field (`H { n: 1 }` beside `s: Shape?`) is the
-    /// literal `null` spelling loft#1071 answers in `handle_field`: the slot is a four-byte
+    /// literal `null` spelling `handle_field` answers: the slot is a four-byte
     /// record pointer and `0` is its absence (@FR-L-Null), so write that and say so.  Left to
     /// `to_default` it became the discriminant-shaped `Value::Enum(0, …)`, which
     /// `set_field_no_check` wrote as `OpCopyRecord(0u8, <field>)` — a record copy from a
-    /// source that is no record: an out-of-range store index on `--interpret`, and rustc
-    /// E0308 (`u8` where a `DbRef` is expected) on `--native` (loft#1782).
+    /// source that is no record: an out-of-range store index on `--interpret`, and a type
+    /// error (`u8` where a `DbRef` is expected) on `--native`.
     fn omitted_struct_enum_is_absent(
         &mut self,
         list: &mut Vec<Value>,
@@ -10098,7 +10106,7 @@ impl Parser {
             {
                 // `@FR-D-NoRef` — a bare pointer has no default: the null sentinel is the
                 // default of `reference<T>?` only, and an omitted bare one read back null
-                // with no diagnostic (loft#1931).  The `S{}` half of the rule `x?` enforces.
+                // with no diagnostic.  The `S{}` half of the rule `x?` enforces.
                 if !self.first_pass {
                     let tn = format!("reference<{}>", tp.base().source_name(&self.data));
                     diagnostic!(
@@ -10215,15 +10223,11 @@ impl Parser {
         }
     }
 
-    /// @P308 — the specific keyed-collection db type id (the id
+    /// The specific keyed-collection db type id (the id
     /// `OpReplaceKeyed` / `copy_claims` need) to deep-copy a `hash`/`sorted`/
     /// `index` field from an expression, else `None` (the caller keeps the
-    /// bare-push).  `spatial` is excluded (`copy_claims` unimplemented, per
-    /// @P295).  Mirrors the keyed-LOCAL `keyed_kt` logic in
-    /// `expressions.rs::parse_assign_op`.  (Sorted/index were briefly
-    /// HASH-only while @P309 — a deep-copy data-loss/hang when `index<T>`
-    /// grew the shared element struct — was open; now fixed in
-    /// `copy_claims_array_body`.)
+    /// bare-push).  `spatial` is excluded (`copy_claims` unimplemented).  Mirrors the
+    /// keyed-LOCAL `keyed_kt` logic in `expressions.rs::parse_assign_op`.
     ///
     /// Asks through `.base()`, the reading [`crate::parser::vectors::is_keyed`] already
     /// takes: a `hash<E[k]>?` field is stored as the hash it names plus one reserved null,
@@ -10284,7 +10288,7 @@ impl Parser {
         // @PLN25 — how a value REACHES the field (a deep copy for a collection, a plain
         // store otherwise) follows the field's storage, which `Optional(τ)` shares with τ.
         // The sibling classification in `parse_object_field` peels the same way; the
-        // nullability checks at the bottom of this function keep `td` itself (loft#909).
+        // nullability checks at the bottom of this function keep `td` itself.
         let td_base = td.base().clone();
         // @PLN25 — null-source convert: a nullable struct SOURCE (a call / variable
         // of type `Reference(S)`, possibly the null sentinel) assigned to a synthetic
@@ -10319,7 +10323,7 @@ impl Parser {
             list.push(clear);
             return None;
         }
-        // loft#1071 — a literal `null` into a USER struct-enum field (`Box { s: null }`
+        // `@FR-L-Null` — a literal `null` into a USER struct-enum field (`Box { s: null }`
         // where `s: Shape?`).  The sibling arm above answers it for the synthetic
         // `__nullable<S>`, whose absence is a discriminant; a user struct-enum has no
         // discriminant of its own in an inline slot — the slot IS a four-byte record
@@ -10399,8 +10403,8 @@ impl Parser {
             // struct's field so the data is independent of the source store.
             //
             // @FR-N-Store — this lowering never reaches `convert`, so it asks for itself:
-            // `H { f: w[i] }` with `w[i]: vector<integer>?` was the one struct-field cell of
-            // loft#1366's matrix that said nothing.
+            // `H { f: w[i] }` with `w[i]: vector<integer>?` was the one struct-field write
+            // that said nothing.
             self.n_store_violation(exp_tp, &td, "the field", value_at);
             //
             // the same holds for any non-Insert vector-typed
@@ -10504,7 +10508,7 @@ impl Parser {
                 && !self.first_pass
                 && !matches!(value, Value::Insert(_) | Value::Null)
             {
-                // @P308 — a keyed-collection field (hash/sorted/index)
+                // A keyed-collection field (hash/sorted/index)
                 // initialised from an EXPRESSION (`F{ h: build() }` /
                 // `F{ h: c }`) must be DEEP-COPIED into the field, exactly
                 // like the Vector branch above deep-copies via OpAppendVector.
@@ -10517,7 +10521,7 @@ impl Parser {
                 // copied.  The `0x8000` bit frees a fresh-storage call source.
                 // An empty/literal `[]` keeps the bare push (field stays
                 // empty — correct).  Radix is excluded by `keyed_field_kt`
-                // (copy_claims panics for it, per @P295).
+                // (copy_claims panics for it).
                 let pos = self
                     .database
                     .position(self.data.def(td_nr).known_type(), field);
@@ -10580,14 +10584,14 @@ impl Parser {
                 list.push(o.clone());
             }
         } else {
-            // @P279 — when pass-1 sees an Unknown value being assigned
+            // When pass-1 sees an Unknown value being assigned
             // to a typed field, suppress the diagnostic.  Unknown
             // values in pass-1 almost always come from a forward fn
             // ref whose return type hasn't been registered yet;
             // pass-2 re-runs this check with all defs visible and
             // fires the diagnostic for any GENUINE mismatch.  Mirrors
             // the pass-1 tolerance in `field()` / `parse_index()`
-            // that closed @P281 / @P278 (same architectural fix:
+            // (same architectural fix:
             // pass-1 mustn't emit errors pass-2 will naturally
             // resolve).  `set_field_no_check` still runs so codegen
             // stays consistent with pass-2.

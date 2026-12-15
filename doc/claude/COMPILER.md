@@ -66,6 +66,17 @@ Source text (.loft)
   runs bytecode
 ```
 
+### A pass-2 answer is read off the first pass's complete layout
+
+A question the second pass asks about a type — does this fn-ref field hold the split
+`(d_nr, closure)` pair (`fn_ref_field_is_split`), does this type carry a closure
+(`type_carries_closure`) — is answered from the registered database layout, which was built
+from the COMPLETE first pass.  It is never answered from a flag set while bodies are parsed
+(`assigned_lambda_d_nr`): a body parsed before the one that sets the flag would read it unset
+and bake the wrong shape into its IR, so the answer would depend on the order bodies are
+parsed in.  In the first pass the layout does not exist yet and the flag is read; that IR is
+discarded, and only the flag's end state reaches `typedef::fill_database`.
+
 ---
 
 ## Lexer (`src/lexer.rs`)
@@ -129,6 +140,12 @@ This allows inline format expressions like `"result: {value:>10}"` to be tokenis
 - `"..."` → `CString` for each segment between `{...}` format expressions.
 - `\\`, `\"`, `\'`, `\t`, `\r`, `\n` are supported escape sequences.
 - `{{` and `}}` inside strings are literal braces.
+- A backtick block is dedented line by line, as the lexer reaches each line start
+  (`backtick_line_start`), never at the closing backtick: an interpolation hole hands the
+  text so far to the parser before the close is reached, so a dedent taken at the close
+  would miss every segment before a hole.  The base is the first content line's indentation,
+  which is known before any hole can occur, so a block with holes and one without dedent
+  alike.  What the dedent does is [LOFT_LITERALS.md](LOFT_LITERALS.md) § Backtick strings.
 
 ### Number literals
 
@@ -255,6 +272,8 @@ The dependency lists (`deps: Vec<u16>`) track which variables a reference-typed 
 `depend() -> Vec<u16>` extracts the full dep list from any type, recursing through `RefVar`.
 
 `depending(on: u16) -> Type` returns a copy of the type with `on` prepended to the dep list. Called during expression parsing whenever a compound value borrows storage from a local variable (e.g. a text value built from variable 3 → `Type::Text(vec![3])`).
+
+A function's RETURN type's deps are variable numbers in the CALLEE's frame, where the parameters come first, so a dep below the argument count names the argument the caller supplied for that parameter.  A copy variant (`f@cp<mask>`, [BOTH_BACKEND_GUARD_SWITCHES.md](BOTH_BACKEND_GUARD_SWITCHES.md) `LOFT_NO_COPY_VARIANT`) answers a copy of a parameter, so its return names none of the parameters it copies: its mask does (`twins.copied_params`).  A reader asking which arguments a call's result reaches reads both, as `use_analysis::copied_place_callee` does.
 
 #### `Type::RefVar`
 

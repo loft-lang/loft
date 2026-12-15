@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/forward_walk.rs` transcribed (`@FR-R-ForwardWalk`): a forward walk over a vector
+// @PLN91 — `@FR-R-ForwardWalk`: a forward walk over a vector
 // the loop body cannot resize is a counted loop.  The length is read once before it, the
 // iterator becomes the counted range's `Iter range` block over the same `p#index`, and the
 // element read opens the body.  "Cannot resize" is decided by shape, and every unrecognised
@@ -12,6 +12,7 @@
 // - no closure captures the source, and the body calls no function through a reference;
 // - when the source is a parameter, no operator or call in the body receives a `&` parameter,
 //   which the caller may have passed the same vector as.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -72,7 +73,7 @@ fn plain(ops: vector<ir::Node>) -> vector<integer> {
   [for o in ops if !(o is NdLine) { o#index }]
 }
 
-// port: forward_walk.rs fn match_walk — the walk a `For block` lowers `for p in v` to, forward,
+// The walk a `For block` lowers `for p in v` to, forward,
 // over a vector local or parameter or one field of a record, or null for any other shape.
 #long "inherited"
 fn match_walk(ops: Ops, bl: ir::Block) -> Walk? {
@@ -229,7 +230,7 @@ fn match_walk(ops: Ops, bl: ir::Block) -> Walk? {
   Walk { vec_t: vec_t, src: src, idx: idx, lv: lv, read: read, iter_scope: nb.scope, root: root, off: off, first_body: body[2]! + 1 }
 }
 
-// port: forward_walk.rs fn by_reference — a `&` parameter: the one kind through which a
+// A `&` parameter: the one kind through which a
 // function writes a vector its caller can also have passed under another name.
 fn by_reference(t: ir::TypeT) -> boolean {
   t is TyRefVar
@@ -239,7 +240,7 @@ fn alias(w: Walk, n: integer) -> boolean {
   n == w.vec_t || n == w.src
 }
 
-// port: forward_walk.rs fn check_body — can `node` resize the walked vector?  Answers why a
+// Can `node` resize the walked vector?  Answers why a
 // shape is declined, "" for none.
 pub fn check_body(b: ir::Bundle, f: ir::Function, w: Walk, node: ir::Node) -> text {
   src_is_param = scope_fn::is_argument(f, w.src);
@@ -292,7 +293,9 @@ pub fn check_body(b: ir::Bundle, f: ir::Function, w: Walk, node: ir::Node) -> te
 
 struct Count { n: integer }
 
-// port: forward_walk.rs fn rewrite_in — every admitted walk in `v` rewritten, children first.
+// Every admitted walk in `v` rewritten, children first.
+// The counted loop it leaves is one `@FR-R-Rotate` and `@FR-R-LoopSlot` apply to as they do to
+// `for i in 0..n`.
 fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, c: Count) -> ir::Node {
   kids = scope_fn::children(v);
   if len(kids) == 0 {
@@ -387,7 +390,7 @@ fn trace() -> boolean {
   (env_variable("LOFT_TRACE_FORWARD_WALK") ?? "0") != "0"
 }
 
-// port: forward_walk.rs fn rewrite_program — every admitted forward walk in the program
+// Every admitted forward walk in the program
 // rewritten; answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_FORWARD_WALK") ?? "0") != "0" {

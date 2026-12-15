@@ -4,6 +4,7 @@
 // Expression elaboration, part: loop and list-link variable attributes (`#last`, `#remove`, and
 // `@C192` list-unlink refusal — `src/parser/collections.rs` `loop_last_expr`, `iter_op` `#remove`,
 // and `src/parser/list_unlink.rs`).
+// Part of the parser (`@I58`).
 use el_ex_base::*;
 use ir;
 use own;
@@ -418,8 +419,10 @@ pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: intege
   ex(ir::NdNull, ir::TyVoid)
 }
 
-// `@C192`: refuse `slot = slot.next` through a link `v` to a list node (`src/parser/list_unlink.rs:116`).
+// `@C192`, `@FR-B-Ref-Write`: refuse `slot = slot.next` through a link `v` to a list node (`src/parser/list_unlink.rs:116`).
 pub fn refuse_list_unlink(e: el::El, vars: el_vars::Vars, op: text, v: integer, amp_rhs: boolean, rhs: integer?, at: integer) -> boolean {
+  // Only on the second pass: on the first, a field of a type declared below has no layout yet
+  // (`@FR-F-Order`).
   if e.first_pass || op != "=" || amp_rhs || vars.unlink_word || rhs == null || v < 0 || v >= len(vars.vars) {
     return false;
   }
@@ -511,6 +514,26 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // loft#1540, `@FR-Const-Foreign`: `#remove` deletes from the collection the
+  // loop walks, so over a value-const value it is a write through a read-only name, as
+  // `ps.remove(i)` is — asked of the variable the walked value reads out of (the root the loop's
+  // own read-only marking asks, `const_view_root`), else of the collection variable the loop
+  // holds.  Foreign data has no `const` to remove.
+  if !e.first_pass {
+    croot = el_ex_base::const_view_root(e, vars.active_values[k] ?? ir::NdNull, true);
+    if croot < 0 || croot >= len(vars.vars) || !(vars.vars[croot].value_const || vars.foreign_bound.contains(croot)) {
+      clc = find_loop_coll(vars, lv);
+      croot = if clc != null { clc!.coll_var } else { -1 };
+    }
+    if croot >= 0 && croot < len(vars.vars) && (vars.foreign_bound.contains(croot) || vars.vars[croot].value_const) {
+      cnm = el_vars::written_name_of(vars, croot);
+      foreign = vars.foreign_bound.contains(croot);
+      cplace = if foreign { "'{cnm}', data the program does not own" } else if vars.vars[croot].argument { "const parameter '{cnm}'" } else { "const variable '{cnm}'" };
+      ccure = if foreign { "build a filtered copy" } else { "remove 'const' there, or build a filtered copy" };
+      el::diag_error(e, at, "Cannot remove with '{var}#remove': the loop walks {cplace}, whose value is read-only; {ccure}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
   // Keyed range walk (`KeyLoop`).
   kl_at = len(vars.key_loops) - 1;
   #decreases kl_at
@@ -541,7 +564,8 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   }
   coll = vars.active_values[k] ?? ir::NdNull;
   lc = find_loop_coll(vars, lv);
-  // Snapshot walk (`hash`, `spatial`, `trie` — `src/parser/collections.rs:3519-3568`).
+  // Snapshot walk (`hash`, `spatial`, `trie`; `@FR-I-Snapshot`): the record is removed from
+  // the collection the program wrote, never from the scratch the walk reads.
   if lc != null && lc!.scratch_var >= 0 {
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
@@ -602,8 +626,11 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     } else {
       lv
     };
+    // A `rev(…)` walk's remove rewinds the cursor backwards (loft#903), and the tail slides by
+    // the element's own stride, a narrow one's included (`@FR-Col-RemoveDense`).
     von = if vars.reversed.contains(lv) { 64 } else { 0 };
     vrem = el::cl(e, "OpRemove", [ir::NdVar { n: idx }, vcu, ir::NdInt { n: von }, ir::NdInt { n: row }]);
+    // A member of a linked group: the element leaves every sibling first (`@FR-Col-Group`).
     if len(vmembers) >= 2 {
       gops: vector<ir::Node> = [];
       for vm in vmembers {

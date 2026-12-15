@@ -229,6 +229,7 @@ pub(super) fn run_scan_phase(
         pending_join_witness: std::cell::Cell::new(u16::MAX),
         pending_extra_witnesses: std::cell::RefCell::new(Vec::new()),
         multi_assigned: multi_assigned_in(orig_code),
+        dep_reserved: HashSet::default(),
         view_temps: view_temps_in(orig_code, orig_vars, data),
         construction_temps: construction_temps_in(orig_code, orig_vars),
         pending_fkeep: None,
@@ -347,7 +348,7 @@ pub(super) fn run_scan_phase(
     // apart.  Minted for every promoted record buffer, because every such body can free it
     // (the exit legs of `free_vars` and the interpreter's rebind) — with the pool switched off
     // too (`LOFT_NO_ADOPT_BUFFER_REUSE`): a rebind frees what it displaces only through this
-    // witness (`bind_lowering`, @PLN220), so without it the store a rebind displaced leaked.
+    // witness (`bind_lowering`), so without it the store a rebind displaced leaked.
     if let Some(buf) = hidden_return_buffer_var(d_nr, &function, data)
         && function.label(buf) != "__retbuf"
         && let Some(record) = function.tp(buf).heap_def_nr()
@@ -606,7 +607,7 @@ pub(super) fn run_scan_phase(
             function.set_skip_free(v);
         }
     }
-    // loft#1697 — the scan reads `orig_code` and writes the body back only below, so the
+    // The scan reads `orig_code` and writes the body back only below, so the
     // ownership oracle's whole-function walk holds for the whole scan: done once, not once per
     // call site `inline_struct_return` asks about.
     crate::data::checkpoint_def("scopes/scan/param-mints", data, d_nr);

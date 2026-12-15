@@ -229,7 +229,7 @@ pub(super) fn reuse_record_buffers(
             // one.  A call answering an optional record may answer null and leave the buffer
             // untouched; its exit releases what the buffer holds wherever it answers something
             // else, which on that path is the pool's placeholder, so `OpDrop` ran on a record
-            // nobody built (loft#2742).  Unpooled, the buffer stays null and the callee mints.
+            // nobody built.  Unpooled, the buffer stays null and the callee mints.
             // Only a record with a release has a hook to run: the placeholder's store is freed
             // once either way, so a record with none keeps its pooled buffer.
             // `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it anyway.
@@ -244,7 +244,7 @@ pub(super) fn reuse_record_buffers(
         {
             // The result local is reassigned somewhere: its set lowering frees the store
             // it displaces, which would be this buffer's.  A local whose rebind keeps what
-            // it displaces (the loft#1522 veto) releases nothing there.
+            // it displaces (the `@FR-O-Buffer` veto) releases nothing there.
             decline(av, "its result local is assigned more than once");
             continue;
         }
@@ -255,7 +255,7 @@ pub(super) fn reuse_record_buffers(
         {
             // A `&` heap argument is a second assignment the caller does not write: the
             // callee's whole-value write-back re-points the local and releases the store it
-            // displaced (`@FR-B-Ref-Write`), which under reuse is this buffer's (loft#2145).
+            // displaced (`@FR-B-Ref-Write`), which under reuse is this buffer's.
             decline(
                 av,
                 "its result local is handed to a `&` parameter that can rebind it",

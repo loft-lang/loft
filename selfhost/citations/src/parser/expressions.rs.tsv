@@ -1,4 +1,4 @@
-uncarried	283
+uncarried	1
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -11,3 +11,83 @@ registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the deci
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-F-Counted	the port proves the loop where it elaborates the `while`	selfhost/src/el_loop_walk.loft
+registered	@C139	The port marks a `-> const T` producer's value foreign where it parses the function and binds the local (`parse_function`, `Parser::foreign_bound`).	selfhost/src/el_vars.loft
+registered	@C145	The port records the linked record a pointer field names where it lays the schema out (`note_stored_ref_targets`).	selfhost/src/el_schema.loft
+registered	@C192	The port's list-unlink refusal and `slot#remove` are kept beside the iterator attributes.	selfhost/src/el_ex_iter_attr.loft
+registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a variable bind in its syntax diagnostics walk (`walk_fn_syn_diags`).	selfhost/src/el_diag.loft
+registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
+registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-C-Num	The port's implicit numeric widening is `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
+registered	@FR-C-Tuple	A store meets a tuple field's type in the port's `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-C-Var	A variant meets its enum's slot in the port's `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
+registered	@FR-Cap-Write	The port's sandbox admission walks the syntax tree and judges an append to a caller's collection there, not at the assignment.	selfhost/src/sandbox.loft
+registered	@FR-E-NullArg	A null operand of a text append makes it null in the port's `concat_operand`.	selfhost/src/el_ex_vector.loft
+registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port's `argument_view`.	selfhost/src/el_ex_member.loft
+registered	@FR-F-Render	The port renders a value through `string_expression`; the assignment does not.	selfhost/src/el_ex_format.loft
+registered	@FR-G-Delegate	The port delegates to a sub-generator in `yield_from`.	selfhost/src/el_ex_loop.loft
+registered	@FR-G-Own	The port copies a yielded value in `rewrite_yield_copy_nodes`.	selfhost/src/el_ex_loop.loft
+registered	@FR-H-View-Drop	The port's scope pass refuses a drop through a member view.	selfhost/src/scope_reshape_refusals.loft
+registered	@FR-H-WriteLocked-Static	The port copies a constant argument a callee writes in `constant_arg_needs_copy`.	selfhost/src/el_ex_call.loft
+registered	@FR-I-Keep	The port keeps a cursor's declared type in `convert_cursor_keeps`.	selfhost/src/el_convert.loft
+registered	@FR-I-LoopWord	The port refuses a link to a loop word in its diagnostics walk (`loop_word_of`).	selfhost/src/el_diag.loft
+registered	@FR-I-Narrow-Opt	The port's checked narrowing to a nullable narrow type is `checked_narrowing`.	selfhost/src/el_ex_cast.loft
+registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_expr`.	selfhost/src/el_ex_iter_attr.loft
+registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_call.loft
+registered	@FR-L-Tuple	The port lays a tuple out as a record where its bytecode writer sizes it.	lib/loft_bgen/src/bgen_tuple.loft
+registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	selfhost/src/el_convert.loft
+registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
+registered	@FR-N-Domain	The port gives an index read its `?` in `index`.	selfhost/src/el_ex_vector.loft
+registered	@FR-N-Reserve	The port bounds a nullable narrow slot by its usable range in `guard_discharge`.	selfhost/src/el_convert.loft
+registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
+registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_set`).	selfhost/src/scope_scan_set.loft
+registered	@FR-O-Witness	The port's scope pass rebuilds a binding's borrow list from its witness (`free_vars`).	selfhost/src/scope_free_vars.loft
+registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
+registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_call.loft
+registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft
+registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_call.loft
+registered	loft#1266	The members a struct literal fills itself are skipped by the port's group re-index in `fields_at`.	selfhost/src/el_ex_into.loft
+registered	loft#1486	A guarded backing (an append's conditional mint) is the port's `release_guarded_backings`, not a borrow.	selfhost/src/el_vars.loft
+registered	loft#2131	The store a call arm delivers into is joined with the other arms in the port's scope pass (`lift_join_arm_tails`).	selfhost/src/scope_args.loft
+registered	loft#2306	A slice with a nullable bound is absent in the port's `slice`.	selfhost/src/el_ex_vector.loft
+registered	loft#906	The port's return buffer, released once per loop iteration, is unregistered as a work ref in `unregister_work_ref`.	selfhost/src/el_vars.loft
+registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals pass.	selfhost/src/el_length.loft
+registered	@PLN163	The copy census (`copy_manifest`) is a Rust-side tool the port does not have.
+registered	@PLN167	The port binds a `&` to a text field or element by its store kind in `link_argument`.	selfhost/src/el_ex_link.loft
+registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft
+registered	@PLN219	The port's slot-link argument is built in `call_expression_inner`.	selfhost/src/el_ex_member.loft
+registered	@C127	The port's uncomputable default for a narrow slot without `?` is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
+registered	@C85	The families that keep the in-band sentinel are told apart in the port's conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
+registered	@FR-E-Uncomp	The port's uncomputable result is chosen in the conversion (`uncomputable_default`).	selfhost/src/el_convert.loft
+registered	@C80	An overrun read answers null in the port's `index`, and the range guard logs its miss in `guard_discharge`.	selfhost/src/el_convert.loft
+registered	@C64	The port refuses a destructured member that is not a plain scalar, by name, in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	@C65	The port refuses a destructured member that is not a plain scalar, by name, in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	@C183	The head-node local is `src/parser/head_cells.rs`, which NONE.tsv records as not ported.
+registered	@PLN135	The port builds a bare struct literal appended to a keyed local as a record of the collection, in place.	selfhost/src/el_ex_vector.loft
+registered	@FR-B-Ref-StoredRef	The port refuses a whole-value write through a `&` link to a record place by name ("a whole-value write through a `&` link to a record place", `assignment_inner`).
+registered	@FR-C-Only	The port's one implicit coercion is the conversion, `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-Const-ConstructExempt	The port's syntax diagnostics walk records a const at its own initialising bind, so that bind is no write (`ConstBind`).	selfhost/src/el_diag.loft
+registered	@FR-Const-ScalarCollapse	The port's syntax diagnostics walk freezes a binding-const scalar as a whole (`ConstBind.scalar`).	selfhost/src/el_diag.loft
+registered	@FR-D-NoRef	A discharge through a slot whose type has no default is the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
+registered	@FR-G-YieldDepth	The port refuses a `yield` outside a generator where it elaborates the yield.	selfhost/src/el_ex_loop.loft
+registered	@FR-I-While	The port reduces a `while` condition before every round in `while_expr`.	selfhost/src/el_ex_pattern.loft
+registered	@FR-L-Narrow	An integer member's store narrows as every integer store does, in the port's `convert_store`.	selfhost/src/el_convert.loft
+registered	@FR-T-Destr	The port's tuple destructuring is `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	@FR-T-Ref-Src	The port judges the tuple place a `&(…)` names where it links the argument (`link_argument`).	selfhost/src/el_ex_link.loft
+registered	loft#1804	The cures a refused narrowing names, and the mask that is no cure, are the port's `narrowing_cures`.	selfhost/src/el_convert.loft
+registered	loft#1812	The checked cast offered for a nullable narrow target is in the port's `narrowing_cures`.	selfhost/src/el_convert.loft
+registered	loft#2422	A text parameter promoted to a local is the port's `promote_text_param`.	selfhost/src/el_vars.loft
+registered	DATABASE.md	The view-spine resets a primary's clear owes, the shape DATABASE.md documents, are the port's `keyed_group_clear`.	selfhost/src/el_ex_into.loft
+registered	STORE_RECORDS.md	It documents the `LOFT_*` store-record switches, which are Rust-side checks the port does not have.
+registered	loft#698	The port hoists a field default into a function of its own in `hoisted_default`, parsed as any body is.	selfhost/src/el_definitions.loft
+registered	loft#1903	The port unboxes a yielded call's tuple record before the hand-over in `yield_expr`.	selfhost/src/el_ex_loop.loft
+registered	@FR-O-Borrow-Scalar	The port keeps a link's target alive along a chain of links where it assigns slots (`extend_links_to_their_targets`).	selfhost/src/scope.loft
+registered	loft#941	The port copies a boxed tuple's record member out of the call's buffer in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	loft#1557	The port builds a destructured record member into a work ref of its own in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
+registered	loft#1675	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Cons/1675-a-keyed-tuple-member-filled-from-a-vector-holds-its-records.loft shows it
+registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft shows it
+registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
+registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

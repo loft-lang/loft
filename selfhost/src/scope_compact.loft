@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/compact.rs` transcribed: `@FR-R-Compact`, a vector rebuilt from a contiguous
+// @PLN91 — `@FR-R-Compact`, a vector rebuilt from a contiguous
 // run of its own elements is compacted in place behind an in-range guard
 // (`OpKeepVectorRange`), and `t += g; t += V; V = t` is one `OpPrependVector`.  The loop matcher
 // is `scope_byte_copy::match_loop` (Rust's `compact::match_loop`).  Run by `check` on the
 // settled body, after `copy_view`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -61,7 +62,7 @@ fn ops_of(b: ir::Bundle) -> Ops {
   }
 }
 
-// port: compact.rs fn rewrite — every admitted rebuild of a settled body.
+// Every admitted rebuild of a settled body.
 pub fn rewrite(b: ir::Bundle, code: ir::Node) -> ir::Node {
   if env_variable("LOFT_NO_COMPACT") != null {
     return code;
@@ -86,7 +87,7 @@ fn any_call(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-// port: compact.rs fn visit
+// `v` with every admitted rebuild in its statement lists compacted.
 fn visit(v: ir::Node, o: Ops, whole: ir::Node) -> ir::Node {
   match v {
     NdSpan { pos, inner } => {
@@ -113,7 +114,7 @@ struct Sig {
   v: ir::Node
 }
 
-// port: compact.rs fn significant — the statements but the line marks and nulls.
+// The statements but the line marks and nulls.
 fn significant(ls: vector<ir::Node>, from: integer) -> vector<Sig> {
   out: vector<Sig> = [];
   for i in from..len(ls) {
@@ -139,7 +140,8 @@ struct Rebuild {
   t: integer
 }
 
-// port: compact.rs fn visit_list
+// A statement list with each run that matches the rebuild or the prepend form replaced by its
+// compact form.
 fn visit_list(start: vector<ir::Node>, o: Ops, whole: ir::Node) -> vector<ir::Node> {
   ls: vector<ir::Node> = [for x in start { x }];
   i = 0;
@@ -204,7 +206,7 @@ fn visit_list(start: vector<ir::Node>, o: Ops, whole: ir::Node) -> vector<ir::No
   ls
 }
 
-// port: compact.rs fn guarded — `if 0 <= lo && lo <= hi && hi <= len(V) { keep } else { the
+// `if 0 <= lo && lo <= hi && hi <= len(V) { keep } else { the
 // statements as written }`, or the prepend.
 fn guarded(r: Rebuild, original: vector<ir::Node>, o: Ops) -> ir::Node {
   if !r.keep {
@@ -260,7 +262,7 @@ fn block_ops(v: ir::Node, name: text) -> vector<ir::Node>? {
   }
 }
 
-// port: compact.rs fn is_place — a local, or a field chain over one.
+// A local, or a field chain over one.
 fn is_place(v: ir::Node, o: Ops) -> boolean {
   match scope_fn::unspan(v) {
     NdVar => true,
@@ -278,7 +280,7 @@ struct Decl {
   vdb: integer
 }
 
-// port: compact.rs fn match_decl — `OpDatabase(vdb, _); t = OpGetField(vdb, 0, _);
+// `OpDatabase(vdb, _); t = OpGetField(vdb, 0, _);
 // OpSetInt4(vdb, 0, 0)`.
 fn match_decl(s: vector<Sig>, o: Ops) -> Decl? {
   if len(s) < 3 {
@@ -310,7 +312,8 @@ fn match_decl(s: vector<Sig>, o: Ops) -> Decl? {
   Decl { t: target, vdb: vdb }
 }
 
-// port: compact.rs fn is_bound
+// A bound the guard may evaluate again: a literal, a variable the loop does not write, or the
+// length of the place itself.
 fn is_bound(v: ir::Node, place: ir::Node, forbidden: vector<integer>, o: Ops) -> boolean {
   match scope_fn::unspan(v) {
     NdInt => true,
@@ -320,7 +323,7 @@ fn is_bound(v: ir::Node, place: ir::Node, forbidden: vector<integer>, o: Ops) ->
   }
 }
 
-// port: compact.rs fn match_record_append — the body `t += [V[i]?]` of a record element: `V`.
+// The body `t += [V[i]?]` of a record element: `V`.
 fn match_record_append(stmts: vector<ir::Node>, target: integer, index: integer, o: Ops) -> ir::Node? {
   if len(stmts) != 4 {
     return null;
@@ -384,7 +387,7 @@ struct Rebind {
   pre: ir::Node?
 }
 
-// port: compact.rs fn match_rebind — the rebind `V = t` in its field, direct field or local form.
+// The rebind `V = t` in its field, direct field or local form.
 fn match_rebind(s: vector<Sig>, t: integer, place: ir::Node, o: Ops) -> Rebind? {
   if len(s) == 0 {
     return null;
@@ -451,7 +454,7 @@ fn match_rebind(s: vector<Sig>, t: integer, place: ir::Node, o: Ops) -> Rebind? 
   Rebind { n: 4 + if init >= 0 { 1 } else { 0 }, elem_tp: et!, deferred: -1, pre: pre }
 }
 
-// port: compact.rs fn mentions — every spelling that names `x`.
+// Every spelling that names `x`.
 fn mentions(n: ir::Node, x: integer) -> integer {
   if n is NdSpan {
     return mentions(scope_fn::unspan(n), x);
@@ -480,7 +483,8 @@ fn inside(s: vector<Sig>, span: integer, t: integer) -> integer {
   k
 }
 
-// port: compact.rs fn match_rebuild
+// The rebuild form: a declaration, a loop appending the place's records into it, and the rebind of
+// the place to it.
 fn match_rebuild(s: vector<Sig>, o: Ops, whole: ir::Node) -> Rebuild? {
   d = match_decl(s, o);
   if d == null || len(s) < 4 {
@@ -509,7 +513,8 @@ fn match_rebuild(s: vector<Sig>, o: Ops, whole: ir::Node) -> Rebuild? {
   Rebuild { span: span, deferred_free: rb!.deferred, pre: rb!.pre, place: place!, elem_tp: rb!.elem_tp, keep: true, lo: lp!.lo, hi: lp!.hi, g: ir::NdNull, t: d!.t }
 }
 
-// port: compact.rs fn match_prepend
+// The prepend form: `t = []`, an append from a local `g`, an append from the place and the rebind
+// `V = t`, with `t` mentioned nowhere else and `g` neither `t` nor a root of the place.
 fn match_prepend(s: vector<Sig>, o: Ops, whole: ir::Node) -> Rebuild? {
   d = match_decl(s, o);
   if d == null || len(s) < 5 {

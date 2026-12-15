@@ -488,8 +488,7 @@ struct Uses {
     /// to). Back-edges break the position↔execution correspondence, so Tier 1
     /// refuses any copy whose fill sits at depth > 0.
     loop_depth: u32,
-    /// Inside a `yield`'s value.  A record copy there is the one `formal/coroutines.md`
-    /// `(G-Own)` requires of an existing value — no restructuring of the source turns it into
+    /// Inside a `yield`'s value.  A record copy there is the one `@FR-G-Own` requires of an existing value — no restructuring of the source turns it into
     /// a move — so it is not a copy the notice can offer to avoid.
     in_yield: bool,
     /// @PLN90 item 2 — track source locations for the report. Only ON when
@@ -998,8 +997,7 @@ fn collect_uses(code: &Value, data: &Data, survival_on: bool) -> Uses {
     // `move_elidable_source`'s last gate is exactly "owns a transferable store", so it admitted
     // `hs`, and `move_rewrite` then dropped the `OpCopyRecord`: sound when the source is
     // CONSTRUCTED (its build ops get retargeted onto the destination), but `hs` has no build ops,
-    // so the copy WAS the write and `p.1 = hs` vanished from the IR — silently, on both backends
-    // (`formal/binding.md` D-bind-12).
+    // so the copy WAS the write and `p.1 = hs` vanished from the IR — silently, on both backends.
     let allocated = std::mem::take(&mut u.database_vars);
     u.def_vdb.retain(|_, vdb| allocated.contains(vdb));
     u.database_vars = allocated;
@@ -1217,8 +1215,7 @@ fn caller_stores_stable(
     // The hidden buffers by their attribute FLAG, not their name: a local promoted onto the
     // return buffer RENAMES that parameter after itself (`out` rather than `__retbuf`), and a
     // name test then took the frame's own result for a caller's store the body writes.  A
-    // caller never hands a buffer that one of its other arguments reaches (loft#1895 closed
-    // the one rebind that did), so writing it cannot change what a parameter reads.
+    // caller never hands a buffer that one of its other arguments reaches, so writing it cannot change what a parameter reads.
     let hidden: HashSet<u16> = if d_nr == u32::MAX {
         HashSet::default()
     } else {
@@ -1339,7 +1336,7 @@ fn analyze_fn_survival(
                     reason: "materialised into the return buffer (field / whole-vector return copy)",
                     // AVOIDABLE: returning a borrowed view of the field is sound (the caller
                     // keeps the subject alive); the copy is here only because the borrowed
-                    // return path is not yet correct (@PLN85 P4). Eliminating it = that fix.
+                    // return path is not yet correct.
                     class: CopyClass::Avoidable,
                     loc: None,
                     source_last_use: None,
@@ -2026,8 +2023,10 @@ impl Own {
     }
 
     /// The lattice join of two `??`/`if` arms. Two equal borrows of the SAME base
-    /// stay `Borrowed`; any owned-vs-borrowed split (or differing bases) becomes a
-    /// `Join` witnessed by whichever arm carries a base.
+    /// stay `Borrowed`; two borrows of DIFFERENT bases become the base-less
+    /// `Borrowed { base: u16::MAX }` (formal/ownership.md § (3), `Borrowed(∅)`), which every
+    /// reader copies; any other owned-vs-borrowed split becomes a `Join` witnessed by
+    /// whichever arm carries a base.
     #[must_use]
     fn join(self, other: Own) -> Own {
         match (self, other) {
@@ -2062,9 +2061,9 @@ impl Own {
                 Own::Borrowed { base: a }
             }
             // Two borrows of DIFFERENT stores are still a borrow — no arm owns anything — of
-            // one of several bases, which no single witness names (loft#1884: `if c { return
-            // a; } b` read as a `Join` witnessed by `a`, so the run that answered `b` adopted
-            // the caller's record and freed it).  Every reader copies that on every run.
+            // one of several bases, which no single witness names (`if c { return a; } b` read
+            // as a `Join` witnessed by `a` would adopt the caller's record on the run that
+            // answered `b`).  Every reader copies that on every run.
             (Own::Borrowed { .. }, Own::Borrowed { .. }) => Own::Borrowed { base: u16::MAX },
             _ => Own::Join {
                 base: self.base().or_else(|| other.base()).unwrap_or(u16::MAX),
@@ -2170,7 +2169,7 @@ fn fn_body_tail(code: &Value) -> Option<&Value> {
 /// The marker is read from what the right-hand side YIELDS ([`collect_yielded`]), never
 /// from the whole tree: the capturing block WRITES each capture into the record before it
 /// yields the ref, so a capture that is itself a fn-ref appears there as a second
-/// definition number and made every such variable read as naming TWO targets (loft#1329).
+/// definition number and made every such variable read as naming TWO targets.
 /// The same reading covers the bare-integer case, where a capturing block is full of
 /// unrelated ints (a type id, a field offset) that are not candidates either.
 ///
@@ -2575,7 +2574,7 @@ impl<'a> Ownership<'a> {
         // says nothing here and must not cross the boundary.  A caller's `__ncc_3` and a
         // callee's `__ret_1` are both var 3, and a set that travels reads the callee's own
         // temp as self-referential — `Borrowed { base: MAX }` for an arm that borrows
-        // nothing, which every witness-gated free downstream then declines on (loft#1119).
+        // nothing, which every witness-gated free downstream then declines on.
         // The FUNCTION-level guard above is the one that stops genuine recursion; this
         // scoping does not weaken it.
         let outer_vars = std::mem::take(&mut self.visiting_vars);
@@ -2589,7 +2588,7 @@ impl<'a> Ownership<'a> {
         } else {
             self.classify(tail, &def.variables, &defs)
         };
-        // `@FR-F-Ret`, loft#1884 — every early `return` delivers as the tail does, so the
+        // `@FR-F-Ret` — every early `return` delivers as the tail does, so the
         // function's return is the JOIN of all of them: `if c { return p; } F { … }` hands back
         // its parameter on one path and a fresh value on the other, and read off the tail alone
         // it was owned, the caller adopted the parameter's store, and its free released the
@@ -2703,7 +2702,7 @@ impl<'a> Ownership<'a> {
                 // argument (`c = M {…}; c = cond(c, 3)`) or to a capture read `Owned`, the
                 // one verdict that licenses a free, where the flow-sensitive shadow read
                 // `Join`/`Borrowed`; the two derivations' disagreement on 1017b/1326/1331 was
-                // that shortcut, not the shadow (@FR-O-Oracle, QUALITY-history.md B7r).
+                // that shortcut, not the shadow (@FR-O-Oracle).
                 let minted = defs.db_vars.contains(v);
                 // A definition that binds NO STORE — `x = null` — says nothing about what
                 // `x` may own on its other definitions and is left out of the join, exactly
@@ -2720,7 +2719,7 @@ impl<'a> Ownership<'a> {
                                 // backends copy on, at the first bind and the rebind alike.
                                 // Read as the source's borrow, a generic instance's `y: T = b;
                                 // return y` was a borrow of `b`, never lifted, and the copy the
-                                // bind had made leaked once per inline call (loft#1881).
+                                // bind had made leaked once per inline call.
                                 let copied = matches!(r.unspan(), Value::Var(src)
                                     if bind_copies(self.data, func, *v, *src));
                                 if (minted && matches!(r.unspan(), Value::Var(_))) || copied {
@@ -2794,6 +2793,8 @@ impl<'a> Ownership<'a> {
                         None => Own::Owned,
                     }
                 } else if args.len() == 1 && self.data.def(*d).name() == "OpSlotTag" {
+                    // Structural, like the two arms above: each is listed in
+                    // `classifies_structurally`, which the flow-sensitive oracle reads.
                     if holds_no_store(self.data, &args[0]) {
                         Own::Owned
                     } else {
@@ -3154,9 +3155,7 @@ impl<'a> Ownership<'a> {
 
     /// The recursive worker with CYCLE protection: a var whose def-chain reaches
     /// itself (`bs += […]` reads `bs`; two-var swaps) otherwise recursed forever
-    /// — a stack-overflow SIGSEGV once the oracle ran by default (the D-own-1
-    /// flip; loft_suite's 85-store-lifetime-return-field-of-local under the wrap
-    /// harness).  A revisited var yields `None`: a cyclic chain has no single
+    /// — a stack-overflow SIGSEGV once the oracle ran by default.  A revisited var yields `None`: a cyclic chain has no single
     /// borrow base, and every caller handles `None` conservatively.
     fn borrow_base_guarded(
         &self,
@@ -3317,7 +3316,7 @@ impl<'a> Ownership<'a> {
 /// ([`Ownership::caller_arg_base`]) and by its flow-sensitive shadow (`ownership_cfg`) alike, so
 /// the two cannot drift on it: the shadow's private copy carried none of loft#1318's three fixes
 /// and reported the oracle's CORRECT answers as disagreements — `Borrowed(MAX)` for a call
-/// delivering through a hidden buffer, and no root for a projection argument (QUALITY-history.md B7r).
+/// delivering through a hidden buffer, and no root for a projection argument.
 ///
 /// `Ok(base)` names the caller variable the callee's borrowed parameter `callee_base` arrives
 /// in, `u16::MAX` where nothing does: a hidden parameter that is not a delivery buffer (a
@@ -3521,7 +3520,8 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
         // KEYED COLLECTION was outside the older filter, so it was neither protected nor
         // counted as uncovered — the set read complete while protecting nothing, and the
         // free it licensed took a hash parameter's element out from under the caller
-        // (`fn take(h) -> R { h[k] ?? R{…} }`, tests/scripts/882-…).  The cure then was to
+        // (`fn take(h) -> R { h[k] ?? R{…} }`,
+        // `tests/scripts/882-keyed-element-read-borrows-its-container`).  The cure then was to
         // make it INCOMPLETE, which was right but left the leak; the cure now is to
         // protect it, which is what the emit could do all along.
         match arg {
@@ -3535,7 +3535,7 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
             // which the parser fills with exactly this `Value::Null`: `fn f(a: P? = null)
             // -> P { a? }` called as `f()` then leaked the record the null path built,
             // once per call.  The same call with a bare VAR holding null was always
-            // clean, which is what localised it (loft#1021).
+            // clean, which is what localised it.
             Value::Null => {}
             // loft#1029 — the same argument one lowering later. `Parser::convert` turns a
             // `null` LITERAL in a reference-typed argument position into a call to
@@ -3631,7 +3631,7 @@ fn is_protectable_store_type(tp: &Type) -> bool {
     // change has no measurement asking for it"* — it was not inert (it moves emitted code
     // in six corpus programs, every one a guard for this machinery: 1021, 1029, 1105, 1106,
     // 1107, 882) and it moves in the direction where a mistake is a use-after-free rather
-    // than a leak.  loft#1150 is the measurement: `fn f(x: hash<T[k]>?, c) -> hash<T[k]>?
+    // than a leak.  The measurement: `fn f(x: hash<T[k]>?, c) -> hash<T[k]>?
     // { if c { x } else { [lit] } }` leaked its mint once per call, while the identical
     // DENSE signature was clean — one program, two spellings, and only the wrapper between
     // them.  All six named guards are green under `LOFT_STRICT_STORES=1` and `LOFT_POISON=1`
@@ -3663,7 +3663,7 @@ fn is_protectable_store_type(tp: &Type) -> bool {
 /// nothing while reading as covered — trading this leak for a use-after-free. That
 /// shape is cured at the call site instead, by hoisting the construction
 /// (`Scopes::inline_built_borrow_source`).
-/// `pub` for loft#1154's join gate, which needs the SLOTS and not just the boolean
+/// `pub` for the join gate, which needs the SLOTS and not just the boolean
 /// [`bracket_can_name`] answers — a join's arms must be protected individually, and an arm the
 /// bracket cannot name is the one that vetoes the whole decision.
 pub fn view_root_slots(data: &Data, arg: &Value) -> Option<Vec<u16>> {
@@ -3840,7 +3840,7 @@ pub fn bracket_can_name(data: &Data, arg: &Value) -> bool {
 /// `OpRefFromChildRec` is the child record a struct field names — an out-of-line field's value
 /// (`@FR-L-OutOfLine`) or a closure record — in argument 0's store: a READ, and an element-like
 /// one, since the child is a record of its own.  A view of a child is therefore a view of its
-/// host, and a null write to the field, which releases the child, disturbs it (`(B-Disturb)`).
+/// host, and a null write to the field, which releases the child, disturbs it (`@FR-B-Disturb`).
 #[must_use]
 pub fn is_projection_op(data: &Data, d_nr: u32) -> bool {
     matches!(
@@ -3882,8 +3882,7 @@ pub fn names_a_place(data: &Data, d_nr: u32) -> bool {
 ///
 /// `None` when the chain does not bottom out in a plain variable, notably a field of a CALL
 /// result (`return mk().a.b`), whose base is a temporary rather than a container someone else
-/// owns: materialising there is a different question, and answering it here broke
-/// `tests/scripts/85-store-lifetime-return-field-of-local`.  Every caller then leaves the
+/// owns: materialising there is a different question.  Every caller then leaves the
 /// binding exactly as it is rather than guessing.
 ///
 /// The walk that NAMES a view to materialise (`scopes::base_container_var`) and the lowering
@@ -3908,7 +3907,7 @@ pub fn is_copyable_projection(data: &Data, value: &Value) -> bool {
 /// Is `value` a projection read out of a top-level constant (`PTS[0]`, `PTS[1].x`)?  Its root
 /// is the `OpConstRef` call, which names no variable, so [`projection_container_var`] cannot
 /// answer for it; it is the same place to every rule all the same (`@FR-B-View-Base`, and
-/// heap.md `(H-WriteLocked-Static)`: a part of a constant handed to a writing parameter is a
+/// `@FR-H-WriteLocked-Static`: a part of a constant handed to a writing parameter is a
 /// copy, as the whole is).
 ///
 /// Fallback (`false`): the whole constant (no projection) is `Parser::is_const_view`'s
@@ -3940,9 +3939,7 @@ pub const ANY_FIELD: u32 = u32::MAX;
 /// [`projection_container_var`] is this answer with the offset dropped, and the offset is what
 /// tells `w.a` from `w.b`.  Both are containers of their own that happen to share a parent
 /// variable, and a disturbance of one does not end the places inside the other: reading the
-/// parent alone shook every view rooted at it whichever field it named, which silently emptied
-/// `moros_editor`'s undo stack (loft#1373's own regression, and loft#1384 is the case that
-/// costs).
+/// parent alone shook every view rooted at it whichever field it named.
 ///
 /// The offset comes from the LAST `OpGetField` before the base variable — `w.a[0]` is
 /// `OpGetVector(OpGetField(w, 16, …), 88, idx)`, so the place is `(w, 16)` — and a chain with
@@ -3967,9 +3964,9 @@ pub fn projection_container_place(data: &Data, value: &Value) -> Option<(u16, u3
 /// makes the arm allocate a store the sweep declines to free.  That hazard belongs to the
 /// PROXY, not to the notion, so a reader that only needs to NAME a place takes them.
 ///
-/// The view-materialise walk is that reader: `(N-Index)` types `v[i]` as `τ?`, so a discharged
+/// The view-materialise walk is that reader: `@FR-N-Index` types `v[i]` as `τ?`, so a discharged
 /// element read is the ordinary spelling of a projection and its container has to be nameable,
-/// or the binding stays a live alias across a `remove` that renumbers it (loft#1401).  Nothing
+/// or the binding stays a live alias across a `remove` that renumbers it.  Nothing
 /// here reaches the proxy: the walk only records which place a view names, and the copy that
 /// pairs with it is emitted per ARM.
 ///
@@ -3984,10 +3981,10 @@ pub fn view_source_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
 /// **INTO** it: `true` when the chain read an ELEMENT out of the place, `false` when the
 /// binding names the place itself.
 ///
-/// `(B-Ref-Alias)`'s in-versus-to distinction needs this and the PLACE cannot carry it: a place
+/// `@FR-B-Ref-Alias`'s in-versus-to distinction needs this and the PLACE cannot carry it: a place
 /// is one variable and one field OFFSET, so `d = &cv.data` and `e = cv.data[0]?` both answer
-/// `(cv, off_data)`.  What separates them is `(B-Disturb)`'s growth — it moves every ELEMENT,
-/// ending the second, while it only repoints the field SLOT the first re-reads (loft#1543).
+/// `(cv, off_data)`.  What separates them is `@FR-B-Disturb`'s growth — it moves every ELEMENT,
+/// ending the second, while it only repoints the field SLOT the first re-reads.
 ///
 /// It is a second fact rather than a reading of `nullable_reads`, which the same walk already
 /// carries: that flag says WHICH OPS COUNT as projections at all (the two null-answering
@@ -4001,11 +3998,11 @@ pub fn view_source_place_indexed(data: &Data, value: &Value) -> Option<((u16, u3
 /// [`view_source_place`] with the number of ELEMENT reads the chain crosses — the DEPTH of the
 /// value below its root variable.  `w.a` is 0, `w.a[0]` 1, `vv[0][0]` 2.
 ///
-/// `(B-Disturb)` ends the places INSIDE the container it disturbs, and a place says which
+/// `@FR-B-Disturb` ends the places INSIDE the container it disturbs, and a place says which
 /// container only up to its root variable and the field run beside it: `vv[0]` and `vv[1]`
 /// are both `(vv, ANY_FIELD)`.  The depth is what tells a view a growth of `vv[0]` moves
 /// (`vv[0][0]`, depth 2 against the container's 1) from one it does not (`a = vv[0]`, which
-/// names the element SLOT and re-reads the repointed handle — `(B-View-Depth)`'s cell A).
+/// names the element SLOT and re-reads the repointed handle — `@FR-B-View-Depth`'s cell A).
 #[must_use]
 pub fn view_source_place_depth(data: &Data, value: &Value) -> Option<((u16, u32), u8)> {
     projection_place_of(data, value, true).map(|(c, f, elems, _)| ((c, f), elems))
@@ -4032,7 +4029,7 @@ pub fn root_element_index(data: &Data, value: &Value) -> Option<(u32, i32)> {
 /// variable, which carries exactly that offset: `Parser::reads_place` asks whether a literal's
 /// initialiser reads the field of the root its destination lies in.  Compared against the summed
 /// slot, every read of `g.h.…` looked disjoint from a destination `g.h.c` and the literal stopped
-/// staging what it reads (loft#2161).
+/// staging what it reads.
 #[must_use]
 pub fn projection_root_field_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
     projection_walk(data, value, false).map(|w| (w.0, w.4))
@@ -4051,7 +4048,7 @@ pub fn projection_place_depth(data: &Data, value: &Value) -> Option<((u16, u32),
 /// The third element of the answer counts the ELEMENT reads the chain crosses (0 for a chain
 /// of field reads only), and the fourth is [`root_element_index`]'s literal — carried in the return rather than through an out-parameter, because
 /// every caller wants it or discards it explicitly, and two spellings of one walk is how this
-/// function came to exist twice (loft#1543).
+/// function came to exist twice.
 fn projection_place_of(
     data: &Data,
     value: &Value,
@@ -4099,7 +4096,7 @@ fn projection_walk_depth(
     // the runtime's `OpGetField` adds them to the `DbRef`'s position: `o.inner.a` is the slot at
     // `off_inner + off_a` of `o`'s record, a different slot from `o.inner.b`.  Keeping only the
     // field nearest the root gave both `(o, off_inner)`, so disturbing one sibling ended the
-    // places inside the other (loft#2161).  An element read starts a new record, and a field
+    // places inside the other (`@FR-B-Disturb` leaves a sibling field untouched).  An element read starts a new record, and a field
     // run on the far side of it is not added to this one.
     let mut in_run = false;
     // The literal index of the element read walked LAST, which is the one nearest the root,
@@ -4701,7 +4698,7 @@ pub(crate) use crate::data::tag_read_payload;
 /// to `if a.rec != 0 { a } else { <mint> }`, which also has one `Var` arm — reading that as a
 /// projection base changed a generic's return delivery from an adopt to a copy nobody freed,
 /// one leaked record per call (caught by `tests/scripts/1026-generic-discharged-null-return`
-/// under the wrap harness's leak gate).  Same class as loft#1379: recognise a lowering by what
+/// under the wrap harness's leak gate).  Recognise a lowering by what
 /// it BUILDS, never by node shape alone.
 fn variant_check_subject(data: &Data, then_arm: &Value, else_arm: &Value) -> Option<u16> {
     let named = |v: &Value| match v.unspan() {
@@ -4933,7 +4930,7 @@ pub(crate) fn bind_copies(
 /// The return dep is the proxy (`@FR-O-Proxy`) and the oracle reads every return site
 /// (`@FR-O-Oracle`); either saying "borrow" is a borrow.  A `return a` beside a copy the hoist
 /// materialised into the buffer leaves a dep naming only the buffer, so the proxy alone set
-/// the bit on the copy of `a` and the copy freed the caller's record (loft#1884).
+/// the bit on the copy of `a` and the copy freed the caller's record.
 #[must_use]
 pub fn may_return_a_borrow(data: &Data, fn_nr: u32) -> bool {
     data.def(fn_nr).returns_borrowed_view() || may_hand_back_a_caller_store(data, fn_nr)
@@ -4971,7 +4968,7 @@ pub fn returns_one_of_several_args(data: &Data, callee: u32) -> bool {
         > 1
 }
 
-/// `@FR-N-Road` (loft#1934) — the shape a FIRST bind of a call's answer is lowered by.  A `τ?`
+/// `@FR-N-Road` — the shape a FIRST bind of a call's answer is lowered by.  A `τ?`
 /// local is bound as its `τ` twin is: a record callee delivers through the same buffer in either
 /// spelling ([`Type::ret_promo_base`](crate::data::Type::ret_promo_base)), so the copy-or-adopt
 /// split is the same question, and the three sites that decide it (`scan_set`'s dep strips, the
@@ -5012,7 +5009,7 @@ pub fn first_bind_shape(tp: &Type) -> &Type {
 /// through its plain call copy, native through its copy-or-adopt split, which adopts only a
 /// null answer.
 ///
-/// A JOIN or a pure BORROW with a nameable witness — `(F-Ret)` says the value a call
+/// A JOIN or a pure BORROW with a nameable witness — `@FR-F-Ret` says the value a call
 /// answers is FRESH whichever arm produced it, so a callee that always hands its argument
 /// back (`fn keep(s: Node) -> Node { s }`, an element view `v[0]` through `-> T?`, a
 /// generic instance of either) is bound through the same guard: the store aliases the
@@ -5020,7 +5017,7 @@ pub fn first_bind_shape(tp: &Type) -> &Type {
 /// alias and stays null.  Asked for a JOIN alone, a nullable local bound from a
 /// borrow-returning callee stayed a plain alias — a write through it reached the caller's
 /// argument on both backends, and a witnessed local's witness then named the CALLER's
-/// store and released it (`@FR-O-Witness`, QUALITY-history.md B7v).  A call that borrows
+/// store and released it (`@FR-O-Witness`).  A call that borrows
 /// nothing, or one whose witness the bracket cannot name, keeps today's plain adopt.
 #[must_use]
 pub fn nullable_join_first_bind(
@@ -5433,12 +5430,12 @@ pub(crate) fn read_only_uses(
 /// `@FR-G-Hold` — does an inline generator handle passed to `fn_nr` need a holder of its own?
 ///
 /// A handle passed straight to a call (`first(gen())`) is held by nothing but the argument.
-/// Every holder releases its hold once and the frame dies with the last (loft#1708), so the
+/// Every holder releases its hold once and the frame dies with the last, so the
 /// caller's temp is that holder and releases it after the call; a callee that KEEPS the
 /// handle — in a field, an element, a local — takes a hold of its own.  A GENERATOR callee is
 /// the exception: its frame is the holder and takes the fresh handle's one hold as it is, to
 /// its end or its abandonment.  Without a holder an abandoned frame and every heap local it
-/// allocated stayed to program exit, one per call (loft#1705).
+/// allocated stayed to program exit, one per call.
 #[must_use]
 pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
     if (fn_nr as usize) >= data.definitions.len() {
@@ -5473,7 +5470,7 @@ pub fn inline_handle_needs_holder(data: &Data, fn_nr: u32) -> bool {
 /// the buffer), a fn-ref call (`@FR-O-Opaque`: empty deps cannot license an adopt) and a
 /// nullable return (a synthetic enum with its own delivery, no buffer attribute) all decline.
 ///
-/// ONE home for the three readers (the loft#810 discipline): `scopes::scan_set` pairs the
+/// ONE home for the three readers: `scopes::scan_set` pairs the
 /// local with the call's buffer so its free is guarded by store identity, and the two backends'
 /// bind arms deliver the call's result directly instead of minting a store and copying.
 ///
@@ -5494,10 +5491,10 @@ pub fn adopts_minted_at_bind(
 /// local it promoted onto its buffer, and `v` is a plain local that is not that buffer.
 ///
 /// `v`'s dep on the call's buffer is then not a borrow whichever way the bind is lowered: the
-/// adopt takes the callee's store, and the `(R-Switch)` off form copies it into a store `v`
+/// adopt takes the callee's store, and the `@FR-R-Switch` off form copies it into a store `v`
 /// owns.  So a reader asking "is `v` an owner to be freed" asks this, never the switched
 /// predicate; asked through the switch, the off form left an inline container's temp with no
-/// scope to be freed from (loft#1704).
+/// scope to be freed from.
 #[must_use]
 pub fn binds_the_callees_minted_store(
     data: &Data,
@@ -5513,11 +5510,11 @@ pub fn binds_the_callees_minted_store(
     }
     let def = data.def(*fn_nr);
     // `@FR-N-Shape` — read the nullability marker rather than fall through a missing arm: a
-    // `-> S?` return is loft#896's synthetic enum with its own delivery and no buffer attribute.
+    // `-> S?` return is a synthetic enum with its own delivery and no buffer attribute.
     // Asked FIRST: the ownership reads below are defined for a heap return only, and a callee
     // returning a closure carries callee-frame deps that `returns_borrowed_view` refuses to
     // read (a lifted `use(mk_closure(), …)` reaches here through `lift_set`).
-    // loft#1934 — and a `-> S?` that takes the buffer its dense twin takes
+    // And a `-> S?` that takes the buffer its dense twin takes
     // (`Type::ret_promo_peels`) is the dense case exactly: it may return its promoted local,
     // and its bind adopts that minted store as the twin's does.
     let (shape, nullable) = def.returned().peel_optional();
@@ -5540,7 +5537,7 @@ pub fn binds_the_callees_minted_store(
     // The dep says every return is the buffer; the oracle reads every return SITE
     // (`@FR-O-Oracle`).  A `return a` beside a copy materialised into the buffer keeps a dep
     // naming only the buffer, and adopted plainly the caller freed its own record on the run
-    // that answered `a` (loft#1884).  A borrow on any path is the copy-or-adopt split's.
+    // that answered `a`.  A borrow on any path is the copy-or-adopt split's.
     if may_hand_back_a_caller_store(data, *fn_nr) {
         return false;
     }
@@ -5583,7 +5580,7 @@ pub struct BodyFacts<'a> {
 /// against the base at scope exit, the route a COLLECTION join already takes
 /// (loft#1257).  Answers the base to witness against.
 ///
-/// ONE home for the three readers (the loft#810 discipline): `scopes::scan_set` decides
+/// ONE home for the three readers: `scopes::scan_set` decides
 /// and marks the variable (`Function::mark_view_elided`); the two backends' copy arms
 /// read the mark.  A `CallRef` is not admitted — a closure's join has its own route
 /// (`callref_join_first_bind`) and its witness is not the argument's store.
@@ -5805,8 +5802,7 @@ pub fn capture_return_offsets(data: &Data, callee_d: u32) -> Vec<i32> {
 }
 
 /// Must a site that would FREE this fn-ref call's result decline?  True where the callee may
-/// hand back a capture and no caller variable can witness which store that is — the
-/// unresolved half of `formal/closures.md` D-clo-7.  False where the return borrows no
+/// hand back a capture and no caller variable can witness which store that is.  False where the return borrows no
 /// capture, or where the oracle names the capture's variable (one slot, assigned once), which
 /// the identity and `OpBindOrCopy` routes then treat exactly like an argument witness.
 #[must_use]
@@ -5993,7 +5989,7 @@ fn fnref_return_borrows_closure(def: &crate::data::Definition) -> bool {
     let visible = def.attributes().iter().filter(|a| !a.hidden).count();
     // The hidden RETURN BUFFER is past the visible parameters too, and it is the caller's,
     // not the closure's: a `-> S?` lambda took one once nullable records took the buffer
-    // (loft#1934), and read as a closure borrow its call was declined and aliased.
+    // (`@FR-N-Road`), and read as a closure borrow its call was declined and aliased.
     let buffer = def.hidden_return_buffer_attr();
     def.returned()
         .depend()
@@ -6075,7 +6071,7 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     // bytes into the local's own `String` (`OpAppendText`), so `t = text_src(i, s); return t`
     // hands up `t`'s buffer, not the argument `text_src` borrowed.  The ownership oracle
     // follows the binding to `s` — the right answer for the STORE question it exists for,
-    // and one that left this local orphaned on every call (loft#1357).  A `&text` place
+    // and one that left this local orphaned on every call.  A `&text` place
     // (`RefVar`) and an argument are the caller's.
     let mut returns_text_local = false;
     let vars = &def.variables;
@@ -6498,7 +6494,7 @@ pub(crate) fn ownership_evidence_with(
 ///
 /// Split out because it depends on the FUNCTION, not on the value being asked
 /// about, while `ownership_of` recomputes it per question. That is quadratic
-/// wherever one function is asked many times — loft#854: a vector literal is one
+/// wherever one function is asked many times: a vector literal is one
 /// `Set` per element, `scopes::scan_set` asks about each, and each answer walked
 /// (and CLONED the right-hand side of) the whole function. 86 400 elements took
 /// over 13 minutes at 99 % CPU, reading as a hang.
@@ -6586,10 +6582,17 @@ pub fn join_witness_members(vars: &Function, base: u16) -> Option<Vec<u16>> {
 /// `call_own`; these primitives carry fixed ownership semantics both analyses share,
 /// so it must delegate them to `ownership_of` instead of the summary path (else a
 /// projection local is mis-classed `Owned` — the over-free/unsound direction).
+///
+/// It lists EVERY `Call` arm of `Ownership::classify` that does not reach
+/// `call_ownership`: the mint, the projection and `OpSlotTag`, which `classify` reads
+/// through to the field it tags.  A slot-tagged projection (`_slot_s_1 = OpSlotTag(
+/// OpGetField(s, …))`, a link walked with `s = &s.e`) has no loft body, so the summary path
+/// answers `Owned` for a view of `s`.  A new structural arm in `classify` belongs here too.
 #[must_use]
 pub fn classifies_structurally(data: &Data, d: u32) -> bool {
     d == data.def_nr("OpDatabase")
         || d == data.def_nr("OpNewRecord")
+        || d == data.def_nr("OpSlotTag")
         || data.op_sets().projections.contains(&d)
 }
 
@@ -6903,7 +6906,7 @@ pub fn post_scope_lints(
 
 /// `@FR-G-Hold` — a program with no hook gives the copy census nothing to judge, but a
 /// generator moved into a field, an element or a tuple member is still spent (`@FR-H-Spent`),
-/// and the walk recorded its reads (`spent::record_all`, loft#2043).
+/// and the walk recorded its reads (`spent::record_all`).
 fn raise_generator_spent_reads(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -7015,13 +7018,13 @@ pub fn drop_copy_census(
                 );
             }
             // A whole-value bind the borrow elision deleted is a copy the line WROTE: the
-            // elision is `(H-Elide)`'s to make after the verdict, never a reason to skip it.
+            // elision is `@FR-H-Elide`'s to make after the verdict, never a reason to skip it.
             for (var, src) in crate::copy_manifest::elided_copies(data, d_nr) {
                 if !data.type_owns_droppable_anywhere(func.tp(var).base()) {
                     continue;
                 }
                 // A type whose copies lease may have one elided together with the drop of the
-                // structure it would have made — `(H-Elide)`, which is what the elision did.
+                // structure it would have made — `@FR-H-Elide`, which is what the elision did.
                 let reach = crate::lease::copy_reach(data, func.tp(var));
                 if reach.leases && !reach.refused {
                     continue;
@@ -7073,7 +7076,7 @@ fn raise_copy_refusals(
     fallback_file: &str,
 ) {
     // The file comes from the DEFINITION, never the entry file: pairing a dependency's line
-    // number with the consumer's path is a real line in the wrong file (loft#781).
+    // number with the consumer's path is a real line in the wrong file.
     let def_file = if def.position.file.is_empty() {
         fallback_file
     } else {
@@ -7904,13 +7907,13 @@ fn copied_record_name(data: &Data, tp: &Value) -> String {
 /// loft#1397 — a `match` / `is` PAYLOAD binding whose subject's PLACE is overwritten with a
 /// DIFFERENT variant while the binding is still read.
 ///
-/// `formal/binding.md` `(B-Disturb)` keeps an overwritten place — *"a view OF it names the
+/// `@FR-B-Disturb` keeps an overwritten place — *"a view OF it names the
 /// slot and re-reads the new value"*; only what the old value owned out of line ends — so an
 /// inline payload binding still names its slot and reads what is there now.
 /// Both backends agree, and the VALUE is what the rules give.  Nothing here is a lifetime
 /// defect, and the rules do not change to match the code.
 ///
-/// What is missing is the DIAGNOSTIC.  loft#980's `variant-field-unchecked` exists for exactly
+/// What is missing is the DIAGNOSTIC.  `variant-field-unchecked` exists for exactly
 /// this hazard — a field only some variants declare, read at a tag the program did not check —
 /// and it is deliberately quiet for `match` / `is` bindings, because those are per-arm and are
 /// the cure it names.  That exemption assumes the variant cannot change under the binding.  It
@@ -7928,7 +7931,7 @@ fn copied_record_name(data: &Data, tp: &Value) -> String {
 /// covers gets here, which is exactly the case that is correct-but-unwarned.
 ///
 /// `warning`, not advice, by the tier rule: the value read is another variant's, typed as this
-/// one's, which is the same wrong result loft#980 reports.
+/// one's, which is the same wrong result `variant-field-unchecked` reports.
 pub fn warn_variant_overwritten(
     data: &Data,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -8173,8 +8176,8 @@ fn bound_only_to_null(body: &Value, v: u16, data: &Data) -> bool {
 /// the SAME advice for the same modelling mistake reached by a different spelling, so it reuses
 /// that diagnostic code — one mistake, two spellings, and a code is a frozen public surface.
 ///
-/// Two collections over one element type are two routes to a SINGLE record set. Before
-/// loft#1221 the bare-variable form at a keyed field was silently DROPPED, so the most natural
+/// Two collections over one element type are two routes to a SINGLE record set. The
+/// bare-variable form at a keyed field once was silently DROPPED, so the most natural
 /// spelling was inert; now it appends, and the idiom went from a silent no-op to a silent
 /// doubling.
 ///
@@ -8514,7 +8517,7 @@ pub fn warn_dead_stores(
         crate::data::checkpoint_def("lints/dead-stores", data, d_nr);
         // `var_source` gives a line in the file THIS definition was parsed from, so the
         // file must come from the definition too — the same pairing that put the copy
-        // notice on the consumer's entry file (loft#781). It bites harder here: this is a
+        // notice on the consumer's entry file. It bites harder here: this is a
         // `warning`, and a warning gates a library's CI, so a dependency's dead store
         // would fail a consumer that cannot see the line it names.
         let def_file = if def.position.file.is_empty() {
@@ -9758,7 +9761,7 @@ impl DoubleMove<'_> {
         } else if let Value::Line(n) = node {
             // A bare line marker is the coarse fallback, exactly as the copy notice uses it:
             // an empty `file` means "borrow the definition's own file" (filled in by the
-            // caller, which is the pairing loft#781 got wrong the other way round).
+            // caller: the pairing, the other way round, put a line in the wrong file).
             self.cur = Some(Position {
                 file: crate::lexer::no_file(),
                 line: *n,
@@ -9799,7 +9802,7 @@ impl DoubleMove<'_> {
             // still in it, whichever of the two goes back to the caller.
             Value::Return(v) => {
                 self.scan(v, st);
-                // heap-history.md D-heap-7 family 2 — a parameter's MEMBER returned.  The callee copies
+                // A parameter's MEMBER returned.  The callee copies
                 // nothing: the caller copies the view it is handed (`(O-Move)`), while its
                 // argument still owns the member.  A WHOLE parameter returned is a plain value,
                 // which is a release to get right rather than to warn about (heap.md § Standalone
@@ -9825,7 +9828,7 @@ impl DoubleMove<'_> {
             Value::Set(v, rhs) => {
                 // A pending projection's root REBOUND: decided before the value is scanned, so
                 // nothing inside it can retire the copy first.  A rebind of a root that owns its
-                // record releases the record it displaces, member and all (loft#1362) — the double
+                // record releases the record it displaces, member and all (`@FR-B-Disturb`) — the double
                 // is certain, so report.  A self-assignment is a no-op and leaves the copy pending.
                 // A view root releases nothing, and a value that reads the root has its displaced
                 // release decided by identity at run time, so both retire: silent is sound here.
@@ -10012,7 +10015,7 @@ impl DoubleMove<'_> {
     /// Record one `OpCopyRecord` that hands its source's ownership away, and report the
     /// SECOND such hand-off of the same variable.
     fn record(&mut self, args: &[Value], st: &mut Handoffs) {
-        // heap-history.md D-heap-7 family 4 — a MEMBER of a container the frame still holds, copied into
+        // A MEMBER of a container the frame still holds, copied into
         // another container: the source container keeps owning that member and its cascade
         // releases it, while the destination releases its copy, so the FIRST copy is already the
         // double.  Pending until the root's release is certain, or retired if the member is
@@ -10214,7 +10217,7 @@ fn kill_assigned(node: &Value, st: &mut Handoffs) {
 /// @PLN139 stage G — the DOUBLE-MOVE lint (`LOFT_NO_DOUBLE_MOVE` opts out).
 ///
 /// @PLN139 made a copy into a container a MOVE: the container owns the value now and its
-/// death releases it. That closed loft#849 — and made a shape that used to LEAK into a
+/// death releases it. That made a shape that used to LEAK into a
 /// double close. `c = mk(); s1 = S { h: c }; s2 = S { h: c }` hands one resource to two
 /// owners, and both release it. Rust prevents this with move checking, which loft does not
 /// have, so the hazard is caught by a diagnostic instead of by the type system.
@@ -10254,7 +10257,7 @@ pub fn warn_double_move(
         crate::data::checkpoint_def("lints/double-move", data, d_nr);
         // The file must come from the DEFINITION, not the entry file: this is a warning, and
         // a warning gates a library's CI, so a dependency's line number paired with the
-        // consumer's path would fail a consumer on a line it cannot see (loft#781).
+        // consumer's path would fail a consumer on a line it cannot see.
         let def_file = if def.position.file.is_empty() {
             fallback_file
         } else {
@@ -10342,7 +10345,7 @@ pub fn warn_double_move(
                 concept_ref: "@F106",
             });
         }
-        // heap-history.md D-heap-7 family 4 — a member of a container copied into another container.
+        // A member of a container copied into another container.
         for (root, at) in std::mem::take(&mut cx.proj_found) {
             let name = def.variables.name(root);
             let file = if at.file.is_empty() {
@@ -10389,7 +10392,7 @@ pub fn warn_double_move(
                 concept_ref: "@F106",
             });
         }
-        // heap-history.md D-heap-7 family 2 — a parameter's member returned (value-returning only;
+        // A parameter's member returned (value-returning only;
         // `@FR-B-RefType-Return` returns a view of the caller's place with no second owner).
         if !def.returned_ref {
             for (root, at) in std::mem::take(&mut cx.ret_found) {
@@ -10410,8 +10413,7 @@ pub fn warn_double_move(
     }
 }
 
-/// The report for a PARAMETER, or a member of one, copied into a container (heap-history.md D-heap-7
-/// family 2): the caller still owns what it passed, and the container owns a copy.
+/// The report for a PARAMETER, or a member of one, copied into a container: the caller still owns what it passed, and the container owns a copy.
 fn report_caller_owned_copy(
     diags: &mut crate::diagnostics::Diagnostics,
     name: &str,
@@ -10458,7 +10460,7 @@ fn report_caller_owned_copy(
     });
 }
 
-/// The report for a `return` of a PARAMETER's member (heap-history.md D-heap-7 family 2): the caller
+/// The report for a `return` of a PARAMETER's member: the caller
 /// still owns the member through its argument, and the caller's copy of the result owns it too.
 fn report_returned_parameter_member(
     diags: &mut crate::diagnostics::Diagnostics,
@@ -10782,7 +10784,7 @@ fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Va
 /// a native or a call through a function value, the capture returned bare, and a nested
 /// closure built over the capture that writes it.  The body reads a capture as
 /// `OpGetDbRef(__closure, offset)`.  A capture rebound in the lambda (`x = …`, an
-/// `OpSetDbRef` INTO the record) is not a write through it (`(L-CapRebind)`).  `visiting`
+/// `OpSetDbRef` INTO the record) is not a write through it (`@FR-L-CapRebind`).  `visiting`
 /// breaks a recursion: a cycle adds nothing a body on it does not already write.
 fn lambda_written_fields(
     data: &Data,
@@ -11360,7 +11362,7 @@ pub fn warn_lost_temp_writes(
         crate::data::checkpoint_def("lints/lost-temp-writes", data, d_nr);
         // The file comes from the DEFINITION, not the entry file: this is a warning, and a
         // warning gates a library's CI, so a dependency's line paired with the consumer's
-        // path would fail a consumer on a line it cannot see (loft#781).
+        // path would fail a consumer on a line it cannot see.
         let def_file = if def.position.file.is_empty() {
             fallback_file
         } else {
@@ -11919,7 +11921,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
             // belongs to is the one THIS DEFINITION was parsed from — not the entry file.
             // Pairing a dependency's line number with the consumer's path is a real line in
             // the wrong file, so it lands on whatever happens to sit there: a comment or a
-            // `const` in 29 of 67 notices from one consumer (loft#781). `fallback_file` is
+            // `const`. `fallback_file` is
             // the last resort, for a definition carrying no position either.
             let def_file = if def.position.file.is_empty() {
                 fallback_file

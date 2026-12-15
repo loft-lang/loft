@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the reimplementation contract's per-function facts (src/parser/contract.rs): how a
+// @PLN91 — the reimplementation contract's per-function facts: how a
 // function behaves as its callers and the later passes see it, beyond its code, asked of each
 // function by the predicate this front end acts on.  `LOFT_REPORT_CONTRACT=1` prints one
 // `[contract]` line per program function in the Rust line's format, and `elab_gate.py` /
 // `elab_probe.py` compare the two.  A fact this port does not derive yet prints `?`: a gap the
 // comparison shows, never a value guessed.
+// Part of the parser (`@I58`).
 use ir;
 use el;
 use el_types;
@@ -91,7 +92,8 @@ fn bit(b: boolean) -> integer {
 }
 
 // `Definition::returns_bufferless_text`: a loft body answering a text (or `text?`) with no hidden
-// `&text` work buffer.
+// `&text` work buffer.  The Block body decides, not a native body: a native library's function
+// inlined into a consumer build (@C71) has both, and is still an ordinary text function.
 fn bufferless_text(d: ir::Definition) -> boolean {
   el_types::base(d.returned[0] ?? ir::TyVoid) is TyText && (d.code[0] ?? ir::NdNull) is NdBlock && !starts_with(d.name, "Op") && el_ex_call::text_work_buffers(d) == 0
 }

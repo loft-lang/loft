@@ -1,3 +1,24 @@
-uncarried	38
+uncarried	0
 port	lib/loft_ir/src/show.loft
 port	selfhost/src/debug_log.loft
+registered	@C177	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@FR-F-Mode	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@PLN226	Why the Rust render state lives in `Stores` rather than a thread-local; the port passes its render state down as a `Ctx` value and never had one.
+registered	@C148	Text parsing, which the port runs on the shared C runtime (`src/c/loft_parse.h`) and has no function for.
+registered	@FR-D-NoEnumF	Text parsing, which the port runs on the shared C runtime (`src/c/loft_parse.h`) and has no function for.
+registered	@FR-F-Read-Ref	Text parsing, which the port runs on the shared C runtime (`src/c/loft_parse.h`) and has no function for.
+registered	STDLIB.md	Text parsing, which the port runs on the shared C runtime (`src/c/loft_parse.h`) and has no function for.
+registered	tests/data_structures.rs	The guard of the parse's message format; the parse runs on the shared C runtime (`src/c/loft_parse.h`), which the port has no function for.
+registered	@FR-L-Null	A leaf value's text, which the port writes with the shared C runtime's `loft_show_*` helpers (`crt::show_leaf_in`) and has no function for.
+registered	formal/layout.md	A leaf value's text, which the port writes with the shared C runtime's `loft_show_*` helpers (`crt::show_leaf_in`) and has no function for.
+registered	@FR-L-Null-Text	A leaf value's text, which the port writes with the shared C runtime's `loft_show_*` helpers (`crt::show_leaf_in`) and has no function for.
+registered	formal/types.md	A leaf value's text, which the port writes with the shared C runtime's `loft_show_*` helpers (`crt::show_leaf_in`) and has no function for.
+registered	@PLN109	A `JsonValue`'s JSON text, which the port writes with the shared C runtime's `crt::jv_text` and has no function for.
+registered	tests/issues/json_writing.rs	The guard of the JSON string escaping, which the port leaves to the shared C runtime and has no function for.
+registered	@PLN12	`show_loft` serves the REPL's value snapshot, host tooling the port does not replace; the port's render has no loft mode.
+registered	@FR-Path-Sep	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Slice-Value	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	@PLN174	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	@PLN9	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	loft#891	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.
+registered	loft#961	Runtime code (the host environment: arguments, variables, input, directories, text from bytes), which the port runs on the shared C runtime and has no function for.

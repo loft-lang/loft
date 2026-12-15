@@ -1,2 +1,3 @@
-uncarried	2
+uncarried	0
 port	selfhost/src/ir_alias_guards.loft
+registered	@FR-R-HostStore	the argument class is built by the may-share partition this pass reads, ported on its own	selfhost/src/scope_alias_partition.loft

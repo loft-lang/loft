@@ -668,19 +668,20 @@ the program's own directory, which the generated `main` passes in (`loft_set_anc
 (`PathText::program`: separators, `.` and `..`, the names no platform takes).  A value written
 or read hands the C the VARIABLE where the bytecode hands its stack slot (`OpCreateStack`).
 
-**Generators.**  A function returning `iterator<T>` becomes a frame struct holding every local
-and temporary, a creator that fills it from the arguments (a text argument copied, since the
-generator outlives the caller's view), a resume function and a release.  The resume function
-restores the locals from the frame, jumps to the label after the last `yield`, and at the next
-`yield` saves them and returns the value through its `out` pointer; the body between is written
-as any other function's.  An iterator value is a handle into the runtime's generator table
-(`loft_gen_*`), released by `OpFreeRef` like a store, and held anywhere a value is
-(`(G-Hold)`): a step on a handle in a field, an element, a tuple member or a keyed record reads
-the handle's type off the place.  A frame holds the store of every heap argument for its life
-(`@FR-G-Arg-Rebind`, `Stores::hold_for_frame`): a free of a held store orphans it, the last
-release frees it, and a re-mint or an exchange of one takes a fresh store, so a caller's whole
-rebind after the call is not seen.  A tuple holding texts is yielded member by member, the
-consumer's texts its own copies.
+**Generators.**  A function returning `iterator<T>` becomes a frame struct holding every local and
+temporary, a creator that fills it from the arguments (a text argument copied, since the generator
+outlives the caller's view), a resume function and a release.  The resume function restores the
+locals from the frame, jumps to the label after the last `yield`, and at the next `yield` saves
+them and returns the value through its `out` pointer; the body between is written as any other
+function's.  A save or restore is a struct copy, a MOVE: a local and its field never both own a
+value.  A `&` local is a pointer the frame neither copies nor frees; a generator with one keeps its
+locals IN the frame, where the link points.  An iterator value is a handle into the runtime's
+generator table (`loft_gen_*`), released by `OpFreeRef` like a store, and held anywhere a value is
+(`(G-Hold)`): a step on a handle in a field, an element, a tuple member or a keyed record reads the
+handle's type off the place.  A frame holds the store of every heap argument for its life
+(`@FR-G-Arg-Rebind`, `Stores::hold_for_frame`): a free of a held store orphans it, the last release
+frees it, and a re-mint or an exchange of one takes a fresh store, so a caller's whole rebind after
+the call is not seen.  A tuple of texts is yielded member by member, as copies.
 
 **Closures.**  A closure record's release (`OpDropFnRef`) runs the record type's drop cascade,
 which runs the drop hooks of what it captured; the unit brings the cascade of every lambda it

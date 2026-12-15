@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/shapes.rs` transcribed: canonical heap graphs, widen/join,
-// narrowing, bind/call/walk/return/exit transfers, and `Story` fact hooks.
+// @PLN237 — the store records' canonical heap graphs, widen/join,
+// narrowing, bind/call/walk/return/exit transfers, and `Story` fact hooks.  Part of the scope
+// and dependency/lifetime tracker (`@I60`).
 
 use ir;
 use own;
@@ -815,6 +816,8 @@ pub fn param_alone(pts: vector<Pt>) -> integer? {
   }
 }
 
+// A parameter the source wrote and passes by value (`@FR-F-ParamHeap`): not a hidden buffer, not
+// a `&` parameter — the one whose stashed free the records judge.
 pub fn visible_param(r: Run, p: integer) -> boolean {
   attrs = r.b.data.definitions[r.d_nr]!.attributes;
   for i in 0..len(r.params) {
@@ -1014,6 +1017,10 @@ fn facts_bind(r: Run, g: Graph, x: integer, t: integer, old: integer) {
   }
 }
 
+// How a bind's local `x` holds the store `t` in the rules' terms.  The lowering shares its
+// source's store where a source local or parameter names it, or another source local does (a
+// walk's element through its iterator, `@FR-I-Item`) — not where only temps hold it (a copy kept
+// in `__vdb_N`, `@FR-H-Materialise`, which the local owns).
 fn bind_hold_of(r: Run, g: Graph, x: integer, t: integer, has_verdict: boolean, verdict: own::Own, minted_here: boolean, view_type: boolean) -> integer {
   if minted_here || !has_verdict || (verdict is Owned) {
     return HOLD_OWNS;
@@ -1138,6 +1145,10 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
   } else {
     null
   };
+  // The own-or-borrow oracle's verdict on the value (`@FR-O-Oracle`; none for a fn-ref), and
+  // whether `x` is a view where it names its source's store: a struct record (`@FR-B-View`) or a
+  // `&` link (`@FR-B-Ref-Intro`).  A fresh answer that may be null (`@FR-G-Own`'s exhausted
+  // advance) splits each graph so a test of `x` reaches both arms.
   has_verdict = !is_fn && r.facts_enabled;
   verdict = if has_verdict { own::ownership_of(r.b, r.ops.own_ops, r.d_nr, val) } else { own::Own.Owned };
   view_type = (tp_x is TyReference) || (tp_x is TyRefVar);
@@ -1243,6 +1254,24 @@ pub fn shapes_scope_ends(r: Run, st: State, scope: integer) {
           g_left_put(g, tv, v, false);
         }
       }
+      g_rem(g, v);
+      g_hold_rem(g, v);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+// `@FR-G-Own` — a yield handed the temps `handed` to the consumer (`Run::shapes_forget`): the
+// graphs forget them as the records do.
+pub fn shapes_forget(r: Run, st: State, handed: vector<integer>) {
+  if st.shapes.mode != SHAPES_SET || len(handed) == 0 {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    for v in handed {
       g_rem(g, v);
       g_hold_rem(g, v);
     }
@@ -1744,7 +1773,7 @@ pub fn shapes_split(r: Run, cond: ir::Node, sh: Shapes) -> SplitArms {
   SplitArms { t_all: ta, t_sure: ts, f_all: fa, f_sure: fs }
 }
 
-// ── Walks, calls, returns, and exits (`shapes.rs:1679..2387`) ──
+// ── Walks, calls, returns, and exits ──
 
 fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
   f = r.b.data.definitions[r.d_nr]!.variables;
@@ -1886,6 +1915,8 @@ pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
   shapes_finish(r, st, out);
 }
 
+// A read through a walk's hold or iteration state: where the collection was replaced since the
+// walk began, or freed, the walk reads what it did not start with (`@FR-I-Replace`).
 fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET {
     return;
@@ -1914,6 +1945,8 @@ fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
   }
 }
 
+// A call that may write back through a `&` argument (`@FR-F-ParamRef`) rebinds it where the
+// graphs do not follow: the store it named is one they cannot vouch for (`lost`).
 fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
   if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
     return;
@@ -2283,6 +2316,8 @@ pub fn shapes_call(r: Run, st: State, call_nid: integer, d: integer, args: vecto
   r.shape.has_subject = false;
 }
 
+// A store minted into the hidden return buffer goes back only through the answer: on a path whose
+// answer neither is it nor reaches it, nobody releases it (loft#2727).
 fn shape_buffer_left(r: Run, g: Graph, answer: integer) {
   if answer == TGT_UNKNOWN || env_on("LOFT_RECORDS_NO_BUFFER_LEFT") {
     return;

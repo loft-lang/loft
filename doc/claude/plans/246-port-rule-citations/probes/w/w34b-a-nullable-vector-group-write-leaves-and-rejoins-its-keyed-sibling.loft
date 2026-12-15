@@ -1,0 +1,48 @@
+// @FR-Col-Group — a record leaving through any member of a linked group leaves every member,
+// and one entering through any member is in every member, by any write route: an element of a
+// `vector<S?>` beside `hash<S[k]>` written with a literal, with a call's record, with `null`,
+// or removed, leaves the hash under its old key and (but for the null) joins it under the new.
+// @falsified-at: none — plan 246 W34: once the group linked, the port's element writes kept
+// the old key in the hash and never indexed the new one (`len(h)` 2 after a null, `h[9]`
+// missing after `v[0] = S { k: 9 }`), silently; `group_elem_write` was not asked for a
+// tagged slot.
+struct S { k: integer, n: integer }
+struct T { v: vector<S?>, h: hash<S[k]> }
+
+fn mk(k: integer) -> S { S { k: k, n: k * 10 } }
+
+#test
+fn test_a_literal_over_an_element_rekeys_it() {
+  t = T {};
+  t.v += [S { k: 3, n: 7 }, S { k: 6, n: 2 }];
+  t.v[0] = S { k: 9, n: 1 };
+  assert(len(t.v) == 2 && len(t.h) == 2, "lens: v={len(t.v)} h={len(t.h)}");
+  assert((t.h[3].n ?? -1) == -1 && (t.h[9].n ?? -1) == 1, "k3={t.h[3].n ?? -1} k9={t.h[9].n ?? -1}");
+}
+
+#test
+fn test_a_call_record_over_an_element_rekeys_it() {
+  t = T {};
+  t.v += [S { k: 3, n: 7 }, S { k: 6, n: 2 }];
+  t.v[1] = mk(4);
+  assert(len(t.h) == 2 && (t.h[6].n ?? -1) == -1 && (t.h[4].n ?? -1) == 40, "h={len(t.h)} k6={t.h[6].n ?? -1} k4={t.h[4].n ?? -1}");
+}
+
+#test
+fn test_a_null_over_an_element_leaves_the_hash() {
+  t = T {};
+  t.v += [S { k: 3, n: 7 }, S { k: 6, n: 2 }];
+  t.v[0] = null;
+  assert(len(t.v) == 2 && len(t.h) == 1, "lens: v={len(t.v)} h={len(t.h)}");
+  assert((t.h[3].n ?? -1) == -1 && (t.h[6].n ?? -1) == 2, "k3={t.h[3].n ?? -1} k6={t.h[6].n ?? -1}");
+  t.v[0] = mk(5);
+  assert(len(t.h) == 2 && (t.h[5].n ?? -1) == 50, "refilled: h={len(t.h)} k5={t.h[5].n ?? -1}");
+}
+
+#test
+fn test_a_removed_element_leaves_the_hash() {
+  t = T {};
+  t.v += [S { k: 3, n: 7 }, S { k: 6, n: 2 }];
+  t.v.remove(1);
+  assert(len(t.v) == 1 && len(t.h) == 1 && (t.h[6].n ?? -1) == -1 && (t.h[3].n ?? -1) == 7, "v={len(t.v)} h={len(t.h)}");
+}

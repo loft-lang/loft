@@ -4,7 +4,7 @@
 
 // Allow pedantic clippy lints at the module level on internal store methods
 // exposed through `pub mod store`.
-// @PLN184 A1 exemption: store persistence keeps its OS calls; the daily windows-latest run proves them.
+// Exemption: store persistence keeps its OS calls; the daily windows-latest run proves them.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 #![allow(
     clippy::missing_panics_doc,
@@ -734,7 +734,7 @@ pub struct Store {
     /// elements of its root collection (`Stores::place_record_prefilled`): an `R-ExitVector`
     /// wrapper claimed in a one-field return buffer's store is one.  While any is live the
     /// root's extent is not the store's extent, so the store is neither reset by a clear
-    /// nor exchanged with another (loft#2157).  [`Self::delete`] drops each as it goes.
+    /// nor exchanged with another.  [`Self::delete`] drops each as it goes.
     placed: U32List,
     /// `@FR-G-Arg-Rebind` — the live generator frames that name this store as an argument.
     /// A free while one does only orphans the store ([`Store::orphaned`]); the last frame's
@@ -984,7 +984,7 @@ impl Drop for Store {
 }
 
 #[allow(dead_code)]
-/// The length in words a written image records at bytes 4..8 (`(S-Frame)`, loft#2200), or
+/// The length in words a written image records at bytes 4..8 (`@FR-S-Frame`), or
 /// `None` where it records none (0 or 1 in an in-memory or file-bound store, or an image
 /// written without a recorded word count).
 #[must_use]
@@ -994,9 +994,9 @@ pub fn image_recorded_words(bytes: &[u8]) -> Option<u32> {
 }
 
 /// The words a whole store image of `bytes` holds, or why it is not one: the signature
-/// (`(S-Frame)`), at least the header, a whole number of words — every writer pads the
-/// image to its last block's end, so a file that is not whole words was cut short
-/// (loft#2200) — the length the image records, where it records one, and within the
+/// (`@FR-S-Frame`), at least the header, a whole number of words — every writer pads the
+/// image to its last block's end, so a file that is not whole words was cut short —
+/// the length the image records, where it records one, and within the
 /// store limit.
 pub(crate) fn image_words(bytes: &[u8]) -> Result<u32, String> {
     if bytes.len() < 16 {
@@ -1234,10 +1234,9 @@ impl Store {
         // position in a store, so reading one as a number answers an address wearing a
         // number's clothes, and reading a number as one indexes a store by data — and
         // neither can be an intended pun, because a slot the compiler typed as a reference
-        // is a reference on every path.  That is the monomorph-layout class this phase was
-        // opened for: loft#1028 wrote `OpNullRefSentinel`'s twelve bytes into a slot the
-        // monomorph read as an `integer`, and loft#1016 defaulted a `__typevar_T` RECORD
-        // into one it read as a float.
+        // is a reference on every path.  That is the monomorph-layout class: `OpNullRefSentinel`'s
+        // twelve bytes written into a slot the monomorph read as an `integer`, or a
+        // `__typevar_T` RECORD defaulted into one it read as a float.
         //
         // The WIDTH comparison is deliberately not a finding, and that is measured rather
         // than conceded: the interpreter's frame carries composite slots the compiler
@@ -1517,7 +1516,7 @@ impl Store {
     /// Shared by both the startup cache (which holds the whole file) and
     /// `PageSource::open` (which range-reads the first four bytes), so non-store
     /// files, truncated downloads, directories, and HTTP error bodies are rejected
-    /// before binding (loft#994).  Fewer than four bytes returns `false`.
+    /// before binding (`@FR-S-Frame`).  Fewer than four bytes returns `false`.
     ///
     /// `SIGNATURE` is native-endian: an image is never read on an architecture other
     /// than the one that wrote it (the startup cache is keyed by target triple, and a
@@ -1714,7 +1713,7 @@ impl Store {
     /// Refuses, with the reason, a file it cannot read and any file that is not
     /// a whole image ([`image_words`]: signature, whole words, size limit) or
     /// whose block chain does not tile it ([`Store::validate_structure`],
-    /// loft#2200).
+    /// `@FR-S-Frame`).
     ///
     /// # Errors
     /// Why the file is not a store image.
@@ -4771,7 +4770,7 @@ impl Store {
     /// so this asserts what it needs rather than assuming it: `fld` must be a multiple of
     /// `T`'s alignment.
     ///
-    /// The assert is always-on and it is not a hot path — after loft#1481 the callers are the
+    /// The assert is always-on and it is not a hot path — the callers are the
     /// handful of borrows and the `u8` raw-pointer bases, none per-element.  It is also the
     /// only thing standing between a future layout change and silent UB: the misalignment it
     /// forbids was invisible for the life of this file, because `<*mut T>::as_mut()` derefs
@@ -5667,7 +5666,7 @@ impl Store {
     ///
     /// That prediction came true where the accessor had not reached: every call site was in
     /// `vector.rs`, and the KEYED family read its slots raw, so appending to a `hash<E[k]>?`
-    /// field left absent dereferenced the marker (loft#1213). The keyed side now asks the same
+    /// field left absent dereferenced the marker. The keyed side now asks the same
     /// question through the same accessor — `hash::ensure_table` and `hash::add` on the write
     /// side — and `Stores::find` states it once above its kind dispatch, so a lookup on an
     /// absent collection misses instead of following the marker.

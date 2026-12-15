@@ -1,2 +1,9 @@
-uncarried	14
+uncarried	0
 port	selfhost/src/sidecars.loft
+registered	@C152	the port runs the handoff comparison (`classify`) on the shared C runtime (`src/c/loft_image.h`) and has no function for it
+registered	@FR-L-Null-Text	the port reads an older image's null text on the shared C runtime (`src/c/loft_image.h`) and has no function for it
+registered	@FR-L-Upgrade-Source	the port derives no project baseline: a baseline is written by the host's tooling, which the port does not replace
+registered	@FR-S-Gate	the port gates an image's load on the shared C runtime (`src/c/loft_image.h`) and has no function for it
+registered	@FR-S-Pair	the port stages a sidecar beside its store on the shared C runtime and has no function for it
+registered	@PLN102	the port runs the handoff comparison and its nullability check on the shared C runtime and has no function for it
+registered	loft#2241	the port runs the handoff comparison (`classify`) on the shared C runtime and has no function for it

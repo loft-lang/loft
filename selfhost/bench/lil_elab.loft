@@ -22,6 +22,7 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_contract;
 use ir;
 use load;
@@ -169,6 +170,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
@@ -343,6 +345,8 @@ fn elaborate_one_spec(
     finish_elab_passes(e, tree ?? 0, upto);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
     el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
+    post_scope_lints::c_binding_call_unsupported(e, e.b);
 
     if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
       row.stop_code = 4;
@@ -529,6 +533,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);

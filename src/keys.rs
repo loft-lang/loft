@@ -513,8 +513,8 @@ impl DbRef {
 /// first, so two keys are one entry exactly when `==` answers true, and `0.0 == -0.0` does.
 /// `total_cmp` alone orders `-0.0` before `0.0`, which kept them as two entries of one `hash` /
 /// `sorted` / `index`.  And `@FR-E-NullArg`: the null (the reserved NaN) orders BELOW every
-/// value, as `<` places it — `total_cmp` put it above (loft#2237; a collection that stores
-/// this order says so in its layout, `placement::KEY_ORDER`).
+/// value, as `<` places it — `total_cmp` put it above (a collection that stores this order
+/// says so in its layout, `placement::KEY_ORDER`).
 #[inline]
 fn single_cmp(v1: f32, v2: f32) -> Ordering {
     let zero = |v: f32| if v == 0.0 { 0.0 } else { v };
@@ -536,7 +536,7 @@ fn float_cmp(v1: f64, v2: f64) -> Ordering {
 
 /// `@FR-E-NullArg` — a text key's order: the order `<` answers on text
 /// (`ops::op_lt_text`), a null text (the sentinel `"\0"`) before every text, `""` included;
-/// a byte compare put it after `""` (loft#2237).
+/// a byte compare put it after `""`.
 #[inline]
 fn text_key_cmp(a: &str, b: &str) -> Ordering {
     let (an, bn) = (crate::text_null::is_null(a), crate::text_null::is_null(b));
@@ -598,7 +598,7 @@ pub fn poison_enabled() -> bool {
     *POISON.get_or_init(|| env_set("LOFT_POISON"))
 }
 
-/// `LOFT_POISON_HOST=windows` (@PLN184 Track W) — a loft PROGRAM runs as if on Windows, on
+/// `LOFT_POISON_HOST=windows` — a loft PROGRAM runs as if on Windows, on
 /// Linux and macOS: its paths are read under Windows' rules and the file system answers by
 /// them (`file_access`'s emulated host).  Same family as `LOFT_POISON`: a run-mode switch that
 /// makes a defect invisible on a normal run show, real code in every build.  `None` when
@@ -982,7 +982,7 @@ pub fn shadowed_by_method_lint_enabled() -> bool {
 }
 
 /// A NULLABLE return gets the same hidden `__retbuf` its non-nullable twin gets — a collection
-/// (loft#938) and a record or record enum (loft#1934, `@FR-N-Road`) — **DEFAULT ON**. Opt OUT
+/// (loft#938) and a record or record enum (`@FR-N-Road`) — **DEFAULT ON**. Opt OUT
 /// with `LOFT_NO_NULLABLE_RETBUF`, which restores the buffer-less `τ?` for all three.
 ///
 /// # What it is for
@@ -1053,7 +1053,7 @@ pub fn demote_enabled() -> bool {
 /// `LOFT_NO_CAPREBIND_KEEP=1` — `@FR-L-CapRebind`: a store a CAPTURED local was ever bound to
 /// may be freed at its last read again (`scopes::last_use`), where the default keeps its
 /// scope-exit free because a closure record built over the local still reads it.  The bisect
-/// step for a closure reading a store the next allocation reused (loft#2459).
+/// step for a closure reading a store the next allocation reused.
 #[must_use]
 pub fn caprebind_keep() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -1064,7 +1064,7 @@ pub fn caprebind_keep() -> bool {
 /// local that reads the local itself (`a = a + [3]`, `a = a[0..1]`) works in the local's store
 /// again, where the default first moves the local to a fresh store while a closure record
 /// holds the old one (`Parser::concat_into_a_held_store`).  The bisect step for a closure that
-/// sees its local's later rebind (loft#2459).
+/// sees its local's later rebind.
 #[must_use]
 pub fn caprebind_mint() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -1775,7 +1775,7 @@ pub fn lift_view_guard() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_GUARD"))
 }
 
-/// loft#1612 (`@FR-B-Copy`): a `??` chain the AUTHOR parenthesised — `(x ?? y) ?? d`, whose
+/// `@FR-B-Copy`: a `??` chain the AUTHOR parenthesised — `(x ?? y) ?? d`, whose
 /// subject the parser must hoist into a `__ncc_N` temp — is right-associated in the scopes pass,
 /// so every operand is an arm again and the destination copies rather than viewing the temp.
 /// **DEFAULT ON**, both backends.  `LOFT_NO_COALESCE_REASSOC=1` keeps loft#1591's gate (only a
@@ -1787,7 +1787,7 @@ pub fn no_coalesce_reassoc() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_COALESCE_REASSOC"))
 }
 
-/// loft#1612 (`@FR-B-Copy`, `@FR-H-Move`): a `??` chain BLOCK is a sinkable ARM — written out,
+/// `@FR-B-Copy`, `@FR-H-Move`: a `??` chain BLOCK is a sinkable ARM — written out,
 /// the arm binds the join as a statement of its own would — **DEFAULT ON**, both backends, read
 /// in the scopes pass.  Only where every arm of that chain is OWNED (`ncc_arms_are_all_owned`):
 /// an arm that VIEWS a place the program can still reach must be copied into the destination,
@@ -1799,7 +1799,7 @@ pub fn no_chain_arm_sink() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_CHAIN_ARM_SINK"))
 }
 
-/// loft#1612 (`@FR-G-Assoc`, `@FR-B-Copy`): `??` is RIGHT-associative, so every operand of a
+/// `@FR-G-Assoc`, `@FR-B-Copy`: `??` is RIGHT-associative, so every operand of a
 /// chain is an ARM whose bind copies — **DEFAULT ON**, both backends, read at PARSE time.
 /// `LOFT_COALESCE_LEFT_ASSOC=1` parses `x ?? y ?? d` as `(x ?? y) ?? d` again, whose subject is
 /// hoisted into a `__ncc_N` temp that VIEWS the operand it chose: the first bisect step for a
@@ -1819,7 +1819,7 @@ pub fn guard_arm_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_GUARD_ARM"))
 }
 
-/// loft#1600 (`@FR-H-Drop`'s scope-end clause with `@FR-B-Scope`), **DEFAULT ON**, both
+/// `@FR-H-Drop`'s scope-end clause with `@FR-B-Scope`, **DEFAULT ON**, both
 /// backends: a heap local every mention of which lies in ONE arm of an `if` is declared in that
 /// arm and released at its end, rather than pre-initialised at the `if`'s scope and released at
 /// that scope's end.  `(B-Scope)` makes the arm the local's scope (a read after it is refused),
@@ -1831,7 +1831,7 @@ pub fn arm_scope_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE"))
 }
 
-/// loft#2759 (`@FR-H-Drop`'s scope-end clause), **DEFAULT ON**, both backends: a local is
+/// `@FR-H-Drop`'s scope-end clause, **DEFAULT ON**, both backends: a local is
 /// declared in an `if` arm ([`arm_scope_enabled`]) only when that arm opens a scope of its own
 /// — a block, or an `else if` whose own `if` gives it one.  `LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE=1`
 /// confines it to a scopeless arm as before: an `else if` whose arms both bind the local pre-inits
@@ -1843,7 +1843,7 @@ pub fn arm_scope_needs_a_scope() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE"))
 }
 
-/// loft#2761 (`@FR-H-Free`), **DEFAULT ON**, both backends: a value block's hoisted
+/// `@FR-H-Free`, **DEFAULT ON**, both backends: a value block's hoisted
 /// temp (a `!` discharge's `_ncr_N`) whose null-init stands where only some paths through its
 /// scope run — the right side of `&&` / `||`, an `if` arm that opens no block — also gets that
 /// init at the head of its scope's block.  `LOFT_NO_COND_HOIST_ENTRY_INIT=1` keeps the in-place
@@ -1855,7 +1855,7 @@ pub fn cond_hoist_entry_init() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_COND_HOIST_ENTRY_INIT"))
 }
 
-/// `@FR-O-Buffer` in the C writer's joined rebind (loft#2686): a promoted return buffer — an
+/// `@FR-O-Buffer` in the C writer's joined rebind: a promoted return buffer — an
 /// argument — frees the store it displaces only with its entry witness and never the store the
 /// caller handed, as the bytecode writer's `re_bind` and the C writer's `displacing_rebind` do —
 /// **DEFAULT ON**, `--native`.  Opt OUT with `LOFT_NO_C_JOIN_ENTRY_GUARD`: the joined rebind
@@ -1866,7 +1866,7 @@ pub fn c_join_entry_guard() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_C_JOIN_ENTRY_GUARD"))
 }
 
-/// `@FR-O-Buffer` at an exit that answers the promoted local (loft#2684): a local the
+/// `@FR-O-Buffer` at an exit that answers the promoted local: a local the
 /// returned ARGUMENT — the local renamed onto the caller's return buffer — names in its deps
 /// is released by store identity, `OpFreeRefIfDistinct(local, buffer)`, where the deps alone
 /// withheld its free — **DEFAULT ON**, both backends (scope pass).  Opt OUT with
@@ -1878,7 +1878,7 @@ pub fn promoted_return_identity_free() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE"))
 }
 
-/// `@FR-R-LoopRecord`'s return paths (loft#2681): a `return` inside the loop nest of a kept
+/// `@FR-R-LoopRecord`'s return paths: a `return` inside the loop nest of a kept
 /// loop record frees the record first unless its own block already does — **DEFAULT ON**,
 /// both backends (an IR rewrite in `opt::loop_record`).  Opt OUT with
 /// `LOFT_NO_LOOP_RECORD_RETURN_FREE`: a `return` the source wrote ahead of the record's
@@ -2565,7 +2565,7 @@ pub fn steer_enabled() -> bool {
 /// non-narrow scalar/heap param WARNS and the null binds; a narrow width hard-errors). The escape
 /// hatch exists because it is a compile-time tightening of a previously-accepted (unsound) program;
 /// it must land before the 1.0 freeze (rejecting later would break compat).
-/// `LOFT_NO_HEAP_NSTORE=1` (loft#1313 — `(N-Store)` for the HEAP half) — DEFAULT ON, opt OUT.
+/// `LOFT_NO_HEAP_NSTORE=1` (`(N-Store)` for the HEAP half) — DEFAULT ON, opt OUT.
 ///
 /// `formal/types.md` states the rule for every type: *"Storage is non-null by default: a
 /// binding, field, or `vector` element of type `τ` never holds `null` — `τ?` is the only way a
@@ -2765,7 +2765,7 @@ pub fn const_effect_lint_enabled() -> bool {
 /// A closure's COLLECTION `??` return is LIFTED when its `Own::Join` base is nameable, and the
 /// lifted temp's frees are decided by store IDENTITY against that base — @FR-O-Oracle's own
 /// sentence for a `Join` (*"adopt iff the value's store ≠ base's store"*) applied to a free
-/// (`doc/claude/formal/closures.md` D-clo-14).
+/// (`doc/claude/formal/closures-history.md` D-clo-14).
 ///
 /// **DEFAULT ON.**  The decline it replaces was correct but cost the mint arm one store per
 /// call — 389 live stores at N=400, a store-table abort at scale.  The base the dep NAMES is
@@ -2838,7 +2838,7 @@ pub fn element_in_place_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ELEMENT_IN_PLACE"))
 }
 
-/// loft#1548 (`(E-Asgn-Compound)`) — an appended record literal whose field expression reads
+/// `(E-Asgn-Compound)` — an appended record literal whose field expression reads
 /// its own container has its field values evaluated BEFORE the element is minted —
 /// **DEFAULT ON**.  Opt OUT with `LOFT_NO_APPEND_STAGING` (read at PARSE time, BOTH
 /// backends): the values are evaluated between the mint and the finish again, and the first
@@ -2961,7 +2961,7 @@ pub fn join_own_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_OWN"))
 }
 
-/// loft#1336 / @FR-O-Witness — a heap-record local whose assignments MIX ownership (one
+/// @FR-O-Witness — a heap-record local whose assignments MIX ownership (one
 /// hands it a store of its own, another a view) releases its stores through an OWNER
 /// WITNESS `__own_<name>` that `scopes` maintains per RUN in the IR, by store identity, so
 /// both backends translate one fact.  **DEFAULT ON.**  Without it the store such a local
@@ -3475,6 +3475,16 @@ pub fn split_join_statement_scope() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE"))
 }
 
+/// `LOFT_NO_RESERVED_FIRST_LIFT=1` — a record local's first bind from a value branch, made after
+/// a dependent's bind reserved its slot (a `??` on one of its fields), is written out per arm as
+/// a reassignment again: each projection arm then binds a VIEW the program writes through, where
+/// `@FR-B-Copy` gives the binding a copy.
+#[must_use]
+pub fn reserved_first_lift() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RESERVED_FIRST_LIFT"))
+}
+
 /// `LOFT_NO_DELIVERED_EVERY_RETURN=1` — a callee whose TAIL hands its parameter back counts as
 /// delivering the construction it was handed even where an earlier `return` answers a record of
 /// its own, as before loft#2674.
@@ -3734,7 +3744,7 @@ pub fn field_write_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_FIELD_WRITE_RELEASE"))
 }
 
-/// loft#2889, `@FR-L-CapOwn` — a fn field's reset compares the record it displaces with the
+/// `@FR-L-CapOwn` — a fn field's reset compares the record it displaces with the
 /// frame's own builds of its type, by identity, and leaves an own build's captures to the
 /// frame.  A build in a field of a struct the frame hands to a call is left out of that
 /// comparison: the callee may have freed the record and minted another at its place.
@@ -3744,7 +3754,7 @@ pub fn handed_build_identity() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_BUILD_IDENTITY").is_some())
 }
 
-/// loft#2889, `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
+/// `@FR-L-CapOwn` — does a frame that hands a struct it returns (or was handed) to a
 /// call keep the stores its fn-field closure captured, and at their release hand each to the
 /// `<capture>__exit` slot of the record the field holds then?  `LOFT_NO_EXIT_CAPTURE_HANDOVER=1`
 /// lets the record built in the field adopt them: a callee that writes the field again frees a
@@ -3754,7 +3764,7 @@ pub fn exit_capture_handover() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_EXIT_CAPTURE_HANDOVER").is_some())
 }
 
-/// loft#2886, `@FR-L-CapOwn` — does a fn field's union closure record give each frame that
+/// `@FR-L-CapOwn` — does a fn field's union closure record give each frame that
 /// writes a lambda into the field slots of its own?  `LOFT_NO_FRAME_CAPTURE_SLOTS=1` shares a
 /// slot by name across frames: one frame's borrow verdict then holds for every frame, and a
 /// local the other frame owns leaks or is read after its release.
@@ -3763,7 +3773,7 @@ pub fn frame_capture_slots() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_CAPTURE_SLOTS").is_some())
 }
 
-/// loft#2885, `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
+/// `@FR-L-CapOwn` — does a closure record built in a fn field of a struct the frame
 /// hands to a call BORROW its captures?  `LOFT_NO_HANDED_HOST_BORROW=1` lets it adopt them: the
 /// callee that writes the field again then frees a store the frame still reads.
 #[must_use]
@@ -3883,7 +3893,7 @@ pub fn loop_local_capture_unconfines() -> bool {
 }
 
 /// `LOFT_NO_ENDED_CAPTURE_SCOPE=1` — a lambda's capture context offers a local whose binding
-/// ended in a block that closed before the lambda (`@FR-B-Scope`, loft#2523): the closure
+/// ended in a block that closed before the lambda (`@FR-B-Scope`): the closure
 /// then shares the block's dead local.  The first bisect step for a capture of a block local.
 #[must_use]
 pub fn ended_capture_scope_off() -> bool {
@@ -3994,7 +4004,7 @@ pub fn unbox_yield_handover_off() -> bool {
 }
 
 /// `LOFT_C_OWN_TUPLE_MEMBER_BIND=1` — the C writer binds a tuple member's first bind plainly
-/// again instead of taking `bind_lowering`'s `TupleElementCopy` (@PLN220's A/B).
+/// again instead of taking `bind_lowering`'s `TupleElementCopy`.
 #[must_use]
 pub fn c_own_tuple_member_bind() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4011,7 +4021,7 @@ pub fn c_own_element_copy() -> bool {
 
 /// `LOFT_NO_STASHED_JOIN=1` — a reassignment whose displaced free is stashed (a nullable local,
 /// or a value that reads it) deep-copies a join call's answer again instead of joining it at run
-/// time (`bind_lowering`'s R1 arm; @PLN220's A/B).
+/// time (`bind_lowering`'s R1 arm).
 #[must_use]
 pub fn stashed_join_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4019,7 +4029,7 @@ pub fn stashed_join_off() -> bool {
 }
 
 /// `LOFT_DISCHARGE_BLOCK_JOIN=1` — a reassignment from a block that hands over a local it bound
-/// itself joins at run time again (`bind_lowering::block_hands_over_its_own`; @PLN220's A/B).
+/// itself joins at run time again (`bind_lowering::block_hands_over_its_own`).
 #[must_use]
 pub fn discharge_block_join() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4292,7 +4302,7 @@ pub fn mid_return_prune_now() -> bool {
 
 /// `LOFT_NO_ENUM_JOIN=1` — a heap-enum local bound from a call that answers a fresh record on
 /// one path and a view of an argument on another is deep-copied at every bind again, instead of
-/// joined at run time (`bind_lowering`'s F9a / R1 arms; @PLN220's A/B).
+/// joined at run time (`bind_lowering`'s F9a / R1 arms).
 #[must_use]
 pub fn enum_join_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4301,7 +4311,7 @@ pub fn enum_join_off() -> bool {
 
 /// `LOFT_NO_REBIND_ADOPTS_MINTED=1` — a reassignment from a call whose answer is the store it
 /// minted in its buffer is copied into the local's own store again, as only a deferred first
-/// bind adopted it before (`bind_lowering::re_bind`, arm R2b; @PLN220's A/B).
+/// bind adopted it before (`bind_lowering::re_bind`, arm R2b).
 #[must_use]
 pub fn rebind_adopts_minted_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4320,7 +4330,7 @@ pub fn null_letgo_frees() -> bool {
 
 /// `LOFT_C_OWN_CALL_COPY=1` — the C writer copies a rebind's call answer into the variable's own
 /// store wherever its own `call_copy` says, instead of only where `bind_lowering::re_bind`
-/// answers `ReArm::CallCopy` (@PLN220's A/B).
+/// answers `ReArm::CallCopy`.
 #[must_use]
 pub fn c_own_call_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4329,7 +4339,7 @@ pub fn c_own_call_copy() -> bool {
 
 /// `LOFT_ARG_DISPLACED_FREE=1` — a rebound argument without an entry witness frees the store it
 /// displaces again in `bind_lowering::re_bind` (a free on the sentinel the scope pass's detach
-/// left; @PLN220's A/B).
+/// left).
 #[must_use]
 pub fn arg_displaced_free() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4338,7 +4348,7 @@ pub fn arg_displaced_free() -> bool {
 
 /// `LOFT_C_OWN_VAR_COPY=1` — the C writer copies a rebind from another variable's record
 /// wherever its own `whole_value_bind` says, instead of only where `bind_lowering::re_bind`
-/// answers `ReArm::VarCopy` (@PLN220's A/B).
+/// answers `ReArm::VarCopy`.
 #[must_use]
 pub fn c_own_var_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4347,7 +4357,7 @@ pub fn c_own_var_copy() -> bool {
 
 /// `LOFT_NO_BUFFER_OPAQUE_CALL=1` — a renamed return buffer rebound from a closure call with an
 /// unresolved target binds the answer plain again instead of copying-or-adopting it at run time
-/// (`bind_lowering::re_bind`, arm R2a; @PLN220's A/B).
+/// (`bind_lowering::re_bind`, arm R2a).
 #[must_use]
 pub fn buffer_opaque_call_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4356,7 +4366,7 @@ pub fn buffer_opaque_call_off() -> bool {
 
 /// `LOFT_C_OWN_JOIN=1` — the C writer joins a rebind at run time only where the variable owns
 /// what it displaces, instead of also where `bind_lowering::re_bind` answers `ReArm::Join` for a
-/// kept local (@PLN220's A/B).
+/// kept local.
 #[must_use]
 pub fn c_own_join() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4364,7 +4374,7 @@ pub fn c_own_join() -> bool {
 }
 
 /// `LOFT_KEYED_VIEW_DISPLACED_FREE=1` — `bind_lowering::re_bind` frees what a keyed local whose
-/// null init minted nothing displaces again (a free of the sentinel; @PLN220's A/B).
+/// null init minted nothing displaces again (a free of the sentinel).
 #[must_use]
 pub fn keyed_view_displaced_free() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4372,7 +4382,7 @@ pub fn keyed_view_displaced_free() -> bool {
 }
 
 /// `LOFT_C_OWN_DISPLACED_FREE=1` — the C writer frees a reassignment's displaced store by its
-/// own test again where `bind_lowering::re_bind` answers no displaced free (@PLN220's A/B).
+/// own test again where `bind_lowering::re_bind` answers no displaced free.
 #[must_use]
 pub fn c_own_displaced_free() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4380,7 +4390,7 @@ pub fn c_own_displaced_free() -> bool {
 }
 
 /// `LOFT_C_OWN_VECTOR_NULL=1` — the C writer decides a vector local's first null-init mint by
-/// its own test again instead of `bind_lowering::vector_null_mints` (@PLN220's A/B).
+/// its own test again instead of `bind_lowering::vector_null_mints`.
 #[must_use]
 pub fn c_own_vector_null() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -5172,8 +5182,8 @@ fn decorated_order(recs: &[DbRef], stores: &[Store], k: &Key) -> Option<Vec<u32>
             };
             pairs.push((v, i as u32));
         }
-        // `text_key_cmp`, the order `compare_ref` answers: a null text first (`@FR-E-NullArg`,
-        // loft#2237) — a plain `&str` sort put the `"\0"` sentinel after `""`.
+        // `text_key_cmp`, the order `compare_ref` answers: a null text first (`@FR-E-NullArg`)
+        // — a plain `&str` sort put the `"\0"` sentinel after `""`.
         if descending {
             pairs.sort_unstable_by(|a, b| text_key_cmp(b.0, a.0).then(a.1.cmp(&b.1)));
         } else {
@@ -5365,7 +5375,7 @@ pub fn get_key(record: &DbRef, stores: &[Store], keys: &[Key]) -> Vec<Content> {
 }
 
 /// Write `values` into `record`'s key fields — the inverse of [`get_key`], one width per arm
-/// it reads.  loft#1716 (`Col-Assign`): a keyed assignment places its copy under the
+/// it reads.  `Col-Assign`: a keyed assignment places its copy under the
 /// SUBSCRIPT, so the copy's key fields must say what the subscript said before the record is
 /// linked.  A text key's previous string is released first: the copy owns it alone.
 pub fn set_key(record: &DbRef, stores: &mut [Store], keys: &[Key], values: &[Content]) {
@@ -5686,4 +5696,14 @@ pub fn hosted_planted() -> bool {
 #[must_use]
 pub fn no_handover() -> bool {
     std::env::var("LOFT_NO_HANDOVER").is_ok_and(|v| v != "0")
+}
+
+/// `LOFT_NO_YIELD_FN_REFUSE=1` — a `yield` of a fn value holding a closure this generator keeps
+/// (`f = fn…; yield f`), or of a lambda capturing one, compiles as it did before loft#2909: the
+/// consumer and the generator then both release the closure record.  The cure's switch, so the
+/// store checker can be shown to report the defect the refusal prevents.
+#[must_use]
+pub fn yield_fn_refuse_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_YIELD_FN_REFUSE"))
 }

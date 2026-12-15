@@ -377,6 +377,12 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     points = vpts_put(points, e.v, if ex != null { pts_union(ex!, e.pts) } else { e.pts });
   }
 
+  linked = [for e in a.linked { e }];
+  for e in b.linked {
+    exl = vpts_get(linked, e.v);
+    linked = vpts_put(linked, e.v, if exl != null { pts_union(exl!, e.pts) } else { e.pts });
+  }
+
   lc = [for le in a.lease_copied { le }];
   for le in b.lease_copied {
     if lease_get(lc, le.sk) == null {
@@ -397,6 +403,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     stale_records: iset_union(a.stale_records, b.stale_records),
     flags: flags,
     points: points,
+    linked: linked,
     nonnull: iset_inter(a.nonnull, b.nonnull),
     mints: [for m in a.mints { m }],
     copies: iset_inter(a.copies, b.copies),
@@ -526,7 +533,7 @@ fn vpts_vec_eq(a: vector<VarPts>, b: vector<VarPts>) -> boolean {
 
 pub fn state_eq(a: State, b: State) -> boolean {
   if !vpts_vec_eq(a.vars, b.vars) || !vpts_vec_eq(a.field_captures, b.field_captures)
-      || !vpts_vec_eq(a.points, b.points) {
+      || !vpts_vec_eq(a.points, b.points) || !vpts_vec_eq(a.linked, b.linked) {
     return false;
   }
   if len(a.stores) != len(b.stores) { return false; }

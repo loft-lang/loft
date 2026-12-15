@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// A statement `match` over an integer subject, written as a C `switch` (src/c/body/switch.rs).
+// A statement `match` over an integer subject, written as a C `switch`.
 //
 // The parser lowers `match x { 0 => a, 1 => b, … }` to a `scalar_match` block: the subject bound
 // once, then an `if` chain with each arm in the previous arm's `else`.  Written that way the C
 // nests one level per arm, and MSVC's `cl` refuses a block nested past 128 levels (`C1061`): the
 // runner's operator dispatch has some 250 arms.  A `switch` holds every arm at one level.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;

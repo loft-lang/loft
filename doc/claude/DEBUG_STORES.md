@@ -223,6 +223,14 @@ struct fields.
 | `--native-emit out.c` | Writes the generated C and exits. | A native-only bug.  Read the generated function: look for a reference that is overwritten without a free, or a missing/extra `OpFreeRef`. |
 | `"Allocating a used store #N (known_type=…, requested by=…)"` panic (`allocation.rs:104`) | The store-pool tripwire (free-bitmap vs `store.free` disagree), now with slot + type + requester. | Fires at the *next* allocation after the real over-free/leak — a tripwire, not the bug site.  The pool near `u16::MAX` ⇒ a leak exhausted the pool and `max` wrapped to 0; otherwise a double-free. |
 
+**Reading `LOFT_TRACE_DB`'s `pc` and `name`.**  `pc` is the allocating op's position (the
+`@abs` column of `loft introspect`) and `name` the record's type; matched against the free
+lines' `pc`, a store that is never freed names the site that made it and what it holds.
+
+**What moves a store's generation** (`LOFT_UAF_GEN`'s stamp).  Every structural op:
+`Store::claim`, `claim_at`, `delete`, `resize` and the tail retile.  A debug build compares
+it again when a generator resumes, to warn that a store changed between yields.
+
 > **Gotcha — the interpreter leak check needs `--interpret`.** Bare `loft prog.loft` runs the
 > **default `--native` mode** (`main.rs` `native_mode = true`): it compiles + runs the native binary
 > and exits via the subprocess status BEFORE the interpreter's `check_store_leaks` is reached, so a

@@ -2,12 +2,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The run image's code stream written in loft (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 2): the port of
+// The run image's code stream written in loft, the bytecode compiler's whole-program step
+// (@I64) (@PLN91, doc/claude/plans/91-self-host/rust-dependencies.md step 2): the port of
 // `compile::byte_code_from`'s loop over the definitions and of `ir_store::run_image_starts`.
 // Every function that gets bytecode is written in definition order into one stream; a call
 // carries its callee's absolute position, so the functions are written twice — once to learn
 // each one's length, once with every start known.
+// Its `par` workers' facts are the parallel runtime's (`@I72`), its generators' the coroutine
+// runtime's (`@I84`).
 use ir;
 use own;
 use binds;
@@ -102,7 +104,8 @@ fn mentions_type_var(b: ir::Bundle, t: ir::TypeT) -> boolean {
 
 // Does definition `d` get bytecode (`byte_code_from`)?  A function that is no operator and
 // no generic's placeholder instance (`Data::is_placeholder_instance`: an instance one of
-// whose parameters still names a type variable).
+// whose parameters still names a type variable): a placeholder stands for its template and is
+// never code, on this backend as on the C one (`@FR-G-Mono`).
 fn coded(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   if def.def_type != 1 || is_operator(def) {
@@ -123,6 +126,8 @@ pub fn stream(b: ir::Bundle, natives: vector<text>) -> Stream {
   stream_debug(b, natives, false)
 }
 
+// `stream` with the debug tables on `dbg`.  A function the writer stops on is named in `why`,
+// so a stop names the user's function and not only what stopped the writer (loft#665).
 pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Stream {
   ops = bgen::oracle(b);
   n = len(b.data.definitions);
@@ -353,6 +358,8 @@ fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
     TyCharacter => "c",
     TyInteger { spec: _ } => "i",
+    // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
+    TyText { dep: _ } => if allow_void { "" } else { "t" },
     _ => "",
   }
 }
@@ -381,15 +388,18 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return "";
   }
   inner = sig[open + 1..sig.size() - 1].trim();
-  pcount = 0;
+  // Each C parameter's class (`c_signature::options`): an integer width, or `p` a pointer — where
+  // a loft `text` crosses as a NUL-terminated copy (`CArg::TextPointer`) and a scalar as the
+  // handle convention (`PGconn *` held as an `integer`).
+  cparams: vector<text> = [];
   if inner != "" && inner != "void" {
     for piece in inner.split(',') {
       p = piece.trim();
-      pc = c_int_code(p);
+      pc = if p.ends_with("*") { "p" } else { c_int_code(p) };
       if p == "..." || pc == "" || pc == "v" {
         return "";
       }
-      pcount += 1;
+      cparams += [pc];
     }
   }
   args = "";
@@ -401,9 +411,13 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     if ch == "" {
       return "";
     }
+    cp = cparams[args.size()] ?? "";
+    if cp == "" || (ch == "t" && cp != "p") {
+      return "";
+    }
     args += ch;
   }
-  if args.size() != pcount {
+  if args.size() != len(cparams) {
     return "";
   }
   answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
@@ -478,7 +492,7 @@ pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stre
   img.lines = st.lines;
 }
 
-// ── generators (`src/gen_facts.rs`, `ir_store::run_image_gens`) ──
+// ── generators (`ir_store::run_image_gens`) ──
 
 // `data::holds_dbref`: a reference, or a tuple holding one anywhere.
 fn holds_dbref(t: ir::TypeT) -> boolean {
@@ -565,6 +579,9 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
       }
     }
     // `owned_store_local_slots`: the stores an abandoned suspended frame frees.
+    // An argument is the caller's, except a generator handle, which the frame holds (`@FR-G-Hold`,
+    // loft#1708); a local a closure record adopted is the record's to release (`@FR-L-CapOwn`,
+    // loft#1676).
     iterator = bgen::base(t) is TyIterator;
     if v.argument && !iterator {
       continue;
@@ -770,7 +787,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
   out
 }
 
-// ── `par` workers (`src/par_facts.rs`, `ir_store::run_image_workers`) ──
+// ── `par` workers (`ir_store::run_image_workers`) ──
 
 fn par_worker_arg_at(name: text) -> integer {
   if name == "n_parallel_queue"
@@ -952,6 +969,8 @@ fn fallback_tuple_offsets(elems: vector<ir::TypeT>) -> vector<integer> {
   offs
 }
 
+// The `__tuple<…>` record's own finished positions (`@FR-L-Tuple`): the row is storage, so its
+// offsets are the storage view (`@PLN114`).
 fn stored_tuple_offsets_of(b: ir::Bundle, elems: vector<ir::TypeT>) -> vector<integer> {
   for d in b.data.definitions {
     if !d.name.starts_with("__tuple<") || len(d.attributes) != len(elems) || d.known_type < 0 || d.known_type >= len(b.types) {
@@ -985,6 +1004,8 @@ fn stored_tuple_offsets_of(b: ir::Bundle, elems: vector<ir::TypeT>) -> vector<in
   fallback_tuple_offsets(elems)
 }
 
+// A worker taking `τ?` reads its argument as one taking `τ`: a nullable value has its plain form's
+// bytes (`@FR-L-Null`), so the class is the base type's.
 fn worker_input_code(def: ir::Definition) -> integer {
   if len(def.attributes) == 0 {
     return 0;

@@ -30,6 +30,20 @@ the same (`var_copy_taken`; `LOFT_NATIVE_OWN_VAR_COPY=1`).
 The rustc writer's census
 (`--writer native`) is a report and has no table.
 
+## Open work closed on 2026-12-15
+
+*A record linked into its holder through a helper* (cell `H-RefHome/2859-a-record-linked-
+through-a-helper-lives-as-long-as-its-holder`, cure switch `LOFT_NO_HELPER_LINKS=1`).  The cell
+read **MISS** (uaf): the records followed a reference the frame writes into a holder, not one a
+callee writes into its result or a `&` argument.  Closed by the link summary (`Carries::links`)
+and the `&` argument rooting; with the switch the cell reads CAUGHT, and it carries `@catches:`.
+
+*A closure handed to a generator that yields its parameter* (loft#2909, cure switch
+`LOFT_NO_YIELD_FN_REFUSE=1`).  The parameter shape of `G-Own/2909-a-fn-value-holding-a-kept-
+closure-is-not-yielded` read **MISS** (uaf): an advance answered a fresh store, and no summary
+said that a yield hands over what a parameter names.  Closed by the yield summary
+(`Carries::yields`), read at each advance.
+
 ## Open work closed on 2026-12-11
 
 *A closure record a callee built, released by the caller* (cell

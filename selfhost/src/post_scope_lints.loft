@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — post-scope diagnostics and lints (`src/use_analysis.rs::post_scope_lints`,
-// `src/lease.rs`, `src/spent.rs`), checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
+// @PLN91 — post-scope diagnostics and lints (`post_scope_lints`, the lease and spent checks),
+// checking `@FR-H-Copy-Refuse`, `@FR-H-Spent`, `lost-write`, and
 // `#superseded` steer diagnostics over the settled program definitions.
+// Part of the scope and lifetime tracker (`@I60`); the spent and lease rules' home is `formal/heap.md`.
 
 use ir;
 use syntax;
@@ -168,8 +169,9 @@ fn def_exists_named(b: ir::Bundle, nm: text) -> boolean {
   false
 }
 
-// True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll` or holds a generator)
-// and does NOT lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
+// True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll` or holds a generator,
+// whose handle owns its frame without any hook, `@FR-G-Hold`) and does NOT lease copies via
+// `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
 pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   bt = el_types::base(tp);
   match bt {
@@ -256,6 +258,11 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
   false
 }
 
+// The copy refusal `@FR-H-Copy-Refuse` states: a copy of a droppable takes its own lease or is
+// refused (@C121), worded by what was copied.  A tuple member copied out of a live container
+// is refused here too, so no copy of it is ever built (`tests/ownership_drop_gate.baseline`).
+// A refusal that reaches only a compiler temp describes the value by its type, never by the
+// temp's name (loft#1453).
 fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
@@ -352,6 +359,8 @@ fn classify_syn_copy_source(
         rname = syn_root_var(p, recv!);
         if rname == "" {
           // Member of a temporary literal or call result (`mk().inner` placed into a structure):
+          // the temporary owns it and releases it, cascade included, so a copy of it is a second
+          // structure that cascade still releases (loft#2751).
           return SourceClass { kind: "container", who: "", tp_name: "" };
         }
         // Check if `rname` is itself a view of a container/parameter:
@@ -1118,7 +1127,7 @@ fn walk_fn_lints(
     }
     SAssign { at, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
-      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`):
+      // Check lost write into a non-`&` call return temporary (`get_item().x = 1`, loft#894):
       match tnd {
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
@@ -1385,6 +1394,131 @@ fn check_routine_lengths(e: el::El, items: vector<integer>) {
   }
 }
 
+// The post-scope lint family in one place, so every path that loads a program runs the same
+// set (loft#985).  An aborting error gates the whole set: the lints read resolved types, and an
+// unresolved one reads as owned and reports writes that are not lost (loft#883).
+// `Definition::display_name` for a free function or a method: the `n_` / `t_<LEN><Type>_`
+// prefix stripped.
+fn shown_name(nm: text) -> text {
+  if binds::split_key_kind(nm) != binds::KEY_NONE {
+    return binds::split_key_rest(nm);
+  }
+  if nm.starts_with("n_") { nm[2..] } else { nm }
+}
+
+// Does `n` call `y` — or, for a generic successor, any instance shown as `succ`?
+fn calls_successor(b: ir::Bundle, n: ir::Node, y: integer, generic: boolean, succ: text) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => {
+      if def_nr == y || (generic && def_nr >= 0 && def_nr < len(b.data.definitions) && shown_name(b.data.definitions[def_nr]!.name) == succ) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if calls_successor(b, c, y, generic, succ) {
+      return true;
+    }
+  }
+  false
+}
+
+// `superseded_fold_diagnostics` (@PLN102 arc C step 4), over loft's OWN code — the standard
+// library and the entry project; a dependency's fold is its author's to fix: (a) the successor
+// of a `#superseded "Y"` must resolve — as `n_Y`, or a method's same-receiver `t_…_Y`, in the
+// definition's own source and then the standard library — else a hard error, so a dangling steer
+// never ships; (b) the superseded body must CALL the successor, else a warning.
+fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
+  for def in b.data.definitions {
+    succ = def.superseded;
+    if succ == "" || (def.source != el::STD_SOURCE && def.source != el::MAIN_SOURCE) {
+      continue;
+    }
+    shown = shown_name(def.name);
+    candidates = ["n_{succ}"];
+    if binds::split_key_kind(def.name) == binds::KEY_METHOD {
+      rest = binds::split_key_rest(def.name);
+      candidates += ["{def.name[0..len(def.name) - len(rest)]}{succ}"];
+    }
+    y = -1;
+    for c in candidates {
+      if y < 0 {
+        y = el::source_nr(e, def.source, c);
+        if y < 0 {
+          y = el::source_nr(e, el::STD_SOURCE, c);
+        }
+      }
+    }
+    pos = def.position;
+    if y < 0 {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "superseded-unknown-successor", "`#superseded \"{succ}\"` on `{shown}`: no such successor `{succ}` — the steer would ship dangling", pos.file, pos.line, pos.pos);
+      continue;
+    }
+    generic = b.data.definitions[y]!.def_type == el::DT_GENERIC;
+    if !calls_successor(b, def.code[0] ?? ir::NdNull, y, generic, succ) {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "superseded-not-folded", "`{shown}` is `#superseded` by `{succ}` but its body never calls `{succ}` — two implementations of one idea, and they will drift", pos.file, pos.line, pos.pos);
+    }
+  }
+}
+
+// `c_binding_call_unsupported` (@PLN24 arc B / @PLN128 arc C) — a `#c` binding whose C signature
+// takes more arguments than the one contract covers is refused on both backends (@C106, one
+// `#c` arity ceiling, `c_signature::MAX_C_ARITY`): its declaration in OWN code (the standard
+// library or the entry project), whether or not anything calls it, and every call to it
+// anywhere.  Run between the parse and the scope pass, by every command that loads a program.
+pub const MAX_C_ARITY = 32;
+
+fn c_binding_uncovered(def: ir::Definition) -> text {
+  // A twin's body is what the interpreter runs; only the C backend calls its routine.
+  if def.c_sig == "" || !((def.code[0] ?? ir::NdNull) is NdNull) {
+    return "";
+  }
+  // A signature that did not parse was reported where it was written.
+  n = el_definitions::c_param_count(def.c_sig);
+  if n == null || n! <= MAX_C_ARITY {
+    return "";
+  }
+  "it takes {n!} C arguments and a `#c` binding covers 0..={MAX_C_ARITY}"
+}
+
+fn c_binding_calls(b: ir::Bundle, n: ir::Node, found: &vector<integer>) {
+  match n {
+    NdCall { def_nr } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && !found.contains(def_nr) && c_binding_uncovered(b.data.definitions[def_nr]!) != "" {
+        found += [def_nr];
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    c_binding_calls(b, c, found);
+  }
+}
+
+pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
+  reported: vector<integer> = [];
+  for def in b.data.definitions {
+    if (def.source == el::STD_SOURCE || def.source == el::MAIN_SOURCE) && c_binding_uncovered(def) != "" {
+      reported += [def#index];
+    }
+  }
+  called: vector<integer> = [];
+  for def in b.data.definitions {
+    c_binding_calls(b, def.code[0] ?? ir::NdNull, called);
+  }
+  for d in called {
+    if !reported.contains(d) {
+      reported += [d];
+    }
+  }
+  for d in reported {
+    def = b.data.definitions[d]!;
+    pos = def.position;
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "c-binding-not-interpretable", "`{shown_name(def.name)}` is bound to the C symbol `{def.c_symbol}` with `#c`, which no backend can call: {c_binding_uncovered(def)}", pos.file, pos.line, pos.pos);
+  }
+}
+
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree >= 0 && tree < len(e.p.nodes) {
     check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
@@ -1410,6 +1544,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if diagnostics::has_errors(e.diags) {
     return;
   }
+  superseded_fold_diagnostics(e, b);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Transient` in the C as `src/c/body/transient.rs` writes it: a record
+// @PLN91 strand 12 — `@FR-R-Transient` in the C: a record
 // or enum value built, read and dropped without being written into a store record is built
 // outside the store — every record a struct in the transient arena (`loft_ta_*`), every vector of
 // records an arena array, every text an arena copy.
@@ -17,6 +17,7 @@
 // the body, so a twin that cannot be written is declined whole (with every twin tried inside it),
 // and a function whose site cannot be written is written again without it.  A twin writes only
 // the records it builds itself (`owned`), and a record copy seals its vectors (`lt_seal_*`).
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;
@@ -2252,6 +2253,7 @@ fn find_lifts(x: Cx, w: W) {
 // `tr_length`: `len(v)` of a transient vector — its count; `done` false for any other.
 pub fn length(x: Cx, w: W, route: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
+  // The call, or the op `@FR-R-Wrapper` makes of it in the IR.
   if !w.tr.any || (route != "t_6vector_len" && route != "OpLengthVector") || len(args) != 1 || tr_root(x, w, args[0]!) < 0 {
     return none();
   }

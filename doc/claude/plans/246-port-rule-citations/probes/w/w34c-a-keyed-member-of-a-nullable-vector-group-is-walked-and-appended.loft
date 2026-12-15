@@ -1,0 +1,28 @@
+// @FR-Col-Group, @FR-L-Null — the keyed member of a linked group whose vector member is a
+// `vector<S?>?` is a view of the same records: a `for` over it visits every record the group
+// holds, and an append through it is found by key and seen through the vector.
+// @falsified-at: none — plan 246 W34 rest: the port refused both shapes by name (the keyed
+// member over the vector's `__nullable<S>` had no walk and no append lowering).
+// Hand-computed: the vector appends k 3 n 7, the hash k 5 n 9; the walk sums 7 + 9 = 16 over 2.
+struct S { k: integer, n: integer }
+struct T { v: vector<S?>?, h: hash<S[k]> }
+
+fn walked(t: T) -> text {
+  s = 0;
+  c = 0;
+  for x in t.h { s += x.n; c += 1; }
+  "{s} {c}"
+}
+
+fn appended(t: T) {
+  t.h += [S { k: 5, n: 9 }];
+}
+
+fn main() {
+  t = T {};
+  t.v += [S { k: 3, n: 7 }];
+  appended(t);
+  assert_eq(t.h[5].n ?? -1, 9, "appended through the keyed member, found by key");
+  assert_eq(len(t.v ?? []), 2, "the vector sees the append through the keyed member");
+  assert_eq(walked(t), "16 2", "the walk over the keyed member visits both records");
+}

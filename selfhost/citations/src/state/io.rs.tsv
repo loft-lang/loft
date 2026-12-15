@@ -1,3 +1,25 @@
-uncarried	48
+uncarried	0
 port	lib/loft_vm/src/files.loft
 port	lib/loft_vm/src/run.loft
+port	lib/loft_vm/src/state.loft
+registered	@C177	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@FR-F-Mode	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
+registered	@FR-F-Render-Ref	The port renders a reference as a pointer in its render walk, which `State::format_database` calls.	lib/loft_ir/src/show.loft
+registered	@FR-Col-Remove	The port removes inside a walk through the C runtime's `walk_remove`, which leaves the cursor on what follows.
+registered	@FR-Col-Assign	The port writes `c[k] = v` through the C runtime's `set_keyed`.
+registered	@FR-Const-Foreign	The port copies a record through the C runtime's `copy_record`, which copies a foreign vector element by element.
+registered	@FR-H-SwapIn	The port copies through the C runtime's `copy_record` and `replace_keyed`, which exchange a given-up source's store.
+registered	@FR-H-Removed	The port mints a store again through the C runtime's `loft_database`, whose clear entombs a record a reference names.
+registered	@FR-R-HostStore	The port mints through the C runtime's `loft_database_typed`, which claims a store buffer's record in its caller's store.
+registered	@FR-H-Handle	The port frees a store through the C runtime's `free_ref`, which releases a File's handle.
+registered	@FR-Path-Refuse	The port opens and reads files through the C runtime, which refuses a path and logs it.
+registered	@PLN9	The port opens files through the C runtime, which anchors a relative path at start-up (`loft_crt_fs_anchor`).
+registered	loft#829	The port reads a file's text through the C runtime's `file_text`, the one home the C backend calls too.
+registered	loft#851	The port has no `--html` host file bridge; it reads files through the C runtime.
+registered	@FR-Slice-KeyedIter	The port walks a key range through the C runtime's `keyed_iterate` and `keyed_step`.
+registered	loft#1150	The port's keyed rebind is the C runtime's `replace_keyed`.
+registered	@PLN118	The port copies through the C runtime's `copy_record` and has no stale-read detector.
+registered	@PLN90	The port copies through the C runtime's `copy_record` and prints no copy inventory.
+registered	@PLN199	The port runs a library from its loft source in its own runner and loads no compiled library, so no generator lives in a native table.
+registered	tests/scripts/89-sizeof	The port mints through the C runtime's `loft_database_typed`, which writes the type tag after its zero fill.
+registered	@FR-H-KeepRoom	the port owes it: the room a vector wrapper reached, kept when its store is minted again; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

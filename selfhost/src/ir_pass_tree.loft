@@ -263,6 +263,10 @@ fn moved_deps(dep: vector<integer>, from: integer, to: integer) -> vector<intege
   [for d in dep { if d == from { to } else { d } }]
 }
 
+// Variable `from` renamed `to` in every dep list a type carries, through its element, `&`, `τ?`
+// and tuple members.  Every list is renumbered, attribute lists too: the variable renamed is a
+// local — a lift `@FR-R-LiftReuse` merges, a text return's buffer — and a local numbers after
+// the arguments, so no attribute index equals it.
 pub fn renumber_type(t: ir::TypeT, from: integer, to: integer) -> ir::TypeT {
   match t {
     TyText { dep } => ir::TyText { dep: moved_deps(dep, from, to) },

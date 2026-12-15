@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/fnval.rs`: function values in C.  A call through a value goes
+// @PLN91 strand 12 U-1 — function values in C.  A call through a value goes
 // to the dispatcher of its signature, `loft_call_<code>` (`sig_code`), which switches on the definition number;
 // its arms are every function the unit uses as a value whose visible parameters and result have
 // the signature's shapes.  `loft_drop_closure` releases a value's closure record through its
 // drop cascade.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use binds;
@@ -158,7 +159,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     if a.name == "__closure" {
       args += ["f.clos"];
     } else if !a.hidden {
-      if places[visible] ?? false {
+      // (`value_signature`'s bound: a mask names parameters 0..62, `1 << 63` being null.)
+      if a#index < 63 && (places[visible] ?? false) {
         mask = mask | (1 << a#index);
       }
       args += ["a{visible}"];
@@ -188,7 +190,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
   // place twin, asked for here.
   text_bits = 0;
   for a in def.attributes {
-    if mask & (1 << a#index) != 0 && (match binds::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
+    if a#index < 63 && mask & (1 << a#index) != 0 && (match binds::base(a.typedef[0] ?? ir::TyVoid) { TyRefVar { inner } => binds::base(inner) is TyText, _ => false }) {
       text_bits = text_bits | (1 << a#index);
     }
   }
@@ -223,6 +225,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     out += " uint64_t sn = cx->stores_allocated;";
   }
   vec_tp = if uses_vec_buf && ret == "ref" { vec_buf } else { -1 };
+  // A vector return hands the callee a store made for the call, kept when the result is it and
+  // freed otherwise (loft#1179).
   if vec_tp >= 0 {
     // The wrapper is made through the unit's type table, which a unit writes only for the
     // types it registers: one whose only use of the table is this call wrote none.

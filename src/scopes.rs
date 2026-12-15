@@ -276,8 +276,8 @@ struct Scopes<'s> {
     ncc_bound: HashMap<u16, Option<u16>>,
     /// Text temps minted mid-scan (the block-VALUE `__blk_N` hoists) whose
     /// `String` must be DECLARED at function scope on native — a block-local
-    /// `String` behind the block's `Str` value is E0597 ("dropped while
-    /// still borrowed").  Each gets a `Set(tmp, Text(""))` prepended at the
+    /// `String` behind the block's `Str` value is dropped while still
+    /// borrowed.  Each gets a `Set(tmp, Text(""))` prepended at the
     /// function root (the `lift_vars` mechanism, text-typed).
     lift_texts: Vec<u16>,
     /// loft#2761 (`@FR-H-Free`): whether the node being scanned runs on only SOME
@@ -378,6 +378,11 @@ struct Scopes<'s> {
     /// is already gone, so such a base is not offered as a witness.  Conservative in the safe
     /// direction: declining keeps today's leak, never frees a store twice.
     multi_assigned: HashSet<u16>,
+    /// Variables a dependent's bind REGISTERED before their own first bind ran (`scan_set`'s
+    /// `@FR-O-Borrow` dep reservation: `__ncc_1["t"]`'s head null-init reserves `t`'s slot).
+    /// Registered is not bound: the variable's own first bind is still a FIRST bind, not the
+    /// reassignment `var_scope` alone would make it.  Taken out at that bind.
+    dep_reserved: HashSet<u16>,
     /// Per local: the frame temporaries its assignments bind it to a VIEW of — a literal's
     /// backing (`x = OpGetField(__vdb_N, …)`) or a call's buffer (`x = f(…, __ref_N)`).  Their
     /// stores are theirs to release (`scan_set`'s transition free declines on them).
@@ -392,7 +397,7 @@ struct Scopes<'s> {
     pending_fkeep: Option<u16>,
     /// The binding whose FIRST assignment the `Set` being scanned is, or `u16::MAX`.  A
     /// multi-assigned binding is first bound with no store of its own, so its value branch's
-    /// arms take the per-arm copy `(B-Copy)` asks (`Scopes::arm_bind`, loft#2398).
+    /// arms take the per-arm copy `@FR-B-Copy` asks (`Scopes::arm_bind`).
     first_set: u16,
     /// The `??` hoists that hold a whole LOCAL rather than a projection ([`whole_value_hoists_in`]).
     whole_value_hoists: HashSet<u16>,
@@ -400,7 +405,7 @@ struct Scopes<'s> {
     /// a `match` arm's payload binding ([`arm_projection_temps_in`]).
     arm_projection_temps: HashSet<u16>,
     /// Variables every bind of which but ONE writes `null` ([`null_led_in`]): the author's
-    /// `x: T? = null; if c { x = mk() }`, which `(B-Scope)` makes the spelling of a local an
+    /// `x: T? = null; if c { x = mk() }`, which `@FR-B-Scope` makes the spelling of a local an
     /// arm assigns and a later statement reads.
     null_led: HashSet<u16>,
     /// The locals whose one real bind follows an enclosing null on every path and every pass
@@ -466,7 +471,7 @@ struct Scopes<'s> {
     /// The witness slot ([`Self::snapshot_witness_for`]) of each collection local whose base
     /// cannot stand witness itself.
     snapshot_witness: HashMap<u16, u16>,
-    /// @P378(a) — INVERSE of `paired_witness` for the case where the
+    /// The INVERSE of `paired_witness` for the case where the
     /// witness `v` is INNER-scoped relative to the `__ref_N` buffer
     /// `av` (e.g. `bs = alloc_bag(ci, __ref_1)` inside a `for` loop,
     /// where `bs` lives in the loop body and `__ref_1` is the
@@ -524,7 +529,7 @@ struct Scopes<'s> {
     /// it currently holds is this frame's SOLE property.  The static answer is not available
     /// (see `nullable_locals_that_displace`), so the displaced-store free reads this instead.
     local_owns: HashMap<u16, u16>,
-    /// loft#1336 / @FR-O-Witness — a heap-record LOCAL whose assignments MIX ownership (one
+    /// `@FR-O-Witness` — a heap-record LOCAL whose assignments MIX ownership (one
     /// hands it a store of its own, another a view) → its OWNER WITNESS `__own_<name>`, the
     /// hidden reference that names the store the local minted for as long as the local
     /// still holds it.  Every release of such a local's stores goes through the witness —
@@ -532,23 +537,23 @@ struct Scopes<'s> {
     /// itself is never freed.  Keyed on every id the local is known by (the original and
     /// any scope copy `scan_set` makes of it).  [`owner_witness_locals`] picks them.
     owner_witness: HashMap<u16, u16>,
-    /// loft#2145 / `@FR-B-Ref-Write` — a VIEW local (a projection: its deps name another
+    /// `@FR-B-Ref-Write` — a VIEW local (a projection: its deps name another
     /// variable) handed to a `&` heap parameter → `__vrb_<name>`, a snapshot of the store it
     /// views.  The callee's whole-value write-back re-points the local and releases the store
     /// it displaced, but that store is the viewed one, not the local's: it is protected for
     /// the call (`scan_args`), and the local releases at scope exit only a store distinct from
-    /// the snapshot — the one a write-back installed, which `(O-Latest)` makes its own.
+    /// the snapshot — the one a write-back installed, which `@FR-O-Latest` makes its own.
     /// [`view_rebind_locals`] picks them.
     view_rebind: HashMap<u16, u16>,
     /// `@FR-L-CapRebind` — the closure records the statement being scanned releases in its
-    /// prefix (the record a rebuild is about to overwrite, loft#1388).  The rebuild's own
+    /// prefix (the record a rebuild is about to overwrite).  The rebuild's own
     /// snapshot (`displaced_drop`) skips them: one release per displaced record.
     prefix_released: Vec<u16>,
-    /// @PLN85 `local_source` over-free fix (gated by `LOFT_JOIN_OWN`): heap slots
+    /// The `local_source` over-free fix: heap slots
     /// that hold an OWNED store displaced by a later `Borrowed`/`Join` reassignment
     /// (`use_analysis::displaced_owned_slots`). For these, `scan_set` strips the
     /// declared deps so the OWNED path deep-copies + frees the slot — otherwise the
-    /// displaced owned store is orphaned and leaks. Empty when the flag is off.
+    /// displaced owned store is orphaned and leaks.
     displaced_owned: HashSet<u16>,
     /// @PLN130 F2/F8 — view bindings live across a disturbance of their container, and which
     /// disturbance it was.  See [`collect_views_to_materialise`].
@@ -574,9 +579,9 @@ struct Scopes<'s> {
     /// built apart, `r = T { f: r.f + 1, ..r }` (`value_moves_its_target`).  Recorded at the top
     /// of `scan_set`, before a rewrite rescans the value as statements of its own, and taken by
     /// that statement's displaced-release decision: the record is in the value, so nothing is
-    /// displaced (`(H-Spent)`, `@FR-H-Drop`).
+    /// displaced (`@FR-H-Spent`, `@FR-H-Drop`).
     refilled_by_value: HashSet<u16>,
-    /// loft#1511 / `formal/heap.md (H-Drop)` — a TUPLE local's elements minted by the
+    /// loft#1511 / `@FR-H-Drop` — a TUPLE local's elements minted by the
     /// element's own initializing CALL: tuple var → (element index → the call's hidden
     /// buffer var, or `None` for a bufferless mint such as a nullable return).  A tuple has
     /// no dep list of its own, so the element's free site cannot see that the record it
@@ -592,7 +597,7 @@ struct Scopes<'s> {
     /// a member write, after which the tuple holds a value of its own again.
     tuple_moved: HashMap<(u16, u16), u16>,
     /// The loop depth a tuple local was first bound at: a move of it under a deeper loop moves
-    /// it once per pass, which `(H-Spent)` refuses, and takes no per-path flag.
+    /// it once per pass, which `@FR-H-Spent` refuses, and takes no per-path flag.
     tuple_depth: HashMap<u16, usize>,
     /// loft#1588 — the backing each VECTOR member of a tuple variable's CURRENT value lives in,
     /// read off the literal that assigned it: the pairing a whole-tuple move hands the release
@@ -619,11 +624,11 @@ struct Scopes<'s> {
     /// (`tuple_call_mint`) its body changes, so a member released without it retires each
     /// claimant that still names the store (`tuple_owned_elem_frees`).
     tuple_claimants: HashMap<(u16, u16), Vec<u16>>,
-    /// D-heap-3 (loft#1506) — a local BOUND to a projection of another local, and the
+    /// D-heap-3 — a local BOUND to a projection of another local, and the
     /// `(offset, depth)` path from that local's record to the member it views.
     ///
-    /// `(B-View)` makes `e = d.h` a view, and a `return e` publishes an owned COPY of it —
-    /// so `(H-Drop)`'s responsibility clause moves the member's release to that copy, and
+    /// `@FR-B-View` makes `e = d.h` a view, and a `return e` publishes an owned COPY of it —
+    /// so `@FR-H-Drop`'s responsibility clause moves the member's release to that copy, and
     /// `d`'s cascade must leave it alone.  The copy names the VIEW, not the projection, so
     /// the path has to be carried from the bind that established it to the return that
     /// hands it out.  Path-sensitive like [`Self::owned_refs`]: intersect-merged at every
@@ -674,7 +679,7 @@ struct Scopes<'s> {
     /// that is not per-arm, mapped to the boolean recording whether that hand-off actually
     /// RAN.
     ///
-    /// `(H-Drop)` moves a release with a copy and `(O-Complete)` makes that fact per path.
+    /// `@FR-H-Drop` moves a release with a copy and `@FR-O-Complete` makes that fact per path.
     /// Where the arms lift into a temp of their own the fact needs no value — the temp is null
     /// on the paths that did not take it, so stopping the temp is enough ([`Self::
     /// arm_lift_temps`]). Where the arms assign one SHARED local it does: on the path that ran
@@ -775,7 +780,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/param-writes");
     let _param_writes = crate::parser::param_writes_summary(data);
     let _written_params = crate::use_analysis::written_params_summary(data);
-    // `(H-Spent)` — the reads of a moved name, found while every body is still the parser's:
+    // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
     // the scan below adds reads of its own (releases, hooks, snapshots) that are not the author's.
     crate::timeout::checkpoint_phase("scopes/pre-passes/spent");
     crate::spent::record_all(data);
@@ -941,7 +946,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 // multi-store there; counted single here by its dep COUNT, a local
                 // rebound in four sibling loops was registered at their common block,
                 // the rescan never split it, and `--native` declared it in the first
-                // loop only (E0425 in the elaborator's `finish_body`).
+                // loop only.
                 if data.def(d_nr).variables.tp(local).depend() == [vdb] {
                     cmap.insert(local, b);
                 }
@@ -1136,7 +1141,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
-    // loft#2363, `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
+    // `@FR-L-CapOne` — a record that owns a capture through its owner slot passes
     // that ownership to another record holding the same store when it is released first.
     owner_handover::hand_over_owned_captures(data, &fresh);
     // The licence census (`LOFT_OWN_ORACLE=census`), an observer, now that every free is in.
@@ -1204,17 +1209,7 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
 /// Stack slots for `d_nr`'s variables, from the intervals [`compute_function_intervals`]
 /// left.
 pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
-    // Plan-04 close-out (2026-04-22): V1 remains the slot
-    // allocator.  The Phase 2h "codegen is the allocator" pivot
-    // and the V2-drive alternative both failed on variables
-    // declared at an outer scope but first-Set in an inner scope
-    // (e.g. match-arm pattern bindings lifted to body scope by
-    // `scan_if`'s `small_both` pre-registration).  V1's zone-1
-    // pre-pass is load-bearing — see
-    // `doc/claude/plans/finished/04-slot-assignment-redesign/README.md`
-    // § Status.  Invariants I1–I7 in `validate.rs` check V1's
-    // output at every codegen completion (debug / test builds).
-    // @PLAN53 cluster 2 / S4: in aligned mode each arg + the return-address
+    // In aligned mode each arg + the return-address
     // slot occupies a STEPPED span, so the locals start at Σ step(arg) +
     // step(4) — matching codegen's stepped args loop + return slot, which
     // keeps the frame base (args_base) 8-aligned.  Identity when off.
@@ -1233,7 +1228,7 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
         }
         u16::try_from(end).unwrap_or_else(|_| data.frame_too_large(d_nr))
     };
-    // @PLAN53 — the aligned V2 allocator is the ONLY allocator.  Compute the
+    // The aligned V2 allocator is the ONLY allocator.  Compute the
     // V2 layout from the (immutable) function intervals, reset stale local
     // slots, then apply it.  `apply_v2_result` also zeroes every block's
     // var_size: V2 is scope-blind, a single function-entry reserve (frame

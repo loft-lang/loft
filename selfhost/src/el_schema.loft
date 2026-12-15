@@ -1,15 +1,20 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The store schema a file's definitions register (src/typedef.rs `fill_all` / `fill_database`,
-// src/database/types.rs `Stores::structure` / `field` / `finish_type`, src/calc.rs
-// `calculate_positions`), over the image's `types`.  A type's number is its position in that
+// @I59 — the type resolver: forward references resolved, and each definition's store type
+// registered and laid out.
+//
+// The store schema a file's definitions register (`fill_all` / `fill_database`,
+// `Stores::structure` / `field` / `finish_type`, `calculate_positions`), over the image's
+// `types`.  A type's number is its position in that
 // table, so registering in the Rust order is what makes the numbers agree.  What a struct field
 // needs beyond a scalar, a text or an already laid-out record is refused by name.
+// @I70 — the database subsystem's schema: the store types, their fields and their layout.
 use ir;
 use el;
 use el_types;
 use el_diag;
+use diagnostics;
 
 // One field's storage, as `finish_type` collects it.
 pub struct SizeAlign {
@@ -45,6 +50,10 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
       if !el_diag::undefined_type(e, d) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
+    } else if df.source != e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
+      // loft#826 (@C98): a stub a file of a `use` cycle left while its partner was still
+      // loading is judged once every file is in — only the boundary note, which is certain.
+      _ = el_diag::boundary_stub(e, d);
     }
     if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);
@@ -62,8 +71,9 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
 // no type number yet is registered, in definition order, then the schema is finished.
 #long "inherited"
 pub fn fill_all(e: el::El, start_def: integer = 0) {
-  // Re-resolve forward references on definitions still waiting for a layout (`typedef.rs:564`)
-  // and register any plain enums not yet registered.
+  // Re-resolve forward references on definitions still waiting for a layout — a struct of a
+  // module loaded earlier keeps its stub until here (loft#797) — and register any plain enum
+  // not yet registered, a hand-written one the per-file registration missed too (loft#803).
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
@@ -97,24 +107,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       e.b.data.definitions[d#index].attributes += [disc];
     }
   }
-  // A `vector<S?>` beside a keyed collection of `S` in one struct shares its records with it
-  // (`link_shared_nullable_views`: the keyed field is re-typed over `__nullable<S>`) — not
-  // carried: refused by name.
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || !(d#index >= start_def || d.source == e.source) {
-      continue;
-    }
-    for a in d.attributes {
-      tagged = match a.typedef[0] ?? ir::TyVoid { TyVector { inner } => match inner { TyEnum { n } => if starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 }, _ => -1 }, _ => -1 };
-      if tagged < 0 {
-        continue;
-      }
-      for b in d.attributes {
-        k = el_types::keyed_elem(el_types::base(b.typedef[0] ?? ir::TyVoid));
-        if k >= 0 && "__nullable<{el::def(e, k).name}>" == el::def(e, tagged).name {
-          el::refuse(e, "a vector of nullable records beside a keyed collection of them in one struct");
-        }
-      }
+    if (d.def_type == el::DT_STRUCT || (d.def_type == el::DT_ENUM_VALUE && len(d.attributes) > 0)) && (d#index >= start_def || d.source == e.source) {
+      link_shared_nullable_views(e, d#index);
     }
   }
   // Each `vector<T>` field's `main_vector<T>` wrapper (and `vector<T>`) where no construct made
@@ -294,7 +289,8 @@ fn copy_unknown_fields(e: el::El, d: integer) {
 }
 
 // `t` with a stub `Unknown(n)` (bare, under a `?` or as a vector's element) replaced by what
-// definition `n` answers once adopted; null where `t` names no adopted stub.
+// definition `n` answers once adopted; null where `t` names no adopted stub.  Under a `?` a target
+// that is itself nullable keeps its one `?` (`@FR-N-Idem`).
 fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => {
@@ -382,7 +378,7 @@ pub fn wants_vector_def(e: el::El, nm: text) -> boolean {
 
 pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, typed: boolean, narrow_early: boolean = true, store: boolean = true) {
   // The wrapper is global: its field type keeps the element's shape and none of the asking
-  // frame's deps (`Data::vector_def`'s `tp.without_deps()`).
+  // frame's deps, which in another frame would name nothing or an unrelated local (loft#666).
   t = el_types::without_deps(elm);
   vt = ir::TyVector { inner: t, dep: [] };
   if el::def_nr(e, "vector<{nm}>") < 0 {
@@ -469,6 +465,8 @@ pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
   }
 }
 
+// An enum's store row: its values are its variants alone, numbered from one in declaration
+// order — a method's dispatcher on the same attribute list is no value (loft#2100).
 fn register_enum(e: el::El, d: integer) {
   num = len(e.b.types);
   e.b.types += [ir::DbType {
@@ -492,7 +490,7 @@ fn register_enum(e: el::El, d: integer) {
   e.b.data.definitions[d].known_type = num;
 }
 
-// `@FR-H-Removed`, `@C145` (`src/data.rs:8981` `note_stored_ref_targets`): record structs named by
+// `@FR-H-Removed`, `@C145`: record structs named by
 // any non-closure stored `reference<T>` field.
 pub fn note_stored_ref_targets(e: el::El) {
   targets: vector<integer> = [];
@@ -522,6 +520,8 @@ pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
   d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
 }
 
+// The row a `τ?` of a struct on a size cycle is stored as: the four-byte link word, `0` when
+// absent — the slot its `τ?` field has, so every place of one `τ?` is written alike (`@C182`).
 pub fn link_word_row(e: el::El, t: ir::TypeT) -> integer {
   if !(t is TyOptional) {
     return -1;
@@ -538,10 +538,11 @@ pub fn link_word_row(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
-// `typedef::synth_nullable_struct_fields` (`@FR-L-Null-Which`): an embedded record
-// field `item: S?` becomes the tagged `__nullable<S>`, so absence is discriminant 0 and has
-// somewhere to live; a `reference<S>?` keeps the pointer's own null.  Then every enum still
-// without a store type is registered — the synthetic ones this made.
+// @PLN25 — the nullable struct fields (`@FR-L-Null-Which`): an embedded record field `item: S?`
+// becomes the tagged `__nullable<S>` (`@FR-L-Null-Tag`), so absence is discriminant 0 and has
+// somewhere to live; a `reference<S>?` keeps the pointer's own null.  A type the compiler made
+// (`__tuple<…>`) is no exception: its `S?` member takes the tag too (formal/layout.md).  Then
+// every enum still without a store type is registered — the synthetic ones this made.
 fn synth_nullable_struct_fields(e: el::El) {
   #ends "the walk stops at the end of the definitions; the `__nullable<S>` defs it adds are synthetic, which it skips"
   for host in e.b.data.definitions {
@@ -556,7 +557,7 @@ fn synth_nullable_struct_fields(e: el::El) {
       if sd < 0 {
         continue;
       }
-      // `@FR-L-OutOfLine`: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
+      // `@FR-L-OutOfLine`, @C182: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
       if holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
         continue;
       }
@@ -650,8 +651,8 @@ pub fn fill_wrapper(e: el::El, d: integer) {
 // `Data::qualified_type_name`: definition `d`'s name qualified by the library its source was
 // loaded under — the most qualified spelling, ties alphabetical — else `src<N>::<name>`.  The
 // schema registers a second definition of a name under it (a program's struct named like a
-// closure record the compiler made, two libraries' structs of one name).
-fn qualified_type_name(e: el::El, d: integer) -> text {
+// closure record the compiler made, two libraries' structs of one name: @PLN22).
+pub fn qualified_type_name(e: el::El, d: integer) -> text {
   def = el::def(e, d);
   best = "";
   for u in e.use_names {
@@ -681,7 +682,8 @@ fn colons(t: text) -> integer {
 // `typedef::fill_database` for a plain struct: a schema type under the struct's name, each
 // stored attribute a field of its content type, in declaration order.
 // `typedef::lay_out_late`: a struct whose layout waited for pass 2 (a closure record's
-// forward-typed capture, retyped at its lambda) laid out the moment nothing blocks it.
+// forward-typed capture, retyped at its lambda) laid out the moment nothing blocks it, before
+// the lambda's body bakes the field offsets (loft#686).
 pub fn lay_out_late(e: el::El, d: integer) {
   if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_STRUCT {
     return;
@@ -708,8 +710,9 @@ fn fill_database(e: el::El, d: integer) {
   if def.name == "main_vector<unknown>" || (def.name == "main_vector<vector>" && len(def.attributes) > 0 && el_types::is_unknown(def.attributes[0]!.typedef[0])) {
     return;
   }
-  // An OPEN instance (`Box<T>` inside a template) gets a ROW and no layout: the
-  // fieldless entry a type variable's placeholder has, a variant named by its instance.
+  // An OPEN instance (`Box<T>` inside a template, @PLN165 D5) gets a ROW and no layout: the
+  // fieldless entry a type variable's placeholder has, a variant named by its instance.  Its
+  // fields are typed by a variable, and laying them out gives a zero-width field (loft#1536).
   if el_types::is_open_instance(e, d) {
     if def.known_type == NO_TYPE {
       rn = if def.def_type == el::DT_ENUM_VALUE { "__typevar_{el::def(e, def.parent).name}::{def.name}" } else { "__typevar_{def.name}" };
@@ -790,6 +793,7 @@ fn fill_database(e: el::El, d: integer) {
       }
       c = child_rec(e, el::def(e, sd).known_type);
     } else {
+      report_unknown_key_fields(e, d, a.name, ft);
       c = match ft {
         TyInteger { spec } => int_part(e, spec, a.alias_d_nr, a.nullable),
         _ => content_type(e, ft)
@@ -879,6 +883,76 @@ fn fill_database(e: el::El, d: integer) {
           fill_database(e, crd);
         }
         _ = field(e, s, "{a.name}__closure_rec", child_rec(e, el::def(e, crd).known_type));
+      }
+    }
+  }
+}
+
+// A keyed collection type over element `s`'s definition, re-typed over `nd`; null for any other.
+fn keyed_over(t: ir::TypeT, s: integer, nd: integer) -> ir::TypeT? {
+  match t {
+    TyHash { n, names, dep } => if n == s { ir::TyHash { n: nd, names: names, dep: dep } } else { null },
+    TySorted { n, keys, dep } => if n == s { ir::TySorted { n: nd, keys: keys, dep: dep } } else { null },
+    TyIndex { n, keys, dep } => if n == s { ir::TyIndex { n: nd, keys: keys, dep: dep } } else { null },
+    TyRadix { n, names, dep } => if n == s { ir::TyRadix { n: nd, names: names, dep: dep } } else { null },
+    TyTrie { n, key, dep } => if n == s { ir::TyTrie { n: nd, key: key, dep: dep } } else { null },
+    _ => null
+  }
+}
+
+// `Parser::link_shared_nullable_views` (`@FR-Col-Group`): a `vector<S?>` beside a keyed
+// collection of `S` in one struct (or struct-enum variant) is one record set with it, so the keyed
+// member is re-typed over the `__nullable<S>` the vector holds — its keys then resolve through the
+// `Some` payload (`key_owner` / `key_base`).  A nullable FIELD has the element type the pairing is
+// about — `?` is a compile-time bit over the same slot (`@FR-L-Null`) — so `vector<S?>?` and
+// `hash<S[k]>?` are asked of the peeled type, and a keyed member keeps the `?` its author wrote.
+// A DENSE `vector<S>` in the same group is the program's error (`refuse_mixed_nullability_group`,
+// @C117): one set cannot be read both ways.
+fn link_shared_nullable_views(e: el::El, d: integer) {
+  holders: vector<integer> = [];
+  syns: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    declared = match a.typedef[0] ?? ir::TyVoid { TyOptional { inner: ai } => ai, at0: _ => at0 };
+    nd = match declared { TyVector { inner } => match inner { TyEnum { n, is_ref } => if is_ref && starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 }, _ => -1 }, _ => -1 };
+    if nd < 0 {
+      continue;
+    }
+    s = el_types::key_bearing_def(e, nd);
+    if s != nd && !holders.contains(s) {
+      holders += [s];
+      syns += [nd];
+    }
+  }
+  if len(holders) == 0 {
+    return;
+  }
+  for a in el::def(e, d).attributes {
+    declared = match a.typedef[0] ?? ir::TyVoid { TyOptional { inner: ai } => ai, at0: _ => at0 };
+    dense = match declared { TyVector { inner } => match inner { TyReference { n } => n, _ => -1 }, _ => -1 };
+    if dense < 0 || !holders.contains(dense) {
+      continue;
+    }
+    keyed = false;
+    for k in el::def(e, d).attributes {
+      kt = match k.typedef[0] ?? ir::TyVoid { TyOptional { inner: ki } => ki, kt0: _ => kt0 };
+      if keyed_over(kt, dense, dense) != null {
+        keyed = true;
+      }
+    }
+    if keyed {
+      elem = el::def(e, dense).name;
+      el::diag_error(e, -1, "`{a.name}` holds `{elem}` while another member of its record set holds `{elem}?` — one set cannot be read both ways, because a nullable element is stored behind a tag and a dense one is not. Write `{a.name}: vector<{elem}?>` to join the group, or drop the keyed member that groups them");
+      return;
+    }
+  }
+  for a in el::def(e, d).attributes {
+    t0 = a.typedef[0] ?? ir::TyVoid;
+    nullable_field = t0 is TyOptional;
+    declared = match t0 { TyOptional { inner: ai } => ai, at0: _ => at0 };
+    for s in holders {
+      rw = keyed_over(declared, s, syns[s#index]!);
+      if rw != null {
+        e.b.data.definitions[d].attributes[a#index].typedef = [if nullable_field { ir::TyOptional { inner: rw! } } else { rw! }];
       }
     }
   }
@@ -1111,7 +1185,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
     TyCharacter => known(e, "character"),
-    // (A generator handle is stored as the 12-byte `DbRef` it is: the library's `type iterator`
+    // (A generator handle is stored as the 12-byte `DbRef` it is (loft#1585): the library's `type iterator`
     // takes that row the first time a layout asks for it, as Rust's `fill_database` gives it.)
     TyIterator { step: _ } => {
       itd = el::source_nr(e, 0, "iterator");
@@ -1241,6 +1315,38 @@ fn key_names(names: vector<ir::NameRef>) -> vector<text> {
   r
 }
 
+// port: set_mutable's record + report_unknown_key_fields — loft#874: a key field a
+// struct field's keyed collection names that its ELEMENT does not have is refused at the field's
+// struct, naming the element and its fields (the `hash<K, V>` spelling reads `K` as a FIELD).
+// `keyed_by_names` / `sorted_type` drop such a key from the row; this is its report.
+fn report_unknown_key_fields(e: el::El, decl_d: integer, field: text, ft: ir::TypeT) {
+  n = el_types::keyed_elem(ft);
+  if n < 0 {
+    return;
+  }
+  elem_d = el_types::key_bearing_def(e, n);
+  elem = el::def(e, elem_d).name;
+  dt = el::def(e, elem_d).def_type;
+  structured = dt == el::DT_STRUCT || dt == el::DT_ENUM_VALUE || dt == el::DT_ENUM;
+  candidates: vector<text> = [];
+  if structured {
+    for a in el::def(e, elem_d).attributes {
+      if !starts_with(a.name, "__") && !starts_with(a.name, "#") {
+        candidates += [a.name];
+      }
+    }
+  }
+  for name in el_types::key_names(ft) {
+    if len([for a in el::def(e, elem_d).attributes if a.name == name { 1 }]) > 0 {
+      continue;
+    }
+    s = diagnostics::suggest_similar_capped(name, candidates);
+    hint = if s != "" { " — did you mean `{s}`?" } else if !structured { " — `{elem}` is not a struct, so it has no fields." } else if len(candidates) == 0 { "." } else { " — the fields of `{elem}` are: {join(candidates, ", ")}." };
+    pos = el::def(e, decl_d).position;
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "Field `{field}`: `{name}` is not a field of `{elem}`, so it cannot be a key{hint} A keyed collection names its keys as FIELDS OF ITS ELEMENT — write `hash<Element[key_field]>`, not `hash<key, Element>`", pos.file, pos.line, pos.pos);
+  }
+}
+
 // `Stores::hash` / `spatial` / `trie`: the row named `kind<content[k1,k2]>`, keyed on the
 // element's field numbers, made where it is missing.  A trie whose key names no field has no
 // row (`Stores::trie` answers `u16::MAX`).
@@ -1256,7 +1362,7 @@ fn keyed_by_names(e: el::El, kind: text, n: integer, keys: vector<text>, field: 
       nm += ",";
     }
     nm += k;
-    f = field_nr(e, c, k);
+    f = field_nr(e, key_owner(e, c), k);
     if f >= 0 {
       nrs += [f];
     }
@@ -1280,6 +1386,10 @@ fn keyed_by_names(e: el::El, kind: text, n: integer, keys: vector<text>, field: 
 
 // `Stores::determine_keys_for`: a keyed store type's key descriptors — per key field its
 // content's code (`key_descriptor_for_content`, negated when descending), position and start.
+// The unsigned four-byte part has a code of its own, so its keys order and hash unsigned
+// (`@FR-L-Narrow-Enc`); a spatial's coordinate fields are its keys in list order, the order the
+// Morton oracle interleaves (@PLN48 S2).  Asked at each site that bakes the list into an
+// `OpIterate`, so a collection type first made in pass 2 never bakes an empty one (loft#689).
 pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
   r: vector<ir::Key> = [];
   c = -1;
@@ -1306,14 +1416,17 @@ pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
   if c < 0 {
     return r;
   }
-  fields = struct_fields(e, c);
+  // (`Stores::key_field`: the key fields of a `__nullable<S>` element are `S`'s, at the `Some`
+  // payload's base inside the record.)
+  fields = struct_fields(e, key_owner(e, c));
+  base = key_base(e, c);
   for k in ks {
     f = fields[k.nr]!;
     // (`key_contents_for_field`: a tuple key field is its members, each a key of its own at its
     // offset inside the field — `k: (integer, text)` keys `tp:1` at 0 and `tp:6` at 8.)
     kcs: vector<integer> = [];
     kps: vector<integer> = [];
-    key_contents(e, f.content, f.position, kcs, kps);
+    key_contents(e, f.content, base + f.position, kcs, kps);
     for kc in kcs {
       tn = 7;
       start = 0;
@@ -1353,6 +1466,11 @@ fn key_contents(e: el::El, content: integer, position: integer, cs: vector<integ
 
 // The element store type of a keyed collection, registered first where it is missing.
 fn keyed_content(e: el::El, n: integer) -> integer {
+  // (A `__nullable<S>` element — `link_shared_nullable_views` re-typed the keyed member of a
+  // group over it — is the enum's own store type.)
+  if el::def(e, n).def_type == el::DT_ENUM && starts_with(el::def(e, n).name, "__nullable<") {
+    return enum_content(e, n);
+  }
   if el::def(e, n).def_type != el::DT_STRUCT && el::def(e, n).def_type != el::DT_ENUM_VALUE {
     return -1;
   }
@@ -1362,7 +1480,51 @@ fn keyed_content(e: el::El, n: integer) -> integer {
   el::def(e, n).known_type
 }
 
+// `Stores::key_owner`: the type whose fields hold a keyed element's keys — a `__nullable<S>`
+// element's `Some` variant `payload` (a dense `S`), any other element itself.
+fn key_owner(e: el::El, c: integer) -> integer {
+  some = nullable_some_type(e, c);
+  if some >= 0 {
+    for f in struct_fields(e, some) {
+      if f.name == "payload" {
+        return f.content;
+      }
+    }
+  }
+  c
+}
+
+// `Stores::key_base`: where that owner sits inside the stored record — the `payload` field's
+// position after a `__nullable<S>`'s discriminant, 0 for any other element.
+fn key_base(e: el::El, c: integer) -> integer {
+  some = nullable_some_type(e, c);
+  if some >= 0 {
+    for f in struct_fields(e, some) {
+      if f.name == "payload" {
+        return f.position;
+      }
+    }
+  }
+  0
+}
+
+// `Stores::nullable_some_variant`: the `Some` variant's store type of a `__nullable<S>`, or -1.
+fn nullable_some_type(e: el::El, c: integer) -> integer {
+  if c < 0 || c >= len(e.b.types) || !starts_with(e.b.types[c]!.name, "__nullable<") {
+    return -1;
+  }
+  schema_type(e, "{e.b.types[c]!.name}::Some")
+}
+
 fn immutable(e: el::El, d: integer, name: text) {
+  // (A `__nullable<S>` element's keys are its payload's fields.)
+  if el::def(e, d).def_type == el::DT_ENUM {
+    sd = el_types::key_bearing_def(e, d);
+    if sd != d {
+      immutable(e, sd, name);
+    }
+    return;
+  }
   for a in el::def(e, d).attributes {
     if a.name == name {
       e.b.data.definitions[d].attributes[a#index].mutable = false;
@@ -1381,7 +1543,7 @@ fn named_keys(e: el::El, c: integer, name: text) -> vector<ir::KeyField> {
   inner = name[open! + 1..len(name) - 2];
   for k in inner.split(',') {
     asc = !starts_with(k, "-");
-    f = field_nr(e, c, if asc { k } else { k[1..] });
+    f = field_nr(e, key_owner(e, c), if asc { k } else { k[1..] });
     if f >= 0 {
       r += [ir::KeyField { nr: f, asc: asc }];
     }
@@ -1405,7 +1567,7 @@ fn sorted_type(e: el::El, kind: text, n: integer, keys: vector<ir::SortKey>, fie
       nm += "-";
     }
     nm += k.name;
-    f = field_nr(e, c, k.name);
+    f = field_nr(e, key_owner(e, c), k.name);
     if f >= 0 {
       nrs += [ir::KeyField { nr: f, asc: k.asc }];
     }
@@ -1425,12 +1587,15 @@ fn sorted_type(e: el::El, kind: text, n: integer, keys: vector<ir::SortKey>, fie
 }
 
 // `fill_database`'s integer field: the width its alias's `size(n)`, its own forced size or its
-// range gives; the kind that width and the field's nullability pick (`NarrowIntKind::of`, never a
-// narrow-vector element here); the Part that kind stores, under its `min` (`part_min`) — the
-// wide kind keeps `integer`'s 8 bytes.
+// range gives — a tuple member has no alias, and reads the width its type carries (@PLN114); the
+// kind that width and the field's nullability pick (`NarrowIntKind::of`, never a narrow-vector
+// element here); the Part that kind stores, under its `min` (`part_min`) — the wide kind keeps
+// `integer`'s 8 bytes.  The Part is the encoding the field's ops use, or a read through the
+// schema answers what a direct access does not (loft#812 at two bytes, loft#1437 at four).
 // `Parser::write_to_file`'s row for a value cast to a narrow alias: `database.byte` /
 // `database.short` (a `short`, not the `short_raw` a field stores) or the 4-byte encoding
-// `narrow_io_part` picks — at the alias's width `w`.
+// `narrow_io_part` picks — at the alias's width `w`.  The width does not say how the bytes
+// decode: four bytes of an unsigned range past `i32` read back unsigned (`@FR-L-Narrow-Enc`).
 pub fn io_int_part(e: el::El, spec: ir::IntegerSpec, w: integer) -> integer {
   if w == 2 {
     return narrow_part(e, "short<{spec.min},false>", ir::PtShort { start: spec.min, nullable: false }, 2);
@@ -1671,6 +1836,9 @@ fn element_of(e: el::El, t: integer) -> integer {
   }
 }
 
+// Is `t` a KEYED kind, the sort a linked group needs one of (`@FR-Col-Group`)?  A plain vector
+// is not, yet joins a group beside one: it is the record holder of the `vector<T>` +
+// `hash<T[k]>` shape DATABASE.md documents by name.
 fn keyed_part(e: el::El, t: integer) -> boolean {
   match e.b.types[t].parts[0] {
     PtSorted { content: _ } => true,
@@ -1758,8 +1926,9 @@ fn set_field_default(e: el::El, s: integer, f: integer, dc: ir::DbContent) {
   set_fields(e, s, fields);
 }
 
-// `typedef::fold_declared_default`: a field's constant default folded into `DbField.default`
-// for JSON/prefill (`@FR-D-NoEnumF`).
+// A field's declared default folded into `DbField.default` for JSON/prefill (`@FR-D-NoEnumF`)
+// when it is a literal, else null: a constant default is part of the type, a computed one part
+// of construction (LOFT.md).  An enum default is its 1-based discriminant (loft#2079).
 fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
   match val {
     NdSpan { inner } => fold_declared_default(e, inner),
@@ -1840,7 +2009,9 @@ fn finish(e: el::El) {
   // `@C145`, `@FR-H-LongRef`: a linked record — one a pointer field names, the element of a
   // keyed field (`hash`, `index`, `radix`, `trie`), or of a field in a linked group — has every
   // `vector` field of it laid out by id (`array<T>`, its records pushed out, the element marked
-  // linked).  A `sorted` field of one (`ordered<T[…]>`) is refused by name.
+  // linked).  A `sorted` field of one (`ordered<T[…]>`) is refused by name.  A grouped element
+  // type is record-backed, because every member names its elements by a four-byte record id
+  // (DATABASE_INDEXES.md § Entries live in a chunked arena).
   linked: vector<integer> = [];
   record_backed: vector<integer> = [];
   for t in e.b.types {
@@ -2018,7 +2189,9 @@ fn finish_enum(e: el::El, t: integer) {
 
 // `Stores::finish_type` for a struct without linked groups: its fields' contents first, then
 // the fields placed by `calculate_positions` from each content's size and alignment.  An enum is
-// sized by its variants.
+// sized by its variants.  Every type ends with one (size, align, positions), the layout both
+// backends read (`@FR-L-Total`); a `__tuple<…>` is one more struct here, a stored tuple packed
+// as a record (`@FR-L-Tuple`).
 fn finish_type(e: el::El, t: integer) {
   if e.b.types[t].size != NO_TYPE {
     return;
@@ -2051,10 +2224,12 @@ fn finish_type(e: el::El, t: integer) {
   e.b.types[t].align = align;
 }
 
-// `calc::calculate_positions`: the fields placed by descending alignment (8, 4, 2, 1), each in
-// the first gap that holds it — its back end when the gap is wider — or after what is placed,
-// skipping to its alignment and keeping the skipped bytes as a gap.  `sub` keeps the first
-// byte for a variant's tag.  The size is rounded up to the alignment.
+// `calc::calculate_positions`: the fields packed by descending alignment (8, 4, 2, 1,
+// `@FR-L-Struct`), each in the first gap that holds it — its back end when the gap is wider — or
+// after what is placed, skipping to its alignment and keeping the skipped bytes as a gap.  `sub`
+// keeps the first byte for a variant's tag (`@FR-L-Enum`).  The size is rounded up to the
+// alignment, so every field and every element of a collection of the record sits at an offset its
+// alignment divides, decided here and re-tested by no access (`@FR-L-Align`, `@C138`).
 pub fn calculate_positions(fields: vector<SizeAlign>, sub: boolean) -> Layout {
   gaps: vector<Gap> = [];
   positions: vector<integer> = [for _ in fields { -1 }];

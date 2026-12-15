@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A generic's parameter `f: fn(T) -> (T, integer)` instantiated at `T = integer` is the
+// type `fn(integer) -> (integer, integer)`, so a lambda or a named function of exactly that
+// type is accepted — and the call through `f` answers the tuple the callee built.
+//
+// @FR-G-Mono: the instance is the template with `[T ↦ C]` applied throughout, so its
+// parameter types are the concrete types a non-generic twin would declare.  The template's
+// parameter list was parsed before the generic became the context, so its `fn(T) -> (T,
+// integer)` was boxed as if concrete: `__tuple<T, integer>` substituted to `__tuple<integer,
+// integer>`, a record no concrete pure-value `fn(…) -> (integer, integer)` names, and every
+// call was refused with "expected fn(integer) -> (integer, integer), got fn(integer) ->
+// (integer, integer)".
+//
+// Axes this file MOVES:  the read (destructure, projection `r.1`); the argument (a lambda, a
+//                        named function); the template's return shape (mentions `T`, does
+//                        not — the control); the caller (generic, non-generic twin).
+// Axes it HOLDS FIXED:   the element types (integer, integer); `T = integer`.
+//
+// CHANNEL: the asserts — the call is refused at compile time on the defect.
+//
+// Expected: every assert holds; no output.
+
+fn kk(n: integer) -> (integer, integer) {
+  (n, n + 4)
+}
+
+fn destr<T>(f: fn(T) -> (T, integer), x: T) -> integer {
+  (a, b) = f(x);
+  b * 2
+}
+
+fn proj<T>(f: fn(T) -> (T, integer), x: T) -> integer {
+  r = f(x);
+  r.1 * 2
+}
+
+fn unmentioned<T>(f: fn(T) -> (integer, integer), x: T) -> integer {
+  (a, b) = f(x);
+  b * 2
+}
+
+fn concrete(f: fn(integer) -> (integer, integer), x: integer) -> integer {
+  (a, b) = f(x);
+  b * 2
+}
+
+fn test_a_lambda_destructured() {
+  got = destr(fn(n: integer) -> (integer, integer) { (n, n + 4) }, 3);
+  assert(got == 14, "destructure through a lambda: {got}");
+}
+
+fn test_a_named_function_destructured() {
+  got = destr(kk, 3);
+  assert(got == 14, "destructure through a named fn: {got}");
+}
+
+fn test_a_projection() {
+  got = proj(fn(n: integer) -> (integer, integer) { (n, n + 4) }, 3);
+  assert(got == 14, "projection r.1: {got}");
+}
+
+fn test_the_controls() {
+  a = unmentioned(fn(n: integer) -> (integer, integer) { (n, n + 4) }, 3);
+  assert(a == 14, "a return shape without T: {a}");
+  b = concrete(kk, 3);
+  assert(b == 14, "the non-generic twin: {b}");
+}

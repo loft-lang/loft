@@ -1,0 +1,13 @@
+// @FR-L-Null — `?` is a compile-time bit over the same slot, so a `vector<S?>?` field has the
+// element type `vector<S?>` has: beside a keyed collection of `S` it is a member of the same
+// linked group (@FR-Col-Group), and the record appended through it is found by key.
+// @falsified-at: none — plan 246 W34: the port's keyed member was an independent set, `h3=-1`;
+// then it refused the group by name, until `el_schema::link_shared_nullable_views` re-typed the
+// keyed member over the vector's `__nullable<S>` as Rust does.
+struct S { k: integer, n: integer }
+struct T { v: vector<S?>?, h: hash<S[k]> }
+fn main() {
+  t = T {};
+  t.v += [S { k: 3, n: 7 }];
+  assert_eq(t.h[3].n ?? -1, 7, "the record appended through the nullable vector, found by key");
+}

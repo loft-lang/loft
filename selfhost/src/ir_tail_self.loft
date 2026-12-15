@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/tail_self.rs` transcribed (`@FR-R-TailSelf`): a SELF-call in tail position
+// @I64 — the analyses every backend asks.
+// @PLN91 — `@FR-R-TailSelf`: a SELF-call in tail position
 // becomes a jump to the function's entry.  The body is wrapped in a loop; every self-call in
 // tail position binds its arguments to fresh temporaries, runs the frame's releases, binds the
 // parameters from the temporaries and continues the loop.  The predicate is `ir_tail_frame`'s.
@@ -201,7 +202,9 @@ fn for_jump(b: ir::Bundle, op: ir::Node, x: integer, cx: Cx) -> ir::Node {
   }
 }
 
-// `releases`: the releases among `ops[from..to]`, then `epi`.
+// `releases`: the releases among `ops[from..to]`, then `epi`.  The release of the function's
+// own return buffer stays off the jump: the jump forwards that buffer to the next pass
+// (`@FR-O-Buffer`).
 fn releases(b: ir::Bundle, ops: vector<ir::Node>, from: integer, to: integer, epi: vector<ir::Node>, place: integer, cx: Cx) -> vector<ir::Node> {
   f: vector<ir::Node> = [];
   for k in from..to {
@@ -247,6 +250,8 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
   frees: vector<ir::Node> = [];
   if len(deliver) == 3 {
     j = deliver[1]!;
+    // A delivery ending in an explicit `return` already carries the frame's whole exit: the
+    // enclosing releases appended too would free each local twice on the jump (loft#2629).
     te = if scope_fn::unspan(ops[j]!) is NdReturn { [] } else { epi };
     frees = releases(b, ops, deliver[0]! + 1, j, te, deliver[2]!, cx);
   } else if len(pat) == 2 {
@@ -355,6 +360,7 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
       res = if pos == P_RETURN { [ir::TyNever] } else { bl.result };
       return ir::NdBlock { block: [ir::Block { name: bl.name, operators: block(b, bl.operators, pos, epi, depth, cx), result: res, scope: bl.scope, var_size: bl.var_size }] };
     },
+    // The `Insert` the scope pass splices around an arm reads as a block (loft#2208).
     NdInsert { items } => return ir::NdInsert { items: block(b, items, pos, epi, depth, cx) },
     NdReturn { inner } => return value(b, inner, P_RETURN, [], depth, cx),
     _ => {}
@@ -386,8 +392,11 @@ fn statement(b: ir::Bundle, v: ir::Node, epi: vector<ir::Node>, depth: integer, 
   ir_pass_tree::with_children(v, [for c in kids { statement(b, c, epi, depth, cx) }])
 }
 
-// `jump`: every argument into its temporary, the frame's releases, every parameter from its
-// temporary, then the loop continues by the depth of the user loops between.
+// `jump`: every argument into its temporary, the frame's releases (after the reads, as
+// `@FR-O-Detach` asks), every parameter from its temporary, then the loop continues by the depth
+// of the user loops between.  A pointer parameter is shared with the caller, never owned
+// (`@FR-F-ParamHeap`), and a record `Set` would copy (`@FR-B-Copy`), so it travels by the raw
+// slot store.
 fn jump(b: ir::Bundle, args: vector<ir::Node>, epi: vector<ir::Node>, depth: integer, cx: Cx) -> ir::Node {
   ops: vector<ir::Node> = [];
   bound: vector<integer> = [];
@@ -422,7 +431,8 @@ fn jump(b: ir::Bundle, args: vector<ir::Node>, epi: vector<ir::Node>, depth: int
   vblock(ops, ir::TyNever, "tail_jump")
 }
 
-// `rewrite_body`: wrap the body in the loop.
+// `rewrite_body`: wrap the body in the loop.  A return buffer's entry witness is taken once,
+// before the loop, since the jump forwards the buffer to the next pass (`@FR-O-Buffer`).
 fn rewrite_body(b: ir::Bundle, code: ir::Node, voids: boolean, cx: Cx) -> ir::Node {
   match code {
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: rewrite_body(b, inner, voids, cx) },
@@ -459,8 +469,9 @@ fn rewrite_body(b: ir::Bundle, code: ir::Node, voids: boolean, cx: Cx) -> ir::No
   }
 }
 
-// port: tail_self.rs fn rewrite_program — every admitted function rewritten; answers the
-// functions refused by name.
+// Every admitted function rewritten; answers the
+// functions refused by name, so a tail self-call that is no jump is never silently a call
+// (@C155).
 pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   refused: vector<text> = [];
   if ir_tail_frame::off() {

@@ -1,2 +1,9 @@
-uncarried	14
+uncarried	0
 port	lib/loft_vm/src/state.loft
+registered	@FR-E-NullArg	the port appends a text on the shared C runtime (`crt::stack_text_append_str`, `append_text`) and has no function for the null test
+registered	loft#1062	the port appends a text on the shared C runtime (`crt::stack_text_append_str`), which keeps an aliased source, and has no function for it
+registered	loft#1216	the port appends a text on the shared C runtime (`crt::stack_text_append_str`), which keeps an aliased source, and has no function for it
+registered	@PLN104	the port's runner keeps no text-buffer timeline: the instrument is behind a `LOFT_*` switch of the Rust interpreter
+registered	loft#568	the port's runner keeps no text-buffer timeline, which is what catches this leak class
+registered	loft#1357	the port's runner keeps no text-buffer timeline, so it has no ledger to share across threads
+registered	@FR-B-Ref-Intro	the port reads and writes a function reference through a `&fn(…)` link in the runner's ops file (`get_stack_fn_ref`)	lib/loft_vm/src/state_ops.loft

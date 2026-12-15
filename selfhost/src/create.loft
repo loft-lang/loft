@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 — the loft runner's operator table, `fill.loft`, written from the `#loft"…"` operator
-// templates in `default/*.loft`: the loft counterpart of `src/create.rs::generate_code_into`,
-// which writes `src/fill.rs` from the `#rust"…"` templates.  The same operators in the same
+// templates in `default/*.loft`, as `generate_code_into` writes the Rust table from the
+// `#rust"…"` templates.  The same operators in the same
 // slots (`#hot`, then the rest, then `#cold`, each in declaration order), each read the same
 // way: its operands (the parameters that are not `mut`) from the code at their widths, its
 // stack arguments popped last first, the template as its body, a non-void answer pushed.
@@ -11,11 +11,12 @@
 // A template is plain loft: the generated function binds every operand and argument to a local
 // of the parameter's own name, so the template reads `v1 + v2`, and `s` is the runner's
 // `state::State` (the counterpart of `s: &mut State`).
+// Part of the opcode implementations (`@I67`).
 
 use ir;
 use el;
 
-// `create.rs::operator_name`: `OpAddInt` -> `add_int`; `OpReturn` -> `op_return`.
+// The function name of operator `op`: `OpAddInt` -> `add_int`; `OpReturn` -> `op_return`.
 pub fn operator_name(op: text) -> text {
   out = "";
   i = 0;
@@ -101,7 +102,7 @@ fn carried(e: el::El, d: integer, state_src: text) -> boolean {
   }
 }
 
-// The width an answer of type `t` is pushed at.  `fill.rs` pushes the value its template
+// The width an answer of type `t` is pushed at.  The Rust table pushes the value its template
 // computes, and an integer template computes an `i64` whatever size the operator declares
 // (`OpConvIntFromCharacter` declares `i32` and pushes a word, its null the word's).
 fn answer_width(t: ir::TypeT) -> text {
@@ -147,7 +148,7 @@ fn template(e: el::El, d: integer) -> text? {
   null
 }
 
-// The operators in slot order (`create.rs::operator_slots`, `@FR-R-OpPriority`).
+// The operators in slot order (`operator_slots`, `@FR-R-OpPriority`).
 pub fn slots(e: el::El) -> vector<integer> {
   hot: vector<integer> = [];
   normal: vector<integer> = [];
@@ -178,7 +179,7 @@ pub fn slots(e: el::El) -> vector<integer> {
 }
 
 // One operator's function: the operands read, the arguments popped, the template, the answer
-// pushed (`create.rs`'s body for one operator).
+// pushed: the body the Rust generator writes for one operator.
 fn operator_fn(def: ir::Definition, body: text) -> text {
   out = "\npub fn {fn_name(def.name)}(s: state::State) {{\n";
   for a in def.attributes {
@@ -193,7 +194,7 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
     a = def.attributes[k]!;
     if !a.name.starts_with("_") && a.mutable {
       w = width(a.typedef[0] ?? ir::TyVoid);
-      // A boolean is tri-state on the stack (0, 1, 255 for null): read as its byte.
+      // A boolean is tri-state on the stack (0, 1, 255 for null): read as its byte (`@PLN17`).
       // An argument its template does not name is popped unbound (`let _ = @r` in `#rust`).
       bind = if body.contains(a.name) { "{a.name} = " } else { "" };
       out += "  {bind}s.get_stack_{if w == "bool" { "u8" } else { w }}();\n";
@@ -209,7 +210,7 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
     TyText { dep: _ } => true,
     _ => false,
   };
-  // A text answer is a view the template pushes itself (`OpConstText`'s rule in `create.rs`,
+  // A text answer is a view the template pushes itself (`OpConstText`'s rule in the Rust generator,
   // for every text here: a loft text value is not a view into a store or the code).
   if void || is_text {
     out += "  {body}\n";
@@ -747,7 +748,7 @@ pub fn generate(e: el::El, state_src: text) -> text {
     def = e.b.data.definitions[d]!;
     if def.rust == "" {
       // No template: a `State` method of the operator's name reads its own operands, as
-      // `create.rs` calls `s.{name}()` (the loft `State` holds its port).
+      // the Rust generator calls `s.{name}()` (the loft `State` holds the same method).
       if has_method(e, d, state_src) {
         out += "\npub fn {fn_name(def.name)}(s: state::State) {{\n  s.{operator_name(def.name)}();\n}}\n";
       }
@@ -787,7 +788,7 @@ pub fn generate(e: el::El, state_src: text) -> text {
 
 // Each operator's reads, one line in slot order: its name, then `code name:width` for each
 // operand and `stack name:width` for each argument popped, in the order `operator_fn` reads them
-// — what `fill.rs` reads, so the two tables can be compared.
+// — what the Rust table reads, so the two tables can be compared.
 pub fn reads(e: el::El) -> vector<text> {
   out: vector<text> = [];
   for d in slots(e) {

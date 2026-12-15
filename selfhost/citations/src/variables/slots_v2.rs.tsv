@@ -1,2 +1,7 @@
-uncarried	9
+uncarried	0
 port	selfhost/src/scope.loft
+registered	loft#2620	the port owes it: the offset index over the placed slots (it scans every placed slot instead, which finds the same first blocker); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	tests/wrap.rs	names a Rust test of the Rust slot allocator; the port's allocator is checked by the loft-in-loft run over the suite
+registered	tests/slot_v2_baseline.rs	names a Rust test of the Rust slot allocator; the port's allocator is checked by the loft-in-loft run over the suite
+registered	tests/issues/enhancements.rs	names a Rust test of the Rust slot allocator; the port's allocator is checked by the loft-in-loft run over the suite
+registered	tests/scripts	names where a Rust slot-inspection test could load its programs; the port has no Rust test

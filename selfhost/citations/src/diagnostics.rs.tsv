@@ -1,2 +1,5 @@
-uncarried	6
+uncarried	0
 port	lib/loft_syntax/src/diagnostics.loft
+registered	@F106	the port owes it: a missing advice (the fix a diagnostic offers, whose catalogue entry this example names, and its --explain pointer); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1003	the port owes it: a missing advice (the fix whose edit is attached after the default it deletes is parsed); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1129	the port has no startup cache, so no diagnostic and no fix make a round trip through one

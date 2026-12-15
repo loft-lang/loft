@@ -28,6 +28,8 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_if;
+use el_ex_return;
 use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
@@ -98,7 +100,7 @@ pub fn push_op(t: ir::TypeT) -> text {
 }
 
 // A record-built element's value written at offset 0: a text's `OpSetText`, a two-byte integer's
-// `OpSetShortRaw` with its range's start.
+// `OpSetShortRaw` with its range's start, the width read off the declared range (`@FR-L-Narrow`).
 pub fn elem_write(e: el::El, t: ir::TypeT, at: ir::Node, x: ir::Node) -> ir::Node {
   match el_types::base(t) {
     TyInteger { spec } => {
@@ -344,6 +346,35 @@ pub fn type_def_of(e: el::El, t: ir::TypeT) -> integer {
 
 // A literal of a struct enum's variant with fields (`Circle { r: 2 }`), plainly named: the
 // variant's definition, or -1.
+// `parse_item`'s `in_t` as an enum context (`@FR-T-Chk-Var`): the enum of the declared element,
+// else of the destination's element, else of the items read so far — `[Dot, Other]` and
+// `[Stmt { v: 1 }, Other]` read `Other` at the first item's enum, where `[Other]` alone has none.
+fn item_enum(e: el::El, declared: ir::TypeT, held_elem: ir::TypeT, xs: vector<Ex>) -> integer {
+  if !el_types::is_unknown(declared) {
+    return el_types::enum_context(e, declared);
+  }
+  if !el_types::is_unknown(held_elem) {
+    return el_types::enum_context(e, held_elem);
+  }
+  for x in xs {
+    en = el_types::enum_context(e, x.tp);
+    if en < 0 {
+      // (A struct variant's literal is typed by its variant: its enum is the variant's parent.)
+      en = match el_types::base(x.tp) {
+        TyReference { n: vn } => if vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent >= 0 { el::def(e, vn).parent } else { -1 },
+        _ => -1
+      };
+    }
+    if en >= 0 {
+      return en;
+    }
+    if !el_types::is_unknown(x.tp) {
+      return -1;
+    }
+  }
+  -1
+}
+
 pub fn variant_literal_def(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SStructLit { name: _ } => {
@@ -363,10 +394,14 @@ pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: i
 }
 
 // A struct literal's field values read on the first pass: a collection field's literal is built
-// in the field, so only its items are read — it is no vector value of its own.
+// in the field, so only its items are read — it is no vector value of its own.  No value is
+// checked against its field's type here: a field typed by a later declaration is still a stub
+// on this pass, and the second pass checks (loft#661).
 // `holder`: the element temp of the vector literal this record is an item of, which the
 // field literal's own element temp borrows (`parent_tp.depend()`); -1 elsewhere.
 pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, holder: integer = -1) {
+  // (Each value is read at its field's type, `var_tp`: a bare variant resolves in its enum.)
+  keep_fhint = vars.enum_hint;
   for fi in fields {
     match e.p.nodes[fi] {
       SFieldInit { name: fname, e: fe } => {
@@ -375,6 +410,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         }
         a = if d >= 0 { attr_nr(el::def(e, d), fname) } else { -1 };
         at = if a >= 0 { el::def(e, d).attributes[a]!.typedef[0] } else { ir::TyVoid };
+        vars.enum_hint = if el_types::enum_context(e, at) >= 0 { el_types::enum_context(e, at) } else { keep_fhint };
         // (A nullable KEYED field's literal fills it as the dense twin's does: no vector of its own.)
         opt_keyed = at is TyOptional && el_types::is_collection(el_types::base(at)) && !(el_types::base(at) is TyVector);
         if (el_types::is_collection(at) || opt_keyed) && e.p.nodes[fe!] is SVecLit {
@@ -445,7 +481,12 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.lambda_hint = el_types::base(at);
           }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
-          _ = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          fpx = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          // `@FR-H-RefHome`: a tuple member a pointer field names, met on this pass too
+          // (`set_field_check`'s `note_member_home`), so a write before it in a loop is refused.
+          if el_types::is_pointer(at) {
+            el_ex_into::note_member_home(e, vars, fpx.code);
+          }
           if vars.lambda_node == fe! {
             vars.lambda_node = -1;
             vars.lambda_hint = ir::TyVoid;
@@ -471,6 +512,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
       _ => {}
     }
   }
+  vars.enum_hint = keep_fhint;
 }
 
 // The one build behind the three literal forms: into a local (`vector_into`), in value position
@@ -851,16 +893,22 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // nothing there (`parse_var`'s `into` arm).
       keep_into = vars.item_into;
       vars.item_into = leftmost(e, it);
+      keep_rhint = vars.enum_hint;
+      vars.enum_hint = item_enum(e, declared, held_elem, xs);
       xs += [el_ex_assign::expression(e, vars, it)];
+      vars.enum_hint = keep_rhint;
       vars.item_into = keep_into;
     } else {
-      // (`@FR-T-Chk-Var`: an item checked at a plain enum element resolves a bare variant name
-      // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`.)
+      // (`@FR-T-Chk-Var`: an item checked at an enum element resolves a bare variant name
+      // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`; read
+      // through `base`, a `vector<B?>` element answers the same, loft#1416.)
       keep_hint = vars.enum_hint;
       keep_ln = vars.lambda_node;
       keep_lh = ex(ir::NdNull, vars.lambda_hint);
       item_want = if el_types::is_unknown(declared) { held_elem } else { declared };
-      vars.enum_hint = match el_types::base(declared) { TyEnum { n: hn, is_ref } => if is_ref { -1 } else { hn }, _ => -1 };
+      vars.enum_hint = item_enum(e, declared, held_elem, xs);
+      // (An item of a `vector<fn(…)>` is a lambda's inference context, as a call argument is:
+      // the element type names the signature, loft#1067.)
       if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {
         vars.lambda_node = it;
         vars.lambda_hint = el_types::base(item_want);
@@ -1072,6 +1120,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   conv: vector<Ex> = [];
   for x in xs {
+    // `@FR-N-Dense`, loft#1416 (`Parser::parse_item`): a `null` into a DENSE plain-enum element
+    // is a real precision loss — the slot packs the discriminant byte, and the author asked for a
+    // vector that holds a value, not its absence.  A `vector<E?>` element takes the typed null.
+    if !e.first_pass && x.tp is TyNull && el_convert::plain_enum(in_t) {
+      enm = el_convert::source_type_name(e, in_t);
+      el::diag_error(e, -1, "cannot store null elements in a vector<{enm}> (would lose precision); declare the element nullable (`vector<{enm}?>`), or cast each element explicitly with 'as {enm}'");
+      conv += [x];
+      continue;
+    }
     // (`narrow_store_checks` at each item: `@FR-W-Store`, then `@FR-I-Narrow-U32`'s guard of a
     // value a non-null `u32` element may not hold.)
     if !e.first_pass && !(in_t is TyOptional) && el_types::base(in_t) is TyInteger && el_types::base(x.tp) is TyInteger && el_convert::narrowing_store(el_types::base(x.tp), in_t) {
@@ -1108,6 +1165,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       if x.tp is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(in_t)), el_types::without_deps(el_types::base(x.tp))) {
+        // `@FR-N-Dense` / `@FR-N-Store` at the element (`Parser::parse_item`, loft#1232): the
+        // store face is LENIENT here (`convert_store_lenient`) — a nullable value into a non-null
+        // element warns at every width, a narrow one too, and the store proceeds.
+        if !e.first_pass && !(in_t is TyOptional) {
+          ew = "element {x#index} of this vector literal";
+          ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
+        }
         conv += [ex(x.code, in_t)];
         continue;
       }
@@ -1147,6 +1212,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     prev_what = e.nstore_what;
     e.nstore_what = "element {x#index} of this vector literal";
+    // (The first pass converts nothing: an element with a member declared below is unresolved
+    // there on both sides, and the second pass decides — loft#944.)
     cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
     e.nstore_what = prev_what;
     if !e.first_pass && el_ir::is_null(cx) {
@@ -1176,7 +1243,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // that reads the destination through a call that is neither primitive nor `#pure`
   // (`v += [last(v) + i]`, `g += [a_mk(g[0]?, 50)]`) — every non-constant part of a scalar or
   // text element is evaluated into a `__ref_N` first, every call part of a record element into
-  // a `__ref_p2_N` (its answer then copied into the new element).
+  // a `__ref_p2_N` (its answer then copied into the new element).  A record part that is a call
+  // reading the destination is staged whether or not the call may write it (loft#2335).
   scalar_elem = el_convert::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
   record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_types::base(in_t) is TyVector;
   own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)) && may_read_vec_place(e, vars, v, xs, recs);
@@ -1212,7 +1280,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
     xs = s4;
   } else if !own_buf_append && reads_dest {
-    if !el_ex_null::build_vals_carry(e, vars, v, in_t, xs) {
+    if !el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
       needs_append_snap = true;
     } else {
       carried: vector<Ex> = [];
@@ -1317,6 +1385,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // unless an item reads the local, which Rust stages through `_build_val_N` first.
   vdeps = el_types::deps(el_vars::tp(vars, v));
   has_store = len([for dv0 in vdeps if dv0 != v { 1 }]) > 0 || vars.vars[v].argument;
+  // An append into a local with no store mints one only where its slot is still absent — a
+  // local bound `= null` has no dep, and an append in a loop runs again (loft#1219) — the
+  // backing skip-freed, the local owning what it names on either path (loft#1486).
   append_init_store = append && !has_store && !value && !vars.vars[v].argument && !vars.vec_links.contains(v);
   if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass {
     reads = false;
@@ -1328,7 +1399,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // The items that read it are staged as an append's are (`literal_reads_dest` asks the
     // literal, appended or bound); what that staging does not carry stays refused.
     if reads {
-      if el_ex_null::build_vals_carry(e, vars, v, in_t, xs) {
+      if el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
         carried: vector<Ex> = [];
         for x in xs {
           if el_ir::reads_var(x.code, v) {
@@ -1344,7 +1415,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
         // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
         linked_any = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
-        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_null::hoistable(e, hx.code) { 1 }]) == 0;
+        all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
           el::refuse(e, "a vector literal rebinding a local it reads");
@@ -1642,6 +1713,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
       nx = xs[it#index]!;
+      // (`@FR-N-Shape`: the element's shape is its peeled type's, a vector handle, and only its
+      // nullability reads `in_t` — a `null` item, or a null `vector<T>?` one, of a nullable
+      // element is ABSENT, of a dense one the empty vector.  A copy is typed by the shared
+      // element row, `content_type`, the one the literal itself uses (loft#624).)
       if nx.tp is TyNull || el_ir::unspan(nx.code) is NdNull {
         ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if in_t is TyOptional { -1 } else { 0 } }])];
       } else {
@@ -1657,7 +1732,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     xs = [];
   }
   // A tuple item (`build_vector_list`'s tuple arm): the element made through the vector and each
-  // member set at its offset in the `__tuple<…>` record.
+  // member set at its offset in the `__tuple<…>` record.  The item was read as a value, never
+  // into the element's slot, which its first member would otherwise consume (loft#942).
   if in_t is TyTuple && len(xs) > 0 {
     elems = match in_t { TyTuple { elems: es } => es, _ => [] };
     td = el_types::tuple_def_of(e, elems);
@@ -1961,7 +2037,7 @@ pub fn empty_arm(e: el::El, vars: el_vars::Vars, arm: Ex, like: ir::TypeT, as_tp
   }
   lit = empty_literal_to(e, vars, vt, elm: elm);
   lt = if as_tp is TyVoid { match el_ir::unspan(lit) { NdBlock { block } => block[0].result[0] ?? vt, _ => vt } } else { as_tp };
-  ex(el_ex_null::retail(arm.code, lit, lt) ?? lit, lt)
+  ex(el_ex_if::retail(arm.code, lit, lt) ?? lit, lt)
 }
 
 // `unique_elm_var`'s temp for a literal of vector type `t` built in `v`: a struct element's
@@ -1997,7 +2073,9 @@ fn holds_vector_literal(e: el::El, n: integer) -> boolean {
 }
 
 // The untyped `[]` converted to vector type `t`: an empty value literal of its element, in a
-// store of its own (`Vector`), its `_vec_N` minted here as the conversion mints it.
+// store of its own (`Vector`), its `_vec_N` minted here as the conversion mints it — also the
+// `[]` an `if` arm answers where only the other arm names its element (loft#2407).  With no
+// elements to infer from, the expected type alone says what `[]` builds (loft#699).
 pub fn empty_literal_to(e: el::El, vars: el_vars::Vars, t: ir::TypeT, borrows: vector<integer> = [], elm: boolean = true, lit: integer = -1, mint: boolean = true) -> ir::Node {
   inner = match t { TyVector { inner: i } => i, _ => ir::TyUnknown { n: 0 } };
   // (`convert` of the untyped `[]` to a declared vector registers the element's `vector<T>` and
@@ -2045,7 +2123,11 @@ pub fn empty_literal_to(e: el::El, vars: el_vars::Vars, t: ir::TypeT, borrows: v
   ], vt, "Vector")
 }
 
-// `vector_db`: a fresh `__vdb_N` store for vector local `v`, the local borrowing it.
+// `vector_db`: a fresh `__vdb_N` store for vector local `v`, the local borrowing it.  The store
+// is a `main_vector<τ>` of the ELEMENT type, which `@FR-H-ClearRelease` reads the element type
+// off.  `slot` -1 is the reserved record id that means ABSENT (loft#917): the local gains a
+// slot without gaining a collection.  A guarded backing the local is leaving goes back to
+// owning its store (`release_guarded_backings`), or nothing releases the old store (loft#1486).
 pub fn literal_store(e: el::El, vars: el_vars::Vars, v: integer, r: VecRows, rebind: boolean = false, slot: integer = 0, reason: text = "vector_db_init") -> vector<ir::Node> {
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   if rebind {
@@ -2175,7 +2257,8 @@ pub fn io_rows(e: el::El, t: ir::TypeT) {
   }
 }
 
-// Whether `t` is the standard library's `File` record, through a `&` (`is_file_var_type`).
+// Whether `t` is the standard library's `File` record, through a `&` too (`is_file_var_type`):
+// every `File` operation works through a `&File` parameter (loft#753).
 pub fn is_file(e: el::El, t: ir::TypeT) -> boolean {
   match t {
     TyRefVar { inner } => is_file(e, inner),

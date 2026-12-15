@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-ValueRecord` and `@FR-R-ValueLocal` in the C as
-// `src/c/body/value.rs` writes them, from the plan (`opt_vr::c_plan`): an admitted function
+// the C writes them, from the plan (`opt_vr::c_plan`): an admitted function
 // returns its record's fields as a `loft_tup` struct and takes no return buffer; a value local and
 // a tuple parameter are struct locals whose field reads and writes are members; a copy from one
 // materialises it into the destination record field by field; a dead buffer is never minted or
@@ -347,6 +347,8 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
   s = w.names[root]!;
   p = presence(x, key, s);
   pre = if p == "" { "" } else { "{p} == 1 && " };
+  // `@FR-E-Report` — a copy into a null place is dropped and reported once; an absent source copies
+  // nothing and says nothing.
   line(w, ind, "if (LOFT_UNLIKELY({pre}{d}.store_nr == 0xFFFF)) loft_write_dropped(cx, {d}, {cgen_fn::site(w)});");
   if p != "" {
     raw = match loop_shape::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
@@ -742,7 +744,8 @@ fn object_buffer(bl: ir::Block) -> integer {
 }
 
 // `vr_view_place`: the reference a view leaf delivers — none, the appended element's field, or
-// the field of the container's last element.
+// the field of the container's last element: a returned record's heap field read as a view
+// leaf (`@FR-O-ViewField`).
 fn view_place(x: Cx, w: W, vv: opt_vr_layout::VView, ind: integer) -> text {
   if vv.kind == 0 {
     return "loft_ref_null(cx)";

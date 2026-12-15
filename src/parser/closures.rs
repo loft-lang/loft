@@ -144,7 +144,7 @@ pub(super) fn emit_fn_ref_field_write(
                 .cloned()
                 .collect();
             // `@FR-L-Escape`, `@FR-L-CapOwn` — the record is built IN PLACE in the host's child
-            // slot (`OpChildRec`, loft#1867): `w` names that slot's record, the captures are
+            // slot (`OpChildRec`): `w` names that slot's record, the captures are
             // written straight into it, and it is the HOST's, released with it and by its
             // cascade.  Built apart and copied in, the frame then released the record it had
             // built, and its cascade released the captures the copy still named.
@@ -484,7 +484,7 @@ pub(super) fn callee_param_writes(
         return vec![false; n];
     }
     // Walked in place: every borrow here is shared, and a clone of each callee's whole body
-    // per question was most of `loft check`'s time on a large program (loft#2620).
+    // per question was most of `loft check`'s time on a large program.
     let mut written = crate::fxhash::FxHashSet::default();
     find_written_vars(def.code(), data, def.variables(), &mut written, cache);
     let result: Vec<bool> = (0..n).map(|i| written.contains(&(i as u16))).collect();
@@ -584,7 +584,7 @@ pub(crate) fn whole_var_links(code: &Value, data: &Data, v: u16) -> Vec<u16> {
 /// Is `code` a whole write through one of `links` ([`whole_var_links`]) — a write, not the
 /// link's own bind or re-point?
 pub(crate) fn writes_whole_through(code: &Value, data: &Data, links: &[u16]) -> bool {
-    // One match per node, then the links (loft#2777, as `collect_param_whole_writes`): asking
+    // One match per node, then the links (as `collect_param_whole_writes`): asking
     // `writes_whole` once per link let the optimiser hoist a call node's `Data::def` lookup
     // above the variant test, and on a node that is no call those bytes are padding.
     let writes = match code.unspan() {
@@ -618,7 +618,7 @@ fn collect_param_whole_writes(
     out: &mut [bool],
     cache: &mut HashMap<u32, Vec<bool>>,
 ) {
-    // One match per node (loft#2777).  The walk asked `writes_whole` once per parameter and
+    // One match per node.  The walk asked `writes_whole` once per parameter and
     // then matched the node again for a call, and the optimiser hoisted the callee number's
     // load and `Data::def`'s check above the variant test: on a node that is no call those
     // bytes are padding, and memcheck reports the branch as a read of uninitialised memory.
@@ -761,7 +761,7 @@ impl Parser {
     /// IN the slot adopted.  Bound with no dep it read as an owner whose deps were stripped, and
     /// a child read is a projection of its host (`@FR-L-OutOfLine`), so `@FR-B-Copy` minted a
     /// copy: the cascade ran on the copy, and the copy — `skip_free` — leaked one record per
-    /// write.  The slot is overwritten only after the cascade, so `(B-View)` keeps the alias.
+    /// write.  The slot is overwritten only after the cascade, so `@FR-B-View` keeps the alias.
     pub(crate) fn bind_displaced_closure(
         &mut self,
         place: &Value,
@@ -775,14 +775,14 @@ impl Parser {
         v_set(old, self.cl("OpRefFromChildRec", &[field]))
     }
 
-    /// loft#1877, `@FR-L-CapOwn` — the closure records an overwrite of the place `to` (a
+    /// `@FR-L-CapOwn` — the closure records an overwrite of the place `to` (a
     /// field holding a value of type `tp`) displaces, bound so their cascades run: `to`
     /// itself when the value holds none.  Each fn field of the value, and of every INLINE
     /// struct member of it, keeps its closure record as a child record in the host's store;
     /// the copy that overwrites the place frees those records' bytes, and what they ADOPTED
     /// is released by their cascades, which the scope pass places after each `___oldrec`
     /// bind (`capture_adoption::cascade_before_record_frees`).  Hooks do not run:
-    /// `(H-Drop-Not)` leaves an overwritten field's droppables to the author, and adopted
+    /// `@FR-H-Drop-Not` leaves an overwritten field's droppables to the author, and adopted
     /// captures are not droppables but stores the closure owns.
     ///
     /// Built as the place argument of the overwriting copy, so it runs after the right-hand
@@ -857,16 +857,15 @@ impl Parser {
     /// `MergeAttr` that writes `-> Ctr["x"]` on a concrete twin never ran, and the instance
     /// read as a fresh owner while its body hands the ARGUMENT up.  The caller then bound
     /// the argument's own store and a write through the result wrote the argument, on both
-    /// backends (QUALITY-history.md B7t: struct/vector, whole/local/early/arm).  Ask the ONE
-    /// derivation the body itself answers to — the oracle's return summary — and let the
+    /// backends.  Ask the ONE derivation the body itself answers to — the oracle's return
+    /// summary — and let the
     /// instance's declared return say what its twin's says, so the caller copies a
-    /// borrowed return exactly as it does for a named function (loft#1346).
+    /// borrowed return exactly as it does for a named function.
     ///
     /// A pure BORROW only.  A `Join` — a mint on one arm and the argument on the other —
     /// is delivered through a return buffer on a named function (`ref_return`'s per-arm
     /// leg), which a monomorph does not have yet; a dep alone would make the caller copy
-    /// the mint arm and orphan the minted store.  That shape stays as it is, named in
-    /// QUALITY-history.md B7t as the residual with its cure.
+    /// the mint arm and orphan the minted store.  That shape stays as it is.
     ///
     /// And only where every return LEAF is the parameter itself.  A local bound from it
     /// (`y: T = x; y`) COPIES at codegen for a record (@FR-B-Copy) — a copy the IR does
@@ -975,7 +974,7 @@ impl Parser {
         }
         // …a Join only: where no leaf mints (`if c { return a; } b`, a BORROW of one of
         // several parameters), nothing binds an owned local, and the instance declares the set
-        // its twin does (`-> F["a", "b"]`) so the caller copies (loft#1884).
+        // its twin does (`-> F["a", "b"]`) so the caller copies.
         let n = bl.operators.len();
         let borrows_only = matches!(
             crate::use_analysis::return_ownership(&self.data, d_nr),
@@ -1246,7 +1245,7 @@ pub(super) fn collection_return_views_whole_binds(ret: &Type) -> bool {
 
 /// Whole-program parameter-write facts for the scope pass: per function, the
 /// [`callee_param_writes`] answer as the LEAST FIXPOINT over the call graph, computed once from
-/// the bodies as the scope pass receives them (loft#2620).
+/// the bodies as the scope pass receives them.
 ///
 /// Asked per question with an empty cache, every answer re-walked the callee's whole call graph
 /// — the scope pass asks per function and per rewrite candidate, so a check of a 167-module

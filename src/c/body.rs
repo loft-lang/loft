@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I68 — Native Rust generator: a second compiled target, C
+// @I68 — Native C99 generator: a second compiled target, C
 
 //! One function's body as C: statements, expressions and their C shapes.
 //!
@@ -401,7 +401,7 @@ pub(crate) struct FnWriter<'a> {
     range_ends: Vec<(u16, Value)>,
     set_once: Option<std::rc::Rc<std::collections::HashSet<u16>>>,
     /// `@FR-R-Base`'s counter clause, length-local form: the locals that hold a local vector's
-    /// length for the rest of the function (`(N-Index)`'s `length_locals`), as (local, vector).
+    /// length for the rest of the function (`@FR-N-Index`'s `length_locals`), as (local, vector).
     length_locals: Option<std::rc::Rc<Vec<(u16, u16)>>>,
     /// `@FR-R-Base`'s guard clause: the index nodes a passed test keeps below their vector's
     /// length (`opt::below_len`), by address.
@@ -532,7 +532,7 @@ pub(crate) struct FnWriter<'a> {
     /// loops read through a held cursor, each with its `loft_fcur` and the index in `loops` of
     /// the loop that holds it.
     file_holds: Vec<(u16, String, usize)>,
-    /// `parallel { … }` (loft#2568, `parallel.rs`): the arms this body runs on threads, each
+    /// `parallel { … }` (`@FR-C-Arms`, `parallel.rs`): the arms this body runs on threads, each
     /// a function of its own written once the body's declarations are known.
     arm_fns: Vec<parallel::ArmFn>,
     /// Each parameter's declaration as the function's C signature spells it, by variable: what
@@ -2041,7 +2041,7 @@ impl FnWriter<'_> {
         Ok((mints, pushes, sole_push))
     }
 
-    /// `@FR-R-Invariant` (@PLN157 § V-ao, rustc's `begin_vector_hoist`): each invariant integer
+    /// `@FR-R-Invariant` (rustc's `begin_vector_hoist`): each invariant integer
     /// chain loop `b` itself spells (a nested loop's are its own) takes a memo pair — the value,
     /// and whether its first use has evaluated it — whose flag is cleared HERE, at the loop's
     /// prelude, so it is clear on every entry and the compiler peels the first-use test out of
@@ -2947,7 +2947,7 @@ impl FnWriter<'_> {
         self.cx.data.def(self.d).no_prefill.mints.contains(&tp)
     }
 
-    /// The null arm of a copy into a fresh destination (`@C137`, loft#2044, loft#2414): for a
+    /// The null arm of a copy into a fresh destination (`@C137`): for a
     /// null `src`, the type's default image into `dst`, as `Stores::copy_null_into` writes it
     /// on the other backends.  `None` where the C runtime's own null arm (a zero fill) is that.
     fn fresh_null_arm(&mut self, args: &[Value], dst: &str) -> Option<String> {
@@ -2959,7 +2959,7 @@ impl FnWriter<'_> {
     /// The type whose default image a null source writes into this copy's destination, or
     /// `None` where the runtime's own null arm is right: a copy flagged `COPY_FRESH_DEST` into a
     /// STRUCT whose default is not all zero bytes — `Stores::copy_null_into` writes the default
-    /// walk there (a nullable field's null, loft#2414), where the C runtime's null arm only
+    /// walk there (a nullable field's null), where the C runtime's null arm only
     /// zeroes.  The IR flags each copy into a field of an element it mints without the prefill
     /// (`opt::complete_write`), so that element's fields take this arm too.
     fn fresh_default_tp(&mut self, args: &[Value]) -> Option<u16> {
@@ -3980,7 +3980,7 @@ impl FnWriter<'_> {
         Ok(Some(end))
     }
 
-    /// `@FR-R-View` (@PLN157 § V-n, rustc's `bind_view_header`): statement `at` bound a vector
+    /// `@FR-R-View` (rustc's `bind_view_header`): statement `at` bound a vector
     /// VIEW `d = &P` whose header the rest of the block may share (`hoist::view_def_header`: the
     /// remainder writes only in place, never rebinds `d`, and indexes it) — `d` takes a header
     /// frame for the rest of the block, so `d[i]` and `len(d)` read through it.  Where `P` is held
@@ -5155,8 +5155,8 @@ impl FnWriter<'_> {
         self.line(ind, &s);
     }
 
-    /// loft#1753 — a statement that calls into a frame first records the line it calls from,
-    /// which `stack_trace()` reports as the callee frame's `line` (`cr_call_site`).
+    /// A statement that calls into a frame first records the line it calls from, which
+    /// `stack_trace()` reports as the callee frame's `line` (`cr_call_site`, STACKTRACE.md).
     fn note_site(&mut self, v: &Value, ind: usize) {
         if let Value::Line(n) = v.unspan() {
             self.cur_line = *n;
@@ -6603,7 +6603,7 @@ impl FnWriter<'_> {
             Value::Return(x) => self.ret_value(Some(x), ind),
             Value::Yield(x) => self.gen_yield(x, ind),
             // `parallel { … }`: each arm a function of its own, all on threads at once
-            // (loft#2568).
+            // (`@FR-C-Arms`).
             Value::Parallel(arms) => self.parallel_block(arms, ind),
             // A dropped branch or block runs as a statement: each arm for its effect, a value
             // arm's value discarded (`@FR-F-Drop`) — where an arm assigns, it has no value to read.
@@ -6839,7 +6839,7 @@ impl FnWriter<'_> {
         // A rebind `bind_lowering::re_bind` joins (R1) is joined here too — a KEPT local (one a
         // construction buffer's store was adopted into, `buffer_kept`) as well as an owning one;
         // only an owning rebind frees what it displaces.  Declined, such a rebind fell to
-        // `call_copy`, a copy where the interpreter adopts a fresh answer.  @PLN220.
+        // `call_copy`, a copy where the interpreter adopts a fresh answer.
         // `LOFT_C_OWN_JOIN=1` joins owning rebinds only.
         let rb = (!first && join.is_some())
             .then(|| crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x));
@@ -7407,7 +7407,7 @@ impl FnWriter<'_> {
         }
         if r.is_ok() && crate::bind_lowering::trace_enabled("LOFT_TRACE_BIND_C") {
             // Beside the arm this writer took, the one `bind_lowering` decides for the same
-            // assignment (`lowering=`), so a row shows its own disagreement (@PLN220).
+            // assignment (`lowering=`), so a row shows its own disagreement.
             let lowering = crate::bind_lowering::decided_lowering(
                 self.cx.data,
                 self.d,
@@ -7507,7 +7507,7 @@ impl FnWriter<'_> {
         }
         // A FIRST null init mints exactly where the bytecode writer's does
         // (`bind_lowering::vector_null_mints`, the one answer): a `vector<T>?` local's takes the
-        // sentinel there (`NullableVectorNull`) and minted a store here.  @PLN220.
+        // sentinel there (`NullableVectorNull`) and minted a store here.
         if matches!(x.unspan(), Value::Null)
             && let crate::data::Type::Vector(_, dep) = self.vars.tp(var).base()
             && dep.is_empty()
@@ -7557,7 +7557,7 @@ impl FnWriter<'_> {
         // R1: a join `join_stmt` above declined, for a variable that is kept rather than owned,
         // is copied — adopting or copying, the copy is never wrong for a join's answer).  Any
         // other variable — a lift temporary carrying a call's answer to its place — binds it as
-        // it is, and the displaced store, if any, is released by `displacing_rebind`.  @PLN220.
+        // it is, and the displaced store, if any, is released by `displacing_rebind`.
         // `LOFT_C_OWN_CALL_COPY=1` copies wherever `call_copy` says.
         let rebind_copies = first
             || crate::keys::c_own_call_copy()
@@ -7664,7 +7664,7 @@ impl FnWriter<'_> {
         // `ca = __ref_3.0`): `bind_lowering`'s `TupleElementCopy` (F5), the arm the bytecode
         // writer takes, copied into the local's own store.  `element_copy` matches the call
         // spelling of a projection only; bound plainly, the local and the tuple member were
-        // two frees of one store.  @PLN220.  `LOFT_C_OWN_TUPLE_MEMBER_BIND=1` binds it plainly.
+        // two frees of one store.  `LOFT_C_OWN_TUPLE_MEMBER_BIND=1` binds it plainly.
         let tuple_member = if first && !crate::keys::c_own_tuple_member_bind() {
             match crate::bind_lowering::first_arm(self.cx.data, self.d, self.vars, var, x) {
                 crate::bind_lowering::FirstArm::TupleElementCopy { d_nr } => {
@@ -7721,7 +7721,7 @@ impl FnWriter<'_> {
         }
         // A REBIND copies another variable's record only where `bind_lowering::re_bind` does
         // (`ReArm::VarCopy`, arm R2c): a variable that owns none of what it binds — a return
-        // temporary taking a parameter it hands back — binds it as the view it is.  @PLN220.
+        // temporary taking a parameter it hands back — binds it as the view it is.
         // `LOFT_C_OWN_VAR_COPY=1` copies wherever `whole_value_bind` says.
         let rebind_var_copies = first
             || crate::keys::c_own_var_copy()
@@ -8053,7 +8053,7 @@ impl FnWriter<'_> {
         // Whether the displaced store is freed at all is `bind_lowering::re_bind`'s answer, the
         // one the bytecode writer and the store records read: a compiler temporary reset to
         // null has released or handed over its store already (`DisplacedFree::None`), so a
-        // free here could only release that store a second time (`@FR-H-FreeTwice`).  @PLN220.
+        // free here could only release that store a second time (`@FR-H-FreeTwice`).
         let rb = crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x);
         if !crate::keys::c_own_displaced_free()
             && rb.free == crate::bind_lowering::DisplacedFree::None
@@ -11545,7 +11545,7 @@ impl FnWriter<'_> {
                     K::Void,
                 ))
             }
-            // `OpFreeRefOrHandUp` (@PLN150): the placeholder is freed unless the lambda hands
+            // `OpFreeRefOrHandUp`: the placeholder is freed unless the lambda hands
             // its store back — then the caller decides, as for any value a call through a
             // function value returns (`loft_fnref_minted`), so nothing is released here.
             ("OpFreeRefIfDistinct" | "OpFreeRefOrHandUp", [_, _]) => {

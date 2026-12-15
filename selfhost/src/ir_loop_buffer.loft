@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/loop_buffer.rs` transcribed (`@FR-R-LoopBuffer`): a vector local declared
+// @I64 — the analyses every backend asks.
+// @PLN91 — `@FR-R-LoopBuffer`: a vector local declared
 // `[]` inside a loop keeps its store and its vector across the passes.  The buffers are
 // `hoist::loop_buffers`' (`ir_hoist`), less the ones another rule owns (`ir_buffer_owner`).
 // Each declaration `OpDatabase(vdb, tp) · t = OpGetField(vdb, 0, ftp) · OpSetInt4(vdb, 0, 0)`
@@ -32,7 +33,7 @@ struct Ops {
   clear_vector: integer,
 }
 
-// port: loop_buffer.rs fn calls_a_generator — does `n` call a function that answers a
+// Does `n` call a function that answers a
 // generator, or yield itself?
 pub fn calls_a_generator(b: ir::Bundle, n: ir::Node) -> boolean {
   match n {
@@ -52,7 +53,7 @@ pub fn calls_a_generator(b: ir::Bundle, n: ir::Node) -> boolean {
   false
 }
 
-// port: loop_buffer.rs fn leave_owned — every buffer another rewrite owns is left.
+// Every buffer another rewrite owns is left.
 fn leave_owned(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, buffers: vector<integer>) -> vector<integer> {
   owners = ir_buffer_owner::owners(b, d, apr);
   [for v in buffers if ir_buffer_owner::owner_of(owners, v) == "" { v }]
@@ -62,7 +63,7 @@ struct Done {
   vars: vector<integer>,
 }
 
-// port: loop_buffer.rs fn declaration — `stmts[at]`, or the kept form of the whole declaration
+// `stmts[at]`, or the kept form of the whole declaration
 // it opens, emitted into `out`; answers how many statements it consumed.
 fn declaration(stmts: vector<ir::Node>, at: integer, buffers: vector<integer>, ops: Ops, done: Done, out: vector<ir::Node>) -> integer {
   stmt = stmts[at]!;
@@ -136,7 +137,7 @@ fn rewrite_ops(old: vector<ir::Node>, buffers: vector<integer>, ops: Ops, done: 
   out
 }
 
-// port: loop_buffer.rs fn rewrite — the declarations of `buffers` in every block under `v`.
+// The declarations of `buffers` in every block under `v`.
 fn rewrite_in(v: ir::Node, buffers: vector<integer>, ops: Ops, done: Done) -> ir::Node {
   n = rewrite_top(v, buffers, ops, done);
   kids = scope_fn::children(n);
@@ -156,7 +157,7 @@ fn rewrite_top(v: ir::Node, buffers: vector<integer>, ops: Ops, done: Done) -> i
   }
 }
 
-// port: loop_buffer.rs fn rewrite_program — every admitted buffer of the program rewritten;
+// Every admitted buffer of the program rewritten;
 // answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_LOOP_BUFFER_REUSE") ?? "") != "" {

@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `LOFT_STATE_TRACE=1` (src/parser/state_trace.rs): the scoped state at the points the Rust
+// `LOFT_STATE_TRACE=1`: the scoped state at the points the Rust
 // front end prints it, in its line format, so a diff of the two traces names the first point and
 // channel where the elaborator's state differs from the parser's.  Each channel is the port's
 // mirror of a `Parser` field (`doc/claude/plans/91-self-host/parser-state.md`); one the port
 // carries only at one node prints only there.
+// Part of the parser (`@I58`), mirrored for the self-host (`@PLN91`).
 use ir;
 use lex::*;
 use el;
@@ -231,7 +232,7 @@ fn shape(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
-// `LOFT_TRACE_RETPROMO=1` (src/parser/control.rs `classify_ret_promotion`): the return-buffer
+// `LOFT_TRACE_RETPROMO=1` (`classify_ret_promotion`): the return-buffer
 // decision this port takes for candidate `v` — `Rename` (the local becomes the buffer) or `Bind`
 // (it keeps its store and is copied in) — in the Rust line's shape, so `elab_probe.py one` sets
 // the two side by side.

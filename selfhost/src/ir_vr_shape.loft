@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed (`@FR-R-ValueRecord`, `@FR-R-ValueLocal`), its
+// @PLN91 — the value-record pass's (`@FR-R-ValueRecord`, `@FR-R-ValueLocal`)
 // SHAPE half: the operators the shape is spelled in (`Ops`), a small record's tuple (`Layout`,
 // `flat_layout`), an object literal built into a buffer (`literal`) and what a body does with
 // its return buffer (`body_shape`, `exit_value`).  The pass itself is `ir_value_record`.
@@ -160,7 +160,9 @@ pub fn set_op(ops: Ops, kind: integer) -> integer {
 
 // A small record's tuple: its scalars in SCHEMA order `(offs[i], kinds[i])`, an inline
 // sub-record's at their offset from the top record; each inline sub-record
-// `(sub_off, sub_tp, sub_end)`; each view field `(view_off, view_tp)`; and the presence word.
+// `(sub_off, sub_tp, sub_end)`; each view field `(view_off, view_tp)`, a heap field carried as
+// a reference to the place the exit's value lives in (`@FR-O-ViewField`); and the presence
+// word a nullable layout's tuple ends in (`@FR-N-Road`).
 pub struct Layout {
   pub key: integer,
   pub tp: integer,
@@ -542,7 +544,8 @@ fn header_walk(n: ir::Node, buf: integer, ops: Ops, h: Header) {
 }
 
 // `is_header`: an `if` that mints a record into `buf` when it holds none, reading nothing but
-// `buf` and calling nothing but the operators it is built from.
+// `buf` and calling nothing but the operators it is built from — a pooled buffer's guard clears
+// the record it still holds in the other arm (`@FR-H-ClearRelease`).
 pub fn is_header(n: ir::Node, buf: integer, ops: Ops) -> boolean {
   if !(n is NdIf) {
     return false;
@@ -660,6 +663,8 @@ pub fn literal(b: ir::Bundle, n: ir::Node, buf: integer, l: Layout, ops: Ops) ->
         continue;
       }
     }
+    // A copy into the fresh record: a null source leaves the record's default, which a field read
+    // of the null record is not (@C137).
     if op >= 0 && op == ops.copy_record && len(a) == 3 && raw_int(a[2]!) != null {
       p = place_of(a[1]!, ops);
       if len(p) == 2 && p[0]! == buf {

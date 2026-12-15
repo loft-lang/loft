@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/single_use.rs` transcribed (`@FR-R-SingleUse`'s statement clause): a temporary
+// @PLN91 — `@FR-R-SingleUse`'s statement clause: a temporary
 // assigned a pure value and read once, by the next statement, is that value.  A comprehension
 // binds each element to `_comp_N` and appends it in the next statement; when the value is pure
 // and everything the next statement evaluates before the read is pure too, moving the value into
 // the read changes no order anyone can see.  The temporary must be assigned once and read once
 // in the whole function, and never captured.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -14,7 +15,8 @@ use own;
 use ir_pass_tree;
 use ir_same_read;
 
-// How often the function reads (`reads`) and assigns (`sets`) each variable.
+// How often the function reads (`reads`) and assigns (`sets`) each variable, in one walk for the
+// whole function (loft#2620).
 struct Uses {
   reads: vector<integer>,
   sets: vector<integer>
@@ -140,7 +142,7 @@ fn rewrite_in(b: ir::Bundle, f: ir::Function, u: Uses, node: ir::Node, c: Count)
   }
 }
 
-// port: single_use.rs fn rewrite_program — every admitted temporary moved into its read;
+// Every admitted temporary moved into its read;
 // answers how many.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if (env_variable("LOFT_NO_SINGLE_USE") ?? "0") != "0" {

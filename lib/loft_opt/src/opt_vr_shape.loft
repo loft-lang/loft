@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s value SHAPES, as `src/opt/value_records/mod.rs` and
-// `sites.rs` classify them: which record layout a node's result positions carry
+// @PLN91 strand 12 — `@FR-R-ValueRecord`'s value SHAPES:
+// which record layout a node's result positions carry
 // (`value_shape`), how two layouts join, which dense leaves widen to a nullable layout, which
 // tuples are surely present, and the layouts each local's binds carry.
 //
@@ -399,6 +399,11 @@ pub fn value_shape(c: Ctx, node: ir::Node) -> integer {
       if own::label_of(v).starts_with("__lift_") {
         return -1;
       }
+      // Only a value the frame does not own is a view leaf.  A whole-record bind into a local
+      // copies (`@FR-B-Copy`) unless the local is a `skip_free` destination the bind aliases
+      // into (loft#974).  A parameter is exempt unless the body rebinds it, which only a hidden
+      // buffer is (`@FR-O-Buffer`, `@FR-F-ParamNoAssign`): its store would then be handed to
+      // nobody (loft#1871).
       if (!v.argument && !own::is_skip_free(c.b.data.definitions[c.d]!.variables, n)) || rebind_orig(c, n) {
         return -1;
       }

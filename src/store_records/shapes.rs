@@ -936,8 +936,8 @@ impl Run<'_> {
         let (verdict, view_type) = self.bind_inputs(x, val, is_fn);
         // A call's fresh answer the records say may also be null (an optional answer, an
         // advance of an exhausted cursor — `@FR-G-Own`): each graph splits into one where `x`
-        // names the new store and one where it is null, so a test of `x` reaches both arms
-        // (loft#2740).  `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+        // names the new store and one where it is null, so a test of `x` reaches both arms.
+        // `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
         let null_answer = bound_pts.contains(&super::Pt::Null)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         self.shapes_map(st, |run, g| {
@@ -1111,6 +1111,22 @@ impl Run<'_> {
                 {
                     g.meta.left.insert(n, (*v, false));
                 }
+                g.names.remove(v);
+                g.holds.remove(v);
+            }
+            vec![g]
+        });
+    }
+
+    /// `(G-Own)` — a yield handed the temps `handed` to the consumer
+    /// (`coroutine_layout::yield_handed_temps`): the graphs forget them as the records do, so
+    /// a later free of one of their names ends nothing the frame still holds.
+    pub(super) fn shapes_forget(&mut self, st: &mut State, handed: &[u16]) {
+        if !st.shapes.active() || handed.is_empty() {
+            return;
+        }
+        self.shapes_map(st, |_, mut g| {
+            for v in handed {
                 g.names.remove(v);
                 g.holds.remove(v);
             }

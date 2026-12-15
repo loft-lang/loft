@@ -319,7 +319,7 @@ impl LayoutDesc {
             LayoutNode::Base(_) => "base".to_string(),
             LayoutNode::Record(fields) => format!("struct{{{}}}", self.render_fields(fields)),
             // The twin of `Stores::render_layout_parts`: a variant names its type where the
-            // type's name is not its own (loft#2096).
+            // type's name is not its own (`@FR-L-Sound`).
             LayoutNode::Choices(vs) => {
                 let inner: Vec<String> = vs
                     .iter()
@@ -688,7 +688,7 @@ impl Stores {
             sizes.insert(kt, self.size(kt));
             nodes.insert(kt, self.transcribe(kt));
         }
-        // A stored reference may name a record of a type outside the closure (`(L-Ref)`: any
+        // A stored reference may name a record of a type outside the closure (`@FR-L-Ref`: any
         // store).  Its NAME is recorded, with no node, so the facts can say what it points
         // at; `render_dump` walks the nodes and never sees it.
         let targets: Vec<u16> = nodes

@@ -49,7 +49,7 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
 }
 
 /// The value an uncomputable result takes in a slot of type `tp` whose range is `spec` —
-/// the one place that chooses between the two rules `formal/operational.md` states.
+/// the one place that chooses between the two rules `@FR-E-Uncomp` and `@FR-E-Uncomp-NN`.
 ///
 /// @FR-E-Uncomp answers **null**, and that is the answer wherever the slot can hold one:
 /// `null` says "this did not happen", which is what an overflow or a divide by zero is.
@@ -61,14 +61,13 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
 /// same range and the same nullability, so they take the same answer.  Read off the two
 /// range paths separately they did not — the `limit(…)` spelling asked `Type::Optional`
 /// and the narrow ALIAS asked nothing at all, so a `u8?` overflow answered `0` where the
-/// rule requires null and `??`, the documented recovery, was inert on it (D-op-8,
-/// loft#1246).  A local's slot is a full i64, and `OpRangeDefault` passes `i64::MIN`
+/// rule requires null and `??`, the documented recovery, was inert on it (D-op-8).
+/// A local's slot is a full i64, and `OpRangeDefault` passes `i64::MIN`
 /// through untouched, so the null reaches a narrow FIELD as the field store's own
 /// sentinel rather than as a number.
 ///
 /// The non-nullable ANSWER is not decided here: `IntegerSpec::default_value` is its one
-/// home, shared with `data::to_default` and the native generator, which answered it
-/// separately until loft#1254.
+/// home, shared with `data::to_default` and the native generator.
 /// Does the slot this store TARGETS hold null?
 ///
 /// The one home for a question `Type::Optional` on a write target cannot answer, because it
@@ -82,7 +81,7 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
 /// no, `vector<u8?>` says yes, and everything that is not a collection falls back to the
 /// target's own wrapper.
 ///
-/// This blocked loft#1249 for a session.  Bounding the store seam by the target's `Optional`
+/// Bounding the store seam by the target's `Optional`
 /// looked right and wrote the null sentinel into a non-null `vector<u8>` element, which the
 /// store flattened to `0` — measured in published `hex_field`, where `255` became `0`.
 pub(crate) fn target_holds_null(target: &Type, parent: &Type) -> bool {
@@ -147,7 +146,7 @@ fn uncomputable_default(nullable: bool, spec: &crate::data::IntegerSpec) -> i64 
     // keeps a code for — and a field declared `c: i32` still has the range
     // `[i32::MIN + 1, MAX]`, so `i32::MIN` is still spare in its bytes.  Routed through
     // `non_null_reads_null` for one build, the `i32` FIELD answered `0` while its local and
-    // its element answered null: loft#1296's disagreement, reopened from the other side
+    // its element answered null: the disagreement `@FR-N-Reserve` settles, reopened from the other side
     // (`1030-compound-range-both-spellings`).
     if nullable || spec.is_wide_template() || spec.is_signed32_template() {
         i64::MIN
@@ -156,7 +155,7 @@ fn uncomputable_default(nullable: bool, spec: &crate::data::IntegerSpec) -> i64 
     }
 }
 
-/// loft#984 — the DECLARED range of a store target, and the default a value outside it
+/// The DECLARED range of a store target, and the default a value outside it
 /// takes: `(lo, hi, default)`.  The default is `uncomputable_default`'s; this function
 /// answers only which range applies.
 ///
@@ -186,7 +185,7 @@ fn declared_range(tp: &Type, nullable: bool) -> Option<(i64, i64, i64)> {
     // `i8` stores and handed them `-128`.  Neither half of that reasoning survives the `?`.
     // The compile-time check does not fire (@FR-I-Narrow-Opt makes the narrowing implicit
     // and CHECKED for a nullable target), and the slot has a reserved edge a value can land
-    // on — so this is the seam that has to bound it (@FR-N-Reserve, loft#1249).
+    // on — so this is the seam that has to bound it (@FR-N-Reserve).
     //
     // `nullable` is the CALLER's answer and not `matches!(tp, Optional(_))`, which is what
     // makes this safe: an element write on a non-null `vector<u8>` presents its target as
@@ -196,7 +195,7 @@ fn declared_range(tp: &Type, nullable: bool) -> Option<(i64, i64, i64)> {
         return None;
     }
     // @FR-N-Reserve — a nullable narrow slot's bound is its USABLE range: the sentinel is a
-    // value of the type, so a `u8?` is `0..=254` (loft#1249).  `usable_*` answers the
+    // value of the type, so a `u8?` is `0..=254`.  `usable_*` answers the
     // declared bound unchanged for every non-nullable spec and for every width with a spare
     // code, so passing `nullable` here only adds the case that reserves an edge.
     let lo = i64::from(spec.usable_min(nullable));
@@ -213,20 +212,20 @@ fn declared_range(tp: &Type, nullable: bool) -> Option<(i64, i64, i64)> {
 /// chain does not bottom out in a plain variable.  A field/element access lowers to
 /// `Call(op, [inner, …])` whose FIRST argument is the object being accessed
 /// (`s.a.b[i]` → `Call(idx, [Call(f_b, [Call(f_a, [Var(s), …]), …]), i])`), so the
-/// base is found by walking `args[0]` to the leaf `Var`.  @PLN40 step 3 uses this to
+/// base is found by walking `args[0]` to the leaf `Var`.  The const check uses this to
 /// find which binding a component write (`p.x = …`, `p[i] = …`) mutates THROUGH, so a
 /// write through a value-const binding can be rejected at its root.
 pub(crate) fn lhs_base_var(v: &Value, data: &crate::parser::Data) -> u16 {
     match v.unspan() {
         Value::Var(nr) => *nr,
         // Exactly two `if`s reach the left of an assignment, and both name their place through
-        // the THEN arm.  loft#980's variant-field guard — `if tag(c) ∈ declaring { c } else
+        // the THEN arm.  The variant-field guard — `if tag(c) ∈ declaring { c } else
         // { null }` — carries the receiver there, and a bare-variable NULL DISCHARGE carries
         // its SUBJECT there (`v?.x = …`, whose else arm is the type's default instead of the
         // sentinel).  The subject is what a write through the discharge reaches on the path
         // that reaches anything, so resolving to it is what keeps `const` binding through
         // `h.i?.x = …`: while this answered "no variable at all", `validate_write` had no base
-        // to check and mutated a `const` parameter in silence (loft#1211).
+        // to check and mutated a `const` parameter in silence.
         Value::If(_, then, _) => lhs_base_var(then, data),
         // …and a discharge whose subject is NOT a bare variable binds it to a temp inside an
         // `ncc`/`ncr` block instead.  Only a discharge block is seen through: a
@@ -286,14 +285,14 @@ fn null_discharge_subject<'a>(v: &'a Value, data: &crate::parser::Data) -> Optio
                 _ => None,
             }
         }
-        // loft#980's variant-field guard is the other `if` that reaches a left-hand side; its
+        // The variant-field guard is the other `if` that reaches a left-hand side; its
         // zero-argument null-sentinel ELSE arm is what tells the two apart.  A discharge's else
         // arm is the type's DEFAULT, so the guard is the only `if` this must not claim — its
         // then arm is the receiver, and peeling to it would write through the wrong place.
         //
         // ⚠ Sound on a LEFT-hand side only, where no author's `if` can stand.  A reader of a
         // right-hand side meets every value-`if` an author writes in this same node, and must
-        // ask the builder instead (`Parser::bare_variable_discharge`, loft#1379).
+        // ask the builder instead (`Parser::bare_variable_discharge`).
         Value::If(_, then, els)
             if !matches!(els.unspan(), Value::Call(d, a)
                 if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel") =>
@@ -421,7 +420,7 @@ pub(super) fn build_nested_tuple_assign(
 /// of `to`.  Used by the `field += elem` keyed-collection branch to
 /// retarget a struct-literal's field-init steps from the LHS field
 /// expression onto a freshly-allocated element variable.
-/// @P390 — does `val` reference `Value::Var(target)` anywhere (a READ of the
+/// Does `val` reference `Value::Var(target)` anywhere (a READ of the
 /// variable)?  Mirrors `replace_var_in_ir`'s traversal so it covers every `Value`
 /// variant soundly.  Used to detect a self-aliasing slice-assign (`v = v[a..b]`),
 /// where the materialise-into-iterator would read the same variable it is about
@@ -564,7 +563,7 @@ enum VecBind {
     SelfAssign,
     /// `b = a` — a whole-var vector bind COPIES: give `b` its own store
     /// and deep-copy `a`'s elements (aliasing dangled when `a`'s scope
-    /// exited, P292, and left `b` slot-less on first assignment, P394).
+    /// exited, and left `b` slot-less on first assignment).
     CopyVar,
     /// `af = bx.v` where the base struct OWNS its store (empty deps) —
     /// the #415 whole-value field bind copies like `b = a` (@C86).  A
@@ -955,7 +954,7 @@ impl Parser {
                 // …but never past a `return`: an init after it is dead code, and `--native`
                 // cannot even compile it (`return let …`).  A temp nothing assigns lands there
                 // when a later rewrite retargeted its one use onto the return buffer — a body
-                // that is only `return mkw().inner.rs;` (loft#1934).
+                // that is only `return mkw().inner.rs;`.
                 if fallback < ls.len() && !matches!(ls[fallback].unspan(), Value::Return(_)) {
                     fallback += 1;
                 }
@@ -1013,7 +1012,7 @@ impl Parser {
                     }
                 }
             }
-            // @P376 follow-up — formerly emitted `n_set_store_lock(p, true)`
+            // Formerly emitted `n_set_store_lock(p, true)`
             // at function entry for every `const` Reference/Vector parameter.
             // The intent was a defense-in-depth tripwire for compile-time
             // const-check bugs.  In practice, the compile-time check catches
@@ -1028,9 +1027,8 @@ impl Parser {
             // `borrow_locked_for_light_worker` set `read_only = true` on
             // the worker's borrowed store, so a
             // worker that writes through a `const` arg still panics on
-            // `addr_mut`.  See PROBLEMS.md @P376 follow-up + PLANNING.md S22
-            // (the S22 motivation — par-worker silent-mutation in release —
-            // remains addressed by the clone-side lock).
+            // `addr_mut`: par-worker silent mutation in release stays
+            // addressed by the clone-side lock.
         }
         if !self.first_pass {
             self.rotate_loop_retbufs(&mut v);
@@ -1285,7 +1283,7 @@ impl Parser {
         // native's assignment-from-call frees the store the target held, so the
         // two handles cannot ping-pong — and it does not need to, because a
         // struct-returning callee copies its argument by value rather than
-        // clearing the buffer it was handed (tests/scripts/303-ref-reassign-free).
+        // clearing the buffer it was handed.
         if !matches!(self.vars.tp(target), Type::Vector(_, _)) {
             return None;
         }
@@ -1540,7 +1538,7 @@ impl Parser {
             self.parse_return(val);
             Type::Never
         } else if self.lexer.peek_token("debug_assert") {
-            // `debug_assert` is a RESERVED name with no definition behind it yet: @PLN53 A2.3
+            // `debug_assert` is a RESERVED name with no definition behind it yet: a later step
             // adds `debug_assert(test, message)` as the `assert` companion that `--release`
             // elides, and reserving the word early is what keeps user code from taking it in
             // the meantime.  Every other keyword either has a parser arm or is defined in the
@@ -1666,7 +1664,7 @@ impl Parser {
                     // (`coroutine_layout::next_operands`, what a `for` over a generator
                     // emits).  The bare byte size lost the channel, so a delegated fn-ref was
                     // read down the scalar path on `--native` (`coroutine_next_i64(…) as i32`
-                    // for a `(u32, DbRef)`, rustc E0308, loft#1676), and the interpreter's
+                    // for a `(u32, DbRef)`, a compile error), and the interpreter's
                     // exhausted advance pushed zero bytes for it rather than the fn-ref null.
                     let (value_size, kinds) = crate::coroutine_layout::next_operands(&elem_tp);
                     let mut next_args = vec![Value::Var(sub_var), Value::Int(value_size)];
@@ -1697,7 +1695,7 @@ impl Parser {
                 Type::Void
             } else {
                 let mut v = Value::Null;
-                // loft#1130 — a yielded value LEAVES the function against a type the
+                // A yielded value LEAVES the function against a type the
                 // declaration already names, exactly as a `return` does, so it takes the
                 // same `⇐` seeding.  Without it a keyed literal (`yield [K { … }]`) had
                 // nothing to resolve against and was built as a `vector<K>`: the consumer
@@ -1752,7 +1750,7 @@ impl Parser {
                         v_tp = elem;
                     }
                 }
-                // @P328 — when yielding a NON-CAPTURING closure into an
+                // When yielding a NON-CAPTURING closure into an
                 // `iterator<fn(...) -> ...>` generator, the expression
                 // parser leaves the lambda as a bare `Value::Int(d_nr)`
                 // (the closure DbRef would be the null sentinel anyway).
@@ -1779,8 +1777,8 @@ impl Parser {
                 // A tuple YIELD materialises into the coroutine's buffer, and that buffer
                 // copies its members — so a member the tuple literal already wrapped in a
                 // frame-local copy (`tuple_member_copy`) is copied TWICE and the wrapper's
-                // store is claimed by nobody.  loft#1109 records the same fact for the RETURN
-                // path and unwraps it at `synthetic_tuple_return`; a yield does not go through
+                // store is claimed by nobody.  The RETURN path meets the same fact
+                // and unwraps it at `synthetic_tuple_return`; a yield does not go through
                 // that rewrite, so it unwraps here.  Without it a generator yielding a keyed
                 // collection leaks one store per kind.
                 if !self.first_pass
@@ -1792,6 +1790,7 @@ impl Parser {
                         }
                     }
                 }
+                self.refuse_yielded_closure_holder(&v, &r_type);
                 self.yield_owned_closure(&mut v);
                 self.yield_owned_value(&mut v, &v_tp);
                 *val = Value::Yield(Box::new(v));
@@ -1801,7 +1800,7 @@ impl Parser {
             // @FR-F-Block — a block at the start of a statement is an expression like any other:
             // it yields its last expression, and a binary operator after it reads that value
             // (`{ { 4 } - 1 }` is 3).  Parsed as a statement with a `Void` result, the tail
-            // would be dropped and `- 1` start a statement of its own (loft#2040).  A void block still ends the statement: the operator loop stops at
+            // would be dropped and `- 1` start a statement of its own.  A void block still ends the statement: the operator loop stops at
             // a void left operand, as it does after an `if`.
             // `const x = expr` — mark the resulting local variable as const after initialisation.
             let const_decl = self.lexer.has_keyword("const");
@@ -1831,7 +1830,7 @@ impl Parser {
                     );
                 }
             }
-            // loft#960 — not for a name in a `( … ) =` LHS.  Those names are BEING
+            // `@C112` — not for a name in a `( … ) =` LHS.  Those names are BEING
             // BOUND, and this check asks whether a name being READ resolves: it
             // reported `(a, b, c) = later(…)` as three unknown variables whenever
             // `later` was declared below the caller, because the binding's type is
@@ -1847,7 +1846,7 @@ impl Parser {
             // (`in_tuple_lhs`, cursor on the `,` or `)`).  A destructuring the
             // parser cannot lower is still refused below — "Cannot destructure a
             // non-tuple value" — so nothing is silenced, only re-homed.
-            // A name reported here is poisoned (@P376), so the statement that takes the value
+            // A name reported here is poisoned, so the statement that takes the value
             // does not explain it a second time — `w.f = undefined` reported the name once as
             // the right-hand side and again as the whole statement's value.
             if !self.at_binding_name()
@@ -2019,9 +2018,9 @@ impl Parser {
             // together), and `Type::Enum` was outside the pattern: `e: Sh = Circle{r: 1}`
             // gave `e` the dep `[e]`, `owns_displaced_store` read the non-empty list as
             // BORROWED (`@FR-O-Proxy`), and a later join reassignment never freed the store
-            // it displaced — one leak per execution on both backends (loft#1389).  The
+            // it displaced — one leak per execution on both backends.  The
             // COLLECTION kinds are deliberately not here: for a `vector` or a `text` the
-            // self-dep is the @P302 re-init-in-place ownership marker that
+            // self-dep is the re-init-in-place ownership marker that
             // `formal/ownership.md` (g) reads as `Owned` (`t = "{t}x"`), not a degenerate
             // borrow — 6418 of them in the corpus against no `Enum` at all.  `retain`
             // rather than `Deps::frame`, so a list keeps the dep SPACE it arrived in.
@@ -2075,7 +2074,7 @@ impl Parser {
             && value_attr.name == "value"
             // Compared through `.base()`: assigning a dense `Ï` into a `Ï?` cell is the
             // scalar-into-boxed-scalar overwrite this guard exists for, and without the peel
-            // the flip is reverted on the first `x = â¦` in the body (loft#1408).
+            // the flip is reverted on the first `x = â¦` in the body.
             && (value_attr.typedef.base().is_equal(tp.base())
                 || (matches!(value_attr.typedef.base(), Type::Integer(_))
                     && matches!(tp.base(), Type::Integer(_))))
@@ -2243,10 +2242,10 @@ use a separate collection or add after the loop"
         // same storage behind a nullability marker (`@FR-L-Null`) — and matching the bare
         // spelling alone answered `NotABind` for it, so the whole-value copy this selector
         // exists to pick never ran and the bind stayed an ALIAS: `b = a; a[1] = 99` then
-        // read 99 through `b`, against `@FR-B-Copy` (loft#1319).  Nullability is not one of
+        // read 99 through `b`, against `@FR-B-Copy`.  Nullability is not one of
         // that rule's three exceptions — a struct PROJECTION, a BORROWED base, an INDEX or
         // nested read — and this selector already distinguishes all three.  The keyed kinds
-        // took the same peel in loft#1143 and have been copying correctly since; this is
+        // take the same peel and copy correctly; this is
         // their sibling, and `@FR-L-Null` is the reason both are the same question.
         if op != "="
             || var_nr == u16::MAX
@@ -2586,8 +2585,8 @@ use a separate collection or add after the loop"
         // plain bind of a whole heap value INDEPENDENT (loft#1489).  The two passes did not
         // even agree: on pass 1 the capture is still a placeholder `Var`, so pass 1 answered
         // `CopyVar` and pass 2 `NotABind` for one body.  This is the FIFTH time this family's
-        // selector has been the narrow part while its lowering was already right — P261,
-        // loft#917, loft#1279 and loft#1326 are the others, and `reads_a_capture_whole` is
+        // selector has been the narrow part while its lowering was already right — P261 and
+        // the field, capture and keyed-capture readers are the others, and `reads_a_capture_whole` is
         // where the shape now lives so a sixth reader does not re-spell it.
         // loft#1686 — a top-level VECTOR constant's use site answers `OpConstRef(k)`, a
         // view of the write-locked constant store, and bound to a local it is a whole-value
@@ -2639,7 +2638,7 @@ use a separate collection or add after the loop"
         };
         // A vector member read off an OWNED tuple local (`a = t.0`) is the same one-level
         // projection — `@FR-L-Tuple` makes the tuple a struct — and copies for the same
-        // reason (loft#1361); off a parameter or a linked local it stays the view
+        // reason; off a parameter or a linked local it stays the view
         // `@FR-B-View-Base` says.
         // The base's own member deps name its frame-local backings (a copied member depends
         // on the store it was copied into), never a borrow of another variable — a `&` link
@@ -2761,7 +2760,7 @@ use a separate collection or add after the loop"
             }
             return;
         }
-        // loft#1690 — a copy written into a branch ARM allocates on pass 2 whatever the local
+        // A copy written into a branch ARM allocates on pass 2 whatever the local
         // holds (`vec_copy_needs_db`'s `in_arm` leg), so its `_elm_N` has to be minted on pass
         // 1 as well, or every later element temp in the function shifts by one between the
         // passes and one of them meets a different element type: `v = x ?? mk(i)` sunk into
@@ -2776,12 +2775,12 @@ use a separate collection or add after the loop"
         if !self.first_pass {
             // Break the alias.  The standard type-inference copied the RHS
             // var's store dep onto v (making v *borrow* rhs's storage — the
-            // dangling-on-scope-exit @P292 hazard, and the no-own-store @P394
+            // dangling-on-scope-exit hazard, and the no-own-store
             // crash on first assignment).  Strip rhs's deps from v so v gets
             // its OWN store.  This is a no-op when v already owns an
             // independent store (`v = [9]; v = a` reassignment), so that case
-            // still takes the clear+refill path below.  (Mirrors the @P295
-            // Var-to-var deep-copy dep-strip.)
+            // still takes the clear+refill path below.  (Mirrors the keyed
+            // var-to-var deep-copy dep-strip.)
             if let Value::Var(rhs_var) = code.unspan() {
                 self.vars.make_independent(var_nr, *rhs_var);
                 for d in self.vars.tp(*rhs_var).depend() {
@@ -2800,7 +2799,7 @@ use a separate collection or add after the loop"
                     self.vars.make_independent(var_nr, d);
                 }
             }
-            // @P314 — narrow-aware element type (see `append_elem_tp`).
+            // Narrow-aware element type (see `append_elem_tp`).
             let rec_tp = Value::Int(self.append_elem_tp(&elm_tp_clone));
             let mut stmts = Vec::new();
             let op = if matches!(self.vars.tp(var_nr), Type::Optional(_)) {
@@ -2893,7 +2892,7 @@ use a separate collection or add after the loop"
     /// reading `tmp` as a borrow of the record the value was read out of — the two halves the
     /// keyed bind pairs for the same reason.
     ///
-    /// No source-free bit and no @P290 bracket: the value here is a PROJECTION out of a
+    /// No source-free bit and no bracket: the value here is a PROJECTION out of a
     /// record, never a call or a join, so there is no callee-minted store to release and
     /// nothing whose ownership a runtime witness would have to settle.
     fn materialize_keyed_value(&mut self, tail: &mut Value, s_type: &Type, tmp: u16) -> u16 {
@@ -2941,10 +2940,10 @@ use a separate collection or add after the loop"
         }
         let mut hoists = Vec::new();
         self.sink_vec_arms(code, to, var_nr, f_type, s_type, lhs_parent_tp, &mut hoists);
-        // loft#1726 — each arm binds the local to a store of its own (a copy arm its `__vdb`,
+        // Each arm binds the local to a store of its own (a copy arm its `__vdb`,
         // a literal arm its buffer), and the local's type names the last one written.  The
         // local holds whichever arm ran, so every arm's store is a JOIN OWNER — the same fact
-        // a `??` records (loft#1721), which the scope pass settles by store identity.  Not a
+        // a `??` records, which the scope pass settles by store identity.  Not a
         // dep: a union of deps moves the native declaration into the arms.
         if !self.first_pass {
             let mut owners = Vec::new();
@@ -3218,7 +3217,7 @@ use a separate collection or add after the loop"
         braced
     }
 
-    /// Does this store put a value of the wrong type into a struct FIELD (loft#893)?
+    /// Does this store put a value of the wrong type into a struct FIELD?
     ///
     /// A field store is the one assignment form with no variable to re-type, so the
     /// `change_var_type` rejection that refuses `v = make()` for a local never sees it.
@@ -3296,7 +3295,7 @@ use a separate collection or add after the loop"
     ) -> bool {
         // Only a plain `=` into a non-variable target, once both types are resolved.
         // Pass 1 sees forward references as `Unknown`; pass 2 re-runs with every def
-        // visible, which is where a genuine mismatch is reported (the @P279 tolerance).
+        // visible, which is where a genuine mismatch is reported.
         if op != "=" || var_nr != u16::MAX || self.first_pass {
             return false;
         }
@@ -3312,13 +3311,13 @@ use a separate collection or add after the loop"
         // slot holds a d_nr and has no encoding for absence, which is why the struct
         // LITERAL refuses `Holder { f: null }` outright.  Without naming the exception the
         // assignment wrote d_nr `0` and the next call through the field SIGSEGV'd
-        // (loft#1072: the literal and the assignment must accept the same values).
+        // (the literal and the assignment must accept the same values).
         if matches!(s_type, Type::Null) && !matches!(f_type.base(), Type::Function(..)) {
             return false;
         }
         // A narrowing integer store has its OWN diagnostic further down; running
         // `convert` here as well would report the same store twice.  The STORE test, to
-        // stay paired with the site that reports (loft#931) — `integer` → `i32` is a
+        // stay paired with the site that reports — `integer` → `i32` is a
         // narrowing that range containment cannot see, and reading it with the narrower
         // test here let both sites fire for one assignment.
         if Self::is_narrowing_int_store(s_type, f_type) {
@@ -3349,7 +3348,7 @@ use a separate collection or add after the loop"
     /// The refusal a wrong-typed FIELD store reports, with a cure the reader can follow: a
     /// scalar has the explicit cast; a COLLECTION has none (there is no `as vector<integer>`),
     /// so its cure is to give the value the field's type where the value is built.  One home
-    /// for the assignment and the struct literal, which accept the same values (loft#1072)
+    /// for the assignment and the struct literal, which accept the same values
     /// and so refuse the same ones in the same words.
     ///
     /// `field` names the field when the site knows it (a struct literal: `S.a`).  The type a
@@ -3413,7 +3412,7 @@ use a separate collection or add after the loop"
                 Type::Reference(d, _) => *d,
                 _ => return None,
             },
-            // loft#1152 — an enum VARIANT's fields live in the variant's own
+            // An enum VARIANT's fields live in the variant's own
             // `Parts::EnumValue`, not in the enum, so the enum's own type id names no
             // field and every group question about a variant field answered "no group".
             // The variant is named by the DISCRIMINANT in the guard the field read is
@@ -3501,7 +3500,7 @@ use a separate collection or add after the loop"
     /// into several routes to a SINGLE record set (`Field.other_indexes`). **An
     /// operation spelled through any member acts on the group**, which is not a
     /// choice made here — `h.view += [e]` already appends to every member, and has
-    /// since loft#843. So `=` replaces the group's whole record set whichever member
+    /// since the group was built. So `=` replaces the group's whole record set whichever member
     /// it is spelled through, and the members never disagree.
     ///
     /// That decides the shape: reset every VIEW's spine (its hash table, `Ordered`
@@ -3607,7 +3606,7 @@ use a separate collection or add after the loop"
         ops
     }
 
-    /// loft#1152 — the group re-index that must FOLLOW a whole-vector write into a struct
+    /// The group re-index that must FOLLOW a whole-vector write into a struct
     /// field: one `OpIndexGroup` per VIEW member.
     ///
     /// The mirror of [`Self::keyed_sibling_view_resets`], and deliberately the same SHAPE.
@@ -3657,7 +3656,7 @@ use a separate collection or add after the loop"
             }
             let field = Self::field_at(to, off, coll_tp);
             // The struct and the primary's field, so the op can settle a repeated key across
-            // every keyed member (loft#1576); `u16::MAX` when no field sits at the offset,
+            // every keyed member; `u16::MAX` when no field sits at the offset,
             // which indexes the view and settles nothing, as before.
             let fld = self
                 .database
@@ -3677,7 +3676,7 @@ use a separate collection or add after the loop"
         ops
     }
 
-    /// loft#1152 — wrap a statement that wrote a whole VECTOR VALUE into a grouped struct
+    /// Wrap a statement that wrote a whole VECTOR VALUE into a grouped struct
     /// field with the group maintenance that write skipped.
     ///
     /// Runs on the finished IR of every assignment rather than at the individual arms,
@@ -3866,7 +3865,7 @@ use a separate collection or add after the loop"
         // the "place" is a record that was never written.  Handing that to a callee as its
         // buffer makes the callee write into it: measured, `payload_bytes` refused with
         // *"record N claims size 0 … it has been freed or was never written"*, which is
-        // loft#810's guard catching this unit rather than a value going quietly wrong.
+        // the store's claim guard catching this unit rather than a value going quietly wrong.
         // `projection_container_place` sees THROUGH the variant check by design (it answers
         // which container a view came out of), so the sentinel is what this has to look for.
         let sentinel = self.data.def_nr("OpNullRefSentinel");
@@ -4092,10 +4091,10 @@ use a separate collection or add after the loop"
         snapshot_len: usize,
     ) -> bool {
         // Read the `?` BEFORE `.base()` peels it away — it is the whole difference
-        // between a field that may record absence and one that may not (loft#917).
+        // between a field that may record absence and one that may not.
         let declared_nullable = matches!(f_type, Type::Optional(_));
         let f_type = f_type.base();
-        // loft#917 — `q.xs = null` on a `vector<T>?` field emitted a discarded null
+        // `q.xs = null` on a `vector<T>?` field emitted a discarded null
         // sentinel: the field kept its records (leaking them) and kept its length, so
         // the clear the author asked for did not happen at all.  What the storage can
         // express today is exactly the empty vector — a vector field holds a record id
@@ -4113,7 +4112,7 @@ use a separate collection or add after the loop"
         // the identical field spelled without the `?` dropped the statement in silence,
         // keeping the records it was told to release.
         if matches!(s_type.base(), Type::Null) {
-            // loft#917 — and now it also MARKS the field absent, which is what makes
+            // And now it also MARKS the field absent, which is what makes
             // the reader half work: `= null` and `= []` both release the records, and
             // only the first leaves the reserved id behind.
             let ops = self.clear_vector_field_as(to, lhs_parent_tp, f_type, declared_nullable);
@@ -4155,7 +4154,7 @@ use a separate collection or add after the loop"
             // INSIDE the block at the snapshot's end rather than ahead of the whole
             // block, or the snapshot copies an already-emptied destination and the build
             // reads its own result — which is what a CAPTURED collection did, the one
-            // destination that reaches this arm and reads itself (loft#1391).
+            // destination that reaches this arm and reads itself.
             if snapshot_len > 0
                 && let Value::Block(bl) = code
             {
@@ -4185,7 +4184,7 @@ use a separate collection or add after the loop"
                 return true;
             }
             let elm_tp_clone = (**elm_tp).clone();
-            // @P314 — narrow-aware element type (see `append_elem_tp`).
+            // Narrow-aware element type (see `append_elem_tp`).
             let rec_tp = Value::Int(self.append_elem_tp(&elm_tp_clone));
             // When the RHS may alias the destination, the OpClearVector
             // below would wipe that data before OpAppendVector can copy
@@ -4274,7 +4273,7 @@ use a separate collection or add after the loop"
                 // @FR-H-CopySelf — and a PROJECTION may be the destination itself
                 // (`o.inner.sub = o.inner.sub`) or live inside it (`n.kids =
                 // n.kids[0].kids`), so a temp that only names it is emptied or freed by
-                // the clear below before the append reads it (loft#1916).  A projection
+                // the clear below before the append reads it.  A projection
                 // is COPIED into a fresh temp first, as the borrowed-Var arm above does;
                 // the temp then owns its copy and frees it.
                 // The type's deps are one spelling of a projection; the value's SHAPE is the
@@ -4312,7 +4311,7 @@ use a separate collection or add after the loop"
         false
     }
 
-    /// The clear a `= null` performs, plus the mark that says *absent* (loft#917).
+    /// The clear a `= null` performs, plus the mark that says *absent*.
     ///
     /// Releasing the records is the same work `= []` does and is not in question — the
     /// field was told to let go of them either way. What `null` adds is the DISTINCTION:
@@ -4384,7 +4383,7 @@ use a separate collection or add after the loop"
         (to.clone(), kt, u16::MAX)
     }
 
-    /// loft#2563 — the write of a whole KEYED value `src` into the keyed struct field `to`
+    /// The write of a whole KEYED value `src` into the keyed struct field `to`
     /// when that field is a member of a linked group; `None` for any other destination,
     /// which keeps its `OpReplaceKeyed`.
     ///
@@ -4550,10 +4549,9 @@ use a separate collection or add after the loop"
     /// Reads [`null_discharge_subject`], the one home for what a discharge looks like, which
     /// [`lhs_base_var`] also consults — so "which place was this discharge reading?" and "which
     /// binding does a write through a discharge reach?" cannot drift apart.  That home also
-    /// declines loft#980's variant-field guard, the OTHER `if` that reaches a left-hand side:
+    /// declines the variant-field guard, the OTHER `if` that reaches a left-hand side:
     /// its then arm is the receiver rather than a place, so a guard reached with the flag set
-    /// by a `?` elsewhere in the same left-hand side is left alone instead of peeled into
-    /// (loft#1211).
+    /// by a `?` elsewhere in the same left-hand side is left alone instead of peeled into.
     fn peel_place_discharge(to: &Value, data: &crate::parser::Data) -> Option<Value> {
         null_discharge_subject(to, data).cloned()
     }
@@ -4573,7 +4571,7 @@ use a separate collection or add after the loop"
     /// answer; a vector element write addresses an EXISTING slot, and on the null path there is
     /// no element either side of the peel.  A struct-field walk (`OpGetField`) is excluded on
     /// the rule's own grounds — `h.i?.x = …` has no "build the empty one first" on its null
-    /// path, which is why loft#1211 resolves it through [`lhs_base_var`] instead.
+    /// path, which is why it is resolved through [`lhs_base_var`] instead.
     ///
     /// Reads [`null_discharge_subject`], the one home for what a discharge looks like, so this
     /// and the whole-place spelling cannot drift apart about which shapes carry one.
@@ -4647,7 +4645,7 @@ use a separate collection or add after the loop"
     #[allow(clippy::too_many_arguments)]
     /// Every assignment form routes through here; the body is
     /// [`Self::parse_assign_op_inner`], and this wraps it with the linked-group
-    /// maintenance a whole-vector field write skips (loft#1152 — see
+    /// maintenance a whole-vector field write skips (see
     /// [`Self::group_reindex_after_vector_write`]).
     /// Is the place `to` a slot declared NON-null, reached through a vector element?  Two
     /// shapes: the element itself (`parent` is the vector, its content says whether the slot
@@ -4763,7 +4761,7 @@ use a separate collection or add after the loop"
     }
 
     /// Pass 1 — what each `&` link is bound to and whether it is written whole
-    /// ([`Parser::slot_links`], loft#2433).
+    /// ([`Parser::slot_links`]).
     fn note_slot_link(&mut self, op: &str, to: &Value, rhs: &Value) {
         if !self.first_pass || op != "=" {
             return;
@@ -4848,7 +4846,7 @@ use a separate collection or add after the loop"
             && self.data.on_size_cycle(d)
     }
 
-    /// `@FR-B-Ref-Write` (loft#2433) — a `&` bind of `var` to an out-of-line field: the link
+    /// `@FR-B-Ref-Write` — a `&` bind of `var` to an out-of-line field: the link
     /// keeps the FIELD in a slot local, set before the bind's statement, and views the record
     /// the field holds through it.  Only for a link bound to such fields alone and written
     /// whole somewhere, or handed to a `&` parameter of a type held out of line: a whole write
@@ -5125,7 +5123,7 @@ use a separate collection or add after the loop"
         *code = self.cl("OpCreateStack", &[Value::Var(cell)]);
     }
 
-    /// `@FR-B-Ref-Write` (loft#2433) — a WHOLE write through a link to an out-of-line field
+    /// `@FR-B-Ref-Write` — a WHOLE write through a link to an out-of-line field
     /// (`cur = cur.right`, `cur = null`) writes the field the link names, then views what the
     /// field holds now.  Without the slot the write rebound the local and the field kept its
     /// record.  A link also bound to a whole variable has no one place for the write, and is
@@ -5199,7 +5197,7 @@ use a separate collection or add after the loop"
 
     /// `p = (a, b)` where `p` is a `&(…)` link: `@FR-B-Ref-Uniform` makes a `&τ` written exactly
     /// as a `τ` is, so the whole value is written THROUGH the link — each element into the
-    /// caller's tuple, as `p.0 = a; p.1 = b` writes it (loft#1673).  The right-hand side is
+    /// caller's tuple, as `p.0 = a; p.1 = b` writes it.  The right-hand side is
     /// evaluated into a temporary first, so `p = (p.1, p.0)` swaps.  Both representations
     /// `(T-Ref-Rep)` gives the link write the same way: a STACK-backed tuple through `TuplePut`,
     /// a `__tuple<…>` RECORD through its fields (`set_field`, what `p.i = v` lowers to there).
@@ -5338,7 +5336,7 @@ use a separate collection or add after the loop"
         matches!(self.vars.declared_type(v).base(), Type::RefVar(_))
             || self.vars.is_store_text_link(v)
             || self.vars.is_amp_container_link(v)
-            // A link to an out-of-line field writes the field (loft#2433).
+            // A link to an out-of-line field writes the field (`@FR-B-Ref-Write`).
             || self.slot_vars.contains_key(&(self.context, v))
             || (matches!(tp, Type::Vector(..)) && {
                 // A scan rather than a keyed lookup: the key is an owned `String`, and building
@@ -5350,7 +5348,7 @@ use a separate collection or add after the loop"
             })
     }
 
-    /// `@FR-B-Ref-StoredRef` / `@FR-B-Ref-Reshape` (loft#2166) — a `&` reached a record place
+    /// `@FR-B-Ref-StoredRef` / `@FR-B-Ref-Reshape` — a `&` reached a record place
     /// that is not a stored reference: a plain record field, an element, a tuple member.  Such
     /// a place holds the record itself, so a link has nothing to bind there, and loft refuses
     /// it rather than copying in its place.  The struct literal and the assignment both ask
@@ -5473,8 +5471,7 @@ use a separate collection or add after the loop"
         let f_type = &place_tp;
         // `x = ;` and `x += ;` — an assignment with no value.  The right side parsed as
         // nothing, so `x = ;` silently bound null and `x += ;` compiled to a program whose
-        // later output vanished (loft#1800's library parser met it: the compiler accepted
-        // what no grammar of loft allows).
+        // later output vanished: the compiler accepted what no grammar of loft allows.
         if self.preset_rhs.is_none() && self.operand_absent() {
             diagnostic!(self.lexer, Level::Error, "Expected a value after `{op}`");
             // A stray `?` (`k = ? 4`) is read past, and a binary operator (`k = or true`)
@@ -5502,9 +5499,9 @@ use a separate collection or add after the loop"
                 Some(Type::Optional(Box::new(f_type.clone())))
             }
             // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
-            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?` (loft#1450),
+            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
             // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
-            // absent keyed destination is materialised by the write itself (loft#1213), which
+            // absent keyed destination is materialised by the write itself, which
             // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
             // into the place, the receiver's `?` left the target unrecognised as one and the
             // write lowered to a READ, losing it in silence.
@@ -5542,7 +5539,13 @@ use a separate collection or add after the loop"
         self.last_forward_call = None;
         self.last_forward_value = None;
         self.assign_rhs_link = false;
+        let unresolved_mark = self.pass1_unresolved;
         let tp = self.parse_assign_op_inner(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        if op == "="
+            && let Value::Var(dst) = to.unspan()
+        {
+            self.note_unresolved_bind(*dst, unresolved_mark);
+        }
         // `@FR-B-Ref-Write` — a `&` RECORD link (`l = &h.a`) is written through by every value
         // not spelled with a `&` (`towards_set`), and that write reads the binding.  Only the
         // parsed value says which it was, so it is asked here, after the parse, and the earlier
@@ -5699,7 +5702,7 @@ use a separate collection or add after the loop"
         // 2 gives a variable of its own once it knows the type (`rebind_after_block`).
         // Joined here, the ENDED binding's variable was widened between the passes: pass 2
         // then met a `τ?` variable and a `τ?` value, saw no difference to split on, and the
-        // ended block's own non-null bind read as nullable (loft#2485).
+        // ended block's own non-null bind read as nullable.
         if self.late_join_ended.take() == Some(*v) {
             self.last_forward_call = None;
             return;
@@ -5733,7 +5736,7 @@ use a separate collection or add after the loop"
     /// Does a slot of type `slot` take a value whose non-null base is `base` — the same
     /// type, or (`@FR-C-Var`) a VARIANT of the slot's enum?  The question `@FR-N-Store` asks
     /// before it reports a nullable write: a `Circle?` stored into a `Shape` slot is the same
-    /// breach as a `Shape?` is, and reading only equality left it unreported (loft#1720).
+    /// breach as a `Shape?` is, and reading only equality left it unreported.
     fn slot_takes_base(&self, slot: &Type, base: &Type) -> bool {
         slot.is_equal(base)
             || matches!(
@@ -5742,7 +5745,7 @@ use a separate collection or add after the loop"
             )
     }
 
-    /// loft#1862, `@FR-L-CapRebind` — the mint a keyed whole-value rebind of local `v` owes:
+    /// `@FR-L-CapRebind` — the mint a keyed whole-value rebind of local `v` owes:
     /// `if <a closure record built over v still holds v's store> { fresh store for v }`.
     ///
     /// `(L-CapRebind)`: a rebind is not a mutation-through, so a record keeps the store it was
@@ -5816,7 +5819,7 @@ use a separate collection or add after the loop"
             let tp = self.vars.tp(self.vp_declared(tv)).source_name(&self.data);
             self.vp_report(&kind, tv, &tp);
         }
-        // loft#2441 — a field the variants lay out at different offsets is READ through the
+        // A field the variants lay out at different offsets is READ through the
         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
         // refused rather than landing in another field's bytes.
         if let Value::Block(bl) = to.unspan()
@@ -6011,13 +6014,13 @@ use a separate collection or add after the loop"
         // …and note a whole-value rebind of a CAPTURE here for the same reason: this is the
         // point that still knows the assignment replaces the whole binding.  By the time the
         // lambda closes, a vector rebind is a clear plus appends and the `Value::Set` that
-        // said so is gone (loft#1281).
+        // said so is gone.
         self.note_captured_rebind(var_nr, op);
         // Save parent struct type before the RHS parse overwrites parent_tp.
         let lhs_parent_tp = parent_tp.clone();
         // …and, for the same reason, the attribute a `fn(…)` field read on the LEFT came
         // from: the RHS parsed below may itself read a fn-ref field (`a.f = b.g`) and
-        // would leave that attribute behind instead (loft#1072).
+        // would leave that attribute behind instead.
         let lhs_fn_attr = self.fn_ref_read_attr.take();
         // #330: `x = x` is the identity — emit nothing.  Letting it through
         // produced a deep-copy-onto-self whose pre-Set free released the
@@ -6063,7 +6066,7 @@ use a separate collection or add after the loop"
             }
             self.lexer.revert(link);
         }
-        // @P277 — `local_keyed += [literal]`.  Without this branch, the
+        // `local_keyed += [literal]`.  Without this branch, the
         // RHS parse below descends into `parse_vector` (vectors.rs:1372)
         // which at line ~1434 calls `change_var_type(vec, Vector<T>, …)`
         // and fires "Variable 'x' cannot change type from sorted<…> to
@@ -6079,7 +6082,7 @@ use a separate collection or add after the loop"
         // we cannot do that here because the LHS-local path errors out
         // before reaching it.
         //
-        // loft#1233 — a keyed collection CAPTURED into a closure is a destination this
+        // A keyed collection CAPTURED into a closure is a destination this
         // branch owns too.  It is reached through an `OpGetDbRef` of the closure record
         // rather than by name, so `var_nr == u16::MAX` and the local gate alone skipped it.
         // The RHS then parsed as a free-standing `[…]`, which against a keyed hint builds a
@@ -6118,7 +6121,7 @@ use a separate collection or add after the loop"
             }
             // `(I-Comp)` — `h += [for …]` cannot know a record's key before its body runs: it
             // is built as the `vector<E>` value it is and each record filed by its key, the
-            // route `h += <vector>` takes (loft#1237, @PLN236 P4-D18).
+            // route `h += <vector>` takes (@PLN236 P4-D18).
             if self.lexer.peek_token("for") {
                 self.lexer.revert(before);
                 let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
@@ -6293,7 +6296,7 @@ use a separate collection or add after the loop"
         // where a leading `&` binds a reference, so open the head there.  A COMPOUND
         // assignment (`b += &a`) is excluded on purpose: it mutates `b`, it does not
         // give `b` a reference type, so it is not a bind site.
-        // `@FR-B-Ref-StoredRef` (loft#2166) — a FIELD or ELEMENT place of a record type is
+        // `@FR-B-Ref-StoredRef` — a FIELD or ELEMENT place of a record type is
         // the struct literal's third `&` position, met on an assignment: `d.r = &p`.  Open the
         // field head, so the `&` is read as the literal reads it; whether the place honours
         // the link (a `reference<τ>` field) or refuses it (a place holding the record itself)
@@ -6359,7 +6362,7 @@ use a separate collection or add after the loop"
         };
         // A TEXT place's `+=` appends a rendering, so a bracket literal on its right is a
         // vector of its own (`t += [1, 2]` appends "[1,2]", as `t + [1, 2]` does), never a
-        // list built into the text (loft#1827).
+        // list built into the text (`(E-Asgn-Compound)`).
         let compound_record = op != "="
             && (matches!(
                 place_tp.base(),
@@ -6399,7 +6402,7 @@ use a separate collection or add after the loop"
         let prev_target = std::mem::replace(&mut self.assign_target, build_into);
         let prev_replaces = std::mem::replace(&mut self.assign_replaces, op == "=");
         let prev_snapshot_len = std::mem::take(&mut self.build_snapshot_len);
-        // A whole write through a `&(…)` link (`p = (…)`, loft#1673) expects the TUPLE the link
+        // A whole write through a `&(…)` link (`p = (…)`) expects the TUPLE the link
         // names, member by member, so a list literal for a `hash` member is built as that hash
         // exactly as it is for a tuple local declared with the same type.  Expected as the link
         // itself, the literal had no member types to steer it.
@@ -6521,7 +6524,7 @@ use a separate collection or add after the loop"
             );
             s_type = Type::Never;
         }
-        // `@FR-B-Ref-StoredRef` (loft#2166) — the `&` a record place was handed, resolved as
+        // `@FR-B-Ref-StoredRef` — the `&` a record place was handed, resolved as
         // the struct literal resolves it: a `reference<τ>` field (the pointer marker) holds
         // the link, so the write below stores the source's DbRef exactly as `d.r = p` does
         // and the `&` is consumed here; any other record place holds the record itself, so
@@ -6592,7 +6595,7 @@ use a separate collection or add after the loop"
         // already; the synth arrives in pass 2, after `fill_all`).  Left as the slot's
         // spelling, the binding took whichever spelling parsed LAST and the other assignment's
         // value went in unconverted: `x = y; x = o.opt` read the pointer `y` as a tagged record
-        // and freed its store, `x = o.opt; x = y` wrote `x.n` onto the tag byte (loft#1367).
+        // and freed its store, `x = o.opt; x = y` wrote `x.n` onto the tag byte.
         // A `&` link keeps the slot (it IS the slot), and a field or element TARGET is a
         // slot-to-slot copy with its own lowering — a plain local target only.
         if op == "=" && !self.amp_pending && matches!(to.unspan(), Value::Var(_)) {
@@ -6684,7 +6687,7 @@ use a separate collection or add after the loop"
         // becomes the tuple of its member reads and `tuple_member_owned_copy` gives each heap
         // member a frame-local backing, so both backends bind an INDEPENDENT value.  A bind
         // used to copy the tuple's stack words, and a heap member's word is a handle, so
-        // `u = t; t.0 += [9]` grew `u.0` too (loft#1361).  A local TARGET only (a field or
+        // `u = t; t.0 += [9]` grew `u.0` too.  A local TARGET only (a field or
         // element write has its own lowering), never a `&` link, and a parameter source copies
         // like every plain bind off a parameter does.
         if op == "="
@@ -6704,7 +6707,7 @@ use a separate collection or add after the loop"
             && let Type::Tuple(elems) = s_type.base().clone()
             && elems.iter().any(|e| !crate::data::is_scalar(e.base()))
         {
-            // loft#1689 — the same bind with a tuple-typed FIELD or ELEMENT as its source:
+            // The same bind with a tuple-typed FIELD or ELEMENT as its source:
             // `t = k.p` reads the field as the tuple of its member reads
             // (`(OpGetInt(k, 8), OpGetField(k, 16, …))`), so it never matched the `Var` arm
             // above and bound the record's own members — a vector member was a second name
@@ -6715,7 +6718,7 @@ use a separate collection or add after the loop"
             // were copied, or are fresh, when it was parsed).  A COPY, not the `(H-Move)`
             // above: the record keeps its members.  An element of a `vector<(…)>` arrives
             // unboxed (`{ __ref = v[i]; (member reads off __ref) }`), and its members are the
-            // element record's own, so they take the same copy inside the unbox (loft#1698).
+            // element record's own, so they take the same copy inside the unbox.
             let mut types = elems.clone();
             let mut members = unboxed_members(code)
                 .map(std::mem::take)
@@ -6756,7 +6759,7 @@ use a separate collection or add after the loop"
             // and `w: (integer, Entity) = (1, IceWall { … })` is the `__tuple<integer,Entity>`
             // a `&(integer, Entity)` names.  Minted from the literal it was
             // `__tuple<integer,IceWall>`, and the call was refused, as was a later
-            // `w.1 = Fireball { … }` (loft#1531).  `f_type` is pass 1's answer: the declared
+            // `w.1 = Fireball { … }` (`@FR-T-Ref-Rep`).  `f_type` is pass 1's answer: the declared
             // tuple on a first bind, the record itself on a rebind.  A member the local does
             // not accept keeps the literal's types, so the bind's own check still refuses it.
             let local: Option<Vec<Type>> = match f_type.base() {
@@ -6774,7 +6777,7 @@ use a separate collection or add after the loop"
             let got = types.clone();
             // An integer member takes the local's declared width whatever the literal's: the
             // store of the value into it is the narrowing every integer store is
-            // (`@FR-L-Narrow`), checked where the member is written (loft#1883).
+            // (`@FR-L-Narrow`), checked where the member is written.
             let types = match local {
                 Some(want)
                     if want.len() == got.len()
@@ -6838,7 +6841,7 @@ use a separate collection or add after the loop"
         // arrives with `s_type` already coerced to the annotation's target, so an unpeeled
         // test saw no vector, took the whole vector COPY lowering, and still left the
         // variable carrying the annotation's `RefVar` over a value — the interpreter then
-        // read the vector's buffer as a stack ref and panicked (loft#1371).
+        // read the vector's buffer as a stack ref and panicked.
         let amp_source = match &s_type {
             Type::RefVar(inner) => inner.base(),
             other => other.base(),
@@ -6850,7 +6853,7 @@ use a separate collection or add after the loop"
         // kinds took the deep-copy path instead: `a = &h` gave `a` its own store and
         // `OpReplaceKeyed`-copied `h` into it, so the two were independent from the bind on
         // and a write through either was invisible to the other.  From an EMPTY collection
-        // that reads as "the alias drops every append" (loft#1433), which is what it was
+        // that reads as "the alias drops every append", which is what it was
         // filed as; `len` through the ALIAS is what says the append landed somewhere.
         let amp_collection_bind =
             op == "=" && self.amp_pending && crate::parser::vectors::is_collection(amp_source);
@@ -6864,7 +6867,7 @@ use a separate collection or add after the loop"
         // base emit the same ops and BOTH alias, so nothing downstream can tell the live link
         // from the plain view that `(B-View)` may quietly copy.  The view-materialise walk
         // needs exactly that distinction to spare a link naming a whole container from its
-        // own container's growth (loft#1543).
+        // own container's growth.
         //
         // A fact of its own rather than `set_amp_link`: that flag is scoped to a struct-typed
         // projection and its readers are shaped that way, so widening it would change which
@@ -6898,7 +6901,7 @@ use a separate collection or add after the loop"
             // It is sound here for the reason the clause above now establishes: a collection
             // link reaches `(B-Ref-Reshape)`, so it can never be quietly downgraded to a copy,
             // and the field it named at the bind is the field it still names at every write.
-            // That is exactly what loft#1662 showed a MATERIALISED binding cannot promise — the
+            // That is exactly what a MATERIALISED binding cannot promise — the
             // write, spelled against the field, could not follow the copy — so the two halves
             // had to land together or not at all.
             if let Some(parent) = self.field_read_parent_type(code) {
@@ -6907,7 +6910,7 @@ use a separate collection or add after the loop"
                     .insert(var_nr, (code.clone(), parent));
             }
         }
-        // loft#1371 — the share aliases element writes and appends, but a WHOLE-VALUE write
+        // The share aliases element writes and appends, but a WHOLE-VALUE write
         // (`pe = [2, 2]`) would mint a fresh store and re-point `pe` at it, leaving the
         // source untouched with nothing said.  Name the local here so `create_vector` clears
         // the SHARED store and refills it in place instead — `@FR-B-Ref-Write`, and the
@@ -6920,7 +6923,7 @@ use a separate collection or add after the loop"
             // source's `DbRef`, and a fresh backing on either side re-points one of them: with
             // only the link registered, `q = &v; v = [7, 8, 9]` left `q` on the store `v` held
             // AT THE BIND — `len(q)` answered 2 where `v` answered 3, on both backends and
-            // with nothing said (loft#1392).  Registering the source makes its rebuild clear
+            // with nothing said.  Registering the source makes its rebuild clear
             // and refill the shared store in place, which is what every other spelling of the
             // link already does: a `&` to a struct or a text local follows a rebind through
             // `OpCreateStack`, and a link to a FIELD follows one because a field rebuild is
@@ -7013,7 +7016,7 @@ use a separate collection or add after the loop"
             // no lowering at all — `b = &a` silently COPIED the tuple (B-Ref-Alias says
             // it must LINK), and `b: &(integer, integer) = a` typed `b` as a reference
             // over a value, so the interpreter read an element as a store index and
-            // `--native` handed the user a raw `E0308` (D-tup-2).
+            // `--native` handed the user a raw compile error (D-tup-2).
             // @FR-B-Ref-Uniform — the link is carried by the TYPE, and the source's type
             // kind does not narrow which sources may have one: a `&` local bind takes the
             // SAME `RefVar(τ)` + `OpCreateStack(src)` form for every τ the `&` PARAMETER
@@ -7021,8 +7024,8 @@ use a separate collection or add after the loop"
             // Asked for `Reference | Tuple` alone, a TEXT source reached no lowering at
             // all: the `&` was dropped and the bind COPIED, so neither a read nor a write
             // crossed the link, and the annotated spelling (`pc: &text = c`) typed the
-            // variable as a link over a value and read the buffer as a stack ref
-            // (loft#1371).  A VECTOR source keeps the DbRef share below — it aliases the
+            // variable as a link over a value and read the buffer as a stack ref.
+            // A VECTOR source keeps the DbRef share below — it aliases the
             // element writes and the appends already — and only its whole-value write
             // needs the link.  A STRUCT-ENUM source is a heap record like a struct's, and the
             // `&` parameter carries it; left out of this list its local `&` was dropped and
@@ -7140,7 +7143,7 @@ use a separate collection or add after the loop"
             // (`formal/binding.md` D-bind-41).
             // A COLLECTION source is not a link copied: a `&vector` / `&hash` PARAMETER names
             // the caller's handle, and a link to it SHARES that handle, the lowering
-            // `amp_collection_bind` takes (loft#2424).  Copied as a link, both spellings broke.
+            // `amp_collection_bind` takes (`@FR-B-Ref-Alias`).  Copied as a link, both spellings broke.
             let link_src = match *code.unspan() {
                 Value::Var(src)
                     if matches!(self.vars.tp(src).base(), Type::RefVar(_))
@@ -7170,7 +7173,7 @@ use a separate collection or add after the loop"
                 amp_unlowered = false;
                 self.record_heap_member_link(t, i);
                 // A link to a text member of a by-value PARAMETER can write it: the parameter
-                // takes its owned copy first (loft#1278), and on this pass the link names it.
+                // takes its owned copy first (`@FR-F-ParamTuple`), and on this pass the link names it.
                 let mut t = t;
                 if let Type::Tuple(elems) = self.vars.tp(t).base()
                     && elems
@@ -7297,7 +7300,7 @@ use a separate collection or add after the loop"
                 // uniform RefVar deref (`OpGet*/OpSet*(c,0)`), and native keys its
                 // pointer construction off this `OpGetField`/`OpGetVector` value — so no
                 // per-variable flag is needed and the link survives an IR snapshot.
-                // loft#1372 — a NULLABLE scalar place links like its non-null twin:
+                // A NULLABLE scalar place links like its non-null twin:
                 // `Optional(τ)` shares `τ`'s storage, so the same `OpGet*/OpSet*(c, 0)`
                 // deref serves it and the null rides the slot's own sentinel.  This site
                 // used to decline it (D-bind-17).
@@ -7311,7 +7314,7 @@ use a separate collection or add after the loop"
         // `RefVar` over the bare `DbRef`, every read went through a deref with nothing behind
         // it — the write was lost on the interpreter, a field panicked, and `--native` did not
         // compile.  A tuple place arrives read WITH its address (`tuple_unbox`), and the link
-        // names that record (`@FR-T-Ref-Src`, loft#1883).
+        // names that record (`@FR-T-Ref-Src`).
         let mut place_linked = false;
         if amp_unlowered {
             let place = Self::stored_tuple_dest(code).unwrap_or_else(|| code.clone());
@@ -7414,8 +7417,8 @@ use a separate collection or add after the loop"
         // param.  INERT: nothing reads it yet (step 3, the refusal, is what will).
         //
         // Through `base()`: a `&` onto a KEYED point lookup (`c = &s[30]`) sources an
-        // `Optional(Reference(E))` once `@FR-Col-Lookup` gives the lookup its `?`
-        // (loft#1450), and the bare spelling answered no — so the marker was never set and
+        // `Optional(Reference(E))` once `@FR-Col-Lookup` gives the lookup its `?`,
+        // and the bare spelling answered no — so the marker was never set and
         // every `is_amp_link` reader downgraded the link to a copy in silence.  Measured:
         // `c = &s[30]; c.key = 5` fell from `B-Ref-Reshape`'s REFUSAL to the copy-out
         // advice, which is @PLN130 F9's explicit "the alternative is not a lesser `&`, it
@@ -7503,7 +7506,7 @@ use a separate collection or add after the loop"
                 ls.splice(0..0, copies);
             }
         }
-        // @P376 — POISON an errored whole-RHS that resolves to `Unknown` (pass 2)
+        // POISON an errored whole-RHS that resolves to `Unknown` (pass 2)
         // so the assigned variable doesn't cascade.  In the final pass an Unknown
         // whole-RHS is always an unresolved-name error — an undefined variable
         // (`p = qqq`), an undefined function (`p = nofn(1)`), or an unknown
@@ -7592,11 +7595,10 @@ use a separate collection or add after the loop"
         // Convert untyped null to typed null for scalar assignments (not collections).
         // `is_dbref`, not a spelled list: the list this used to carry named six heap kinds
         // and not `spatial` or `trie`, so `g.sp = null` took the SCALAR sentinel path —
-        // found when @FR-N-Store's one home started asking here (the drifted-deny-list
-        // shape QUALITY-history.md § Design P8 records).  The store face asks the bare-null half
+        // found when @FR-N-Store's one home started asking here.  The store face asks the bare-null half
         // for the scalar slot; a HEAP slot's `= null` is asked where it LOWERS, which is the
-        // only place the five things that spelling can mean are told apart (loft#1404 —
-        // `Parser::copy_ref`).
+        // only place the five things that spelling can mean are told apart
+        // (`Parser::copy_ref`).
         // A `&` link to a record is no scalar slot either: a whole `null` through it is refused
         // as a retype of the link (`Variables::change_var_type`), so there is no store to warn
         // about — and pass 1 refuses it before this pass runs when the record is declared above
@@ -7629,7 +7631,7 @@ use a separate collection or add after the loop"
             // Use the LHS target's parent type saved BEFORE the RHS parse — the RHS
             // parse above overwrites `parent_tp` (to the RHS's last field-access type),
             // which made a write like `arr[i] = … + e.const_field` falsely resolve to
-            // the RHS struct and flag its const/key field (@PLN40 false positive).
+            // the RHS struct and flag its const/key field, a false positive.
             // `skip_validate` is set when the F2 place-once hoist already validated the
             // ORIGINAL place (the hoist rewrites `to` to a temp, hiding its const base).
             self.validate_write(to, &lhs_parent_tp, op);
@@ -7642,12 +7644,12 @@ use a separate collection or add after the loop"
         // structurally: a coroutine `yield`-driven iter does NOT carry a
         // `Value::Iter(_, _, Block(_), _)` shape — its `next` is the
         // resume-call.  Materialise only when the `next` is a Block (the
-        // slice / range / collection-iteration shape).  (@P287)
+        // slice / range / collection-iteration shape).
         // `@FR-Slice-Value` — a slice reached through a block's TAIL (`b = { src[1..3] }`) is
         // the fresh vector the bare spelling binds.  The routes below recognise only a bare
         // `Value::Iter`, so the block's iterator reached the scopes pass outside the loop its
-        // `break` belongs to — an internal compiler error on both backends (loft#2084; the
-        // `if`-arm spelling was loft#1941).  Materialised through the one home for the
+        // `break` belongs to — an internal compiler error on both backends, as was the
+        // `if`-arm spelling.  Materialised through the one home for the
         // coercion, it binds as any vector does.
         // `@FR-B-Ref-Uniform` — a `&vector` destination takes a bare slice the same way: its `=`
         // is a whole-value write-back (below), so the slice is first the fresh vector it binds.
@@ -7676,7 +7678,7 @@ use a separate collection or add after the loop"
         // slice / range / collection-iter shape we can materialise into a
         // vector via the per-element record-allocator loop.  Coroutine
         // iters have a different `next` shape (resume-call) and don't
-        // match.  (@P287)
+        // match.
         let materialisable_iter_shape = matches!(code,
             Value::Iter(_, _, n, _) if matches!(n.as_ref(), Value::Block(_)));
         // Recover the element type from either s_type or the iter's annotation.
@@ -7688,11 +7690,11 @@ use a separate collection or add after the loop"
         } else {
             None
         };
-        // @P390 — `v = v[a..b]` self-slice-assign.  The plain materialise emits
+        // `v = v[a..b]` self-slice-assign.  The plain materialise emits
         // `OpClearVector(var)` BEFORE the loop reads `v[i]` from the SAME record,
         // so every element reads back null (length preserved, values lost).  When
         // the slice source IS this variable, route through a temp local first (the
-        // proven @P287 struct-field pattern), then `OpClearVector + OpAppendVector`
+        // proven struct-field pattern), then `OpClearVector + OpAppendVector`
         // on the destination — the temp breaks the alias.  Scoped to TRUE aliasing
         // (`ir_mentions_var`) so the non-aliased `t = v[a..b]` keeps the direct
         // fast path; `+=` never clears, so it stays on the direct path below too.
@@ -7828,7 +7830,7 @@ use a separate collection or add after the loop"
         // #409 fixed the loft-WRAPPER shape at the return site; a direct
         // call has no wrapper, so materialise HERE at the assignment: mint
         // the local's own `vector_db` buffer and COPY the foreign return
-        // into it (the clear+append delivery the @P390 / @P287 paths use),
+        // into it (the clear+append delivery the self-slice and struct-field paths use),
         // so by the `+=` the local is shaped like any owned vector and
         // appends in place.  A `#native` decl is `code()==Null &&
         // !native().is_empty()`; an empty `native()` is a builtin op (e.g.
@@ -7938,7 +7940,7 @@ use a separate collection or add after the loop"
             *code = Value::Insert(ls);
             return Type::Void;
         }
-        // @P287 — same materialisation, but the LHS is a struct field
+        // Same materialisation, but the LHS is a struct field
         // (`s.v = slice`) so var_nr is u16::MAX.  Three-step lower:
         //  (1) allocate a temp local vector,
         //  (2) materialise the iterator into the temp via the existing
@@ -8001,7 +8003,7 @@ use a separate collection or add after the loop"
         // the "cannot change type from sorted<…> to T" diagnostic that
         // would otherwise reject this shape.
         //
-        // @PLAN52 cluster IV-Vec-nested-field-push (2026-05-30): Vector
+        // Vector
         // LHS REMOVED from this branch.  Vector `+= elem` is ambiguous
         // with concat for nested-vector cases (`vec<vec<T>> += vec<T>` —
         // bare element type matches both element_type AND a sub-shape of
@@ -8034,7 +8036,7 @@ use a separate collection or add after the loop"
                 return Type::Void;
             }
         }
-        // @PLAN52 cluster IV-Vec-nested-field-push (2026-05-30): strict
+        // Strict
         // rule — VECTOR `+= elem` (bare element) is rejected.  Use
         // `+= [elem]` to push a single element, or `+= other_vec`
         // (typeof must equal LHS) to concatenate.  This eliminates the
@@ -8049,14 +8051,14 @@ use a separate collection or add after the loop"
         // *"Variable 'v' cannot change type from vector<integer>? to integer"* for a
         // local, *"No matching operator 'Add'"* for a field, neither of which mentions
         // `+= [elem]`.
-        // loft#1221 — "is the source ONE element of this vector" is asked of the same home the
+        // "is the source ONE element of this vector" is asked of the same home the
         // append routes ask (`holds_element`), because the element type has more than one
         // spelling and a bare `is_equal` knows only the first.  @FR-C-Var makes a VARIANT an
         // element of a vector over its enum, so `b.items += Named { … }` is a bare element
         // append and owes the reader this message.  Asked with `is_equal` it was none of the
         // routes' business: `Reference(Named)` and `Enum(Tagged, …)` read as unrelated, the
         // statement fell past every branch, and the generic path grew the vector by THREE.
-        // loft#1223 — the SOURCE is read through `.base()` for exactly the reason @PLN25 gave
+        // The SOURCE is read through `.base()` for exactly the reason @PLN25 gave
         // for the destination one paragraph up: the rule is a blanket requirement on the
         // SPELLING, and `τ?` occupies τ's storage plus one reserved null, so nullability does
         // not decide whether a bare element is ambiguous with a concat.  Asked unpeeled, the
@@ -8068,7 +8070,7 @@ use a separate collection or add after the loop"
         // The two questions stay separate and both still reach the reader: this one says WRITE
         // THE BRACKETS, and `(N-Store)` below says the value may be null where a non-null is
         // expected.  The cure named here (`+= [n]`) earns that warning on its own.
-        // loft#1445 — and the destination is read through `peel_link` for the reason
+        // And the destination is read through `peel_link` for the reason
         // @PLN25 gives one paragraph up about `?`: the ambiguity is a fact about the
         // SPELLING of the append, and `&τ` records how the vector is reached, never what
         // it is.  Read through `base`, the `&vector<τ>` twin of this exact statement was
@@ -8095,7 +8097,7 @@ use a separate collection or add after the loop"
             *code = Value::Insert(Vec::new());
             return Type::Void;
         }
-        // @PLN25 (N-Store), loft#1210 — an UN-DISCHARGED nullable source appended to a
+        // @PLN25 (N-Store) — an UN-DISCHARGED nullable source appended to a
         // non-null collection.  `(N-Store)` rejects storing `e:τ?` into a `τ` slot, and the
         // rule is already enforced one place-kind over: the same store into a dense LOCAL is
         // refused with a message naming both cures.  A FIELD destination asked nobody, so the
@@ -8117,7 +8119,7 @@ use a separate collection or add after the loop"
         // `base` the link stayed on, so a `&hash<τ[k]>` was not a collection to any of these
         // routes: `c += [rec]` fell past all of them to the generic assignment and was
         // refused as *"cannot change type from &hash<Row,["id"]> to vector<Row>"*, naming a
-        // vector the program never wrote (loft#1445).
+        // vector the program never wrote.
         //
         // ⚠ The peel belongs at the DESTINATION as well as at the predicate, and a build that
         // does one without the other is worse than neither.  Teaching only `is_keyed` /
@@ -8164,7 +8166,7 @@ use a separate collection or add after the loop"
             self.convert_admitting(code, &s_type, &peeled);
             s_type = peeled;
         }
-        // loft#1215 — the append routes below are a partial list, and nothing said so.  A
+        // The append routes below are a partial list, and nothing said so.  A
         // source that matches none of them used to reach whichever route tests LEAST: the
         // vector single-element push, which compares its source with the element type
         // nowhere and writes whatever it is handed as one element.  A `float` came back as
@@ -8190,7 +8192,7 @@ use a separate collection or add after the loop"
         // element slot has a reading for, and the routes below have handled it since long
         // before this check: `c += null` appends one absent element, at a nullable element
         // type and at a dense one alike.  Whether it may occupy a DENSE slot is `(N-Store)`'s
-        // question and belongs to loft#1232, not to a routing refusal.
+        // question, not a routing refusal's.
         //
         // Measured the hard way: without this clause the classifier called `null` `Unrelated`
         // at every element type and refused four shapes the parent accepts — which broke the
@@ -8237,7 +8239,7 @@ use a separate collection or add after the loop"
             // kind, it copies rather than rebinds, and it must stay.
             //
             // ...and only when the source NAMES a collection.  `append_source` answers with
-            // TYPES, and a keyed literal is built THROUGH its destination (loft#703), so
+            // TYPES, and a keyed literal is built THROUGH its destination, so
             // `t.0 += [E { … }]` at a TUPLE ELEMENT reports the destination's own type and
             // reads as `Whole`.  That is a one-element append, not a merge — the three place
             // kinds above never reach here because they parse the literal per element first,
@@ -8264,7 +8266,7 @@ use a separate collection or add after the loop"
             if kind == crate::parser::vectors::AppendSource::Unrelated
                 && matches!(s_type.base(), Type::Never)
             {
-                // A source poisoned by a reported error (@P376) is not a second one.
+                // A source poisoned by a reported error is not a second one.
                 *code = Value::Insert(Vec::new());
                 return Type::Void;
             }
@@ -8275,7 +8277,7 @@ use a separate collection or add after the loop"
                 // deliberately NOT offered is "the whole collection, to concatenate" at a
                 // KEYED destination: `d.h += other_h` between two `hash<E[k]>` is itself a
                 // silent drop, and a refusal whose cure is broken sends the reader to a dead
-                // end — that one is loft#1221, the routes that drop an ADMISSIBLE source.
+                // end — that one is the routes that drop an ADMISSIBLE source.
                 let content = dest.content().source_name(&self.data);
                 diagnostic!(
                     self.lexer,
@@ -8399,7 +8401,7 @@ use a separate collection or add after the loop"
         // tuples.md T-Ref — a linked tuple local IS the record now; pass 1 typed it as the
         // stack tuple, and unboxing the record back to that would undo the representation the
         // link needs.  `f_type` is pass 1's answer for it.
-        // A link to a stored tuple PLACE is that record too (loft#1883).
+        // A link to a stored tuple PLACE is that record too.
         let keeps_record = place_linked
             || var_nr != u16::MAX
                 && self
@@ -8443,7 +8445,7 @@ use a separate collection or add after the loop"
         // local inherited `&τ` itself, and a variable read as an argument gets no stack
         // slot: `w` came out at slot 65535, which surfaced as a wrong answer (`w += […]`
         // appended into nothing), an ICE, or a SIGSEGV depending on what the body did
-        // with it next (loft#772's sibling).
+        // with it next.
         //
         // A bare read of a LOCAL link peels too, to the bare value: `y = e` with `e = &z`
         // copies what the link reads (@FR-B-Copy through @FR-C-Ref), where keeping `&τ` made
@@ -8490,7 +8492,7 @@ use a separate collection or add after the loop"
             }
             _ => s_type,
         };
-        // loft#893 — a wrong-typed FIELD store, reported at the one point every store
+        // A wrong-typed FIELD store, reported at the one point every store
         // form still reaches. The checks further down cover a scalar target only, and
         // a `text` or collection target returns before them, so this is the chokepoint.
         if self.field_store_mismatch(op, var_nr, f_type, &s_type) {
@@ -8513,7 +8515,7 @@ use a separate collection or add after the loop"
                 self.field_store_refusal(&s_type, f_type, None);
             }
         }
-        // loft#1034 — a TUPLE target reaches `convert` too.
+        // A TUPLE target reaches `convert` too.
         //
         // `scalar_target` above lists the types whose annotation drives a conversion, and
         // a tuple is not one of them, so `c: (text?, integer) = ("c0", 3)` never converted
@@ -8589,7 +8591,7 @@ use a separate collection or add after the loop"
         } else {
             s_type
         };
-        // loft#1145 — the other half of loft#915.  That issue gave a `for` loop's VARIABLE
+        // loft#1145 — the other half of the per-loop binding.  That gave a `for` loop's VARIABLE
         // its own binding per loop, so two loops may spell one name at their own element
         // types; a local declared in the BODY kept a single function-wide binding, so the
         // second loop's `e = y` re-typed the first loop's slot and was REFUSED.  #915's own
@@ -8598,10 +8600,10 @@ use a separate collection or add after the loop"
         // the name resolves to whichever loop most recently bound it, exactly as the loop
         // variable does.
         //
-        // ⚠ STRICTLY ADDITIVE, and that is the property the whole cut rests on.  It fires
-        // only where `retype_would_be_refused` says the program is rejected TODAY, so no
-        // program that compiles can change behaviour.  The gate matters: an unconditional
-        // per-loop rebind would break the accumulator idiom — `for … { total = total + x.v }
+        // ⚠ It fires where `retype_would_be_refused` says the program is rejected, where the
+        // two binds differ in absence, and on pass 1 where the ended binding has no type yet
+        // (`loop_split_unforced`) — never between two typed binds that agree.  The gate
+        // matters: an unconditional per-loop rebind would break the accumulator idiom — `for … { total = total + x.v }
         // for … { total = total + 1 }` re-types nothing, so it must keep ONE binding, and a
         // fresh one would read an unwritten slot.  That predicate is conservative on
         // purpose; see its doc for why it is not a second opinion about `change_var_type`.
@@ -8633,7 +8635,14 @@ use a separate collection or add after the loop"
                 .retype_would_be_refused(var_nr, &s_type, &self.data)
                 // A bind that differs from the ended one in absence starts a binding too:
                 // `@FR-N-Join` joins the writes of one binding, not of two loops.
-                || self.vars.rebind_differs_in_absence(var_nr, &s_type))
+                || self.vars.rebind_differs_in_absence(var_nr, &s_type)
+                // Pass 1 cannot type the ended binding yet (it reads a struct or calls a
+                // function declared below), so it cannot tell a refusal from an acceptance.
+                // Bound onto the ended variable, the new binding's type became the ended
+                // one's, and pass 2's first bind of the ENDED binding met it as a type change
+                // (loft#2913).  Splitting there is the statement's split on both passes:
+                // pass 2's `start_loop` hands each loop the binding pass 1 gave it.
+                || self.loop_split_unforced(var_nr))
         {
             // The SOURCE spelling, not the bound one.  A variable already split once is
             // named `e#b1`, and registering the next split under that would key the third
@@ -8674,7 +8683,7 @@ use a separate collection or add after the loop"
         } else {
             f_type
         };
-        // loft#1237 — `keyed_local += <vector VALUE>`, the third place kind of loft#1159's
+        // `keyed_local += <vector VALUE>`, the third place kind of loft#1159's
         // question.  That issue gave a keyed FIELD the route that inserts every record a
         // vector holds, each placed by its own key, and gated it on `var_nr == u16::MAX`.  A
         // keyed LOCAL is the other spelling and reached no route at all: the statement fell
@@ -8687,16 +8696,16 @@ use a separate collection or add after the loop"
         // `(Col-Insert)` is written over `c += [rec, …]` and says a keyed kind places each
         // record by its key.  It does not distinguish how the destination is REACHED, so the
         // local owes the same answer the field gives — the same argument loft#1159 made for
-        // the field and loft#1233 made for the capture.
+        // the field, and the capture owes it too.
         //
         // It has to sit ABOVE `change_var` rather than beside its field twin further down,
         // because for a local the refusal fires first and the twin is never reached.  The
-        // source is validated before this point: loft#1215's classifier answers
+        // source is validated before this point: the source classifier answers
         // `ElementVector` for exactly the vector-of-the-element-type shape and refuses the
         // rest, so reaching here already means the records fit.
         //
         // Claims the statement on BOTH passes — pass 1 must not fall into the refusal either
-        // — and emits only on pass 2, the way @P277's literal interception does.
+        // — and emits only on pass 2, the way the keyed literal interception does.
         //
         // ⚠ The gate is the TYPE SHAPE, and the keyed type-table id is resolved only when
         // emitting.  `keyed_field_kt` reads the element def's `known_type`, which is still
@@ -8812,9 +8821,9 @@ use a separate collection or add after the loop"
         // @FR-N-Store at a PLACE — a field or an element written a nullable value.  A scalar
         // slot is asked at the typed store further down; a `text`, an enum and a record slot
         // never reach it (a text leaves for `assign_text`, the others for `towards_set`'s
-        // copy), so they were written in silence (loft#1720).  A text or plain-enum slot then
+        // copy), so they were written in silence.  A text or plain-enum slot then
         // holds null; a dense record, which has no null to hold, keeps the value it had —
-        // the consequence loft#1404 wrote for a bare `null` there.
+        // the consequence `@FR-N-Store` gives a bare `null` there.
         if op == "="
             && !self.first_pass
             && !matches!(to.unspan(), Value::Var(_))
@@ -8846,7 +8855,7 @@ use a separate collection or add after the loop"
             //   * a text, a plain enum or a POINTER field holds the null;
             //   * a keyed collection's element: absence under a key is a state the collection
             //     has, so a null value removes the key, as `c[k] = null` does (`(Col-Assign)`,
-            //     `(Col-Remove)`, loft#2470);
+            //     `(Col-Remove)`);
             //   * @C163 — a DENSE record or struct-enum slot has no null to hold, so the null is
             //     the slot type's default, as `e?` gives it (`(N-Default)`); a type with no
             //     default refuses the store, as it refuses `e?`.
@@ -8907,14 +8916,14 @@ use a separate collection or add after the loop"
         // displaced was dropped one rebind late (loft-suite `H-Move/1628`, both backends).
         // First, and not last: replacing at every assignment drops what the binding's other
         // assignments contributed — that form freed the caller's vector under a sibling
-        // `t = head_dense(qd)` (loft#1466's dense control, `USE AFTER FREE`).
+        // `t = head_dense(qd)` (`USE AFTER FREE`).
         //
-        // loft#1466 wrote it to drop the guess pass 1 published for a callee it had not read;
+        // It was written to drop the guess pass 1 published for a callee it had not read;
         // pass 2 now starts every list empty (`@FR-O-Borrow-Final`), so no pass-1 entry is left
         // for it to drop, and that cell passes without it.
         //
         // A CALL, and only a call, opens it: that is the producer whose deps are not the
-        // caller's to know, the same bound loft#957 drew for the same reason.  Every other
+        // caller's to know.  Every other
         // right-hand side is made of things pass 1 can already see, and clearing on pass 1's
         // behalf where it was right is how the stdlib stopped loading (`Unknown variable
         // 'result'`) when this was first written as a pass-1 strip.
@@ -8932,7 +8941,7 @@ use a separate collection or add after the loop"
         // recording that is contributed by the `??` materialisation, not by the call at all —
         // so the clear wiped a dep no call-result guess had put there and nothing re-added it.
         // The binding then read OWNS, the loop freed the caller's vector, and the second pass
-        // through that arm saw an empty one (loft#1320's `two-base local` cell).
+        // through that arm saw an empty one.
         //
         // A dep list is one list per binding for every route that writes it, so a wholesale
         // clear can only be justified where the site knows which route it is correcting.  For a
@@ -9004,7 +9013,7 @@ use a separate collection or add after the loop"
         // nullable capture copies exactly as its dense twin does.  What the `?` changes is that
         // the source may hold NOTHING, and `OpCopyRecord` of an absent source leaves the
         // destination an allocated EMPTY record: presence standing in for absence.  So the copy
-        // runs under the same guard `materialize_view_arms` uses at a return (loft#1337) — an
+        // runs under the same guard `materialize_view_arms` uses at a return — an
         // absent source hands on the null sentinel and allocates nothing.  Measured: without it
         // `c: S? = null; e = c; e.a ?? -1` inside a closure answered 0 where the same two lines
         // outside one answer -1, on both backends.
@@ -9093,7 +9102,7 @@ use a separate collection or add after the loop"
                     | (Type::Character, Type::Character)
             ));
         // A TEXT place's `+=` appends the right side's rendering, as `t + x` does, so a right
-        // side that is not text leaves the place a text (loft#1827).
+        // side that is not text leaves the place a text.
         let text_appends_rendering = op != "="
             && matches!(place_tp.base(), Type::Text(_))
             && Self::appends_rendering(&s_type);
@@ -9145,6 +9154,21 @@ use a separate collection or add after the loop"
         {
             self.change_var(to, &append_source);
         }
+        // `@FR-F-Order` — a local that pass 1 could not type (its value reads an item declared
+        // further down) has its type from `change_var` above by now, and every route below asks
+        // the target what it is; asked with pass 1's `Unknown`, a vector concatenation was built
+        // into a local nothing created.  Read here, the route is the declared-first program's.
+        let settled_type;
+        let f_type = if !self.first_pass
+            && var_nr != u16::MAX
+            && matches!(f_type.base(), Type::Unknown(_))
+            && matches!(to.unspan(), Value::Var(v) if *v == var_nr)
+        {
+            settled_type = self.vars.tp(var_nr).clone();
+            &settled_type
+        } else {
+            f_type
+        };
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
         // bound.  Any OTHER assignment to `n` drops the entry: a miss is the right
         // failure for an advisory lint, a false warning is not.
@@ -9190,21 +9214,20 @@ use a separate collection or add after the loop"
         // already a Reference(__cell_text, _), not an argument
         // and not a plain text Var.
         // `.base()`, matching the `+=` test six lines below: a boxed `text?` local is a
-        // boxed text local, and the text-special branch does not apply to either.  Spelled
-        // bare here, it sent a nullable one down that branch and emitted `Set(65535, â¦)` —
-        // loft#1206's ICE reached through the cell instead of through a field (loft#1408).
+        // boxed text local (`@FR-N-Shape`), and the text-special branch applies to neither.  Spelled
+        // bare here, it sent a nullable one down that branch and emitted `Set(65535, â¦)`.
         let is_boxed_text_lhs = matches!(f_type.base(), Type::Text(_))
             && self.extract_boxed_var_from_lhs(to).is_some_and(|v_nr| {
                 self.vars.exists(v_nr)
                     && crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
                         .is_some()
             });
-        // loft#1228 — a TUPLE ELEMENT of text type takes its own lowering, because text concat
+        // A TUPLE ELEMENT of text type takes its own lowering, because text concat
         // is inherently variable-based: every route below builds through a destination VARIABLE
         // (`OpAppendText(var, …)`) and a tuple slot is not one.  Minting a work variable and
         // appending into it — which is what this branch used to do here — produced an append
         // that was never written back: codegen then saw a variable naming no slot, SIGSEGV on
-        // the interpreter and `E0425` from rustc.
+        // the interpreter and a compile error on native.
         //
         // So build the sequence the `=` branch already builds for a self-reference — clear a
         // work text, append the CURRENT value, append the operand — and finish it with the
@@ -9308,7 +9331,7 @@ use a separate collection or add after the loop"
             && self.template_param_write(var_nr))
         .then(|| code.clone());
         // Rewrites `code` into an owned copy and returns false, so the general path
-        // still emits the `Set(out, …)` that transfers it (loft#775).
+        // still emits the `Set(out, …)` that transfers it: what is published is a store, not a view.
         self.assign_refvar_reference(code, f_type, &s_type, op, var_nr);
         if var_nr != u16::MAX && self.create_vector(code, f_type, op, var_nr, snapshot_len) {
             return Type::Void;
@@ -9378,7 +9401,7 @@ use a separate collection or add after the loop"
         //   returns text) — preserve the historical silent no-op rather than
         //   emit a type-mismatched OpAppendVector.
         //
-        // loft#917 — `.base()` peels the `?`.  A `vector<T>?` field is
+        // `.base()` peels the `?`.  A `vector<T>?` field is
         // `Optional(Vector(...))`, which this selector did not match, so the whole
         // replace was skipped and `q.xs = [9]` left the literal's element-construction
         // ops appending to what the field already held: `=` silently meant `+=`, and
@@ -9387,7 +9410,7 @@ use a separate collection or add after the loop"
         // replace it needs is the same one — the `?` is about what the field may hold,
         // not about how it is stored.
         //
-        // loft#1279 — and a CAPTURED collection is the same lvalue wearing a different op.
+        // And a CAPTURED collection is the same lvalue wearing a different op.
         // @PLN93 taught the APPEND path that a capture resolves to `OpGetDbRef` of the
         // closure-record field rather than to `OpGetField` (`is_captured_dbref` exists for
         // exactly that), and the REPLACE path was never told.  Both of this site's symptoms
@@ -9396,7 +9419,7 @@ use a separate collection or add after the loop"
         // (`v = [7,7]` over `[1,2]` read back `[1,2,7,7]`), while every other right-hand
         // side had nothing to run at all and the statement collapsed to a bare read of its
         // RHS — the emitted lambda for `c = src` is one `OpGetDbRef` and no store, a write
-        // dropped in silence.  This is P261's case and loft#917's case a third time: the
+        // dropped in silence.  This is P261's case and the field's case a third time: the
         // selector, not the lowering, is what keeps being too narrow.
         if !self.first_pass
             && op == "="
@@ -9407,7 +9430,7 @@ use a separate collection or add after the loop"
         {
             return Type::Void;
         }
-        // @P307 — keyed-collection STRUCT FIELD replace: `s.h = [..]` where
+        // Keyed-collection STRUCT FIELD replace: `s.h = [..]` where
         // `s.h: sorted`/`hash`/`index<T[K]>`.  The vector-field branch above
         // handles `s.v = [..]`; the keyed analog used to fall through to the
         // Insert bypass with no op emitted (silent no-op + leak) AND the
@@ -9416,10 +9439,10 @@ use a separate collection or add after the loop"
         // Prefix the literal with `OpClearKeyed(field, kt)`, which
         // `remove_claims`-frees the contents and zeroes the field's claim
         // pointer; the literal's element-construction ops then run on an empty
-        // collection.  Mirrors the keyed-LOCAL clear (@P302, via OpDatabase)
+        // collection.  Mirrors the keyed-LOCAL clear (via OpDatabase)
         // but for the in-struct claim shape.
         //
-        // loft#895 — this covers a NON-EMPTY literal for the same reason the
+        // This covers a NON-EMPTY literal for the same reason the
         // vector branch above does.  Only the empty one was cleared, so
         // `s.h = [a, b]` appended to whatever the field already held and `=`
         // silently meant `+=`: assigning twice left four elements rather than
@@ -9441,18 +9464,18 @@ use a separate collection or add after the loop"
         //
         // The kinds are all five, not the three this selector used to name: `spatial`
         // (Radix) and the text-keyed trie fell out of the match and so kept the whole
-        // @P307/loft#895 defect this branch exists to fix — on a `spatial` field `=` still
+        // defect this branch exists to fix — on a `spatial` field `=` still
         // meant `+=` (a one-element literal over one element read back as two) and `= []`
         // still did nothing at all.  The keyed-LOCAL path below already lists all five.
         //
-        // loft#1326 — and a CAPTURED keyed collection is the same lvalue wearing a different
+        // And a CAPTURED keyed collection is the same lvalue wearing a different
         // op, which is the fourth time this family's selector has been the narrow part while
-        // the lowering was right (P261, loft#917, loft#1279, this).  A capture resolves to
+        // the lowering was right (P261, this).  A capture resolves to
         // `OpGetDbRef` of the closure-record field rather than to the `OpGetField` a struct
         // field gives, so `is_field` alone answered "not a field" and the whole branch was
         // skipped: `m = [Row { … }]` inside a closure read back EMPTY at every keyed kind,
-        // while the identical rebind of a captured VECTOR was correct (loft#1279 taught the
-        // vector branch above this same difference) and the identical keyed collection
+        // while the identical rebind of a captured VECTOR was correct (the vector branch
+        // above knows this same difference) and the identical keyed collection
         // reached through a captured STRUCT FIELD was correct throughout.
         //
         // The literal ARRIVES differently through a capture, and that is the second half: it
@@ -9462,7 +9485,7 @@ use a separate collection or add after the loop"
         // and asking "does this right-hand side construct in place?" through
         // `value_writes_into` is the same question the vector branch asks, for the same
         // reason: a comprehension that merely NAMES its destination builds a fresh
-        // collection and must not be cleared before it reads its source (loft#1195).
+        // collection and must not be cleared before it reads its source.
         let captured_dest = self.is_captured_dbref(to);
         let builds_into_dest =
             matches!(&*code, Value::Block(_)) && captured_dest && self.value_writes_into(code, to);
@@ -9507,12 +9530,12 @@ use a separate collection or add after the loop"
             }
             return Type::Void;
         }
-        // @P292 / @P394 — `local_v = other_var_v` where the RHS is a bare vector
+        // `local_v = other_var_v` where the RHS is a bare vector
         // Var read (not a fresh-storage Block / Call / slice).  The standard Set
         // path would emit `Set(v, Var(rhs))`, which makes v ALIAS rhs's storage:
-        //  - @P292: when rhs later goes out of scope its storage is freed → v
+        //  - when rhs later goes out of scope its storage is freed → v
         //    dangles → next `len(v)` returns 0 or SEGVs.
-        //  - @P394: when this is v's FIRST assignment (its own store not yet
+        //  - when this is v's FIRST assignment (its own store not yet
         //    allocated) the alias path never gives v a stack slot → v lands on
         //    u16::MAX → `generate_var` asserts (codegen.rs:2669), or with a
         //    trailing `+=` v silently stays empty and rhs corrupts.
@@ -9564,12 +9587,12 @@ use a separate collection or add after the loop"
             self.lower_vec_copy_bind(code, &vec_bind, to, var_nr, &s_type, &lhs_parent_tp, false);
             return Type::Void;
         }
-        // @P295 — `local_s = keyed_expr` where the LHS is a KEYED-collection
+        // `local_s = keyed_expr` where the LHS is a KEYED-collection
         // LOCAL (`sorted`/`hash`/`index`).  The standard Set path emits
         // `Set(s, …)` which `gen_put_var` cannot lower (no `OpPut*` arm for
         // keyed kinds → `Unknown var … type sorted<…>` panic), and a naive
-        // alias would dangle when a loop-local RHS is freed (the @P292 bug,
-        // for keyed kinds).  Fix: deep-copy via `OpReplaceKeyed`, which does
+        // alias would dangle when a loop-local RHS is freed (the vector
+        // bug, for keyed kinds).  Fix: deep-copy via `OpReplaceKeyed`, which does
         // `remove_claims(dest)` (frees s's prior collection + resets its
         // store header) then `copy_claims(src, dest)` — the per-kind
         // deep-copy that rebuilds the bucket/tree index from scratch
@@ -9585,13 +9608,13 @@ use a separate collection or add after the loop"
         //
         // @PLN48 — a Radix (spatial) reassignment deep-copies through the same
         // `OpReplaceKeyed` as the other keyed kinds; `copy_claims_radix_body` backs it.
-        // Replaces the old @P295 "not yet supported" gate.  All five kinds come from
+        // Replaces the old "not yet supported" gate.  All five kinds come from
         // `keyed_type_id`, the one list, so this site and the FIELD site above cannot
         // drift apart again (loft#922).
-        // loft#1445 — and NOT through a `&`.  `keyed_type_id` answers the KIND question and
+        // And NOT through a `&`.  `keyed_type_id` answers the KIND question and
         // peels the link, because the append routes need a `&hash<E[k]>` to resolve to the
         // hash's id.  This site asks something else: may the destination's own contents be
-        // REPLACED in place.  A `&` parameter's whole-value assignment is loft#1287's rebind
+        // REPLACED in place.  A `&` parameter's whole-value assignment is a rebind
         // — it installs a store the callee minted and displaces the caller's binding, with a
         // witness protecting the entry store — so replacing through it writes the callee's
         // records into a collection two frames down.  Measured: `fn set(x: &hash<E[k]>) { x =
@@ -9608,7 +9631,7 @@ use a separate collection or add after the loop"
         } else {
             None
         };
-        // loft#895 — keyed-collection LOCAL replace: `s = [a, b]` where
+        // Keyed-collection LOCAL replace: `s = [a, b]` where
         // `s: sorted`/`hash`/`index`/`radix`/`trie<T[K]>`.  The literal arrives
         // as element-construction ops that APPEND, so without a clear in front
         // `=` meant `+=` on a local exactly as it did on a field: assigning
@@ -9626,7 +9649,7 @@ use a separate collection or add after the loop"
             // `@FR-B-Ref-Write`, `@FR-B-RefType-Return` — a `&`-linked keyed container clears
             // its shared slot in place with `OpClearKeyed` rather than `Set(v, Null)` (which
             // resets a standalone wrapper store via `OpDatabase`).
-            // `@FR-L-CapRebind` (loft#1447, loft#1862) — a store a closure record holds is
+            // `@FR-L-CapRebind` (loft#1447) — a store a closure record holds is
             // not cleared in place: the rebind mints a fresh one first, see
             // [`Parser::keyed_rebind_mint`].  The `Set(v, Null)` stays, after the mint:
             // `@FR-O-Latest`'s scan reads `Value::Set` nodes to learn that a local was
@@ -9684,7 +9707,7 @@ use a separate collection or add after the loop"
             // @FR-B-View-Depth / @FR-B-View-Base — a PROJECTION the vector twin reads as a view
             // (a nested field read, a read through an element, a read off a borrowed base)
             // is a view for the keyed kinds too, and takes the same handle share.  Deep-copied
-            // here, `g = n.inn.h; n.inn.h += [r]` left `g` one record short (loft#1759).  A
+            // here, `g = n.inn.h; n.inn.h += [r]` left `g` one record short.  A
             // call, a branch and a whole variable are not projections and keep the copy — as
             // does a write THROUGH an existing `&` container link (`@FR-B-Ref-Write`).
             && (self.keyed_place(var_nr, f_type)
@@ -9710,7 +9733,7 @@ use a separate collection or add after the loop"
             // hash<T[k]> { x }`) passed it.  The bit then freed the caller's collection,
             // which every call after the first read as empty.  `call_return_frees_source`
             // is the canonical answer to exactly this question — it was written for this
-            // bit (loft#981/#982) — it reads the callee's return deps AND whether this
+            // bit — it reads the callee's return deps AND whether this
             // site's bracket covers every ref argument.  Its licence is conditional on that
             // bracket actually being emitted, which this site did not do, so the bracket is
             // emitted below.  Answering the callee-side half alone would also close the
@@ -9719,7 +9742,7 @@ use a separate collection or add after the loop"
             // bracket instead resolves at runtime — protected store, free refused;
             // callee-minted store, freed.
             //
-            // loft#1154 — a JOIN reaches the same decision through `join_source_frees`, which
+            // A JOIN reaches the same decision through `join_source_frees`, which
             // answers per ARM: a fresh-storage call's store is nobody else's, and a nameable
             // arm is protected so the runtime refuses its free.  Without it the gate asked
             // *is the RHS a call*, a `Value::If` is not one, and the store the taken arm's
@@ -9775,7 +9798,7 @@ use a separate collection or add after the loop"
             // RHS's free (loop accumulation).  Mirrors the Reference var-to-
             // var deep-copy dep-strip in `scopes.rs::scan_set`.
             //
-            // @PLAN52 cluster IV (Vec/Hash/Sorted/Index `??`): the original
+            // Vec/Hash/Sorted/Index `??`: the original
             // form below only stripped a single Var-RHS dep, but `??` lowers
             // to a `Block` RHS, so the dep stays in place.  Native
             // `emit_null_dbref` then sees `owns_store=false` and emits the
@@ -9789,10 +9812,9 @@ use a separate collection or add after the loop"
             // is asked for rather than restated.  @FR-L-Null: `layout(τ) = layout(τ?)`, so
             // a nullable keyed local owns its store exactly as its dense twin does and must
             // be stripped by the same rule.  `make_independent` already peels the wrapper on
-            // the WRITE side (loft#1106); a hand-rolled five-variant match here left the
+            // the WRITE side; a hand-rolled five-variant match here left the
             // READ side an `Optional` short, so `hash<S[k]>?` kept the borrow it had just
-            // deep-copied away from and took the sentinel path the paragraph above describes
-            // (loft#1143).
+            // deep-copied away from and took the sentinel path the paragraph above describes.
             if !self.keyed_place(var_nr, f_type) {
                 if let Value::Var(rhs) = code.unspan() {
                     self.vars.make_independent(var_nr, *rhs);
@@ -9802,7 +9824,7 @@ use a separate collection or add after the loop"
                     }
                 }
             }
-            // @P300 — prepend `Set(v, Null)` so the destination keeps a
+            // Prepend `Set(v, Null)` so the destination keeps a
             // recordable `Value::Set` node.  `compute_intervals` only
             // records `first_def` from a `Set`, so without it a FIRST
             // assignment (`x = mk()`) leaves `x` slot-less → the
@@ -9825,7 +9847,7 @@ use a separate collection or add after the loop"
             //
             // ⚠ The elision that paragraph relies on does not happen for a KEYED local:
             // `scan_set` keeps a keyed `Set(v, Null)` on reassignment on purpose, because
-            // `s = []` lowers to exactly that and is a genuine clear (@P302).  So the prepend
+            // `s = []` lowers to exactly that and is a genuine clear.  So the prepend
             // reached codegen as a clear that ran BEFORE the right-hand side — and a right-hand
             // side that reads the local (`a = add(a, x)`) was handed an empty collection:
             // `a` read back empty after one call and held only the last element after a loop,
@@ -9843,7 +9865,7 @@ use a separate collection or add after the loop"
                     .collect()
             };
             // A JOIN's witnesses are its ARMS' — `protectable_ref_args` reads a call's
-            // arguments and a join has none of its own (loft#1154).
+            // arguments and a join has none of its own.
             let mut guarded: Vec<u16> = if tp_val & 0x8000 == 0 {
                 Vec::new()
             } else if let Some(w) = join_witnesses {
@@ -9898,18 +9920,18 @@ use a separate collection or add after the loop"
         // `lhs += other_vec` where both sides are vectors: append all elements
         // in-place via OpAppendVector.
         //
-        // @PLAN52 cluster IV-Vec-nested-field-push: STRICT rule — concat is
+        // STRICT rule — concat is
         // legal only when `typeof(rhs) == typeof(lhs)` exactly.  Any mismatch
         // (element-type, narrow-type, or otherwise) is rejected.  Single-
         // element-push case (RHS type == LHS element type) is already caught
         // by the diagnostic just before this branch.
         //
-        // loft#1207 — the DESTINATION is read through `.base()`, the reading
+        // `@FR-N-Shape` — the DESTINATION is read through `.base()`, the reading
         // `vectors::is_keyed` already takes: a `vector<τ>?` field is stored as the vector it
         // names plus one reserved null, so which vector to append to does not depend on the
         // wrapper.
         //
-        // This is the PASS-2 half of that issue and it does not stand alone.  The refusal a
+        // This is the PASS-2 half of that reading and it does not stand alone.  The refusal a
         // nullable vector append used to earn is decided a pass earlier, in
         // `vectors::is_collection`: `towards_set`'s collection interception is asked in pass 1,
         // and while that predicate matched its `Vector` arm bare it denied a `vector<τ>?`, so
@@ -9920,11 +9942,11 @@ use a separate collection or add after the loop"
         // reverting it against the guard.
         //
         // The SOURCE is deliberately left unpeeled.  A `τ?` value stored into a `τ` slot is
-        // `(N-Store)`'s question, not this branch's, and peeling here would ADMIT it: the
-        // dense-destination direction is loft#1210, where the interpreter panics writing a
+        // `(N-Store)`'s question, not this branch's, and peeling here would ADMIT it: in the
+        // dense-destination direction the interpreter panics writing a
         // read-only store and `--native` emits Rust that will not compile.  Widening the
         // destination must not quietly widen the source with it.
-        // loft#1228 — …unless the right-hand side ALREADY appended into the destination.
+        // …unless the right-hand side ALREADY appended into the destination.
         //
         // A vector literal is parsed with the left-hand PLACE as its accumulator.  For a bare
         // variable or a struct field `build_vector_list` builds the elements straight into it
@@ -9954,13 +9976,13 @@ use a separate collection or add after the loop"
         // for what a tuple place looks like, because a tuple projection has TWO IR spellings —
         // a bare `TupleGet` at depth 1 and a `Block[Set(w, …), TupleGet(w, idx)]` chain deeper —
         // and matching `TupleGet` here saw only the first.  Measured: with that narrower test
-        // `t.0 += [7]` was fixed while `n.0.0 += [7]` still answered `[7, 7]`.  QUALITY.md's
+        // `t.0 += [7]` was fixed while `n.0.0 += [7]` still answered `[7, 7]`.  The
         // `spellings` screen is what named it — the audit row moved, and the cell built to
         // answer *why* found the half-fix.
         // A generic struct's field (`Parser::TV_FIELD`, deferred to each monomorph) is the
         // other place a literal is built through: appending the built vector again doubled
         // the field once per `+=` — `b.items += [x]` twice in a `Bag<T>` template left six
-        // elements (loft#1868's matrix).
+        // elements.
         let place_builds_literals = extract_nested_tuple_lhs(to).is_some()
             || matches!(to.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD);
         // Built INTO the place means the block's accumulator is bound to the place and kept:
@@ -9990,7 +10012,7 @@ use a separate collection or add after the loop"
                 *code = Value::Insert(Vec::new());
                 return Type::Void;
             }
-            // @P314 — narrow-aware element type (see `append_elem_tp`).
+            // Narrow-aware element type (see `append_elem_tp`).
             let elm = (**elm_tp).clone();
             let rec_tp = self.append_elem_tp(&elm);
             *code = Value::Insert(vec![self.cl(
@@ -10020,19 +10042,18 @@ use a separate collection or add after the loop"
         // a struct literal.  Struct-literal RHS is handled by the keyed-
         // collection branch below, which also covers vectors.
         //
-        // ⚠ **Measured UNREACHABLE as of loft#1223, and deliberately kept.**  Zero callers
-        // across every `.loft` file in the repository (`tests/scripts`, `tests/docs`,
-        // `tests/lib`, `default`, `examples`, `doc`, `bench`, `tools`), and unreachable by
+        // ⚠ **Measured UNREACHABLE, and deliberately kept.**  Zero callers
+        // across every `.loft` file in the repository, and unreachable by
         // argument too: for a `Type::Vector` destination every source shape is claimed
-        // earlier — an ELEMENT by @PLAN52's bracket refusal (which reads both sides through
-        // `.base()` since loft#1223, so the nullable spelling no longer slips past), a VECTOR
-        // by the concat branch, and anything else by loft#1215's classifier.  Its last caller
-        // was the un-bracketed nullable element, which is exactly what loft#1223 refused.
+        // earlier — an ELEMENT by the bracket refusal (which reads both sides through
+        // `.base()`, so the nullable spelling no longer slips past), a VECTOR
+        // by the concat branch, and anything else by the source classifier.  Its last caller
+        // was the un-bracketed nullable element, which is now refused.
         //
         // Kept rather than deleted because the two failure modes are not symmetric.  A dead
         // branch costs a reader's attention.  A WRONG deletion costs a silent wrong answer:
         // the shape would fall through to the generic assignment path, which for a collection
-        // destination emits no write — the precise failure loft#1221 was.  The argument above
+        // destination emits no write — a write dropped in silence.  The argument above
         // rests on the ordering of four separate checks, any of which a later change may move,
         // and this same branch was called dead once before on a reading that a measurement
         // then contradicted.  Delete it behind a fresh probe, not behind this comment.
@@ -10069,7 +10090,7 @@ use a separate collection or add after the loop"
         // `h.a += [E{…}, E{…}]` was correct, because a literal is parsed into per-element
         // construction and never becomes a vector value.
         //
-        // `formal/collections.md` (Col-Insert) is written over `c += [ rec, … ]` and says
+        // `@FR-Col-Insert` is written over `c += [ rec, … ]` and says
         // keyed kinds place each record by key.  It does not distinguish how that vector is
         // spelled, so the two spellings owe the same answer.  No clear: `+=` adds.
         if !self.first_pass
@@ -10118,9 +10139,9 @@ use a separate collection or add after the loop"
             && op == "+="
             && dbref_append_target
             && crate::parser::vectors::is_collection(f_type)
-            // loft#1221 — a KEYED destination takes an element however it is SPELLED.  The
-            // `Insert` requirement is a vector's: for a vector a bare element is @PLAN52's
-            // ambiguity and the brackets are required, so only a struct LITERAL can reach a
+            // A KEYED destination takes an element however it is SPELLED.  The
+            // `Insert` requirement is a vector's: for a vector a bare element is
+            // ambiguous and the brackets are required, so only a struct LITERAL can reach a
             // vector here.  A keyed kind has no such ambiguity — `h += rec` is the spelling
             // its own LOCAL has always accepted — and requiring `Insert` of it left the
             // FIELD form owned by nothing: `d.h += e` for a plain local `e` of the element
@@ -10224,7 +10245,7 @@ use a separate collection or add after the loop"
             && !matches!(s_type, Type::Null)
             && !f_type.is_equal(&s_type)
             && !self.convert_store(code, &s_type, f_type, "the assignment target", rhs_at.as_ref())
-            // A FIELD target was already refused at loft#893's chokepoint above, in these
+            // A FIELD target was already refused at the field-store chokepoint above, in these
             // words; reporting it here too printed the same error twice at one position.
             && !self.field_store_mismatch(op, var_nr, f_type, &s_type)
         {
@@ -10235,15 +10256,15 @@ use a separate collection or add after the loop"
         let store_tp = linked_store_target(f_type, &s_type);
         // A NULLABLE narrow target takes the implicit CHECKED narrowing instead of the
         // refusal below — `implicit_checked_narrow` is the one home, and this seam has to
-        // ask it by hand because `is_equal` above kept it out of `convert` (loft#1246).
+        // ask it by hand because `is_equal` above kept it out of `convert`.
         if op == "=" && !matches!(s_type, Type::Null) {
             self.implicit_checked_narrow(code, &s_type, store_tp);
         }
-        // @PLAN48 P2: `x: i32 = some_integer` narrows (loses data) but integer and
+        // `x: i32 = some_integer` narrows (loses data) but integer and
         // i32 are `is_equal`, so it bypasses the convert-based check above.  Require
         // an explicit `as` unless the RHS is a constant that provably fits.
         //
-        // The STORE test (loft#931): `integer` and `i32` share BOUNDS as well, differing
+        // The STORE test: `integer` and `i32` share BOUNDS as well, differing
         // in `forced_size` alone, so range containment saw nothing here either and this
         // site — which covers both the annotated local and the field WRITE — was the last
         // place `b.v = n` could be caught before it silently stored 705032704.
@@ -10251,7 +10272,7 @@ use a separate collection or add after the loop"
         // not fit, so guard inside the discharge and leave this store alone: neither the
         // refusal below nor the outside-the-expression guard after it applies.
         let discharged = op == "=" && self.narrow_store_checks(code, store_tp, &s_type);
-        // loft#984 — a store into a slot that DECLARES a range guards the value: one
+        // A store into a slot that DECLARES a range guards the value: one
         // outside `lo..=hi` takes the slot's default rather than being wrapped, aliased
         // or dropped.  This site is deliberately the same one the narrowing check above
         // uses, because its own comment records what it reaches: "both the annotated
@@ -10415,14 +10436,14 @@ use a separate collection or add after the loop"
             {
                 return Type::optional(elem);
             }
-            // loft#1071 / loft#1416 — an ENUM element rides the `Optional` marker for the
+            // An ENUM element rides the `Optional` marker for the
             // same reason a scalar does: absence already has a bit pattern in the bytes the
             // slot occupies, so it needs no `__nullable<…>` tag and no extra storage — only
             // for the TYPE to keep saying it may be absent.  Both enum kinds qualify, and
             // each has its own reserved value: a STRUCT-enum slot is a four-byte record
             // pointer whose in-band absent value is `0`, and a VALUE enum is one byte whose
             // variants are numbered from 1 precisely because `0` and `255` are spent
-            // (`OpConvBoolFromEnum` reads `@v1 != 255 && @v1 != 0`).  `(L-Null)` covers
+            // (`OpConvBoolFromEnum` reads `@v1 != 255 && @v1 != 0`).  `@FR-L-Null` covers
             // every type that reserves a null value, and both do.
             //
             // Without the marker the `?` is lost AT THE DECLARATION: the element types as a
@@ -10489,10 +10510,10 @@ use a separate collection or add after the loop"
             return true;
         }
         match self.vars.tp(root) {
-            // `@FR-Cap-Own` is a PROVENANCE fact (`owned(e)`, formal/capabilities.md): a struct
+            // `@FR-Cap-Own` is a PROVENANCE fact (`owned(e)`): a struct
             // local that VIEWS a parameter — a `for` variable over one of its collections, an
             // element or field bound to a local, a `&` alias — is the caller's data whatever its
-            // type, and a write through it is a host write (loft#1930).  Asked first, as the
+            // type, and a write through it is a host write.  Asked first, as the
             // Vector arm below asks it.
             Type::Reference(_, _) if self.root_aliases_argument(root, &args) => true,
             // Otherwise the TYPE decides: a struct of a library the profile allows may have come
@@ -10684,14 +10705,12 @@ use a separate collection or add after the loop"
     ///
     /// A binding name always wins over a definition of the same name: `len = 5`
     /// and `trim = 7` are ordinary locals even though `len` and `trim` are
-    /// stdlib functions.  Two shapes bind, and before loft#756 only the first
-    /// was recognised:
+    /// stdlib functions.  Two shapes bind:
     ///
     /// * `name = …` — the next token is `=` (never `==`).
     /// * the TYPED local `name: T = …`, where the next token is the `:` of the
-    ///   annotation.  loft#1079 — this arm was written into the doc above from
-    ///   the day loft#756 was closed, but only ONE of the three call sites
-    ///   actually peeked the `:` (@P392, in the bare-function-reference path of
+    ///   annotation.  Once only ONE of the three call sites
+    ///   actually peeked the `:` (in the bare-function-reference path of
     ///   `parse_var`).  The site above it — the flat `def_nr(name)` lookup —
     ///   never did, so a `both:` stdlib function, which registers a `Dynamic`
     ///   definition under its RAW spelling as well as `n_<name>`, matched there
@@ -11021,7 +11040,7 @@ use a separate collection or add after the loop"
     /// call argument.  A nested clear therefore erased the answer the OUTER left side had
     /// already recorded: `b.d? += […]` survived because nothing is parsed after its `?`,
     /// while `h?[k] = v` had its `?` forgotten by the time the place was judged, so the
-    /// place read as an explicit coalesce and was refused (loft#1214).
+    /// place read as an explicit coalesce and was refused.
     ///
     /// Restoring on the way out confines each nesting level to its own answer: the inner
     /// parse cannot leak one outward, and cannot destroy the one already standing.
@@ -11030,8 +11049,8 @@ use a separate collection or add after the loop"
     ///
     /// The question is about TRANSPORT, not about the top-level shape: a tuple argument is
     /// passed with borrowed text elements however deeply they sit, so `((integer, text), …)`
-    /// needs the owning promotion exactly as `(integer, text)` does (loft#1278, and the same
-    /// one-level-in fact loft#1005 had to learn on the read side).
+    /// needs the owning promotion exactly as `(integer, text)` does (`@FR-F-ParamTuple`, and the
+    /// same one-level-in fact the read side keeps).
     /// `@FR-Const-Foreign` — does `code`, the assignment just built, bind the value of a call to
     /// a `-> const T` producer (`Definition::returned_const`: a mapped file, a library's adopted
     /// buffer)?  Searched through the wrappers an assignment is built in — the `Set` of the
@@ -11194,7 +11213,7 @@ use a separate collection or add after the loop"
             &mut self.lexer,
         );
         self.vars.set_promoted_from(shadow, var_nr);
-        // @PLN40 — a const text arg still promotes to a local String so a rebind
+        // A const text arg still promotes to a local String so a rebind
         // (`p = …`) has a slot to write, but the promoted local INHERITS the
         // const axis so the const guard still fires: value-const blocks `+=`
         // (mutation) while allowing `=` (rebind); binding-const the reverse.
@@ -11211,7 +11230,7 @@ use a separate collection or add after the loop"
         shadow
     }
 
-    /// loft#1278 — a by-value tuple PARAMETER carrying text whose member is written takes an
+    /// `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text whose member is written takes an
     /// owned shadow local (`__tp_<name>`, seeded at function entry), the first time any write
     /// names it: a plain `t.0 = …` and a compound `t.0 += …` alike.  The parameter itself is
     /// the caller's tuple passed borrowed (`&str` members on `--native`), so a write to it
@@ -11235,7 +11254,7 @@ use a separate collection or add after the loop"
         );
         self.vars.set_promoted_from(shadow, root);
         // The promoted local inherits the const axis, so the const guard still
-        // fires on it — the same pairing the text promotion keeps (@PLN40).
+        // fires on it — the same pairing the text promotion keeps.
         if self.vars.is_value_const(root) {
             self.vars.set_value_const(shadow);
         }
@@ -11265,7 +11284,7 @@ use a separate collection or add after the loop"
                 // `(H-Move)`: a whole-tuple bind MOVES the members of a tuple this function
                 // owns, while a member read written into a literal (`(t.0, 2)`) is a COPY.
                 // The two lower onto the same IR, so the builder names the difference and
-                // the scope pass reads the name (loft#1563).
+                // the scope pass reads the name.
                 if let Value::Block(b) = m.unspan_mut() {
                     b.name = "tuple_member_move";
                 }
@@ -11291,7 +11310,7 @@ use a separate collection or add after the loop"
     /// own record, a copy of the argument's (`shadow = null; OpDatabase; OpCopyRecord`), so a
     /// write through the parameter stays in the callee and a write to the argument's place by
     /// another route leaves it.  A `V?` parameter's copy is made only where the argument is
-    /// present: a copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`, loft#1472).
+    /// present: a copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`).
     /// `opt::param_value_copy` drops the copy where no call of the function can write a store.
     pub(super) fn value_param_seed(&mut self, shadow: u16, original: u16) -> Option<Value> {
         let tp = self.vars.tp(original).clone();
@@ -11402,13 +11421,13 @@ use a separate collection or add after the loop"
     /// Asked of a right-hand side and its destination, this is *"does this expression
     /// construct in place?"* — the shape a vector literal takes when the destination is a
     /// collection it can build straight into.  Such an RHS needs the clear BEFORE it and no
-    /// append after it (loft#1279).
+    /// append after it.
     ///
     /// ⚠ *Writes into*, not *mentions*.  Asked as "does the RHS name the destination
     /// anywhere?", this also answers yes for a comprehension that READS its own destination
-    /// (`s.v = [… for x in s.v]`, loft#1195) — which builds a fresh vector and needs the
+    /// (`s.v = [… for x in s.v]`) — which builds a fresh vector and needs the
     /// ordinary clear-then-append.  Treating that as build-in-place clears the source before
-    /// the comprehension reads it and assigns nothing back: seven cells of loft#1195's guard
+    /// the comprehension reads it and assigns nothing back: seven cells of its guard
     /// answered `[]`.  The mutating-op test is what separates reading the destination from
     /// filling it, and it shares [`crate::parser::op_writes_first_arg`] with the two mutation
     /// walkers so the three cannot drift.
@@ -11701,7 +11720,7 @@ use a separate collection or add after the loop"
         let stmt_start_pos = *self.lexer.peek_pos();
         let started_with_amp = self.lexer.peek_token("&");
         self.amp_present = None;
-        // loft#756 — mark the names in a `( … ) =` LHS as bindings for the whole
+        // `@C112` — mark the names in a `( … ) =` LHS as bindings for the whole
         // LHS parse.  Only ever SET here (never cleared): a nested parse_assign
         // inside the list must not un-mark the elements around it.  Restored
         // below, so the RHS — parsed further down — sees the outer state again.
@@ -11800,7 +11819,7 @@ use a separate collection or add after the loop"
             // the `&` on the type instead of the value.  Mirror the param parser.
             // @F21 — references &T (parameters + write-back bindings)
             let is_ref = self.lexer.has_token("&");
-            // @PLN40 const-model — `x: const T` before the type = value-const: a
+            // `x: const T` before the type = value-const (`@FR-Const-Value`): a
             // read-only borrow of the value (mutation through `x` is rejected; a
             // rebind is allowed).  Set the flag AFTER the type parse confirms this
             // is a real annotation (`= …` follows), mirroring the param parser.
@@ -11821,10 +11840,10 @@ use a separate collection or add after the loop"
                     // through it, so the annotated spelling gives it the same type rather
                     // than a `RefVar` the bind never builds.  Wrapped, the annotation
                     // described a link that was not there and every read of `pe` derefed a
-                    // vector buffer as a stack ref — an interpreter panic (loft#1371).  A
+                    // vector buffer as a stack ref — an interpreter panic.  A
                     // `&vector` PARAMETER keeps its `RefVar`: there the link IS the call
                     // ABI.  Through `base()`: a `&vector<T>?` link is its `&vector<T>` twin
-                    // over a nullable slot (D-bind-17, loft#1372), and kept as a `RefVar` it
+                    // over a nullable slot (D-bind-17), and kept as a `RefVar` it
                     // was the same link-that-was-not-there — a garbage length on the
                     // interpreter, a rustc type error on native (loft#1836).  A KEYED collection
                     // link is the same shared handle (`c = &h`), so its annotated spelling is too.
@@ -11855,7 +11874,7 @@ use a separate collection or add after the loop"
                 }
                 // `@FR-B-Ref-Lvalue` — pass 1 made a link to a heap PLACE the place's record
                 // VIEW (`b: &P = v[1]` IS `b = &v[1]`); the annotation names that record, so
-                // the view stands rather than being retyped back to a `RefVar` (loft#1883).
+                // the view stands rather than being retyped back to a `RefVar`.
                 let place_view = is_ref
                     && matches!((&tp, self.vars.tp(v_nr).base()),
                         (Type::RefVar(inner), Type::Reference(have, _) | Type::Enum(have, true, _))
@@ -12028,7 +12047,7 @@ use a separate collection or add after the loop"
             // destructure was refused with *"Cannot destructure a non-tuple value"* — a
             // message about a value that IS a tuple — and left every name undefined, one
             // further error each.  `ref_tuple_subject` is the one home for reading such a
-            // binding AS a tuple; the tuple pattern (loft#1530) is its other caller.
+            // binding AS a tuple; the tuple pattern is its other caller.
             if let Some((reads, elems)) = self.ref_tuple_subject(&rhs, &rhs_type) {
                 rhs = reads;
                 rhs_type = Type::Tuple(elems);
@@ -12069,10 +12088,10 @@ use a separate collection or add after the loop"
                 // tuple local COPIES (`a = t.0` is `af = bx.v`, one level off an owned base), a
                 // struct member VIEWS (`@FR-B-View`), and off a BORROWED base — a parameter, a
                 // linked local — every member views.  Decided on the source before the temp
-                // takes its place: the temp is never an argument. (loft#1361)
+                // takes its place: the temp is never an argument.
                 // An element of a `vector<(…)>` read off an owned local is the same owned
-                // base one level down: `(a, b) = x[0]` copies as `t = x[0]; b = t.1` does
-                // (loft#1698); off a parameter's vector it views, as every member off a
+                // base one level down: `(a, b) = x[0]` copies as `t = x[0]; b = t.1` does;
+                // off a parameter's vector it views, as every member off a
                 // borrowed base does.
                 let owned_base = matches!(rhs.unspan(), Value::Var(s)
                     if !self.vars.is_argument(*s) && matches!(self.vars.tp(*s), Type::Tuple(_)))
@@ -12255,7 +12274,7 @@ use a separate collection or add after the loop"
                 // A NULLABLE tuple is a tuple, and saying it is not sends the author looking at
                 // the wrong half of their program: `(a, b) = v[i]` is `(N-Index)`'s `τ?`, which
                 // has no representation to destructure (`formal/types-history.md` D-Opt-NoNull),
-                // and the cure is the same discharge the member read names (loft#1423).
+                // and the cure is the same discharge the member read names.
                 if let Some(elems) = self.nullable_tuple_elems(&rhs_type) {
                     let spelled = rhs_type.source_name(&self.data);
                     diagnostic!(
@@ -12300,7 +12319,7 @@ use a separate collection or add after the loop"
                 self.refuse_referenced_member_write(lhs.root, lhs.leaf_idx);
             }
             let mut rhs = Value::Null;
-            // loft#1067's member-ASSIGNMENT position.  The declared type of the member being
+            // The member-ASSIGNMENT position.  The declared type of the member being
             // written is an inference context exactly as the tuple LITERAL's member is, so
             // `t.0 = |x| { x + 1 }` should read like `t = (|x| { x + 1 }, 1)` — before this
             // it was the only fn-ref spelling of the statement that did not work, refused
@@ -12310,7 +12329,7 @@ use a separate collection or add after the loop"
             // `build_nested_tuple_assign` writes through.
             //
             // Touch the `⇐` channel ONLY where the destination really does name a `fn(…)`
-            // member — the scoping loft#1069 paid a round trip to learn, because an
+            // member — the scoping matters, because an
             // expression that merely passes through here INHERITS the ambient expectation
             // and clearing it unconditionally silently retypes one.
             let container = match lhs.chain.last() {
@@ -12350,7 +12369,7 @@ use a separate collection or add after the loop"
             // DECLARED nullable is a separate question that `(N-Store)` already answers with
             // its own warning, and storing the sentinel is right either way.
             if let Some(member) = member_for_null.as_ref() {
-                // loft#1284 — `(N-Store)` covers the direct store, the field, the
+                // `(N-Store)` covers the direct store, the field, the
                 // call-argument site and the branch join, and a TUPLE ELEMENT reached none of
                 // them: this branch returns before the general assign path that asks.  So
                 // `s.i = null` on a non-null field warned while `c.1 = null` on a non-null
@@ -12363,14 +12382,14 @@ use a separate collection or add after the loop"
                     self.convert(&mut rhs, &Type::Null, member);
                 }
             }
-            // loft#1278 — a by-value tuple PARAMETER carrying text is promoted to an owned
+            // `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text is promoted to an owned
             // shadow local the first time an element is written, which is the same move a
             // plain `text` argument already makes (`__tp_<name>`, seeded at function entry).
             //
             // A tuple ARGUMENT is passed BORROWED — `--native` lowers it with `&str`
-            // elements, the argument-passing representation TUPLES.md describes — and
+            // elements — and
             // nothing gave the callee an owned element when it wrote to one.  A literal
-            // write tried to store a `String` into that `&str` slot (E0308) and a variable
+            // write tried to store a `String` into that `&str` slot and a variable
             // write was refused by borrowck for the same reason, while `--interpret` gave
             // the copy semantics the reference promises.  Reading was fine, the integer
             // element was fine, and a tuple LOCAL was fine: the write to a text element
@@ -12384,7 +12403,7 @@ use a separate collection or add after the loop"
             if let Some(shadow) = self.promote_written_tuple_param(lhs.root) {
                 lhs.root = shadow;
             }
-            // loft#1532 — a heap value written into a member is COPIED in: the tuple literal
+            // A heap value written into a member is COPIED in: the tuple literal
             // copies a member (`@FR-T-Cons`) and a struct field write copies its value, and
             // `layout.md (L-Tuple)` makes the member a field.  The write stored the source's
             // handle instead, so `w.1 = s; s.n = 1` answered `1` through `w.1`, on both
@@ -12399,11 +12418,11 @@ use a separate collection or add after the loop"
             if let Some(member) = member_for_null.as_ref() {
                 self.tuple_member_owned_copy(&mut rhs, member);
             }
-            // loft#1640 — a tuple MEMBER is a slot, so it owes the same two checks every
+            // A tuple MEMBER is a slot, so it owes the same two checks every
             // other narrow slot does, and this branch returns before the general assign path
             // that applies them.  Without them `t: (u8, u8); t.0 = 300` stored `300`, and
             // copying that tuple into a `vector<(u8, u8)>` read `44` — the low byte — with
-            // nothing said at either step.  Same shape as loft#1284 reaching in here for
+            // nothing said at either step.  Same shape as the tuple element reaching in here for
             // `(N-Store)`, which is why the refusal now lives in one method rather than being
             // copied a third time.
             if let Some(member) = member_for_null.as_ref() {
@@ -12417,7 +12436,7 @@ use a separate collection or add after the loop"
             }
             // A text member's copy is filled AHEAD of the write and the write reads its work
             // text by name: as the written value the copy block moved the work text out, which
-            // native refused the second time a loop came round (E0382).  The literal reads the
+            // native refused the second time a loop came round.  The literal reads the
             // work text the same way through its element conversion.
             let mut fill = None;
             if let Value::Block(bl) = rhs.unspan()
@@ -12467,7 +12486,7 @@ use a separate collection or add after the loop"
         let mut to = code.clone();
         for op in ["=", "+=", "-=", "*=", "%=", "/="] {
             if self.lexer.has_token(op) {
-                // loft#1278's promotion for the routes past the member-assignment branch above:
+                // The `@FR-F-ParamTuple` promotion for the routes past the member-assignment branch above:
                 // a compound write to a parameter tuple's member (`t.0 += "!"`) writes it too.
                 // The second pass reads `t` as the shadow, so the answer is not needed here.
                 if let Value::TupleGet(root, _) = to.unspan() {
@@ -12493,7 +12512,7 @@ use a separate collection or add after the loop"
                 {
                     self.vars.mark_user_appended(root);
                 }
-                // loft#1212 — an EXPLICIT `??` coalesce is not a place.  `(E-Asgn-Discharge)`
+                // An EXPLICIT `??` coalesce is not a place.  `(E-Asgn-Discharge)`
                 // (@FR-E-Asgn-Discharge) says so in as many words: *"an explicit `(a ?? d)`
                 // names two values and no place; it takes no assignment at all"*, and
                 // `(N-Default)` says why — on the absent path the coalesce answers a FRESHLY
@@ -12548,7 +12567,7 @@ use a separate collection or add after the loop"
                 // bare variable: the parameter itself (`v += […]`) or a `&` alias of one of its
                 // fields (`r = &w.xs; r += […]`).  Neither reaches the field/index check below,
                 // which keys on a non-`Var` place, so both grew host data with no grant
-                // (loft#1930).  No field is named here to look a grant up on, so it is the raw
+                // (`@FR-Cap-Write`).  No field is named here to look a grant up on, so it is the raw
                 // write the field path falls back to — append to the field itself, where its
                 // `#append` link is read.
                 if self.in_sandbox
@@ -12616,7 +12635,7 @@ use a separate collection or add after the loop"
                         // an UPDATE (F5).  Neither → the coarse 2.4 reject.
                         // `@FR-Cap-Write`: `r = append ⟹ m : collection` — a scalar `+=`
                         // changes the value in place, an UPDATE, whatever link it carries
-                        // (loft#1930: `m.sc += 1` passed on `bag#append`).
+                        // (`@FR-Cap-Write`: `m.sc += 1` is no append).
                         let collection = {
                             let a = self.data.attr(sd, &field);
                             a != usize::MAX
@@ -12707,11 +12726,11 @@ use a separate collection or add after the loop"
                     // reading.  Unpeeled, the null path wrote into the fresh collection the
                     // discharge builds for its `else` arm — one nobody holds, dropped at the
                     // end of the statement, so `n.h?[k] = v` on an absent field answered
-                    // length 0 with nothing reported (loft#1214).
+                    // length 0 with nothing reported.
                     //
                     // No seed, unlike the whole-place branch above: a keyed insert already IS
-                    // "build the empty collection first", because loft#1213 materialises an
-                    // absent keyed destination on the write itself.  That is also what makes
+                    // "build the empty collection first", because the write itself
+                    // materialises an absent keyed destination.  That is also what makes
                     // the bare `n.h[k] = v` correct, and this peel is what makes the two
                     // spellings agree.
                     if let Value::Call(_, args) = to.unspan_mut()
@@ -12762,7 +12781,7 @@ use a separate collection or add after the loop"
                         {
                             Some((*get_d, gargs[0].clone(), gargs[1].clone(), None))
                         }
-                        // loft#2571 — a COLLECTION field's place is `OpGetField(rec, off, tp)`,
+                        // A COLLECTION field's place is `OpGetField(rec, off, tp)`,
                         // and an append of record items writes through it twice per item
                         // (`OpNewRecord(<place>, …)`, `OpFinishRecord(<place>, …)`): left
                         // unhoisted, `k[bump()].mpts += [Pt { … }, Pt { … }]` called `bump` four
@@ -13070,7 +13089,7 @@ use a separate collection or add after the loop"
                     // merely the last one built: a lambda built inside the value (an argument, one
                     // arm) or before it (another function's tail) is not what `var_nr` holds, and
                     // a closure capturing `var_nr` would release its record as the wrong type's
-                    // (`@FR-L-CapOwn`, loft#2831).
+                    // (`@FR-L-CapOwn`).
                     let lambda = self.last_closure_lambda;
                     let held = op == "="
                         && lambda != u32::MAX
@@ -13146,8 +13165,8 @@ use a separate collection or add after the loop"
 
     /// Does `t += x` append an OPERAND that is not a text — the concatenation's other
     /// operand kinds?  `(E-Asgn-Compound)` makes `t += x` the `t + x` it abbreviates, and
-    /// `t + x` renders any formattable `x` the way `"{x}"` does (loft#1827) — except that a
-    /// NULL operand makes it null (`@FR-E-NullArg`, loft#1945).  A character is one of those
+    /// `t + x` renders any formattable `x` the way `"{x}"` does — except that a
+    /// NULL operand makes it null (`@FR-E-NullArg`).  A character is one of those
     /// operands: a `character?` reached the text append as a code point, and was refused as
     /// a retype of the text.
     pub(crate) fn appends_rendering(rhs: &Type) -> bool {
@@ -13206,7 +13225,7 @@ use a separate collection or add after the loop"
             // detection, the downstream emit clears the destination
             // before the appends and so destroys the existing value
             // (interp's `out = out + "y"` produced "xxy"; native rejected
-            // with E0502 because `*var += &*(&*var)` is borrow-conflict).
+            // because `*var += &*(&*var)` is a borrow conflict).
             // The check unspans both args so a `Span(Var(...))` operand
             // (the parser's source-position wrapper) doesn't slip past.
             if op == "=" {
@@ -13357,7 +13376,7 @@ use a separate collection or add after the loop"
     /// inner — the closure-body case doesn't need the alloc
     /// preamble because the cell was already allocated by the
     /// parent's first-set).
-    /// loft#984 — wrap `code` in the declared-range guard when the value it computes is
+    /// Wrap `code` in the declared-range guard when the value it computes is
     /// not PROVABLY inside the target's declared range.
     ///
     /// The proof is the range the source type already carries, so ordinary in-range code
@@ -13428,14 +13447,14 @@ use a separate collection or add after the loop"
     /// The bounded range a compound assignment's target declares — `None` when it
     /// declares none, which is the plain `integer` case and the only unbounded one.
     ///
-    /// **One range, whatever the spelling.** `formal/types.md` `(C-Int)` puts width
+    /// **One range, whatever the spelling.** `@FR-C-Int` puts width
     /// INSIDE the conversion relation — "an integer flows into another integer iff its
     /// range fits", with no separate width authority — so `u8` and `integer limit(0,255)`
     /// are the same range and must bound a write the same way.  Keying the guard on the
     /// width SPELLING instead is how they came apart: `guard_narrow_alias_local` tested
     /// `forced_size`, which only a narrow ALIAS sets, so the `limit(...)` spelling reached
     /// no guard on the compound path at all and `l: integer limit(0,255) = 250; l += 10`
-    /// kept 260 while the `u8` spelling of that identical range clamped (loft#1030).
+    /// kept 260 while the `u8` spelling of that identical range clamped.
     ///
     /// The default a value outside the range takes is `uncomputable_default`'s, not this
     /// function's: @FR-E-Uncomp for a slot that can hold null and @FR-E-Uncomp-NN for one
@@ -13475,7 +13494,7 @@ use a separate collection or add after the loop"
             return None;
         }
         // @FR-N-Reserve, as in `declared_range` — a nullable narrow alias is bounded by its
-        // usable range, and this arm is the one every `u8?` / `i16?` reaches (loft#1249).
+        // usable range, and this arm is the one every `u8?` / `i16?` reaches.
         let lo = i64::from(spec.usable_min(nullable));
         let hi = spec.usable_max(nullable);
         // @FR-E-Uncomp / @FR-E-Uncomp-NN through the same home the `limit(…)` arm uses.
@@ -13567,11 +13586,11 @@ use a separate collection or add after the loop"
     /// It is a method because the assignment dispatcher is not the only site that stores into
     /// a slot, and the ones that are not it have to ask by hand.  A TUPLE MEMBER is the case
     /// that proved it: `t.0 = …` is handled on its own branch that returns before the general
-    /// path, so it reached neither this refusal nor loft#984's range guard, and
+    /// path, so it reached neither this refusal nor the declared-range guard, and
     /// `t: (u8, u8); t.0 = 300` stored `300` — with `t.0 <= 255`, the type's own range written
-    /// out, reading FALSE for a value the type was holding (loft#1640).
+    /// out, reading FALSE for a value the type was holding.
     ///
-    /// That branch already carried the same repair for a DIFFERENT question: loft#1284 had to
+    /// That branch already carried the same repair for a DIFFERENT question: it had to
     /// reach into it to ask `(N-Store)`, whose comment records the shape — *"`(N-Store)`
     /// covers the direct store, the field, the call-argument site and the branch join, and a
     /// TUPLE ELEMENT reached none of them"*.  Two questions, one hole, patched once each.
@@ -13663,18 +13682,18 @@ use a separate collection or add after the loop"
     }
 
     /// `@FR-I-Narrow` per MEMBER — a tuple is stored member by member, so each member owes the
-    /// narrowing its own slot would (`layout.md` `(L-Tuple)` makes a member a field).  loft#1640
-    /// gave the member WRITE `t.1 = 300` this check; the whole-tuple store did not look inside,
+    /// narrowing its own slot would (`layout.md` `(L-Tuple)` makes a member a field).  The member
+    /// WRITE `t.1 = 300` has this check; the whole-tuple store did not look inside,
     /// and `t: (integer, u8) = (1, 256)` held 256.  A literal tuple is asked value by value (a
     /// nullable member takes the checked narrowing); any other tuple by its member types.
     ///
     /// `@FR-N-Reserve` — a literal's member is then BOUNDED as the member write `t.0 = e` bounds
-    /// it (loft#1640's two checks, the second being loft#984's range guard): a member is a slot,
+    /// it (two checks, the second being the declared-range guard): a member is a slot,
     /// and a slot spends a nullable narrow's edge code.  The narrowing check alone left a value
     /// already typed `u8?` untouched — nothing narrows `u8?` into `u8?` — so the in-flight `255`
     /// of `m as u8?` was KEPT as a value, and `u: (u8?, integer) = (m as u8?, 2)` read `u.0`
     /// as `255` with `u.0 == null` false, through a declared local, a return and an argument
-    /// alike, on both backends (loft#2074).  A member the checked narrowing already rewrote
+    /// alike, on both backends.  A member the checked narrowing already rewrote
     /// answers null for an unfitting value itself, and a `null` member has no value to bound.
     pub(crate) fn narrow_tuple_members(
         &mut self,
@@ -13817,7 +13836,7 @@ use a separate collection or add after the loop"
             // node, and claiming it guarded the then arm — a checked cast, so a `u8` local
             // read null and a `limit(…)` slot lost its default — and range-cast the first
             // operand of the author's own CONDITION, so `c: u8 = if k == 1000 { a } else { b }`
-            // took the else arm (loft#1379).  For the coalesce itself both reads of the
+            // took the else arm.  For the coalesce itself both reads of the
             // subject are guarded: the condition `coalesce_not_null` built, and the then arm.
             Value::If(cond, then, _) => {
                 if self.bare_variable_discharge(cond, then).is_none() {
@@ -14084,7 +14103,7 @@ use a separate collection or add after the loop"
                         if matches!(inner.base(), Type::Tuple(_))) =>
             {
                 // A link to a text member of a by-value PARAMETER can write it, so the parameter
-                // takes the owned copy a write to the member gives it (loft#1278); the second
+                // takes the owned copy a write to the member gives it (`@FR-F-ParamTuple`); the second
                 // pass reads every mention of it as that copy.
                 // On this (first) pass the link names the copy it just created, so both passes
                 // type the link alike.
@@ -14114,8 +14133,8 @@ use a separate collection or add after the loop"
                 // The FIELD operand, which every `OpGet*` place read carries second.  A NARROW
                 // read carries a third as well — the `min` its encoding is biased by
                 // (`OpGetByte(v1, fld, min)`) — and that one is decoding information, not part
-                // of the address, so every arm below reads `gargs[1]` and ignores the arity
-                // (loft#1567).  Written as one test rather than a narrow-only arm beside the
+                // of the address, so every arm below reads `gargs[1]` and ignores the arity.
+                // Written as one test rather than a narrow-only arm beside the
                 // two-argument one, because the address question is the same at every width and
                 // two arms would have to agree about it forever.
                 let fld_zero = matches!(gargs.get(1).map(Value::unspan), Some(Value::Int(0)));
@@ -14135,8 +14154,8 @@ use a separate collection or add after the loop"
                     // (whose layout puts `c` at 0, `a` at 8, `b` at 9) `&v[0].a` and `&v[0].b`
                     // both wrote `c`, on both backends, and `&v[0].c` was right by accident
                     // because its offset is zero.  Found by loft3-ca (D-bind-53) on the wide
-                    // spelling; the narrow spelling reached it only once loft#1567 stopped
-                    // refusing a narrow store place, so the lift is what made it reachable.
+                    // spelling; the narrow spelling reached it only once a narrow store
+                    // place stopped being refused, so the lift is what made it reachable.
                     if fld_zero {
                         Some(gargs[0].clone())
                     } else {
@@ -14480,7 +14499,7 @@ use a separate collection or add after the loop"
             return None;
         }
         // `.base()` for the same reason the read side peels: a nullable cell's `value` shares
-        // its dense twin's storage, so it takes the same WRITE op (loft#1408).
+        // its dense twin's storage, so it takes the same WRITE op.
         let op_set_name = match value_attr.typedef.base() {
             Type::Integer(_) => "OpSetInt",
             Type::Float => "OpSetFloat",
@@ -14525,13 +14544,13 @@ use a separate collection or add after the loop"
     /// For text `+=`, creates a unique temporary variable.
     ///
     /// `.base()` on the text test, because a `text?` accumulator appends exactly like a
-    /// dense one — the same reading `parse_assign_op_inner`'s routing already takes
-    /// (@PLN25 slice (c)).  Spelled `Type::Text` here and `f_type.base()` there, the two
+    /// dense one (`@FR-N-Shape`) — the same reading `parse_assign_op_inner`'s routing already
+    /// takes (@PLN25 slice (c)).  Spelled `Type::Text` here and `f_type.base()` there, the two
     /// disagreed about one notion: the router sent a nullable field's `+=` down the
     /// text-append path while this left it with no variable to append THROUGH, so
     /// `n.t += "cd"` on a `t: text?` field emitted `Set(65535, …)` and the scope pass
     /// asserted on it — an internal compiler error on both backends for an ordinary
-    /// append to an ordinary field (loft#1206).
+    /// append to an ordinary field.
     pub(crate) fn assign_var_nr(
         &mut self,
         code: &mut Value,
@@ -14542,11 +14561,11 @@ use a separate collection or add after the loop"
         if let Value::Var(v_nr) = *code {
             v_nr
         } else if extract_nested_tuple_lhs(code).is_some() {
-            // loft#1228 — a TUPLE ELEMENT keeps `u16::MAX` and takes the general path, whose
+            // A TUPLE ELEMENT keeps `u16::MAX` and takes the general path, whose
             // `towards_set` now has a `TuplePut` route for it.  Minting the text work variable
             // below put the append in a local that is never written back, so the statement
             // reached codegen with a variable naming no slot — SIGSEGV on the interpreter and
-            // `E0425` from rustc on `--native`.
+            // a compile error on `--native`.
             u16::MAX
         } else if op == "+=" && matches!(f_type.base(), Type::Text(_)) {
             // The temp holds what the field holds, NULL INCLUDED, so it is typed the way
@@ -14601,7 +14620,7 @@ use a separate collection or add after the loop"
     /// linked local NAME that record (`p = &l; p = v[0]!` aliased `l` to the element and
     /// released it twice).  Not an out-of-line child (`OpRefFromChildRec`): a link that walks
     /// a chain (`cur = cur.next`) or a front push repoints there, and a copy per step copied
-    /// the whole list each time (loft#2528's first cure, which a suite run measured at 27 GB).
+    /// the whole list each time.
     /// A construction or a call's result is a store of its own, installed as it is.
     fn amp_rhs_is_place(&self, code: &Value) -> bool {
         match code.unspan() {
@@ -14644,8 +14663,8 @@ use a separate collection or add after the loop"
     /// into the record that holds the field, so `out = ld.wl_world` published a pointer
     /// into a local the frame frees on the way out.  The caller kept reading it, and the
     /// next allocation landed on top: a four-chunk world became a one-chunk world with
-    /// its edit clock running BACKWARDS, across a call that never touched its argument
-    /// (loft#775).  `--interpret` reported the store as unfreed and faulted under
+    /// its edit clock running BACKWARDS, across a call that never touched its argument.
+    /// `--interpret` reported the store as unfreed and faulted under
     /// `LOFT_POISON=1`; `--native` silently answered with whatever was allocated next.
     ///
     /// Publish an owned COPY instead — the same materialise-the-view move
@@ -14682,7 +14701,7 @@ use a separate collection or add after the loop"
         // `base()` rather than the bare inner: @FR-L-Null gives `layout(τ) = layout(τ?)`, so a
         // `&S?` displaces a store exactly as its dense twin does.  It is the peel
         // `Type::is_amp_rebindable_heap` — the one home for *which heap kinds does the `&`
-        // write-back repoint?* — already uses to answer the same question (loft#1291).
+        // write-back repoint?* — already uses to answer the same question.
         let (td, is_senum) = match inner.base() {
             Type::Reference(td, _) => (*td, false),
             Type::Enum(td, true, _) => (*td, true),
@@ -14712,9 +14731,9 @@ use a separate collection or add after the loop"
         // write-through, which `@FR-B-Ref-Write` makes a copy into the linked record.  Left to
         // parameters only, a local link installed the source's own record and the two became one
         // (`formal/binding.md` D-bind-42).  The field arm above materialises a VIEW, which is right
-        // for both (loft#775).
+        // for both.
         let bare_var_rhs = matches!(code.unspan(), Value::Var(rv) if *rv != var_nr);
-        // loft#2528 — a PLACE is copied whatever its spelling: an element read
+        // `@FR-B-Copy` — a PLACE is copied whatever its spelling: an element read
         // (`out = args[1]!`, `out = h.items[1]!`) is the same view of another record a field
         // read is, and installed as it was, the caller's local named that record — it aliased
         // it, and its release freed the record's store under its owner.
@@ -14843,7 +14862,7 @@ use a separate collection or add after the loop"
     /// dependency cannot lengthen the buffer's life past the reassignment; the binding
     /// still outlives the record it was read from.  So copy it out — the same
     /// materialise-the-view move `return <field>` (#306) and `&out = <field>`
-    /// (loft#775) already make, which is why those two directions were safe and this
+    /// already make, which is why those two directions were safe and this
     /// one was not.
     ///
     /// Value-typed elements (integer, boolean, …) are read by value and pass through
@@ -14928,8 +14947,7 @@ use a separate collection or add after the loop"
     /// form (`v = [1, 2, 3]`, lowered by `create_vector`) already emits.  Every other
     /// right-hand side used to fall through to a plain `Set(v, …)` that codegen
     /// discarded — the write vanished with no diagnostic when some *other* statement
-    /// kept the `&` alive, and was reported as "never modified" when it did not
-    /// (loft#772).
+    /// kept the `&` alive, and was reported as "never modified" when it did not.
     ///
     /// NOTE: does NOT intercept `Value::Insert` / `Value::Block` — bracket-form
     /// literals and comprehensions are already handled by the Insert-expansion in
@@ -14991,7 +15009,7 @@ use a separate collection or add after the loop"
         if self.first_pass {
             return true;
         }
-        // @P314 — narrow-aware element type (see `append_elem_tp`).
+        // Narrow-aware element type (see `append_elem_tp`).
         let elm = (*elm_tp).clone();
         let rec_tp = self.append_elem_tp(&elm);
         if op == "+=" {
@@ -15096,7 +15114,7 @@ use a separate collection or add after the loop"
         };
         self.vars.set_value_const(view);
         // A view of foreign data holds foreign data: its refusal is `@FR-Const-Foreign`'s, which
-        // names no `const` the author never wrote (loft#2089).
+        // names no `const` the author never wrote.
         if let (_, Some(root)) = self.const_view_root(source, bare_var_views)
             && self.foreign_bound.contains(&(self.context, root))
         {
@@ -15208,7 +15226,7 @@ use a separate collection or add after the loop"
     /// lowers via `Value::Insert`, so a const field is SET at construction rather than
     /// CHECKED there, and `T{ v: 1 }` is always admitted however `v` is qualified.
     pub(crate) fn validate_write(&mut self, to: &Value, parent_tp: &Type, op: &str) {
-        // @PLN40 step 3 — value-const base-resolution.  `validate_write` fires only for
+        // Value-const base-resolution.  `validate_write` fires only for
         // a COMPONENT write (`p.x = …`, `p[i] = …`, `p.a.b = …`; the whole-var case has
         // a `Value::Var` target and never reaches here), so any write whose base binding
         // is value-const is a mutation THROUGH a read-only value — reject it at the root.
@@ -15219,7 +15237,7 @@ use a separate collection or add after the loop"
             if base != u16::MAX && self.vars.is_value_const(base) {
                 self.report_const_write(base);
             } else if let Some(frozen) = self.lhs_frozen_through(to) {
-                // @PLN40 Phase 2 — the write DEREFERENCES THROUGH a value-const field
+                // The write DEREFERENCES THROUGH a value-const field
                 // (`s.v[i]=`, `s.v.x=`, deeper): its value is read-only at every depth.
                 // A rebind/append of the field ITSELF (`s.v=` / `s.v+=`) is the outermost
                 // node — not flagged here — and is decided by the leaf-field block below.
@@ -15346,7 +15364,7 @@ use a separate collection or add after the loop"
                 );
             }
         }
-        // @PLN40 Phase 2 — value-const field (`v: const T`).  This is the
+        // A value-const field (`v: const T`).  This is the
         // LEAF write to `s.v` itself.  Reject a contents mutation (a compound
         // op `+=` append) while ALLOWING a rebind (`=`) that re-points the
         // slot.  A by-value SCALAR collapses (no interior distinct from its
@@ -15372,7 +15390,7 @@ use a separate collection or add after the loop"
         }
     }
 
-    /// @PLN40 Phase 2 — walk a COMPONENT write's LHS access chain from the base
+    /// Walk a COMPONENT write's LHS access chain from the base
     /// variable toward the leaf, tracking each node's type, and return the name of the
     /// first value-const FIELD the chain DEREFERENCES THROUGH (an inner step — the
     /// field has a further field-get or an index applied to it: `s.v[i]=`, `s.v.x=`,
@@ -15646,10 +15664,10 @@ use a separate collection or add after the loop"
         // A `vector<T>` element is an AGGREGATE — deep-copy the whole element into the fresh
         // record (as the struct/Reference case does).  `set_field(ed_nr, f_nr=MAX, …)` PEELS
         // `vector<τ>` to its inner `τ` and emits a scalar `OpSetInt4`, storing the element's
-        // 12-byte vector DbRef as a 4-byte int — SIGSEGV on interpret, `E0308` on native.
+        // 12-byte vector DbRef as a 4-byte int — SIGSEGV on interpret, a compile error on native.
         // `OpCopyRecord` recurses through nesting.  Scalar / struct elements keep set_field.
         // @FR-N-Shape: asked of the peeled element, so `vector<vector<T>?>` slices copy too
-        // — an absent element stays absent through the copy (loft#1739).
+        // — an absent element stays absent through the copy.
         if matches!(elm_tp.base(), Type::Vector(_, _)) {
             ops.push(self.cl("OpCopyRecord", &[src, Value::Var(elm_var), element_id]));
         } else if self.is_type_var_element(&elm_tp) {
@@ -15659,7 +15677,7 @@ use a separate collection or add after the loop"
             // (`rewrite_vector_write_triplets`).  `set_field` below wraps the destination
             // in a field read the rewrite does not match, so every scalar instance kept a
             // RECORD copy of its integer: `dst += v[i..j]` inside a generic wrote into the
-            // constant store on the interpreter and was E0610 on native.
+            // constant store on the interpreter and a compile error on native.
             let row = i32::from(self.data.def(ed_nr).known_type())
                 | i32::from(crate::keys::COPY_FRESH_DEST);
             ops.push(self.cl("OpCopyRecord", &[src, Value::Var(elm_var), Value::Int(row)]));

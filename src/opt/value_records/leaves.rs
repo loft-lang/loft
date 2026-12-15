@@ -21,7 +21,7 @@ use crate::opt::value_records::sites::{
 use crate::opt::writes::plain_record_type;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// `(R-FnRefValue)` — is a call through a value of `fn_type` a listed site?  Its signature
+/// `@FR-R-FnRefValue` — is a call through a value of `fn_type` a listed site?  Its signature
 /// returns a plain record or takes one ([`plain_record_type`] — an optional one keeps the
 /// buffer, whose null the tuple does not spell), no arm captures (a closure's environment
 /// rides beside the records it builds) and no `&text` argument picks an arm's store instance
@@ -1109,7 +1109,7 @@ impl HoldGraph {
 }
 
 /// The uses of local `v` one call accounts that turn on the local's LAYOUT `key`: a hand-off
-/// to a `(R-ValueLocal)` TUPLE PARAMETER of callee `d` — the fields cross the call as the
+/// to a `@FR-R-ValueLocal` TUPLE PARAMETER of callee `d` — the fields cross the call as the
 /// scalars they are — and, for a nullable tuple only, a PRESENCE test (`if x`, `x == null`),
 /// which reads the presence word (`@FR-R-ValueRecord`'s nullable clause, @C144).
 ///
@@ -1158,7 +1158,7 @@ pub(crate) fn handoffs_and_presence(
     uses
 }
 
-/// `(R-FnRefValue)` — how many of a fn-ref call's arguments hand local `v` whole to a
+/// `@FR-R-FnRefValue` — how many of a fn-ref call's arguments hand local `v` whole to a
 /// parameter every arm of the dispatch receives as a tuple.
 pub(crate) fn fnref_handoffs(ctx: &ShapeCtx, local: u16, fref: u16, args: &[Value]) -> u32 {
     let hands = args
@@ -1172,7 +1172,7 @@ pub(crate) fn fnref_handoffs(ctx: &ShapeCtx, local: u16, fref: u16, args: &[Valu
     u32::try_from(hands).unwrap_or(u32::MAX)
 }
 
-/// The scalar setters a value local's field write may lower to (`(R-ValueLocal)`): the
+/// The scalar setters a value local's field write may lower to (`@FR-R-ValueLocal`): the
 /// ones `FusedElementWriteEmitter` is registered for, which carries the tuple arm.
 pub const VALUE_RECORD_SETTERS: [&str; 3] = ["OpSetInt", "OpSetFloat", "OpSetSingle"];
 

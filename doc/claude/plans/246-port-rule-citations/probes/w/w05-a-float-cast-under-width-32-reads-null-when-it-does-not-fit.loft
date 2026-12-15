@@ -1,0 +1,25 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-W-Name — in a file under the 32-bit regime the `integer` a cast names is the `i32`: a
+// float or a single that does not fit one reads null AT the cast, not at whatever later stores
+// the result (@PLN217).  A value that fits casts as it does anywhere (the control).
+//
+// Plan 246 W5: the self-hosted bytecode half kept 30000001024 in the cast's result.
+//
+// CHANNEL: the asserts.
+
+#test
+fn test_a_float_that_does_not_fit_casts_to_null() {
+  f: f64 = 30000000000.0;
+  x = f as integer;
+  assert(!x, "x={x}");
+}
+
+#test
+fn test_a_float_that_fits_casts_to_its_integer() {
+  g: f64 = 12.75;
+  z = g as integer;
+  assert(z == 12, "z={z}");
+}

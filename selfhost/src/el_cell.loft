@@ -155,6 +155,8 @@ fn value_of(e: el::El, cd: integer) -> ir::TypeT {
   el::def(e, cd).attributes[0]!.typedef[0] ?? ir::TyVoid
 }
 
+// The read op of a cell's value by its type; a boolean is read as its byte, null and all
+// (@PLN17).
 fn op_suffix(t: ir::TypeT) -> text {
   match el_types::base(t) {
     TyInteger { spec: _ } => "Int",
@@ -168,7 +170,9 @@ fn op_suffix(t: ir::TypeT) -> text {
   }
 }
 
-// `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value (its `?` kept).
+// `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value.  A nullable
+// value is stored in-band (@C90), so the op is its dense twin's; the type keeps its `?`, so the
+// ordinary discharge rules apply to the read (loft#1408).
 pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
   ex(el::cl(e, "OpGet{op_suffix(vt)}", [place, ir::NdInt { n: 0 }]), vt)
@@ -241,7 +245,7 @@ pub fn declared_assign(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer)
   out = assign_place(e, vars, "=", Place { place: ir::NdVar { n: v }, cd: cd, v: v }, rhs, first: true);
   // (A nullable NARROW integer cell's declaration mints the checked cast's `__dn4_N`, unused:
   // the checked narrowing's temporary, minted where the constant is not yet visible as one —
-  // src/parser/operators.rs `dn4_checked_cast`, reached from store_check.rs's checked narrowing;
+  // `dn4_checked_cast`, reached from the checked narrowing;
   // the write itself still folds the constant.  Measured on `a: u8? = 1` boxed.)
   dvt = value_of(e, cd);
   if dvt is TyOptional && match el_types::base(dvt) { TyInteger { spec: dsp } => el_types::narrow_width(dsp) > 0 || dsp.forced_size != 0, _ => false } {

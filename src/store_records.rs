@@ -162,6 +162,15 @@ struct State {
     /// Per holder: the stores a reference written into its fields names but does not own
     /// (`@FR-H-RefHome`).  The holder handed to a call reads them.
     points: BTreeMap<u16, Pts>,
+    /// Per holder: the parameters whose references were copied into it (`o.items = v`, `v` a
+    /// parameter), each parameter starting with itself — the callee half of `points`, which a
+    /// caller reads as [`Run::carries`] (`@FR-H-RefHome`, loft#2907).
+    carried: BTreeMap<u16, BTreeSet<u16>>,
+    /// Per holder: the parameters whose OWN record a reference written into it names
+    /// (`m.win = w`, `w` a parameter) — the callee half of a link, which a caller reads as
+    /// [`Carries::links`]: the argument's store is then what the holder points at
+    /// (`@FR-H-RefHome`, loft#2859).
+    linked: BTreeMap<u16, BTreeSet<u16>>,
     /// Variables known to name a record on this path whatever their store: bound from
     /// `OpChildRec` (a field's present child, or a fresh one), until rebound.
     nonnull: BTreeSet<u16>,
@@ -193,7 +202,7 @@ struct State {
     /// The stores whose lease a code-generator copy took (`x = y` of a type that owns a
     /// droppable and declares no `OpCopy`), with the copy's variable: the copy is the move it
     /// stands for while the source is freed bare, and a hook run on one of them later is the
-    /// second drop of one value (`(H-Lease)`).
+    /// second drop of one value (`@FR-H-Lease`).
     lease_copied: BTreeMap<SKey, u16>,
     /// The stores whose struct-enum tag (offset 0) holds a present variant on every path
     /// reaching here where they are live: written a non-zero constant (`OpSetEnum(x, 0, n)`),
@@ -449,6 +458,14 @@ fn borrowed_capture_hold() -> bool {
 fn exit_slot_hand() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_EXIT_SLOT_HAND").is_none())
+}
+
+/// `LOFT_RECORDS_NO_HELPER_LINK=1`: a callee that links an argument's own record into
+/// another argument (its result's buffer, a `&` parameter) carries no link to its caller
+/// (`Carries::links`, loft#2859).
+fn helper_links() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_HELPER_LINK").is_none())
 }
 
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
@@ -765,7 +782,17 @@ fn join_state(a: &State, b: &State) -> State {
     for (w, p) in &b.points {
         points.entry(*w).or_default().extend(p.iter().copied());
     }
+    let mut carried = a.carried.clone();
+    for (w, p) in &b.carried {
+        carried.entry(*w).or_default().extend(p.iter().copied());
+    }
+    let mut linked = a.linked.clone();
+    for (w, p) in &b.linked {
+        linked.entry(*w).or_default().extend(p.iter().copied());
+    }
     State {
+        carried,
+        linked,
         vars,
         stores,
         slots,
@@ -1030,9 +1057,56 @@ impl Summary {
 }
 
 /// `LOFT_RECORDS_NO_BUF_ARG=1` reads a callee answering its buffer or an argument as `Unknown`
-/// again, as before loft#2677.
+/// (no `Summary::BufArg`).
 fn buf_arg_summary() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BUF_ARG").is_some())
+}
+
+/// What a callee carries out of its arguments, per function, beside its answer.
+#[derive(Default)]
+struct Carries {
+    /// `@FR-H-RefHome` — the `(from, to)` argument positions it copies references between
+    /// (`Run::carries_out`).
+    pairs: BTreeMap<u32, BTreeSet<(u16, u16)>>,
+    /// `@FR-G-Own` — for a generator yielding fn values, the argument positions whose stores
+    /// a yield hands the consumer (`yield p`, `Run::yields_out`): the closure record its
+    /// CALLER built, which each advance answers and the consumer releases (loft#2909).
+    yields: BTreeMap<u32, BTreeSet<u16>>,
+    /// `@FR-H-RefHome` — the `(from, to)` argument positions where argument `to` leaves the
+    /// callee holding a reference to argument `from`'s own record (`Run::links_out`): a helper
+    /// that links its argument into its result's buffer (`fn made(w: Win) -> Mesh {
+    /// w.mesh(9) }`) or into a `&` parameter (loft#2859).
+    links: BTreeMap<u32, BTreeSet<(u16, u16)>>,
+}
+
+impl Carries {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds what one run of `d` found; a callee's carries only grow.  True when any is new.
+    fn grow(
+        &mut self,
+        d: u32,
+        pairs: BTreeSet<(u16, u16)>,
+        yields: BTreeSet<u16>,
+        links: BTreeSet<(u16, u16)>,
+    ) -> bool {
+        let mut changed = false;
+        let entry = self.pairs.entry(d).or_default();
+        for c in pairs {
+            changed |= entry.insert(c);
+        }
+        let entry = self.yields.entry(d).or_default();
+        for y in yields {
+            changed |= entry.insert(y);
+        }
+        let entry = self.links.entry(d).or_default();
+        for l in links {
+            changed |= entry.insert(l);
+        }
+        changed
+    }
 }
 
 /// One record per creation site.
@@ -1047,6 +1121,9 @@ struct SiteRec {
     /// The cursor an ADVANCE site (`OpCoroutineNext`) steps: `OpCoroutineExhausted(g)` says
     /// its latest answer was null (`decide`).
     advances: Option<u16>,
+    /// A generator call's frame: what the arguments its yields hand over named at the call
+    /// (`Carries::yields`), which each advance of the cursor answers (loft#2909).
+    yields: Pts,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1149,6 +1226,10 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
 const STEP_BUDGET: usize = 4_000_000;
 
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of one walk (imprecise, traced, member_tuple, releasing): no two are states of one thing"
+)]
 struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
@@ -1157,6 +1238,15 @@ struct Run<'a> {
     /// function made (a closure's capture in a returned payload): the caller's cascade of the
     /// answer is what releases it (`Run::held_by_answer`).
     holds: &'a BTreeSet<u32>,
+    /// `@FR-H-RefHome` — per callee, the `(from, to)` argument positions whose references it
+    /// copies from one argument into another (`Run::carries_out`, loft#2907).
+    carries: &'a Carries,
+    /// This function's own `(from, to)` pairs, gathered at its exits.
+    carries_out: BTreeSet<(u16, u16)>,
+    /// This generator's own argument positions a yield hands over (`Carries::yields`).
+    yields_out: BTreeSet<u16>,
+    /// This function's own `(from, to)` links, gathered at its exits (`Carries::links`).
+    links_out: BTreeSet<(u16, u16)>,
     d_nr: u32,
     /// `@PLN239` P1c — the closure records of a Confined or OneHolder build: no other name
     /// takes one over, so a null one holds nothing in its slots (`decide.rs`).
@@ -1231,7 +1321,7 @@ struct Run<'a> {
     /// The guarded frees of one variable against another, after which the code generator resets
     /// the variable where the free ran (`Codegen::generate_call`, `@FR-O-NoDiverge`).
     cond_resets: BTreeSet<usize>,
-    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`(G-Hold)`,
+    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`@FR-G-Hold`,
     /// `scopes::handles`): each mints a hold of its own for the destination (including inside an
     /// `if` / `match` branch), whereas a retain passed straight to a generator call is the
     /// callee's hold.
@@ -1254,6 +1344,10 @@ struct Run<'a> {
     /// closure in it captured them (`Run::share_closure_captures`, loft#2879).  The heap graphs
     /// do not follow a copy into its closures' captures, so they veto no finding about one.
     copy_shared: BTreeSet<u32>,
+    /// `@FR-G-Own` — the sites of the stores an advance answers because the generator yields
+    /// what an argument brought in (`Carries::yields`, loft#2909).  The heap graphs do not
+    /// follow a cursor into the arguments its frame holds, so they veto no finding about one.
+    yield_shared: BTreeSet<u32>,
     /// The sites of the stores a tuple value hands on (`eval`'s `Value::Tuple`, no tuple local
     /// taking it).  `@FR-L-CapOwn` — the heap graphs do not follow a tuple's members (the
     /// value register reads unknown there), so they veto no finding about such a store.
@@ -1279,12 +1373,27 @@ struct Run<'a> {
     /// The compiler temporaries the function frees with a plain `OpFreeRef` (a lift, a literal's
     /// work-ref): each still owns the record it holds, wherever a reference to it is written.
     freed_temps: BTreeSet<u16>,
+    /// `@FR-H-RefHome` — the element temporaries (`_elm_1 = OpNewRecord(v, …)`) and the
+    /// variable each is an element of: a reference written into an element is held by its
+    /// collection, which a copy hands on (`Run::holder_root`).  Only a temporary bound to one
+    /// collection, from the IR's own binds.
+    elem_hosts: BTreeMap<u16, u16>,
+    /// `@FR-H-RefHome` — the findings of a stored reference: one leaving the frame
+    /// (`leaving_points`) and one read through its holder after its record ended
+    /// (`use_points`).  The heap graphs follow no stored reference, so they veto none of them —
+    /// a read of the holder at that line is one they judge clean.  `LOFT_RECORDS_VETO_POINT_READS=1`
+    /// lets them veto the reads again.
+    points_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
     /// A tuple literal met as a MEMBER of an enclosing tuple's value (the tail of a
     /// `tuple_member_move` block): its stores are that member's, not handed on.
     member_tuple: bool,
+    /// The call whose arguments are being read releases them, or tests one before its release
+    /// (`OpFreeRef`, a null test, a cascade with no `drop` hook): it reads no record a stored
+    /// reference in them names (`use_points`).
+    releasing: bool,
     /// The pairs of places this function's identity tests compare (`pairs.rs`).
     pairs: BTreeSet<(pairs::Place, pairs::Place)>,
     /// The graph set's part of the walk (`shapes.rs`).
@@ -1355,7 +1464,9 @@ impl Run<'_> {
     fn unvetoable(&self, f: &Finding) -> bool {
         self.factory_shared.contains(&f.site)
             || self.copy_shared.contains(&f.site)
+            || self.yield_shared.contains(&f.site)
             || self.stop_found.contains(f)
+            || self.points_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1535,6 +1646,8 @@ impl Run<'_> {
             m.retain(|_, x| *x != v);
         }
         st.points.remove(&v);
+        st.carried.remove(&v);
+        st.linked.remove(&v);
         let single = val.pts.len() == 1;
         for k in Self::stores_of(&val.pts) {
             self.sites[k.site as usize].holders.insert(v);
@@ -1635,13 +1748,20 @@ impl Run<'_> {
             let info = info_of(st, k);
             if info.has(ENDED) && !info.has(LIVE) {
                 let name = self.var_name(h);
-                self.find(
-                    "use-after-end",
-                    k.site,
-                    format!(
-                        "`{name}` is read by a call after a record its reference names was freed"
-                    ),
+                let detail = format!(
+                    "`{name}` is read by a call after a record its reference names was freed"
                 );
+                if self.traced {
+                    eprintln!("[store-trace]   read of `{name}` names ended {k:?}");
+                }
+                if !crate::env_once!(std::env::var_os("LOFT_RECORDS_VETO_POINT_READS").is_some()) {
+                    self.points_found.insert(Finding {
+                        kind: "use-after-end",
+                        site: k.site,
+                        detail: detail.clone(),
+                    });
+                }
+                self.find("use-after-end", k.site, detail);
             }
         }
     }
@@ -1656,7 +1776,7 @@ fn traced(name: &str) -> bool {
 }
 
 /// The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails
-/// (`Run::retain_binds`, `(G-Hold)`).
+/// (`Run::retain_binds`, `@FR-G-Hold`).
 fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
     let inner = rhs.unspan();
     match inner {
@@ -1691,6 +1811,7 @@ fn run_fn<'a>(
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
     holds: &'a BTreeSet<u32>,
+    carries: &'a Carries,
     d_nr: u32,
 ) -> Run<'a> {
     let def = data.def(d_nr);
@@ -1698,6 +1819,7 @@ fn run_fn<'a>(
     let mut st = State::start(def);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
+        st.carried.insert(p, [p].into());
     }
     st.records = (0..def.variables.count())
         .filter(|&v| def.variables.label(v).starts_with("___clos_"))
@@ -1718,6 +1840,10 @@ fn run_fn<'a>(
         ops,
         summaries,
         holds,
+        carries,
+        carries_out: BTreeSet::new(),
+        yields_out: BTreeSet::new(),
+        links_out: BTreeSet::new(),
         d_nr,
         plain_records,
         site_of: BTreeMap::new(),
@@ -1753,6 +1879,7 @@ fn run_fn<'a>(
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
         copy_shared: BTreeSet::new(),
+        yield_shared: BTreeSet::new(),
         tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
@@ -1760,13 +1887,17 @@ fn run_fn<'a>(
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
+        elem_hosts: BTreeMap::new(),
+        points_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
+        releasing: false,
         pairs: BTreeSet::new(),
         shape: shapes::ShapeRun::for_fn(def.name()),
     };
     let body = def.code.clone();
     run.pairs = run.pair_places(&body);
+    run.elem_hosts = run.element_hosts(&body);
     // loft#2831 — the fn-ref locals handed to a factory's captured parameter, then the calls
     // bound to one of them.
     let mut handed: BTreeSet<u16> = BTreeSet::new();
@@ -2062,11 +2193,55 @@ fn line_note(line: u32) -> String {
     }
 }
 
+/// A run's findings as report lines, and its shape output with the findings the heap graphs
+/// veto moved into it (@PLN237 H2).
+fn finding_lines(data: &Data, d: u32, run: &Run) -> (Vec<String>, ShapeOut) {
+    let mut shape = shape_out(run);
+    let mut lines: Vec<String> = Vec::new();
+    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
+    for (f, line) in &run.findings {
+        let detail = terms
+            .as_ref()
+            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
+        let text = format!(
+            "store-{} {}{detail}{}",
+            f.kind,
+            site_label(run, f.site),
+            line_note(*line)
+        );
+        // The heap graphs veto a store-lifetime finding about a local they
+        // followed there with every target known (@PLN237 H2).
+        let subject = f.detail.split('`').nth(1).unwrap_or_default();
+        // @C180 — not a store a factory's closure shares: the graphs do not
+        // follow a call's answer into the arguments it captured.
+        let vetoed = if run.unvetoable(f) {
+            false
+        } else if f.kind == "leak" {
+            run.shape.vetoes_leak(f.site)
+        } else {
+            run.shape.vetoes(f.kind, subject, *line)
+        };
+        if f.kind == "leak"
+            && run.shape.explain
+            && let Some(why) = run.shape.leak_kept_by(f.site)
+        {
+            eprintln!("    leak of site {} kept: {why}", f.site);
+        }
+        if shapes::on() && vetoed {
+            shape.vetoed.push(text);
+        } else {
+            lines.push(text);
+        }
+    }
+    (lines, shape)
+}
+
 fn analyse_all(
     data: &Data,
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
     holds: &mut BTreeSet<u32>,
+    carries: &mut Carries,
 ) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
@@ -2087,46 +2262,18 @@ fn analyse_all(
                 if profile && std::env::var_os("LOFT_STORE_PROFILE_EACH").is_some() {
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
-                let (answer, imprecise, lines, shape) = {
-                    let run = run_fn(data, ops, sum, holds, d);
-                    let mut shape = shape_out(&run);
-                    let mut lines: Vec<String> = Vec::new();
-                    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
-                    for (f, line) in &run.findings {
-                        let detail = terms
-                            .as_ref()
-                            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
-                        let text = format!(
-                            "store-{} {}{detail}{}",
-                            f.kind,
-                            site_label(&run, f.site),
-                            line_note(*line)
-                        );
-                        // The heap graphs veto a store-lifetime finding about a local they
-                        // followed there with every target known (@PLN237 H2).
-                        let subject = f.detail.split('`').nth(1).unwrap_or_default();
-                        // @C180 — not a store a factory's closure shares: the graphs do not
-                        // follow a call's answer into the arguments it captured.
-                        let vetoed = if run.unvetoable(f) {
-                            false
-                        } else if f.kind == "leak" {
-                            run.shape.vetoes_leak(f.site)
-                        } else {
-                            run.shape.vetoes(f.kind, subject, *line)
-                        };
-                        if f.kind == "leak"
-                            && run.shape.explain
-                            && let Some(why) = run.shape.leak_kept_by(f.site)
-                        {
-                            eprintln!("    leak of site {} kept: {why}", f.site);
-                        }
-                        if shapes::on() && vetoed {
-                            shape.vetoed.push(text);
-                        } else {
-                            lines.push(text);
-                        }
-                    }
-                    (run.answer, run.imprecise, lines, shape)
+                let (answer, imprecise, lines, shape, run_carries, run_yields, run_links) = {
+                    let run = run_fn(data, ops, sum, holds, carries, d);
+                    let (lines, shape) = finding_lines(data, d, &run);
+                    (
+                        run.answer,
+                        run.imprecise,
+                        lines,
+                        shape,
+                        run.carries_out,
+                        run.yields_out,
+                        run.links_out,
+                    )
                 };
                 runs += 1;
                 if profile {
@@ -2141,6 +2288,7 @@ fn analyse_all(
                     slow.push((us, d));
                 }
                 changed |= settle(sum, holds, d, answer, imprecise);
+                changed |= carries.grow(d, run_carries, run_yields, run_links);
                 found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
@@ -2172,7 +2320,8 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds);
+    let mut carries = Carries::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
     let mut out = Vec::new();
     for (d, (lines, imprecise, shape)) in &found {
         if !imprecise {
@@ -2202,7 +2351,13 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
     let found = {
         let ops = Ops::new(data);
         let mut sum = BTreeMap::new();
-        analyse_all(data, &ops, &mut sum, &mut BTreeSet::new())
+        analyse_all(
+            data,
+            &ops,
+            &mut sum,
+            &mut BTreeSet::new(),
+            &mut Carries::new(),
+        )
     };
     shapes::set_facts(false);
     found
@@ -2270,7 +2425,8 @@ pub fn observe(data: &Data) {
     let ops = Ops::new(data);
     let mut sum = BTreeMap::new();
     let mut holds = BTreeSet::new();
-    let found = analyse_all(data, &ops, &mut sum, &mut holds);
+    let mut carries = Carries::new();
+    let found = analyse_all(data, &ops, &mut sum, &mut holds, &mut carries);
     let mut reds = 0usize;
     let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
         (0usize, 0, 0, 0, 0);
@@ -2283,7 +2439,7 @@ pub fn observe(data: &Data) {
             continue;
         }
         if shown {
-            let run = run_fn(data, &ops, &sum, &holds, d);
+            let run = run_fn(data, &ops, &sum, &holds, &carries, d);
             print_records(&run, &name, sum[&d]);
         }
         if check && let Some((lines, false, _)) = found.get(&d) {
@@ -2421,6 +2577,16 @@ fn print_records(run: &Run, name: &str, sum: Summary) {
     }
 }
 
+/// A copy of a fn PARAMETER (`q = p`): it names the closure record the caller built, as `p`
+/// does, so a yield of `q` hands it over (`Carries::yields`, loft#2909).  Only the copy
+/// itself: a value merely answering what a parameter names (an advance of a generator handed
+/// one) binds nothing.  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` binds it to nothing.
+fn fn_param_copy(function: &crate::variables::Function, val: &Value, value: &Val) -> bool {
+    matches!(val.unspan(), Value::Var(p) if function.is_argument(*p))
+        && value.pts.iter().any(|p| matches!(p, Pt::Param(_)))
+        && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_PARAM_COPY").is_some())
+}
+
 /// Does `v` end — through its blocks' tails and both arms of every `if` — in tuple literals
 /// only, with at least one branch on the way?
 fn branch_ends_in_tuples(v: &Value) -> bool {
@@ -2518,10 +2684,16 @@ mod tests {
         p.data.definitions[d as usize].code = code;
         let ops = Ops::new(&p.data);
         let mut sum = BTreeMap::new();
-        analyse_all(&p.data, &ops, &mut sum, &mut BTreeSet::new())
-            .remove(&d)
-            .map(|(lines, _, _)| lines)
-            .unwrap_or_default()
+        analyse_all(
+            &p.data,
+            &ops,
+            &mut sum,
+            &mut BTreeSet::new(),
+            &mut Carries::new(),
+        )
+        .remove(&d)
+        .map(|(lines, _, _)| lines)
+        .unwrap_or_default()
     }
 
     fn call(data: &Data, op: &str, args: Vec<Value>) -> Value {

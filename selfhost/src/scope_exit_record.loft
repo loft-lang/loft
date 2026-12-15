@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/exit_record.rs` transcribed: `@FR-R-ExitVector`'s RECORD clause, a local record
+// @PLN91 — `@FR-R-ExitVector`'s RECORD clause, a local record
 // returned inside the exit literal is built in its field of the return buffer.  Its mint becomes
 // the buffer's guard, the local bound to the field's place (`OpGetField`) and a release of what
 // the place held (`OpClear`); the exit's copy and the local's frees go, and the local is typed a
@@ -9,6 +9,7 @@
 // list, named only as a receiver, copied once into a field of the buffer in the one exit, freed
 // only there, and its construction writes every leaf field before it reads one.  Run by `check`
 // on the settled body after `exit_vector`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -28,7 +29,7 @@ struct Ops {
 // An admitted local: its mint at body statement `mint`, its field at `off` of type `ftp`.
 struct Plan { local: integer, tp: integer, mint: integer, off: integer, ftp: integer }
 
-// port: exit_record.rs fn rewrite — every admitted record local of the function.
+// Every admitted record local of the function.
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if !enabled() {
     return code;
@@ -89,7 +90,7 @@ fn enabled() -> boolean {
   e == null || e! == "0"
 }
 
-// port: exit_record.rs fn Ops::lookup — null where an operator is not defined.
+// Null where an operator is not defined.
 fn lookup(b: ir::Bundle) -> Ops? {
   ops = Ops {
     database: scope_fn::def_nr(b, "OpDatabase"),
@@ -105,7 +106,7 @@ fn lookup(b: ir::Bundle) -> Ops? {
   ops
 }
 
-// port: exit_record.rs fn apply — each admitted local becomes a view of its field: the mint the
+// Each admitted local becomes a view of its field: the mint the
 // buffer's guard, the bind of the place and the release of what it held; the copy and the frees
 // go.
 fn apply(code: ir::Node, f: ir::Function, plans: vector<Plan>, rb: integer, guard: ir::Node, ops: Ops) -> ir::Node {
@@ -177,7 +178,7 @@ fn field_of(n: ir::Node, w: integer, ops: Ops) -> vector<ir::Node>? {
   }
 }
 
-// port: exit_record.rs fn exit_copy — the copy `OpCopyRecord(v, OpGetField(rb, off, ftp), tp)`:
+// The copy `OpCopyRecord(v, OpGetField(rb, off, ftp), tp)`:
 // `[off, ftp]`, empty for anything else.
 fn exit_copy(n: ir::Node, local: integer, rb: integer, tp: integer, ops: Ops) -> vector<integer> {
   match scope_fn::unspan(n) {
@@ -246,7 +247,7 @@ fn census(c: Census, n: ir::Node, local: integer, rb: integer, tp: integer, ops:
   }
 }
 
-// port: exit_record.rs fn admit — `[off, ftp]` for an admitted local, empty for a decline.
+// `[off, ftp]` for an admitted local, empty for a decline.
 fn admit(b: ir::Bundle, f: ir::Function, ops: Ops, code: ir::Node, stmts: vector<ir::Node>, mint: integer, local: integer, tp: integer, rb: integer) -> vector<integer> {
   if !is_struct(b, tp) {
     return [];
@@ -315,7 +316,7 @@ fn is_struct(b: ir::Bundle, tp: integer) -> boolean {
   p != null && p! is PtStruct
 }
 
-// port: exit_record.rs fn leaf_offsets — the positions of every leaf field of `tp`, an embedded
+// The positions of every leaf field of `tp`, an embedded
 // record's fields flattened in; false where a field declines.
 fn leaf_offsets(b: ir::Bundle, tp: integer, base: integer, out: vector<integer>, depth: integer) -> boolean {
   if depth > 8 {
@@ -356,7 +357,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || x == null { "" } else { x!.name }
 }
 
-// port: exit_record.rs fn group_write — one statement of the construction: the leaf offsets a
+// One statement of the construction: the leaf offsets a
 // write of the local covers (empty for a statement that neither reads nor writes it), null for
 // anything else, the end of the scan.
 fn group_write(b: ir::Bundle, stmt: ir::Node, local: integer, ops: Ops) -> vector<integer>? {
@@ -427,7 +428,7 @@ fn is_var_here(n: ir::Node, w: integer) -> boolean {
   }
 }
 
-// port: exit_record.rs fn on_written_field — a statement whose only mention of the local is the
+// A statement whose only mention of the local is the
 // receiver `OpGetField(v, at, _)` of a native op, `at` a field the construction already wrote:
 // an append into its vector.
 fn on_written_field(stmt: ir::Node, local: integer, ops: Ops, written: vector<integer>) -> boolean {
@@ -485,7 +486,7 @@ fn read_count(c: ReadCount, n: ir::Node, local: integer, rb: integer, ops: Ops, 
   }
 }
 
-// port: exit_record.rs fn reads_only_written — does `stmt` read none of the local's bytes it has
+// Does `stmt` read none of the local's bytes it has
 // not written?  It names the local only as `OpGetField(local, at)` with `at` written, and the
 // return buffer, where the local's place is, not at all.
 fn reads_only_written(stmt: ir::Node, local: integer, rb: integer, ops: Ops, written: vector<integer>) -> boolean {
@@ -537,7 +538,7 @@ fn is_call(n: ir::Node) -> boolean {
   scope_fn::unspan(n) is NdCall
 }
 
-// port: exit_record.rs fn receivers_only — every `Var(v)` is the first argument of a native op,
+// Every `Var(v)` is the first argument of a native op,
 // and each such `OpGetField` is in turn the first argument of a native op other than a copy.
 fn receivers_only(b: ir::Bundle, code: ir::Node, local: integer, ops: Ops, f: ir::Function) -> boolean {
   c = Receivers {};
@@ -560,7 +561,7 @@ fn reads_only(nm: text) -> boolean {
   false
 }
 
-// port: exit_record.rs fn writes_region — does any statement other than the local's own copy
+// Does any statement other than the local's own copy
 // write into `rb`'s bytes `lo..hi`?
 fn writes_region(b: ir::Bundle, n: ir::Node, rb: integer, lo: integer, hi: integer, local: integer, ops: Ops) -> boolean {
   match n {
@@ -599,7 +600,7 @@ fn writes_region(b: ir::Bundle, n: ir::Node, rb: integer, lo: integer, hi: integ
   false
 }
 
-// port: exit_record.rs fn drop_sites — the exit's copy of the local and its frees become nothing.
+// The exit's copy of the local and its frees become nothing.
 fn drop_sites(n: ir::Node, local: integer, ops: Ops) -> ir::Node {
   match n {
     NdCall { def_nr, args } => {

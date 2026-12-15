@@ -152,7 +152,10 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
 
 // `call_gives_away_its_store` (with `is_struct_returning_call`): on the second pass, a call of
 // a loft function that has a body and answers no view of its arguments — or a record literal's
-// block — hands its record's store over.
+// block — hands its record's store over.  The conservative answer, for a site that emits no
+// @P290 bracket: a callee that may hand back a parameter's store (the callee-side half of
+// `@FR-O-Move`, `returns_argument_view`) gives none away, so its minting arm leaks rather than
+// freeing what the caller still owns — the trade formal/ownership.md records.
 pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
   if e.first_pass {
     return false;
@@ -175,7 +178,10 @@ pub fn gives_away_its_store(e: el::El, code: ir::Node) -> boolean {
 
 // `record_fields_placeable`: every field of record `rd` is one a literal may write straight into
 // a fresh element — a constant, a function, a scalar, a text, or an inline record whose fields
-// are (to a depth of 8) the same.
+// are (to a depth of 8) the same, each asked through its base (`@FR-N-Shape`).  A vector field
+// keeps the copy: built in the element it lands in a quantised block, and a persisted file is
+// dense only because everything in it arrived by copy (`tests/scripts/store_rebuild_b1.loft`,
+// @PLN123 B1/B3 the guards).
 pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
   if depth > 8 {
     return false;
@@ -192,7 +198,7 @@ pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
 
 // `element_call_takes_record_buffer`: a loft function answering a non-null record of struct `rd`
 // in a fresh store (`return_adopts_fresh_store`: no borrow) through its last, hidden parameter of
-// that struct.
+// that struct.  A nullable return keeps the copy, read off its marker (`@FR-N-Shape`).
 pub fn takes_record_buffer(e: el::El, d: integer, rd: integer) -> boolean {
   def = el::def(e, d);
   if !starts_with(def.name, "n_") || len(def.attributes) == 0 || def.returned[0] is TyOptional {
@@ -326,7 +332,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // freed, and that is linked.  A text place (the callee's store-text twin), a narrow one, a
     // tuple member and a value that is no place stay refused by name.
     place = el_ir::unspan(arg);
-    // `Parser::slot_cell_argument` (`@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): an out-of-line FIELD
+    // `Parser::slot_cell_argument` (@PLN219, `@FR-F-ParamRef`, `@FR-B-Ref-Lvalue`): an out-of-line FIELD
     // (`OpRefFromChildRec(OpGetField(host, pos, kt))`, `take_min(t.right)`) handed to a `&S` /
     // `&S?` whose `S` is held out of line gets a cell of this frame naming the field
     // (`OpSlotTag`), so the callee's whole write is the field write.  The cell is a second-pass
@@ -420,12 +426,13 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
         // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
-        // one does not (P5-D2).
+        // one does not (P5-D2).  Its `skip_free` is set on the second pass only, where a pooled
+        // name cannot be another pass's owned temp (COMPILER.md, the counter-coupling hazard).
         el_vars::set_place_argument_link(vars, wv);
       }
       return ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] };
     }
-    // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)`: the element is
+    // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)` — `@FR-T-Ref-Src`: the element is
     // its `__tuple<…>` record in the vector's store, held in a second-pass work ref borrowing the
     // vector and linked, as a record element is.)
     tel = match el_types::base(at) { TyTuple { elems: tes } => tes, _ => [] };
@@ -588,7 +595,7 @@ fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: intege
   }
 }
 
-// port: control.rs `parse_call` (`@FR-T-Ref-Rep`, loft#1883) — a tuple LOCAL handed to a callee
+// port: control.rs `parse_call` (`@FR-T-Ref-Rep`) — a tuple LOCAL handed to a callee
 // the first pass may not see yet: whether its parameter is a record-backed `&(…)` is judged
 // between the passes (`record_forward_ref_tuple_links`).
 pub fn note_pending_tuple_args(e: el::El, vars: el_vars::Vars, name: text, list: vector<ir::Node>) {
@@ -1491,6 +1498,9 @@ fn create_stack_var_of(e: el::El, val: ir::Node) -> integer {
   }
 }
 
+// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — bind a `-> &S` out-of-line slot-place call into a
+// caller-frame slot pair, `_plink_N` and `pslot`, so reads and writes address the returned child
+// slot without dangling into the callee's frame.
 pub fn wrap_slot_place_call(e: el::El, vars: el_vars::Vars, call_in: ir::Node, param_idx: integer, ret_tp: ir::TypeT, pre_ops: vector<ir::Node>) -> Ex {
   call = call_in;
   sd = binds::out_of_line_def(e.b, ret_tp);
@@ -1621,6 +1631,9 @@ pub fn wrap_predicted_place_call(e: el::El, vars: el_vars::Vars, d: integer, cod
   wrap_refvar_place_call(e, vars, code, ret_tp, store_text, [])
 }
 
+// A call through a function value whose answer is a writable place: a link-slot return hands
+// back the link word, stepped here to the record it names (`@C182`); a place in an out-of-line
+// slot is read through `_plink_N` / `_pslot_N`.
 pub fn wrap_place_call_ref(e: el::El, vars: el_vars::Vars, fv: integer, call: ir::Node, ret_tp: ir::TypeT, pts: vector<ir::TypeT>, consts: integer, actual: vector<ir::Node>) -> Ex {
   ret_ref = ((consts >> 32) & 1) != 0;
   ret_const = ((consts >> 33) & 1) != 0;

@@ -799,7 +799,7 @@ impl Value {
     /// Is this expression tree deeper than `limit`, every node counted — `Span` wrappers too,
     /// because the recursive passes after the parser descend through them one call each?  The
     /// descent stops at `limit`, so a tree too deep for those passes is answered with at most
-    /// `limit` small frames and no allocation (the parser asks this of every body, loft#1961).
+    /// `limit` small frames and no allocation (the parser asks this of every body).
     #[must_use]
     pub fn deeper_than(&self, limit: usize) -> bool {
         if limit == 0 {
@@ -1011,7 +1011,7 @@ impl Value {
 /// question the same way.
 ///
 /// ⚠ `Value::Null` is NOT this.  A bare `Value::Null` carries no type, so native codegen
-/// renders it as unit `()` into the slot and rustc rejects the write (E0308).  The typed
+/// renders it as unit `()` into the slot and rustc rejects the write.  The typed
 /// op is what makes a null default expressible at all.
 ///
 /// Peel `Optional` before calling: this answers for the BASE type.
@@ -1078,7 +1078,7 @@ pub fn to_default(tp: &Type, data: &Data) -> Value {
         // @PLN116 — `character`'s zero is the NUL codepoint `'\0'`, stored (like every
         // character value) as a 4-byte `Value::Int(0)`.  Previously `character` fell to
         // the `_ => Value::Null` arm, so an omitted `character` field defaulted to `null`
-        // (interpret) / `()` (native `() as u32` E0605) instead of `'\0'` — the runtime
+        // (interpret) / `()` (native `() as u32`) instead of `'\0'` — the runtime
         // `set_default_value` (content-type 6 → codepoint 0) already produced `'\0'`, so
         // this aligns the compile-time builder with the store-init path.
         Type::Character => Value::Int(0),
@@ -1155,8 +1155,7 @@ impl DepEntry {
     }
 }
 
-/// H2 ([STABILITY_HOTSPOTS](../doc/claude/STABILITY_HOTSPOTS.md) /
-/// [DEPS_INVENTORY](../doc/claude/DEPS_INVENTORY.md)): the dependency list
+/// H2 ([DEPS_INVENTORY](../doc/claude/DEPS_INVENTORY.md)): the dependency list
 /// carried by heap-backed `Type` variants.  An entry is an index into one
 /// of TWO address spaces depending on where the `Type` lives — caller
 /// frame VAR numbers (variable-table / expression types) or callee ATTR
@@ -1180,7 +1179,7 @@ impl DepEntry {
 /// is a borrower — skip-free, with the single owner freeing once.  An EMPTY list therefore
 /// reads as "owner".
 ///
-/// ⚠ That reading is @FR-O-Proxy, and it is NOT the oracle (loft#723): a borrow whose dep
+/// ⚠ That reading is @FR-O-Proxy, and it is NOT the oracle: a borrow whose dep
 /// list was never populated also has an empty list, and reads as an owner.  @FR-O-Oracle
 /// (`use_analysis::ownership_of`) is the real derivation and does not consult this list at
 /// all.  A site that FREES on the empty-list proxy must also consult @FR-O-Override
@@ -1620,7 +1619,7 @@ impl Deps {
     /// cannot tell them apart from frame lists itself.  Only a debug build carries the space
     /// tag; a release build renumbers every list, which leaves an attr list as it was for a
     /// LOCAL's renumber — a local numbers after the arguments, so no attribute index equals
-    /// it.  Used by the text-return retbuf renumber and `(R-LiftReuse)`, which renumbers
+    /// it.  Used by the text-return retbuf renumber and `@FR-R-LiftReuse`, which renumbers
     /// lifts, locals all (`Type::renumber_frame_deps`).
     pub fn renumber_frame(&mut self, from: u16, to: u16) {
         #[cfg(debug_assertions)]
@@ -1844,7 +1843,7 @@ pub enum Type {
     Optional(Box<Type>),
 }
 
-/// What peeling a `?` off a return type means for the promotion pass — loft#974.
+/// What peeling a `?` off a return type means for the promotion pass.
 ///
 /// The two peeled cases are NOT interchangeable, which is the whole point of naming them:
 /// a nullable collection is delivered through the caller's buffer like its non-null twin,
@@ -1889,8 +1888,7 @@ pub(crate) fn is_keyed(tp: &Type) -> bool {
 /// disagreed on a second axis nothing documented: a `vector<τ>?` was the one collection this
 /// answered "no" for, so `towards_set`'s collection interception — asked in PASS 1, before
 /// any `!first_pass` route can claim the statement — let a nullable vector append fall
-/// through to the generic operator lookup and be refused as *"No matching operator 'Add'"*
-/// (loft#1207).
+/// through to the generic operator lookup and be refused as *"No matching operator 'Add'"*.
 pub(crate) fn is_collection(tp: &Type) -> bool {
     is_keyed(tp) || matches!(tp.peel_link(), Type::Vector(_, _))
 }
@@ -1969,7 +1967,7 @@ impl Type {
             // `Rewritten` is a signal to the expression that parsed the value (built in place),
             // peeled where the value lands — so it stays OUTERMOST.  A branch joining `null`
             // with an in-place struct literal widened to `Optional(Rewritten(τ))`, which the
-            // landing site's peel no longer reached (loft#1714).
+            // landing site's peel no longer reached.
             Type::Rewritten(t) => Type::Rewritten(Box::new(Type::optional(*t))),
             other => Type::Optional(Box::new(other)),
         }
@@ -2044,8 +2042,8 @@ impl Type {
     /// CONTAINER kind — `Type::Vector`, the keyed collections, `Type::Reference(File)` —
     /// because such a site is asking the shape question, and a bare `matches!` against
     /// the un-peeled type silently answers "no" for every `&` spelling.  That miss is not
-    /// hypothetical: it has now cost the whole `File` surface through a `&File`
-    /// (loft#753), and `insert` / `reverse` / `sort` / `reserve` / `sum` / `min_of` /
+    /// hypothetical: it has now cost the whole `File` surface through a `&File`,
+    /// and `insert` / `reverse` / `sort` / `reserve` / `sum` / `min_of` /
     /// `max_of` plus a keyed `+=` through a `&` parameter.
     ///
     /// The loop is a loop rather than one peel because the wrappers nest: a `&τ?` and a
@@ -2086,7 +2084,7 @@ impl Type {
     /// here (`scopes::scan_args`, the return-buffer and nested-reference checks), so the answers
     /// cannot disagree: a site that said yes while another said no would either free a store
     /// belonging to a frame below or leak the fresh one — one home rather than several
-    /// `matches!` arms, which is how the keyed kinds came to be missing (loft#1291).
+    /// `matches!` arms, which is how the keyed kinds came to be missing.
     ///
     /// The set is every HEAP kind a binding can be repointed at: a struct, a struct-enum, a
     /// vector, and the five keyed collections.  A scalar is copied and a `&`-tuple's elements
@@ -2156,7 +2154,7 @@ impl Type {
     }
 
     /// How `ref_return` reads this return type: the heap shape whose DEPS it carries, and
-    /// what peeling to reach it means — loft#974.
+    /// what peeling to reach it means.
     ///
     /// A `τ?` that takes the buffer ([`ret_promo_base`](Self::ret_promo_base)) is
     /// `Delivered`: its base is placed as τ's is.  A nullable KEYED return keeps its own
@@ -2228,7 +2226,7 @@ impl Type {
     pub fn built_in_place(&self) -> bool {
         match self {
             Type::Rewritten(_) => true,
-            // `Type::optional` keeps the marker OUTERMOST (loft#1714), so a `τ?` never wears
+            // `Type::optional` keeps the marker OUTERMOST, so a `τ?` never wears
             // it — and `unrewritten`, which the callers peel with, peels only the outside.
             Type::Optional(_) => false,
             _ => false,
@@ -2357,7 +2355,7 @@ impl Type {
                 Type::Reference(b, _) | Type::Enum(b, _, _) => Type::Enum(*b, mixed, deps),
                 _ => bound.clone(),
             },
-            // `T?` at a nullable bound is that bound, not `τ??` (@FR-N-Idem, loft#1771): the
+            // `T?` at a nullable bound is that bound, not `τ??` (@FR-N-Idem): the
             // wrapper is rebuilt through its idempotent former, which `map_children` is not.
             Type::Optional(inner) => Type::optional(inner.substitute(holder, bound)),
             other => other.map_children(&mut |c| c.clone().substitute(holder, bound)),
@@ -2483,7 +2481,7 @@ impl Type {
     ///
     /// `@FR-N-Shape` — through `base()`, because a `τ?` has `τ`'s storage and therefore
     /// `τ`'s store-lifetime question.  Four callers in `scopes.rs` peel by hand for exactly
-    /// this reason (loft#1442's batch); asking here is what makes a lowering that mints into
+    /// this reason; asking here is what makes a lowering that mints into
     /// a nullable local directly covered by existing rather than by the next walk.
     #[must_use]
     pub fn heap_dep(&self) -> Option<&Vec<u16>> {
@@ -2509,7 +2507,7 @@ impl Type {
     /// and it has to peel in lockstep with the other two: while it did not, a nullable
     /// heap local's dep could be read and set but never cleared, so `Function::make_independent`
     /// silently no-opped on `S?` and no `S?` could ever be made an owner — the store it
-    /// held at scope exit had nobody to free it (loft#1106).
+    /// held at scope exit had nobody to free it.
     ///
     /// `None` for a type that carries no dep list of its own. `Text` is deliberately
     /// absent: it is not in the set the remove side has ever acted on.
@@ -2518,7 +2516,7 @@ impl Type {
             Type::RefVar(inner) | Type::Optional(inner) => inner.deps_mut(),
             // `Text` and `Function` are here because [`Self::depend`] READS a dep from both,
             // and a face that can be read and not cleared is a silent no-op at whichever site
-            // asks the other question — the shape that cost loft#1106 an `Optional`.  No caller
+            // asks the other question — the shape that once cost an `Optional` its free.  No caller
             // reaches them today: `Function::make_independent` was counted over the 881-file
             // corpus at **13 926 calls, none of them on a `Text` or `Function` variable**, and
             // twelve hand-written text / fn-ref shapes added none.  So the arms are inert now
@@ -2529,7 +2527,7 @@ impl Type {
             | Type::Reference(_, to)
             | Type::Enum(_, _, to)
             | Type::Vector(_, to)
-            // @P295 — keyed collections carry a lifetime dep list too (`Sorted`/`Hash`/
+            // Keyed collections carry a lifetime dep list too (`Sorted`/`Hash`/
             // `Index`/`Radix`'s last field). Without these arms `s = ns` left `s`
             // depending on `ns`, so scope analysis suppressed `s`'s own `OpFreeRef`
             // (treating it as a borrow) and deferred `ns`'s free.
@@ -2556,7 +2554,7 @@ impl Type {
     ///
     /// `@FR-N-Shape` — and through `base()` for the same reason one step further out: `S?` is
     /// `Optional(Reference(S))`, the same record behind a nullability marker, so a bind off a
-    /// nullable local aliased where its dense twin copied.  loft#1319 cured that at the
+    /// nullable local aliased where its dense twin copied.  That was cured at the
     /// local-to-local site by peeling AT the caller; the call-result and fn-ref-result sites
     /// were left bare, which is the drift this answers once.
     #[must_use]
@@ -2621,7 +2619,7 @@ impl Type {
     /// For a type used as a HINT (what shape is expected here?) rather than as a
     /// place. A hint is copied out of `Definition.returned` or an attribute typedef,
     /// so its deps are ATTRIBUTE indices; any caller that reads them as caller frame
-    /// variables silently borrows from an unrelated local (loft#666). The shape is
+    /// variables silently borrows from an unrelated local. The shape is
     /// the only part of a hint that means anything, so this keeps exactly that.
     #[must_use]
     pub fn without_deps(&self) -> Type {
@@ -2929,8 +2927,8 @@ impl Type {
     /// Any two `Reference`s are "same" here whatever struct they name, and likewise any
     /// two `Enum`s or `Vector`s; only the outer constructor is compared. That is what
     /// callers asking "is this the same shape of thing" want, and it is a trap for
-    /// callers asking "may this binding hold that value" — loft#690: the loop-variable
-    /// reuse check asked with `is_same`, so `for r in as_a { … } for r in as_b { … }`
+    /// callers asking "may this binding hold that value" — the loop-variable
+    /// reuse check once asked with `is_same`, so `for r in as_a { … } for r in as_b { … }`
     /// over two different structs passed, and the second loop then read B's records
     /// through A's layout with no diagnostic and no crash.
     ///
@@ -2940,11 +2938,11 @@ impl Type {
     /// capture lists).
     #[must_use]
     pub fn is_same(&self, other: &Type) -> bool {
-        // @P352: two `Type::Function`s compare by SHAPE (params + return),
+        // Two `Type::Function`s compare by SHAPE (params + return),
         // ignoring the dep list — a fn-ref's dep list records which closure
         // vars it captured, which differs per binding site, so a raw `==`
         // wrongly reports two structurally-identical fn-refs as different
-        // (e.g. the @P344 loop-var reuse check fired on `for f in a {…}` then
+        // (e.g. the loop-var reuse check fired on `for f in a {…}` then
         // `for f in b {…}` even though both are `fn(integer)->integer`).
         if let (Type::Function(sp, sr, _, sc), Type::Function(op, or, _, oc)) = (self, other) {
             return sc.ret_ref() == oc.ret_ref()
@@ -3059,7 +3057,7 @@ impl Type {
             || (matches!(self, Type::Text(_)) && matches!(other, Type::Text(_)))
     }
 
-    /// loft#751 — do two types occupy the SAME bytes when they are the ELEMENT
+    /// Do two types occupy the SAME bytes when they are the ELEMENT
     /// of a vector?  In a register an `integer` and a `u8` are one type, which
     /// is why [`Self::is_equal`] compares two scalar integers by kind alone.
     /// In a vector they are not: the element width IS the stride, so handing a
@@ -3120,8 +3118,8 @@ impl Type {
     ///
     /// Identical to [`Type::name`] everywhere except the keyed collections, whose key list
     /// `name` renders with `{:?}`: `index<Rec,[("id", true)]>` for what the source spells
-    /// `index<Rec[id]>`.  A `reduce` refusal naming its accumulator type (loft#956) is what
-    /// put that string in front of a user; loft#923's refusal worked around it by naming
+    /// `index<Rec[id]>`.  A `reduce` refusal naming its accumulator type is what
+    /// put that string in front of a user; an earlier refusal worked around it by naming
     /// only the KIND.
     ///
     /// Kept SEPARATE from `name` rather than fixing it in place, and that separation is the
@@ -3129,7 +3127,7 @@ impl Type {
     /// types are built from it (`main_vector<…>`) and `state` looks stores up by it
     /// (`self.database.name(&tp.name(data))`), so re-spelling a keyed type there re-IDENTIFIES
     /// it — generated `init()` replays a different type order and the emitted Rust references
-    /// a temp no line binds (rustc E0425, `tests/lazy_sql_source.rs`).  Two jobs, two
+    /// a temp no line binds (rustc E0425).  Two jobs, two
     /// functions: `name` answers "which type is this?", this answers "what did they write?".
     #[must_use]
     pub fn source_name(&self, data: &Data) -> String {
@@ -3147,7 +3145,7 @@ impl Type {
     ///
     /// The two spellings differ at the keyed collections and nowhere else, which is what
     /// makes a single body with one flag the honest shape.  Held apart as two match
-    /// statements they drifted three times (loft#956, loft#1434, loft#1445) — and never at a
+    /// statements they drifted three times — and never at a
     /// keyed arm, always at a CONSTRUCTOR that had not learned to recurse: `source_name`
     /// grew arms for `Optional` and `&`, so `hash<It[k]>?` read right, while a
     /// `fn(&hash<It[k]>)` still fell to a catch-all that rendered its parameters through the
@@ -3177,7 +3175,7 @@ impl Type {
             // and a USER type of the same name, which is the sharper half: a generic header's
             // `vector<T>` and a program's `struct T { … }` both keyed `main_vector<T>`, so the
             // program's vector resolved the TEMPLATE's wrapper and every record-level walk read
-            // its elements at the placeholder's layout (loft#1519).  The key therefore takes
+            // its elements at the placeholder's layout.  The key therefore takes
             // the `__typevar_` row spelling `typedef.rs` already mints for the placeholder's
             // runtime row — one escape, for one reason, so the def table and the type table
             // name a placeholder the same way.
@@ -3210,7 +3208,7 @@ impl Type {
             }
             // A `__tuple<…>` RECORD is how `(T-Ref-Rep)` stores the tuple a record-backed `&(…)`
             // names; the author wrote the TUPLE, so a message shows `(integer, text)` and not the
-            // compiler's record (loft#1673).  The key keeps the def name.
+            // compiler's record.  The key keeps the def name.
             Type::Reference(t, _) if source && data.def(*t).name.starts_with("__tuple<") => {
                 let members: Vec<String> = data
                     .def(*t)
@@ -3268,7 +3266,7 @@ impl Type {
             // A width declared through a stdlib alias reads as the alias the author wrote
             // (`Box<u8>`): the key's `integer(0, 255)` is no spelling the parser reads, and a
             // debugger seed annotated with it could not be evaluated (@PLN165 D10).
-            // loft#1938 — every integer, at any depth (a vector's element, a tuple member, a
+            // Every integer, at any depth (a vector's element, a tuple member, a
             // parameter), by the name `integer_spec_name` gives it: its alias or its range as
             // the parser reads it back.
             Type::Integer(spec) if source => data.integer_spec_name(spec),
@@ -3470,8 +3468,7 @@ pub fn has_lifetime_concern(t: &Type) -> bool {
     // return was not promoted to the synthetic-struct ABI while its DENSE twin
     // `-> (W, integer)` was, and the un-promoted path dropped the tail: the tuple was
     // emitted as a discarded statement and the function returned null, which `--native`
-    // read back as `(null, 0)` while `--interpret` answered correctly off stack residue
-    // (loft#1123).
+    // read back as `(null, 0)` while `--interpret` answered correctly off stack residue.
     if let Type::Optional(inner) = t {
         return has_lifetime_concern(inner);
     }
@@ -3769,12 +3766,12 @@ pub fn stored_tuple_offsets(
 /// non-capturing source lowers to the d_nr alone, so only the DESTINATION can ask for the
 /// whole slot to be built.  The member that needs asking can sit at any depth, which is
 /// why this sees through nested tuples: reading only the top level is what left
-/// `((dbl, 1), "z")` broken after loft#1069 fixed the flat case.
+/// `((dbl, 1), "z")` broken after the flat case was fixed.
 ///
 /// Both backends decide with THIS function — the interpreter when it pushes a tuple
 /// literal's members and the native emitter when it hands declared element types down to a
-/// nested member.  One list, on purpose: loft#1006 was two copies of a tuple element list
-/// disagreeing, and this is the same hazard.
+/// nested member.  One list, on purpose: two copies of a tuple element list once
+/// disagreed, and this is the same hazard.
 #[must_use]
 pub fn tuple_carries_fn_ref(tp: &Type) -> bool {
     match tp.base() {
@@ -3824,7 +3821,7 @@ mod dep_faces_agree {
     //! A dep list has three verbs — READ ([`Type::depend`]), SET ([`Type::with_deps`]) and
     //! CLEAR ([`Type::deps_mut`]) — and each one used to spell its own arm list.  They drifted
     //! by an `Optional`, so a nullable heap local's dep could be read and set and never
-    //! removed, and no such local could be made an owner (loft#1106).
+    //! removed, and no such local could be made an owner.
     //!
     //! This asserts they agree, variant by variant, so a variant added to one is a failing
     //! test rather than a silent no-op at whichever site asks the other question.  `Tuple` is
@@ -4170,8 +4167,7 @@ mod tuple_stack_layout_tests {
         assert!(!holds_dbref(&scalars), "a scalar tuple is not a handle");
     }
 
-    /// The recursive arm.  A nested tuple is the shape the corpus cannot cover — loft#1132
-    /// keeps `iterator<((integer, S), integer)>` from compiling on `--native` at all — so the
+    /// The recursive arm.  A nested tuple is the shape the corpus cannot cover, so the
     /// predicate is pinned here instead of through a program.
     #[test]
     fn holds_dbref_looks_through_a_nested_tuple_and_through_optional() {
@@ -4203,7 +4199,7 @@ mod tuple_stack_layout_tests {
 /// `(offset, index)` pairs for elements that need cleanup on scope exit
 /// (text, reference, vector, collection, struct-enum).
 #[must_use]
-/// Is this assignment the null-sentinel DETACH that `Scopes::convert` emits (loft#1331)?
+/// Is this assignment the null-sentinel DETACH that `Scopes::convert` emits?
 ///
 /// A detach stops a literal-backing accumulator naming a store the frame does not own.  It
 /// produces no store and asserts nothing about who owned the one being left, so every site
@@ -4232,13 +4228,13 @@ pub fn is_null_sentinel_detach(
     // A `__ref_`/`__rref_` work-ref assigned the bare sentinel is the scope scan's DISARM:
     // the scan writes it only after the store the work-ref named is already released
     // (the owned→view transition free, a tuple element free) or ADOPTED by the binding the
-    // construction delivered to (loft#1513) — so the write displaces nothing the work-ref
+    // construction delivered to — so the write displaces nothing the work-ref
     // still owns.  The displacement free fired here regardless, and on the adoption shape it
     // freed the store the binding had just taken: the scope-end hook then read freed memory.
     // A closure record local assigned the sentinel is `@FR-L-CapKeep`'s hand-over: the record
     // it held is now the fn-ref's that still names it (loft#1636).  So is a `??` temp's: the
     // scope scan disarms `__ncc_N` once it has handed the store the temp held to a closure's
-    // owner slot (`Scopes::owner_slot_handoff`, loft#2210); the parser frees that temp itself
+    // owner slot (`Scopes::owner_slot_handoff`); the parser frees that temp itself
     // before every reassignment and never writes it the bare sentinel.
     // A local whose one bind adopts its callee's record (`deferred_first_bind`) is let go the
     // same way: `@FR-R-HostStore`'s result clause detaches a result once a field adopted it
@@ -4363,7 +4359,7 @@ pub struct Argument {
     /// token's own position is known: by the time `needless-reference-parameter` decides the
     /// `&` is pointless, the parser is past the whole signature, and the fallback it used —
     /// the variable's source — points into the function BODY.  So the notice's caret was on
-    /// the wrong line and `loft fix` had no span to delete (loft#1003).
+    /// the wrong line and `loft fix` had no span to delete.
     ///
     /// Parse-time only, like [`Attribute::lexeme`]: the check runs in the same pass that
     /// fills this, and a position is not a fact the IR store needs to carry.
@@ -4891,7 +4887,7 @@ pub struct LoopMark {
 /// Game definition, the data cannot be changed, there can be instances with differences
 // `Definition` is the parser's per-definition RECORD, and its boolean columns are independent
 // facts about one definition rather than a state machine that could be an enum — `bound_holder`
-// (loft#1153) is a fact about what a name IS, and it does not exclude any of the others.
+// is a fact about what a name IS, and it does not exclude any of the others.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
 pub struct Definition {
@@ -4900,7 +4896,7 @@ pub struct Definition {
     /// Set by `create_bound_method_stubs`, which is the one place that knows.  A DURABLE flag
     /// and not a structural test: `is_type_var_placeholder` is the natural reading and does not
     /// survive the two passes, so an associated type keyed as concrete on pass 1 and as a
-    /// holder on pass 2 (loft#1153).  Read by `Data::key_type_name`.
+    /// holder on pass 2.  Read by `Data::key_type_name`.
     pub bound_holder: bool,
     pub name: String,
     pub source: u16,
@@ -5149,7 +5145,7 @@ impl Definition {
     /// loft#703 for a field).  Never an entry point or a test, whatever its signature: a
     /// default's function has no parameter when its value reads none, and every runner that
     /// counted zero-parameter functions ran it as a test — the C test harness then kept the
-    /// collection it built (@PLN206 D31).  Every runner's selection asks this one question.
+    /// collection it built.  Every runner's selection asks this one question.
     #[must_use]
     pub fn is_compiler_written_fn(&self) -> bool {
         self.label().starts_with("n___lambda_") || self.label().starts_with("n___dflt_")
@@ -5160,10 +5156,10 @@ impl Definition {
     ///
     /// The corpus is a DIFFERENTIAL: the same file, both backends, the same answer.  That holds
     /// only while both halves run the same SET of functions, so the question has to have ONE
-    /// answer.  It did not: `tests/wrap.rs` excluded value-returning helpers and `tests/native.rs`
+    /// answer.  It did not: one harness excluded value-returning helpers and the other
     /// did not, so 165 zero-parameter value-returning functions across 66 corpus files were
     /// executed on the native pass and on no other — and a differential that runs different code
-    /// on its two sides cannot report a divergence (loft#1293).
+    /// on its two sides cannot report a divergence.
     ///
     /// The three exclusions, and why each is not a style rule:
     ///
@@ -5569,7 +5565,7 @@ impl Definition {
             // generic reaching that operator (`fn diff<T: Subtractable>(a, b) -> T { a - b }`)
             // left its result unlifted and leaked one record per inline call (loft#1820).
             Value::Return(inner) => Self::site_is_fresh(inner, vars, buf, null_ref, self_nr),
-            // loft#1070 — a value-yielding `if` / `match` tail: fresh iff EVERY arm is.
+            // A value-yielding `if` / `match` tail: fresh iff EVERY arm is.
             // Held back while an arm-local of a monomorph was built against the type
             // variable's row and answered a wrong number; with that fixed the arms are
             // ordinary owned locals, and leaving them unclassified only kept the leak.
@@ -5998,13 +5994,13 @@ impl Definition {
         self.closure_record
     }
 
-    /// @PLAN22 — names of captured bindings mutated inside this lambda body.
+    /// The names of captured bindings mutated inside this lambda body.
     #[must_use]
     pub fn mutated_captures(&self) -> &[String] {
         &self.mutated_captures
     }
 
-    /// @PLAN22 — local scalar bindings captured-and-mutated by an inner lambda.
+    /// The local scalar bindings captured-and-mutated by an inner lambda.
     #[must_use]
     pub fn scalars_to_box(&self) -> &[String] {
         &self.scalars_to_box
@@ -6168,7 +6164,7 @@ impl Clone for LazyDriverCache {
 ///
 /// Keyed by COUNT rather than computed once, because the first question arrives while
 /// the definition table is still growing: pinning the answer to that moment made every
-/// later question a miss (measured: 7.5 M rebuilds over the `tests/scripts` corpus).
+/// later question a miss (measured: 7.5 M rebuilds over the script corpus).
 /// The count settles before the analysis phase, so re-keying costs a handful of builds
 /// and then hits for the rest of the run.
 ///
@@ -6201,10 +6197,10 @@ impl Clone for NameOnlyCache {
 
 /// `@PLN226` — a pass's memo or scratch about THIS program, kept with it rather than in a
 /// thread-local: a thread-local outlived the program it was about, and the next program a
-/// process compiled read its answers by the same definition numbers and addresses (loft#2122,
-/// loft#2142).  Behind a lock, so the `Data` stays shareable with the threads that read it;
-/// each access is one short closure, never held across a call that asks again.  A clone starts
-/// EMPTY, as [`OpSetCache`] does: its definitions diverge from the original's.
+/// process compiled read its answers by the same definition numbers and addresses.  Behind a
+/// lock, so the `Data` stays shareable with the threads that read it; each access is one short
+/// closure, never held across a call that asks again.  A clone starts EMPTY, as [`OpSetCache`]
+/// does: its definitions diverge from the original's.
 #[derive(Default)]
 pub struct PassCell<T: Default>(std::sync::Mutex<T>);
 
@@ -6778,7 +6774,7 @@ pub fn ref_tuple_record_element_ok(tp: &Type) -> bool {
 }
 
 /// `@FR-T-Ref-Rep` — is a `&(…)` over these members the `__tuple<…>` RECORD?  Every `&(…)` the
-/// record can lay out is (loft#1883): a scalar-only one as much as one with a heap member, so a
+/// record can lay out is: a scalar-only one as much as one with a heap member, so a
 /// link names a tuple local, a vector element and a struct field the same way, as a `&S` names
 /// a record.  What the record cannot spell ([`ref_tuple_record_element_ok`]) is refused where
 /// the `&` is written.  The ONE answer: the type, the local's build and the link bind ask it.
@@ -7138,8 +7134,7 @@ pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
 /// them: `generation`'s two copies included `Enum(_, false, _)` and the stack reference
 /// tuple's element list did not, so `&(Col, Col)` over a value enum was refused while
 /// `&(boolean, boolean)` was admitted — with an identical 1-byte layout
-/// (`element_stack_size`: `Boolean | Enum(_, false, _) => 1`).  Two spellings of one list
-/// disagreeing is the shape loft#1006 was.
+/// (`element_stack_size`: `Boolean | Enum(_, false, _) => 1`).
 ///
 /// A value enum is a scalar; a STRUCT-enum (`Enum(_, true, _)`) is not — it carries a
 /// `DbRef` like a `Reference`.  `text` is not: its stack form is a 16-byte `Str` borrow
@@ -7173,16 +7168,15 @@ impl NarrowSlot {
     /// bytes pass through, and for the `min` they are handed.
     ///
     /// `width` is the caller's, because a field's width comes from the alias's `forced_size`
-    /// before the spec's own range (loft#1036), and `narrow_vec` says the place is a
+    /// before the spec's own range (`@C83`), and `narrow_vec` says the place is a
     /// narrow-vector ELEMENT, whose stride/value contract is the raw one rather than the
     /// field-sentinel one.
     ///
     /// ⚠ A NON-nullable type that leaves a code spare inside its width — `limit(-100, 100)
     /// size(1)`, 201 values in 256 — takes the PLAIN kind here, exactly as one that fills its
-    /// width does.  Between loft#1615 and C127 it took a `spare` encoding that decoded that
-    /// code as null, so an overflow read absent; C127 retired it, because whether `hi - lo + 1`
-    /// falls short of `2^(8*width)` is arithmetic the author did not do, and two declarations
-    /// one value apart answered differently.  Such a value now takes the type's DEFAULT
+    /// width does.  No `spare` encoding decodes that code as null: whether `hi - lo + 1` falls
+    /// short of `2^(8*width)` is arithmetic the author did not do, and two declarations one
+    /// value apart would answer differently.  Such a value now takes the type's DEFAULT
     /// before it reaches any slot (`parser::expressions::uncomputable_default`), so no slot
     /// here needs a code for it (`@FR-L-Narrow-Spare`, `@FR-N-Reserve`, `@FR-E-Uncomp-NN`).
     ///
@@ -7299,7 +7293,7 @@ pub fn v_set(var: u16, value: Value) -> Value {
     Value::Set(var, Box::new(value))
 }
 
-/// The name of the one-statement block `(I-RangeNull)`'s guard occupies in a counted range's
+/// The name of the one-statement block `@FR-I-RangeNull`'s guard occupies in a counted range's
 /// prelude: a rewrite that matches that prelude by shape steps over a block of this name.
 pub const RANGE_NULL_GUARD: &str = "Range null guard";
 
@@ -7410,7 +7404,7 @@ impl Data {
 
     /// Refuse definition `d_nr`'s frame as past [`crate::limits::Limits`]'s frame cap — at its
     /// position, by its name (`crate::limits::frame_too_large`, which names no `Data`: the
-    /// runtime set stays free of the IR, @PLN191 R2).
+    /// runtime set stays free of the IR).
     pub fn frame_too_large(&self, d_nr: u32) -> ! {
         let d = self.def(d_nr);
         crate::limits::frame_too_large(d.position(), d.display_name(), self.limits)
@@ -7445,8 +7439,7 @@ impl Data {
     /// `integer` def serves all seven widths, so a def cannot carry one: asking it answers the
     /// 8-byte base for `u8` as readily as for `integer`.  This is the ONE home for the
     /// question, so the layout [`narrow_vector_content`] registers and the stride
-    /// [`Parser::element_store_size`] measures are decided by the same code and cannot drift
-    /// (loft#1420, where they had).
+    /// [`Parser::element_store_size`] measures are decided by the same code and cannot drift.
     #[must_use]
     pub fn narrow_vector_element(content: &Type) -> Option<(&IntegerSpec, bool, u8)> {
         let (spec, nullable) = match content {
@@ -7482,7 +7475,7 @@ impl Data {
             return NarrowIntKind::of(n, nullable, true, spec.unsigned_wide())
                 .part(database, m, nullable);
         }
-        // Plan-06 ARC.md A6.c — fn-ref vector elements are 4-byte
+        // Fn-ref vector elements are 4-byte
         // d_nrs (`element_stack_size(Type::Function) = 4`).  The previous
         // routing via `vector_of` → `type_elm(Function)` →
         // `def_nr("i32").known_type` lands on a placeholder type
@@ -7519,13 +7512,12 @@ impl Data {
     /// the point: the three independent derivations this replaces agreed only
     /// when the element happened to be 8 bytes wide, so a declared
     /// `vector<vector<u16>>` REGISTERED as `vector<vector<integer>>` and the
-    /// renderer read two 2-byte elements as one 8-byte slot (loft#624 nested,
-    /// the named remainder of the plan-58 / loft#437 / #457 / #483 family —
-    /// `doc/claude/plans/nested-narrow-width/`).
+    /// renderer read two 2-byte elements as one 8-byte slot
+    /// (`doc/claude/plans/nested-narrow-width/`).
     /// The db element type a vector's storage is registered with — the ONE home for
     /// @FR-H-Stride on the vector side.  A site that derives the element from a DEFINITION
     /// instead loses the declared width of every narrow integer, because one `integer` def
-    /// serves seven widths (loft#1378 the write, loft#1412 the removal).
+    /// serves seven widths.
     pub fn vector_element_type(
         &self,
         content: &Type,
@@ -7792,7 +7784,7 @@ impl Data {
         }
     }
 
-    /// @PLAN28 Step 2 (C3) — rebuild the derived lookup indices from
+    /// Rebuild the derived lookup indices from
     /// `definitions` alone, for the startup-cache load path.
     ///
     /// These indices are pure functions of `definitions` and are never
@@ -8002,7 +7994,7 @@ impl Data {
             .collect()
     }
 
-    /// @P379 — a library-qualified database name for a struct/enum-value
+    /// A library-qualified database name for a struct/enum-value
     /// definition, e.g. `"moros_map::Chunk"`.  Used by database type
     /// registration to disambiguate two libraries that each define a
     /// struct of the same bare name (function access is already namespaced
@@ -8036,9 +8028,9 @@ impl Data {
         }
     }
 
-    /// @P379 — the native backend emits each loft function as a flat
+    /// The native backend emits each loft function as a flat
     /// `n_<name>` Rust symbol.  Two libraries that each define a function of
-    /// the same name would produce duplicate-definition Rust (`E0428`).
+    /// the same name would produce duplicate-definition Rust.
     /// Rename the higher-source duplicates to a source-qualified symbol
     /// (`n_s<N>_<name>`) so generated code has unique names.  Calls resolve
     /// by `d_nr` → `def.name`, so renaming the definition keeps every call
@@ -8080,7 +8072,7 @@ impl Data {
         }
     }
 
-    /// @PLN26 phase 1 — body-less `#native` symbols declared by 2+ distinct
+    /// Body-less `#native` symbols declared by 2+ distinct
     /// sources (libraries).  Unlike a wrapper *name* (which
     /// `namespace_colliding_native_fns` renames), a `#native` *symbol* lives in
     /// the package's cdylib and cannot be renamed by the consumer.  The C-ABI
@@ -8641,7 +8633,7 @@ impl Data {
     /// ([`Self::params_fit`]) — `None` when the name has no set or no member fits.  What
     /// [`Self::possible_with_signature`] asks by arity and receiver, asked of the whole
     /// parameter list, so a set overloaded on a LATER operand is not answered by whichever
-    /// member was declared first (`@FR-F-Recv`, loft#1817).
+    /// member was declared first (`@FR-F-Recv`).
     #[must_use]
     pub fn overload_with_params(&self, start: &str, params: &[Type]) -> Option<u32> {
         // A CONCRETE member only (`@FR-G-Sat`): a template takes any list at its variables,
@@ -8753,7 +8745,7 @@ impl Data {
         }
         let ordering = self.def_nr("Ordering");
         // `@FR-G-Sat` — a bound is met by a CONCRETE member of its signature; a template member
-        // (`operator plus<U>`) is reached by the operator, never bound (loft#1826).
+        // (`operator plus<U>`) is reached by the operator, never bound.
         candidates.into_iter().find(|&d| {
             self.def(d).operator_form
                 && self.def(d).def_type != DefType::Generic
@@ -10048,7 +10040,7 @@ impl Data {
                     // A genuinely nullable field defaults to `null`.  `@FR-D-NoRef` — a
                     // `reference<T>` POINTER field keeps `nullable` set whatever it is spelled
                     // (#328's layout), so its flag says nothing: only `reference<T>?` defaults
-                    // to null, and a bare one has no default (loft#1931).
+                    // to null, and a bare one has no default.
                     let pointer =
                         matches!(ftp.base(), Type::Reference(_, deps) if deps.is_pointer_marker());
                     if (at.nullable && !pointer) || matches!(ftp, Type::Optional(_)) {
@@ -10374,7 +10366,7 @@ impl Data {
     /// dispatcher cannot say: it kept one definition per variant, took the later parameters
     /// from those, and bound the method spelling to the result — so `a.hits(b)` was refused
     /// on argument 2 while `hits(a, b)` dispatched, and a declaration order that kept arms
-    /// with different later parameters refused the whole set (loft#1780, @FR-F-Recv).  The
+    /// with different later parameters refused the whole set (@FR-F-Recv).  The
     /// `self: V` / `self: V?` pair is ONE definition per variant for this question, and so is
     /// a pair differing only in a later parameter's nullability, so neither is compared.
     #[must_use]
@@ -10649,7 +10641,7 @@ impl Data {
         // declaration would be renamed and no interface would resolve at all (measured — a
         // one-method `Sizable` answered garbage and the stdlib's `sum<T: Addable>` panicked).
         // A DECLARATION keyed here is a concrete function; only the stubs a BOUND mints are
-        // keyed per signature (loft#1275).
+        // keyed per signature (`formal/interfaces.md` `(G-Iface)`).
         let sig = Self::sig_type_name(&self.key_type_name(type_nr), &arguments[0].typedef);
         Some(Self::mangle_method(&sig, fn_name))
     }
@@ -10746,8 +10738,8 @@ impl Data {
     /// What distinguishes one binding of a type variable from another in an instance's key.
     ///
     /// A collection keeps its element (a `vector`'s type def is the bare `vector`, which
-    /// erases it — loft#1024); an integer keeps its range and a forced width (every
-    /// `Integer(_)` resolves to the one `integer` def — loft#1383, loft#1418); any other type
+    /// erases it); an integer keeps its range and a forced width (every
+    /// `Integer(_)` resolves to the one `integer` def); any other type
     /// is its def's name.  `(C-Int)` admits a widening for CONVERSION, which is why this is not
     /// the conversion predicate: identity is exactly what one instance per distinct
     /// instantiation (`@FR-G-Mono`) is keyed by.
@@ -10763,7 +10755,7 @@ impl Data {
         let rec = |t: &Type| self.identity_spelling(t);
         match tp {
             Type::Integer(spec) => {
-                // schema-key — the width is part of which type this is (loft#1418).
+                // schema-key — the width is part of which type this is.
                 let named = tp.name(self);
                 match spec.forced_size {
                     Some(n) => format!("{named}s{n}"),
@@ -10782,7 +10774,7 @@ impl Data {
             // `(integer, text)` before the struct existed and `__tuple<…>` after, and one type
             // minted two instances (@PLN165 D11).  Each member by its own identity, as any
             // other former's: by the registry's member NAMES, `(ma::Fill, integer)` and
-            // `(mb::Fill, integer)` were one key (loft#2435).
+            // `(mb::Fill, integer)` were one key.
             Type::Tuple(elems) => Self::tuple_identity(elems.iter().map(rec)),
             Type::Reference(t, _) if self.def(*t).name.starts_with("__tuple<") => {
                 Self::tuple_identity(self.def(*t).attributes.iter().map(|a| rec(&a.typedef)))
@@ -10872,7 +10864,7 @@ impl Data {
         if is_collection(tp.base()) {
             tp.name(self) // schema-key — the instance's identity; @FR-G-Mono wants the element
         } else if let Type::Integer(spec) = tp.base() {
-            // schema-key — loft#1418's forced WIDTH is part of which instance this is.
+            // schema-key — a forced WIDTH is part of which instance this is.
             let named = tp.name(self);
             match spec.forced_size {
                 Some(n) => format!("{named}s{n}"),
@@ -10891,7 +10883,7 @@ impl Data {
     /// Definition `nr` as an instance key names it (`@FR-G-Key`: each bound type by its full
     /// identity, and one key per template): the bare name for the standard library's and the
     /// program's own, `<library>::<name>` for a library's.  A name is unique only within its
-    /// source — two libraries may each declare a `Fill`, or a private `pick<T>` (loft#2435) —
+    /// source — two libraries may each declare a `Fill`, or a private `pick<T>` —
     /// and the instance lookup is program-wide, so a bare name let the second module's call
     /// reach the first module's instance: refused as "expected vector<Fill>, got vector<Fill>"
     /// at a type, and answered by the other module's body at a template.  The label is the
@@ -10933,7 +10925,7 @@ impl Data {
     /// a set of SIGNATURES, and a name is not a signature.  `-` desugars to `OpMin` at both
     /// arities, so a name-only key let a bound set hold only one of unary negation and binary
     /// subtraction — no built-in bound could offer `a - b`, and an interface declaring both was
-    /// refused (loft#1275, `D-gen-4`).  It is the SAME pair `has_bound_for_method` compares at
+    /// refused (`D-gen-4`).  It is the SAME pair `has_bound_for_method` compares at
     /// the use site, and the visible count on both sides: a stub carries hidden parameters (a
     /// return buffer) that an interface method does not, so the raw counts disagree by design
     /// (loft#1299).
@@ -11596,7 +11588,7 @@ impl Data {
         // keeps the refusal of @C95.  Without this a lone consumer member registered beside the
         // set as a plain `n_<name>` that selection never ranked — `hit(b)` with `b: u8`
         // answered the library's `hit(integer)` in silence — and a third definition re-read
-        // every body against that `n_` (loft#2071).
+        // every body against that `n_`.
         let library_set = o_nr != u32::MAX
             && self.def(o_nr).def_type == DefType::Dynamic
             && self.def(o_nr).source != STD_SOURCE
@@ -11642,7 +11634,7 @@ impl Data {
                 // two spellings, and the set decides between them only if it carries both: the
                 // `τ?` twin has a key of its own, so no collision admits it, and left outside
                 // the set a `τ?` receiver ranked the dense member LOSSY and ran it with
-                // `self == null` (loft#2114).  A `both` twin is a member already.
+                // `self == null`.  A `both` twin is a member already.
                 if is_self || is_both {
                     let twin = self
                         .def(d_nr)
@@ -11701,8 +11693,8 @@ impl Data {
             // found by its receiver key and the generic never asked, so `describe(sq)` reached
             // a two-parameter method and was refused for its missing argument while the
             // one-parameter generic took it.  The method keeps its `t_` key (both spellings of
-            // a call still reach it — `(F-OneBody)`); the generic joins under its full
-            // spelling.  A method on the generic's own pattern stays `(F-OneBody)`'s refusal,
+            // a call still reach it — `@FR-F-OneBody`); the generic joins under its full
+            // spelling.  A method on the generic's own pattern stays `@FR-F-OneBody`'s refusal,
             // reported above.
             if !(is_self || is_both) && newcomer_is_template {
                 let methods = self.methods_named(fn_name, self.source);
@@ -11731,7 +11723,7 @@ impl Data {
         }
         // `@FR-F-Recv` — the other order: a `self` method whose receiver's nullability twin is
         // already a member of this source's set joins it under its own receiver key, as the
-        // twin would have admitted it had the set formed after both (loft#2114).
+        // twin would have admitted it had the set formed after both.
         if is_self
             && d_nr == u32::MAX
             && overload_label.is_none()
@@ -11826,11 +11818,11 @@ impl Data {
             // reads — never the choice between the two overloads; that choice is `find_fn`'s,
             // and both call spellings ask it.  So the pair is admitted in EITHER order and the
             // DENSE definition owns the slot whenever one exists, which is the definition
-            // `one_implementation_per_variant` (loft#1427) prefers.
+            // `one_implementation_per_variant` prefers.
             //
             // Keying the collision on "is the new one Optional" instead made the same two
             // declarations one method or two depending on which was written first: dense-first
-            // was accepted, nullable-first was refused as a redefinition (loft#1432).  A true
+            // was accepted, nullable-first was refused as a redefinition.  A true
             // duplicate — the same nullability twice — is caught by the mangled-name check
             // above, and the two arms below are what that check's own reporting leaves.
             let new_is_optional = arguments[0].typedef.link_nullable();
@@ -12122,7 +12114,7 @@ impl Data {
                 type_nr = parent;
             }
         }
-        // A bound HOLDER's stubs are keyed per SIGNATURE (loft#1275), and this entry point has
+        // A bound HOLDER's stubs are keyed per SIGNATURE (`bound_stub_name`), and this entry point has
         // no arity to offer, so every arity the language admits is probed — `Walkable::children`
         // included.  Where a bound set declares one name at two arities the yield has two
         // members, and nothing here can choose.
@@ -12160,7 +12152,7 @@ impl Data {
         // BOTH directions, not one.  With only `m(τ?)` declared, `x.area()` on a dense `x`
         // answered through the attribute table while the free `area(x)` asked here and was
         // refused as an unknown function — the two spellings of one call disagreeing in the
-        // opposite direction from loft#1432's headline, and a fallback list that named only
+        // other direction, and a fallback list that named only
         // the nullable receiver's could not see it.
         //
         // The type's own source is consulted ONLY to replace a candidate this scope
@@ -12662,7 +12654,7 @@ impl Data {
     ///
     /// A `Type::Reference` carries a dep list, and four sites read a NON-EMPTY one as
     /// *"this attribute holds a 12-byte `DbRef` sharing the source record"* rather than the
-    /// record inline. That marker belongs to @PLAN22's closure-record attributes, whose own
+    /// record inline. That marker belongs to the closure-record attributes, whose own
     /// comment says user code always has empty deps — which stopped being true when a tuple
     /// member could be inferred from a local, since the inferred member type carries a dep on
     /// that local while the ANNOTATED spelling of the same tuple carries none.
@@ -12755,7 +12747,7 @@ impl Data {
             return u32::MAX;
         }
         let params = self.definitions[template as usize].type_params.clone();
-        // `never` is a poisoned site's type (@P376), not an argument: no instance holds one.
+        // `never` is a poisoned site's type, not an argument: no instance holds one.
         // An argument mentioning a type variable mints an OPEN instance (@PLN165 D5,
         // `is_open_instance`), which is never laid out.
         if params.len() != args.len()
@@ -12767,8 +12759,7 @@ impl Data {
         let args: Vec<Type> = args.iter().map(Type::without_deps).collect();
         let spelled: Vec<String> = args.iter().map(|a| self.identity_spelling(a)).collect();
         // The template by its identity too: an instance lives in the standard library's
-        // namespace, so two libraries each declaring a `Box<T>` minted one `Box<integer>`
-        // (loft#2435).
+        // namespace, so two libraries each declaring a `Box<T>` minted one `Box<integer>`.
         let name = format!(
             "{}<{}>",
             self.declared_identity(template),
@@ -12879,7 +12870,7 @@ impl Data {
     /// names itself regularly (`t: vector<Lst<T>>` inside `Lst<T>`) mints its open instance
     /// while its own declaration is still being read, so the instance copied a variant before
     /// that variant had the field: `match l { Cons { t } … }` inside `fn f<T>(l: Lst<T>)` read
-    /// "variant Cons has no field 't'" (loft#2058).  An open instance is never laid out, so
+    /// "variant Cons has no field 't'".  An open instance is never laid out, so
     /// adding the missing fields when it is named again is safe; a closed one is minted after
     /// the declaration and is complete.
     fn catch_up_open_instance(
@@ -13719,7 +13710,7 @@ impl Data {
     /// template that the template's own IR calls, never code: `(G-Mono)` specialises at
     /// CONCRETE argument types only, and each monomorph of the caller re-aims the call at the
     /// instance its binding names (`instantiate_nested_generics`).  So neither backend
-    /// generates it (@FR-G-Mono, loft#1841): its body formats, sizes and lays out a type
+    /// generates it (@FR-G-Mono): its body formats, sizes and lays out a type
     /// variable, which `--native` refused with an internal error.
     ///
     /// Asked of the instance KEY (`D-Key`) and the parameters together.  A non-instance
@@ -14761,7 +14752,7 @@ impl Data {
             .map(|c| c.pkg_dir.as_str())
     }
 
-    /// @PLN197 — every REQUIRED C library a package ships itself — its `[c] shim`, which
+    /// Every REQUIRED C library a package ships itself — its `[c] shim`, which
     /// loft built, or a file beside its `loft.toml` — with the file it resolves to on this
     /// host.  These are the C libraries a native program must carry with it: linked into a
     /// static binary, found through `loft::native_bind`'s search order by a dynamic one,
@@ -14935,7 +14926,7 @@ impl Data {
         // Over the definitions, cheapest test first: the kind and the visibility are a byte
         // each, and only a private type's name is ever compared.  Asked once per unresolved
         // struct literal, and a walk over the name index compared every name in the program
-        // first (1.9 % of a compile of the front-end corpus, @PLN166 B4).
+        // first (1.9 % of a compile of the front-end corpus).
         self.definitions.iter().any(|d| {
             matches!(d.def_type, DefType::Struct | DefType::Enum)
                 && !d.pub_visible
@@ -15390,7 +15381,7 @@ impl Data {
     /// of `time::DateTime` must still answer `<`, `-`, `"{dt}"` and `for … in` with the
     /// operators its package declares, as `dt.year()` answers with its methods through the
     /// type's attribute table.  Bound privately — the importer does not pass them on — and
-    /// under their mangled per-type keys, which `(Op-Home)` places in the type's own source,
+    /// under their mangled per-type keys, which `@FR-Op-Home` places in the type's own source,
     /// so they cannot take a name the importer could declare.  Each operator site asks by
     /// name (the forms, the overload set, `to_text`, `next`), and this is the one place the
     /// names arrive.
@@ -15505,7 +15496,7 @@ impl Data {
     /// has no `pub` of its own: it travels with the import so the importer's declaration can
     /// adopt it (loft#801), and that declaration decides whether it is `pub`.  Its USER's
     /// `pub` decided the trip before, so a private function naming the importer's type
-    /// above its declaration was refused where a `pub` one compiled (loft#1856).
+    /// above its declaration was refused where a `pub` one compiled.
     /// @PLN249 B5 — is `d` a function whose body is loft code: no `#rust` template, and its
     /// code here or, placed from a header, in its own file.  What a CALLER asks of a callee
     /// (`@FR-R-WorkBuffer`'s result clause, `loft_callee_admits`): it answers the same whether
@@ -15567,7 +15558,7 @@ impl Data {
         set.contains(&d_nr)
     }
 
-    /// @FR-F-Surface (loft#1848) — the error for a qualified `lib::name` that reaches what `lib`
+    /// @FR-F-Surface — the error for a qualified `lib::name` that reaches what `lib`
     /// does not pass on, or `None` when `lib` passes it on (or does not have it: absence keeps its own
     /// "no such" message).
     ///

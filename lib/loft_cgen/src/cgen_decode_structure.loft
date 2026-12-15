@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-DecodeView`'s structure clause (`@C141`) in the C, as
-// `src/c/body/decode_structure.rs` writes the plan `opt_decode_structure` decides.  Every twin is
+// the C writes the plan `opt_decode_structure` decides.  Every twin is
 // the ordinary writing of the function's body with this file's hooks in front of it (`stmt` in
 // the statement writer, `operator` in the expression writer):
 //
@@ -19,6 +19,7 @@
 //   name and signature.
 //
 // The plan's node keys are the marks `opt_decode_structure` left in the code.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

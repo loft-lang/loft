@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 /// Does any statement under `node` WRITE text variable `v`?  A write is a `Set`, a
 /// by-reference hand-off (`OpCreateStack`), or `v` as the DESTINATION (first operand) of a
 /// text-building op.  Anything this does not recognise as a write is a read of an
-/// immutable text, which a borrow permits — the question `(R-LazySplit)`'s borrow and
-/// `(R-CharWalk)`'s hoisted null test both ask.
+/// immutable text, which a borrow permits — the question `@FR-R-LazySplit`'s borrow and
+/// `@FR-R-CharWalk`'s hoisted null test both ask.
 #[must_use]
 pub fn text_written(node: &Value, v: u16, data: &Data) -> bool {
     node.any_node(&mut |n| match n {
@@ -63,7 +63,7 @@ pub fn char_walks(data: &Data, def_nr: u32) -> BTreeMap<u16, CharWalk> {
     let vars = def.variables();
     let trace = std::env::var("LOFT_TRACE_CHAR_WALK").is_ok();
     let mut out = BTreeMap::new();
-    // A generator declines whole, as `(R-LazySplit)` does: its loop variables live on the
+    // A generator declines whole, as `@FR-R-LazySplit` does: its loop variables live on the
     // state machine (`self.var_c`), which the bind below does not spell.
     if def.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
         return out;

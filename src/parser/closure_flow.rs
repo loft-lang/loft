@@ -30,16 +30,51 @@ pub(crate) struct ClosureArgument {
     at: Position,
 }
 
+/// The variable a value is: itself, or the one an `if` arm or a block yields.
+fn sources(v: &Value, out: &mut Vec<u16>) {
+    match v.unspan() {
+        Value::Var(x) => out.push(*x),
+        Value::If(_, t, e) => {
+            sources(t, out);
+            sources(e, out);
+        }
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last() {
+                sources(last, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `start` and every variable it was assigned from (`from`: `(to, x)` per `to = x`), followed
+/// back through the assignments.
+fn reach_back(from: &[(u16, u16)], mut start: Vec<u16>) -> FxHashSet<u16> {
+    let mut seen: FxHashSet<u16> = start.iter().copied().collect();
+    while let Some(v) = start.pop() {
+        for &(to, x) in from {
+            if to == v && seen.insert(x) {
+                start.push(x);
+            }
+        }
+    }
+    seen
+}
+
 /// The fn-typed parameters of `function` that its body KEEPS beyond the call, by number:
 /// written to a fn-ref slot as a function number alone (`FnRefDnr`, which is only built to
 /// write one), directly or through a local assigned from the parameter.  A write into a
 /// closure RECORD is not one: that is a lambda capturing the parameter, and the record keeps
 /// the closure half in the `<name>__clos` slot beside it (`@FR-L-Fn`, loft#1869).  `forwards` collects
 /// each fn-typed parameter passed on as another call's argument, for the caller's fixpoint.
+/// A parameter a generator YIELDS is kept too (`@FR-G-Own`, loft#2909): the consumer owns what
+/// an advance produces and releases its closure record while the caller still holds it; those
+/// are also added to `yielded`, which only picks the message.
 fn kept_here(
     data: &Data,
     function: u32,
     forwards: &mut Vec<(u32, u16, u32, usize)>,
+    yielded: &mut FxHashSet<u16>,
 ) -> FxHashSet<u16> {
     let def = data.def(function);
     let vars = def.variables();
@@ -47,22 +82,6 @@ fn kept_here(
         |v: u16| vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Function(..));
     let mut written: FxHashSet<u16> = FxHashSet::default();
     let mut from: Vec<(u16, u16)> = Vec::new();
-    // The variable a value is: itself, or the one an `if` arm or a block yields.
-    fn sources(v: &Value, out: &mut Vec<u16>) {
-        match v.unspan() {
-            Value::Var(x) => out.push(*x),
-            Value::If(_, t, e) => {
-                sources(t, out);
-                sources(e, out);
-            }
-            Value::Block(bl) => {
-                if let Some(last) = bl.operators.last() {
-                    sources(last, out);
-                }
-            }
-            _ => {}
-        }
-    }
     // A capture's write: `OpSetInt4(record, pos, FnRefDnr(v))` into a `__closure_*` record.
     let into_record = |args: &[Value]| -> bool {
         let [host, _, dnr] = args else { return false };
@@ -80,14 +99,16 @@ fn kept_here(
         written: &mut FxHashSet<u16>,
         from: &mut Vec<(u16, u16)>,
         calls: &mut Vec<(u32, usize, u16)>,
+        yields: &mut Vec<u16>,
     ) {
         match node.unspan() {
             Value::FnRefDnr(v) => {
                 written.insert(*v);
             }
+            Value::Yield(y) if !crate::keys::yield_fn_refuse_off() => sources(y, yields),
             Value::Call(d, args) if data.def(*d).name() == "OpSetInt4" && into_record(args) => {
                 for a in &args[..2] {
-                    walk(a, data, into_record, written, from, calls);
+                    walk(a, data, into_record, written, from, calls, yields);
                 }
                 return;
             }
@@ -108,9 +129,10 @@ fn kept_here(
             _ => {}
         }
         node.unspan()
-            .for_each_child(&mut |c| walk(c, data, into_record, written, from, calls));
+            .for_each_child(&mut |c| walk(c, data, into_record, written, from, calls, yields));
     }
     let mut calls = Vec::new();
+    let mut yields = Vec::new();
     walk(
         &def.code,
         data,
@@ -118,15 +140,15 @@ fn kept_here(
         &mut written,
         &mut from,
         &mut calls,
+        &mut yields,
     );
-    // A local written as a number reaches back to every variable it was assigned from.
-    let mut reach: Vec<u16> = written.iter().copied().collect();
-    let mut seen: FxHashSet<u16> = reach.iter().copied().collect();
-    while let Some(v) = reach.pop() {
-        for &(to, x) in &from {
-            if to == v && seen.insert(x) {
-                reach.push(x);
-            }
+    // A local written as a number, or yielded, reaches back to every variable it was assigned
+    // from.
+    let mut seen = reach_back(&from, written.iter().copied().collect());
+    for v in reach_back(&from, yields) {
+        if is_fn_param(v) {
+            yielded.insert(v);
+            seen.insert(v);
         }
     }
     for (d, k, x) in calls {
@@ -166,6 +188,7 @@ impl Parser {
             return;
         }
         let mut kept: FxHashMap<u32, FxHashSet<u16>> = FxHashMap::default();
+        let mut yielded: FxHashMap<u32, FxHashSet<u16>> = FxHashMap::default();
         let mut forwards = Vec::new();
         let mut asked: FxHashSet<u32> = FxHashSet::default();
         let mut queue: Vec<u32> = checks.iter().map(|c| c.callee).collect();
@@ -174,7 +197,7 @@ impl Parser {
                 continue;
             }
             let start = forwards.len();
-            let here = kept_here(&self.data, f, &mut forwards);
+            let here = kept_here(&self.data, f, &mut forwards, yielded.entry(f).or_default());
             kept.insert(f, here);
             for &(_, _, d, _) in &forwards[start..] {
                 queue.push(d);
@@ -203,6 +226,18 @@ impl Parser {
             let def = self.data.def(c.callee);
             let callee = def.name().trim_start_matches("n_").to_string();
             let param = def.variables().name(arg).to_string();
+            if yielded.get(&c.callee).is_some_and(|y| y.contains(&arg)) {
+                diagnostic_at!(
+                    self.lexer,
+                    &c.at,
+                    Level::Error,
+                    "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' \
+                     yields it, and the consumer then owns the closure this caller still holds — \
+                     pass a function that captures nothing, or let '{callee}' yield the lambda \
+                     written in place"
+                );
+                continue;
+            }
             diagnostic_at!(
                 self.lexer,
                 &c.at,

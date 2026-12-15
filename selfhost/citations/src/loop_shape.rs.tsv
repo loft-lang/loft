@@ -1,2 +1,4 @@
-uncarried	5
+uncarried	0
 port	lib/loft_ir/src/loop_shape.loft
+registered	@FR-R-InRange	The wrapped counter is read where the rule is decided, in the port's in_range.	selfhost/src/ir_in_range.loft
+registered	@FR-R-Base	The wrapped counter is read where the counter clause emits, in the port's counter_index.	lib/loft_cgen/src/cgen_hoist.loft

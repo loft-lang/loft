@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — port of `src/script.rs` (`@F48`, `doc/claude/plans/91-self-host/test-runner.md`
+// @PLN91 — the script form (`@F48`, `doc/claude/plans/91-self-host/test-runner.md`
 // Sub-arc B): classify a beginner-style `.loft` script (loose top-level statements and no explicit
 // `fn main`) and desugar it to hoisted definitions plus one run-once `fn main()`, recording the
 // 1-based generated-line -> original-line table (`Desugared.line_map`).
@@ -75,6 +75,7 @@ fn is_keyword(w: text) -> boolean {
     || w == "operator"
 }
 
+// `operator` begins a definition as `fn` does (`@C132`, `@PLN182`).
 pub fn starts_top_level_def(input: text) -> boolean {
   n = input.size();
   i = 0;
@@ -187,7 +188,8 @@ fn skip_trivia(src: text, pos: integer) -> integer {
   i
 }
 
-// Scan past a `"` string literal (including nested `{ ... }` format holes and strings inside them).
+// Scan past a `"` string literal (including nested `{ ...  }` format holes and strings inside
+// them): a hole holding a string with an escaped quote is one literal (loft#1271).
 fn scan_string_end(src: text, open: integer) -> integer {
   n = src.size();
   ctx: vector<boolean> = [true];
@@ -243,6 +245,8 @@ fn scan_string_end(src: text, open: integer) -> integer {
   n
 }
 
+// A depth-0 `}` does not end the item when an `else` follows it: `else` never begins a statement
+// (loft#736).
 fn continues_with_else(src: text, pos: integer) -> boolean {
   n = src.size();
   at = skip_trivia(src, pos);
@@ -296,6 +300,8 @@ fn file_directive_prefix(item: text) -> integer {
   end
 }
 
+// An annotation's arguments may be more than one: `#c "strlen" "size_t(const char*)"` takes two
+// strings (`@PLN24`).
 fn strip_leading_annotations(item: text) -> text {
   n = item.size();
   i = skip_trivia(item, file_directive_prefix(item));

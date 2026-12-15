@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — structured front-end diagnostics collector (`src/diagnostics.rs`), carrying the five
+// @PLN91 — structured front-end diagnostics collector, carrying the five
 // diagnostic tiers (`Debug`, `Advice`, `Warning`, `Error`, `Fatal`), frozen kebab-case diagnostic
 // codes, script-desugar line remapping (`remap_lines`), and author-reach lint scoping (`LintScope`,
-// `loft#1260`, `loft#2364`).
+// `loft#1260`, `loft#2364`).  The diagnostics collector of the catalogue (@I75).
 
 pub DG_DEBUG = 0;
 pub DG_ADVICE = 1;
@@ -90,7 +90,7 @@ pub fn set_lint_scope_for(d: Diagnostics, entry: text) {
   d.scope_path = entry;
 }
 
-// `src/diagnostics.rs::reaches_author`: a warning or advice reaches only whoever owns the file
+// A warning or advice reaches only whoever owns the file
 // its cure edits (`loft#1260`), excluding nested path-dependency packages (`loft#2364`).
 pub fn reaches_author(d: Diagnostics, target_file: text) -> boolean {
   if d.scope_kind == SCOPE_NONE || target_file == "" {
@@ -121,6 +121,8 @@ pub fn level_name(lvl: integer) -> text {
   "Error"
 }
 
+// One line, `Level[code]: message at file:line:col`: the `[code]` after the level names the
+// frozen-identity diagnostic, in rustc's `error[E0308]` shape, and is absent when it has none.
 pub fn to_compact(e: DiagEntry) -> text {
   lvl = level_name(e.level);
   tag = if e.code == "" { "" } else { "[{e.code}]" };
@@ -131,7 +133,7 @@ pub fn to_compact(e: DiagEntry) -> text {
   }
 }
 
-// Parse the diagnostic tier of a `to_compact` line, tolerating `[code]` (`src/diagnostics.rs:341`).
+// Parse the diagnostic tier of a `to_compact` line, tolerating `[code]`.
 pub fn compact_level(s: text) -> integer {
   for idx in 0..5 {
     lvl = 4 - idx;
@@ -163,6 +165,9 @@ pub fn strip_compact_code(s: text) -> text {
   s
 }
 
+// A diagnostic at a place with its stable kebab-case `code`: the code is its frozen identity,
+// and the prose beside it may change (`@PLN102` E1).  A warning or an advice that does not
+// reach the author is dropped, and `last_dropped` says so.
 pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
   drop_it = (lvl == DG_ADVICE || lvl == DG_WARNING) && !reaches_author(d, target_file);
   d.last_dropped = drop_it;
@@ -217,6 +222,9 @@ pub fn has_errors(d: Diagnostics) -> boolean {
   d.max_level >= DG_ERROR
 }
 
+// How many errors were reported so far: what a recovery diagnostic asks before it speaks, so
+// a construct that already reported for itself is not described again (loft#1453).  A warning
+// is no reason to stay silent.
 pub fn error_count(d: Diagnostics) -> integer {
   n = 0;
   for e in d.entries {

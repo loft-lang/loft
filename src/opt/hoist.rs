@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I68 — Native Rust generator
-// loft#885 — loop-invariant vector headers
+// @FR-R-Header — loop-invariant vector headers
 
 //! Which vectors a loop may read through a header derived once, instead of re-deriving
-//! it per element (loft#885).
+//! it per element (`@FR-R-Header`).
 //!
 //! Reading `v[i]` resolves the store, loads the container slot and loads the length, and
 //! every one of those loads is guarded — so LLVM will not lift them out of the loop even
@@ -322,7 +322,7 @@ pub struct LoopHoist {
     pub apart_mint: bool,
 }
 
-/// The locals whose null init `(R-Place)` replaced by `OpPlaceRecord`: their record lives
+/// The locals whose null init `@FR-R-Place` replaced by `OpPlaceRecord`: their record lives
 /// in the host's store, never in one of their own.
 #[must_use]
 pub fn placed_locals(code: &Value, data: &Data) -> HashSet<u16> {
@@ -524,7 +524,7 @@ fn apart_mint(
     // @decline-owed: under the apart-call clause: a second minted path, a field-path target, a
     //   body variable that can hold an element and is not fresh this pass, a mention of the
     //   vector outside its own mint group or a placement host, a function-value call, `par` or
-    //   `yield`; overall: a mint `(R-Mint)` refuses, an element that is no plain struct or
+    //   `yield`; overall: a mint `@FR-R-Mint` refuses, an element that is no plain struct or
     //   struct-enum, a path with one group that does not qualify
     crate::rewrite_census::fired("R-PushRec/apart", 1);
     Some((target.path, target.vector))
@@ -629,7 +629,7 @@ fn apart_mentions_ok(body: &Block, data: &Data, p: u16, allowed: &dyn Fn(u16) ->
         .all(|op| walk(op, &mut |n| judge(n, data, p, allowed)))
 }
 
-/// `(R-Place)`'s pool statement — `if OpRefIsNull(b) { b = OpPlaceRecord(host, tp) } else
+/// `@FR-R-Place`'s pool statement — `if OpRefIsNull(b) { b = OpPlaceRecord(host, tp) } else
 /// OpClear(b, tp)`, answered as `(b, tp)`: [`pool_of`] with the buffer placed beside a host
 /// instead of minted in a store of its own.  Asked of the `If`, or of the placement itself.
 fn placed_pool_of(stmt: &Value, data: &Data) -> Option<(u16, u16)> {
@@ -1087,7 +1087,7 @@ pub fn hoistable(
             });
         }
     }
-    // `(R-Mint)`'s rebound clause — a mover whose root the body REBINDS: its holder would
+    // `@FR-R-Mint`'s rebound clause — a mover whose root the body REBINDS: its holder would
     // describe what the root named on the way in, so it takes none.  It declines the loop
     // (as every rebound mover did) unless every rebind is alias-free — a null, or the
     // projection of an emitter-owned buffer var (§ V-al's loop buffer, § V-z's element
@@ -1194,7 +1194,7 @@ pub fn hoistable(
             });
         }
         out.vectors.retain(|(q, _)| !mover(q));
-        // @decline-owed: a loop `(R-InPlace)` does not admit; a target that is neither a bare
+        // @decline-owed: a loop `@FR-R-InPlace` does not admit; a target that is neither a bare
         //   plain-vector variable nor a plain vector field of a plain record over a pure path
         //   (a keyed collection); a root the body rebinds other than to null or an
         //   emitter-owned buffer's projection; beside another mover or holder, a root that is
@@ -1816,11 +1816,11 @@ pub fn put_ref_follows(stmts: &[Value], at: usize, data: &Data) -> bool {
 /// `@FR-R-RecPtr` — does statement `at` of `stmts` bind a plain-record local whose ADDRESS
 /// the rest of the block may derive once, right after the binding?
 ///
-/// The record twin of [`view_def_header`].  `(B-View)` fixes the binding's `DbRef` at the
+/// The record twin of [`view_def_header`].  `@FR-B-View` fixes the binding's `DbRef` at the
 /// bind — `e = tbl[i]?`, `s = o.inner`, a copy of another view — so the record's first
 /// byte is one address for as long as the place lives, and every scalar field read and
 /// in-place field write of `r` in the remainder can be one load or store through it instead
-/// of a store resolution each.  The promise is `(R-Base)`'s applied to the statements AFTER
+/// of a store resolution each.  The promise is `@FR-R-Base`'s applied to the statements AFTER
 /// the binding: none grows a store (pushes and mints block; a null-discharge buffer's mint
 /// does not, see [`mints_null_buffer`]), none frees a record BEFORE a later use of `r` (a
 /// freed record read through the store answers the sentinel, through a pointer it would
@@ -3459,7 +3459,7 @@ fn leaves_early(body: &Block) -> bool {
     })
 }
 
-/// `(R-Mint)`'s rebound clause — is every `Set(root, rhs)` in `body` alias-free: a null, or
+/// `@FR-R-Mint`'s rebound clause — is every `Set(root, rhs)` in `body` alias-free: a null, or
 /// the field projection of an emitter-owned buffer var (`buffers`: a § V-al loop buffer or a
 /// § V-z element-first witness)?  Such a rebind names a fresh store's root or a fresh
 /// element's field slot, which no header kept across the body can describe; a `Set` from
@@ -3645,7 +3645,7 @@ fn text_set_roots(body: &Block, data: &Data) -> Option<Vec<u16>> {
 /// - the call is the STANDARD LIBRARY's `split(self: text, separator: character)` with a
 ///   character CONSTANT other than the null character ([`lazy_splits`]' conditions), bound
 ///   to a plain local `vector<text>` that is not a parameter and not the hidden vector of
-///   a `for … in T.split(c)` — that one is `(R-LazySplit)`'s;
+///   a `for … in T.split(c)` — that one is `@FR-R-LazySplit`'s;
 /// - that bind is the local's ONLY binding, and every other mention is one of the three
 ///   reads the emitter answers ([`table_mentions`]): the length, the element read, or the
 ///   walk's alias bind — whose own mentions are the same two reads and nothing else;
@@ -3653,7 +3653,7 @@ fn text_set_roots(body: &Block, data: &Data) -> Option<Vec<u16>> {
 ///   Rust `let` at the bind, and a mention outside that block would not compile;
 /// - the function is not a generator: the table is a local of the activation, not of the
 ///   state machine;
-/// - `len` reaches the emitter as its op through `(R-Wrapper)`, so with the wrapper kept a
+/// - `len` reaches the emitter as its op through `@FR-R-Wrapper`, so with the wrapper kept a
 ///   call (`LOFT_NO_WRAPPER_INLINE`) no table is admitted at all.
 ///
 /// The source text needs no gate: the emitter borrows it where nothing can write it and
@@ -3771,7 +3771,7 @@ struct TableMentions {
 /// about a mention's PARENT: `Var(v)` as the vector of `OpLengthVector` is a read the table
 /// answers, and the same `Var(v)` as a call's argument is the vector handed away.
 ///
-/// The reads: `OpLengthVector(v)` — or the stdlib wrapper `(R-Wrapper)` emits as that op —
+/// The reads: `OpLengthVector(v)` — or the stdlib wrapper `@FR-R-Wrapper` emits as that op —
 /// and the element read `OpGetText(OpGetVectorNullable(v, _, i), _)` or its raising twin
 /// `OpGetVector`, which is what every spelling of `v[i]` lowers to (bare, under `?`, under
 /// `?? d`, bound to a `text?`; the parser picks the twin by the site).  The
@@ -4141,7 +4141,7 @@ pub fn flat_lit_member(
 /// activation: a `Set(v, init)` under a `For` where `v` is a plain no-heap-scalar vector
 /// with one `Set` in the whole function, the initializer's parts are invariant
 /// ([`lit_part_invariant`]), the local's other uses are reads only, and — the alias gate
-/// `(Const-Value)` makes necessary, since `const` is per-NAME — every variable in the
+/// `@FR-Const-Value` makes necessary, since `const` is per-NAME — every variable in the
 /// function whose type can reach a record type the initializer reads is either a
 /// fresh-store local (its record is this activation's, never the caller's) or a
 /// value-const parameter itself used ONLY as a scalar-getter base.  The emitter
@@ -4519,7 +4519,7 @@ fn lazy_buffer_guard(stmt: &Value, data: &Data) -> Option<u16> {
 }
 
 /// Does user function `g` FILL the buffer it is handed rather than mint into it?  The same
-/// positive test `(R-Place)`'s buffer-is-the-place clause reads (`Parser::buffer_is_the_place`):
+/// positive test `@FR-R-Place`'s buffer-is-the-place clause reads (`Parser::buffer_is_the_place`):
 /// a loft-defined body with no `OpDatabase` into any argument slot.  A callee returning a vector
 /// literal mints into its buffer and would mint over the element's field.
 fn fills_its_buffer(data: &Data, g: u32) -> bool {
@@ -5065,8 +5065,8 @@ pub fn element_first(
                 continue;
             }
             // `out`'s own declaration must PRECEDE the first temp's: a temp declared
-            // first would put the prelude before `out`'s binding exists (the sqldb
-            // schema fixture's E0425, and a mint into a store not yet allocated).
+            // first would put the prelude before `out`'s binding exists (a mint into a
+            // store not yet allocated).
             // `out` declared in an ENCLOSING block is not in this list and passes.
             if decls
                 .get(&out)
@@ -6028,7 +6028,7 @@ pub fn value_leaves(
 /// value on every path, the overflow note (`ops::note_integer_overflow`) fired where the
 /// first evaluation stood.  A shift, a division and a remainder are NOT admitted: their
 /// templates raise through `stores` on a bad amount or a zero divisor, and a memo's
-/// evaluation stands inside expressions that already borrow `stores` (E0502).  The
+/// evaluation stands inside expressions that already borrow `stores`.  The
 /// `Nullable` twins of the three arithmetic ops are the same pure calls.
 const INVARIANT_OPS: [(&str, usize); 10] = [
     ("OpAddInt", 2),

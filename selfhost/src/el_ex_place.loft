@@ -3,6 +3,7 @@
 //
 // Expression elaboration, part: assignments to places (fields, elements, keyed slots), declarations
 // and record field defaults.
+// A compound write through a name that stands for a place is part of references `&T` (`@F21`).
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -26,6 +27,8 @@ use el_ex_assign;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_operator;
+use el_ex_if;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_literal;
@@ -42,9 +45,25 @@ use el_ex_tuple;
 use el_walk_replace;
 use el_vp_census;
 
+// `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
+// written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
+// would sit under the wrong key; a record is made instead.  `host` is the written member's struct
+// as its read found it, `name` the member.
+fn check_key_field_write(e: el::El, host: integer, name: text) {
+  if e.first_pass || host < 0 || name == "" {
+    return;
+  }
+  def = el::def(e, host);
+  a = attr_nr(def, name);
+  if a >= 0 && !def.attributes[a]!.mutable {
+    el::diag_error(e, -1, "Cannot write to key field {def.name}.{name} create a record instead");
+  }
+}
+
 // `Parser::note_key_field_write`: a write to a key field through a local that views an element
 // of a keyed collection would leave the element under the wrong key, so the local stops viewing
-// it — it is made independent of the collection (the write then reaches a copy).
+// it — it is made independent of the collection (the write then reaches a copy).  This is the
+// key-write question `@PLN130` F4 asks of an element view.
 pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
   match el_ir::unspan(place) {
     NdCall { args } => {
@@ -68,6 +87,17 @@ pub fn note_key_write(e: el::El, vars: el_vars::Vars, place: ir::Node) {
         }
         for k in names {
           if field_position(e, content, k) == off {
+            // @PLN130 F9, `@FR-B-Ref-Reshape`, @C79 — an explicit `&` is an ownership
+            // decision, so it may not be quietly downgraded to a copy: where the write cannot
+            // reach the source, it is refused (`note_key_field_write`).
+            if vars.vars[w]!.amp_link {
+              if !e.first_pass {
+                vname = el_vars::name_of(vars, w);
+                cname = el_vars::name_of(vars, dep);
+                el::diag_error(e, -1, "cannot write the key field `{k}` through `{vname}` — `{k}` is one of `{cname}`'s keys, and changing it would leave the element reachable by no key, so the write cannot reach `{cname}`. Re-insert with `{cname}[key] = value`, or bind without `&` to work on a copy");
+              }
+              break;
+            }
             el_vars::make_independent(vars, w, dep);
             break;
           }
@@ -133,8 +163,10 @@ fn fix_place_before_value(e: el::El, vars: el_vars::Vars, code: ir::Node, to: ir
 
 pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   kept_read = ex(ir::NdNull, vars.read_target);
+  kept_place_hint = vars.enum_hint;
   r = place_assignment_inner(e, vars, op, target, rhs);
   vars.read_target = kept_read.tp;
+  vars.enum_hint = kept_place_hint;
   r
 }
 
@@ -174,6 +206,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   pto = vars.place_tuple_opt;
   // (`read_target_type`: a `#read` in the value reads the field's type.)
   vars.read_target = ex(ir::NdNull, el_types::without_deps(el_types::base(p.tp))).tp;
+  // (…and a bare variant in the value resolves in the place's enum, `var_tp` of a field write:
+  // `s.h = Red` with `h: Hue`, `@FR-T-Chk-Var`; `place_assignment` restores the hint.)
+  if op == "=" && el_types::enum_context(e, p.tp) >= 0 {
+    vars.enum_hint = el_types::enum_context(e, p.tp);
+  }
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
   check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
@@ -324,7 +361,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
   }
   // A tuple field written whole (`x.f = (5, "five")`): each member at its place
-  // (`tuple_field_set_via_assign`).
+  // (`tuple_field_set_via_assign`), a tuple being the record of its members (`@FR-T-Record`).
   tuple_reads = match el_ir::unspan(p.code) { NdTuple { items: ti } => ti, _ => [] };
   if len(tuple_reads) > 0 && p.tp is TyTuple {
     tx = el_ex_assign::expression(e, vars, rhs);
@@ -343,7 +380,30 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     return ex(tw!, ir::TyVoid);
   }
+  // loft#821 (`@FR-T-Cons`): a whole tuple written into a `vector<(…)>` element is set
+  // member by member in the element's record (`emit_tuple_set_ops` at the element), whichever
+  // spelling — the stack tuple or the stored `__tuple<…>` — the slot carries.
+  if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetVector") {
+    velems: vector<ir::TypeT> = match el_types::base(p.tp) {
+      TyTuple { elems: vte } => vte,
+      TyReference { n: vtd } => if starts_with(el::def(e, vtd).name, "__tuple<") { [for va in el::def(e, vtd).attributes { va.typedef[0] ?? ir::TyVoid }] } else { [] },
+      _ => []
+    };
+    if len(velems) > 0 {
+      vx = el_ex_assign::expression(e, vars, rhs);
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      vw = el_ex_object::tuple_field_set(e, vars, velems, el_ir::unspan(p.code), 0, vx.code, vx.tp, "tuple_elem_set");
+      if vw == null {
+        el::refuse(e, "a tuple element given something other than a tuple of plain scalars and texts");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return ex(vw!, ir::TyVoid);
+    }
+  }
   vars.last_place = [el_ir::unspan(p.code)];
+  check_key_field_write(e, place_host, match e.p.nodes[target] { SMember { name: kmn } => kmn, _ => "" });
   note_key_write(e, vars, p.code);
   // A compound write to a narrow field of a keyed collection's record is range-checked at the
   // field's full width there (no null reserved) — not carried: refused by name.
@@ -352,7 +412,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     el::refuse(e, "a compound write to a narrow field of a keyed record");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // A function-valued field given a named function (`o.f = inc`, `fn_number_write`).
+  // A function-valued field given a named function (`o.f = inc`, `fn_number_write`), or a
+  // closure, which may be stored in a field (`@FR-L-Escape`).  Its read is the two-part block of
+  // the split fn-ref layout (@PLN114), so the write sets both parts.
   fr = match el_ir::unspan(p.code) { NdBlock { block: fb } => if fb[0].name == "fn_ref_field_read" { fb[0].operators[0] ?? ir::NdNull } else { ir::NdNull }, _ => ir::NdNull };
   if !(fr is NdNull) {
     if el_types::base(p.tp) is TyFunction && e.p.nodes[rhs] is SLambda {
@@ -574,7 +636,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   // A comprehension assigned to a vector FIELD (`t.es = [for x in t.es …]`): `parse_vector`
   // enters as `is_field` on both passes (minting its `skip_free` element temp), and on pass 2 a
-  // self-reading comprehension declines the field and builds into its own `_vec_N` buffer.
+  // self-reading comprehension declines the field and builds into its own `_vec_N` buffer: the
+  // field replace clears the field before the loop reads it (loft#1195).
   if op == "=" && el_types::base(p.tp) is TyVector && !(p.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") && e.p.nodes[rhs] is SComprehension {
     cfplace = el_ir::unspan(p.code);
     cfholder = match cfplace { NdCall { args: cfa } => if len(cfa) == 3 { el_ir::unspan(cfa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
@@ -721,15 +784,23 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if nb == null || e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
+      // (`group_elem_write`: an element of a linked group's vector member leaves every keyed
+      // sibling first and is indexed again under its new key, `@FR-Col-Group`.)
+      gl = group_elem_begin(e, vars, place, p.tp);
+      gplace = if gl == null { place } else { ir::NdVar { n: gl!.found } };
       if el_schema::payload_has_home(e, pay_sd) {
         rx_h = el_ex_into::read_through_tag(e, vars, ex(nb!, ir::TyEnum { n: syn, is_ref: true, dep: [] }));
         if rx_h == null {
           return ex(ir::NdNull, ir::TyVoid);
         }
-        return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, rx_h!.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
+        hw = el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, gplace, rx_h!.code), ir::TyVoid, "nullable_elem_convert");
+        return ex(if gl == null { hw } else { group_elem_end(e, gl!, [hw], true) }, ir::TyVoid);
       }
       kt_n = el::def(e, syn).known_type;
-      ncopy = el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, place, nb!, syn, kt_n), place, ir::NdInt { n: kt_n }]);
+      ncopy = el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, gplace, nb!, syn, kt_n), gplace, ir::NdInt { n: kt_n }]);
+      if gl != null {
+        return ex(group_elem_end(e, gl!, [ncopy], true), ir::TyVoid);
+      }
       return ex(if len(ns_pre) == 0 { ncopy } else { ir::NdInsert { items: ns_pre + [ncopy] } }, ir::TyVoid);
     }
     x = el_ex_assign::expression(e, vars, rhs);
@@ -737,10 +808,19 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     if x.tp is TyNull {
+      // (A null leaves the group's keyed siblings and joins none: unlinked, not relinked.)
+      gn = group_elem_begin(e, vars, place, p.tp);
+      if gn != null {
+        return ex(group_elem_end(e, gn!, [el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: gn!.found })], false), ir::TyVoid);
+      }
       ns_null = el_ex_into::nullable_set_null(e, syn, place);
       return ex(if len(ns_pre) == 0 { ns_null } else { ir::NdInsert { items: ns_pre + [ns_null] } }, ir::TyVoid);
     }
     if struct_ref(e, el_types::base(x.tp)) == pay_sd {
+      gx = group_elem_begin(e, vars, place, p.tp);
+      if gx != null {
+        return ex(group_elem_end(e, gx!, [el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: gx!.found }, x.code), ir::TyVoid, "nullable_elem_convert")], true), ir::TyVoid);
+      }
       return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
     refuse_known(e, x.tp, "a nullable record slot assigned {type_kind(x.tp)}");
@@ -998,7 +1078,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // `operator` member and copied INTO the place (`copy_ref`).  A place whose addressing runs a
   // call or a write (`vs[next(c)] -= 1`) is bound once to a `__place_N` view of the element
   // first (@C92), which both the read and the copy reach.
-  if op != "=" && struct_ref(e, el_types::base(pt)) >= 0 && el_ex_null::operator_member(e, el_ex_null::arith_form(op[..-1]), el_types::base(pt), x.tp) >= 0 {
+  if op != "=" && struct_ref(e, el_types::base(pt)) >= 0 && el_ex_operator::operator_member(e, el_ex_operator::arith_form(op[..-1]), el_types::base(pt), x.tp) >= 0 {
     return record_compound(e, vars, op[..-1], el_ir::unspan(p.code), el_types::base(pt), x, e.p.nodes[rhs] is SStructLit);
   }
   if op != "=" {
@@ -1058,9 +1138,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // field declared `τ?` — is a slot of `τ`: a value is written at `τ` (the `@PLN25` index flip
   // peels the read's `?`), a `null` into a field as `τ`'s null.  A nullable value
   // (`@FR-N-Store`'s question) and any other nullable place stay refused.
-  // `towards_set_hash_remove`: `c[key] = null` on a keyed local removes the record under the key —
-  // `OpHashRemove(c, <the place's read>, tp)`.  A keyed FIELD may share its records with linked
-  // siblings (`keyed_group_remove`, every sibling unlinked first): refused by name.
+  // `towards_set_hash_remove`: `c[key] = null` on a keyed local removes the record under the key
+  // (`@FR-Col-Remove`), whichever keyed kind it is — `OpHashRemove(c, <the place's read>, tp)`.
+  // A keyed FIELD may share its records with linked siblings (`keyed_group_remove`, every sibling
+  // unlinked first): refused by name.  The record taken out releases the generator frames it
+  // holds (`@FR-G-Hold`) and nothing else (`@FR-H-Drop-Not`).
   if op == "=" && x.tp is TyNull && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
     gr = el_ir::unspan(p.code);
     match gr {
@@ -1329,6 +1411,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // A pointer field (`reference<T>`, read through `OpGetDbRef`) is set to the record named, or
   // to null.
   if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
+    // `@FR-H-RefHome`: the tuple member the field now names keeps its record (`note_member_home`).
+    el_ex_into::note_member_home(e, vars, x.code);
     pv = if x.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { x.code };
     p_ed = el_types::struct_enum_def(el_types::base(pt));
     x_ed = el_types::struct_enum_def(el_types::base(x.tp));
@@ -1478,7 +1562,8 @@ pub fn vec_lit_len(e: el::El, n: integer) -> integer {
 
 // `Parser::lift_index_temps`: the chain with each effectful `OpGetVector` index read from an
 // `__index_N` set ahead in `vars.place_setup`, in source order; null where an effect stands
-// anywhere else (the chain's root, a keyed lookup's key).
+// anywhere else (the chain's root, a keyed lookup's key).  Read once, an effectful index cannot
+// address one element for the read and another for the write (loft#1825).
 fn lift_index_temps(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> ir::Node? {
   match chain {
     NdSpan { pos, inner } => {
@@ -1658,7 +1743,7 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
   if e.first_pass && literal_rhs {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  c = el_ex_null::builtin_op(e, vars, bin, ex(at, pb), x);
+  c = el_ex_operator::builtin_op(e, vars, bin, ex(at, pb), x);
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1731,6 +1816,10 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   ex(el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
+// Is `place` an element of a VECTOR member of a linked collection group?  A literal written
+// there in place (@PLN164 C1) owes the group its upkeep: a record leaves every keyed sibling
+// before it is replaced and is indexed again under its new key (`@FR-Col-Group`), which
+// `group_elem_record_write` wraps the copy with.
 fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boolean {
   if e.first_pass {
     return false;
@@ -1749,9 +1838,14 @@ fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boole
   }
 }
 
-fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
-  rd = struct_ref(e, pt);
-  kt = el::def(e, rd).known_type;
+// `Parser::group_elem_write`'s opening: an element place of a linked group's VECTOR member
+// (`w.es[i]`, `OpVectorRef(OpGetField(base, off), i)`) bound ONCE to a borrowed work ref, its
+// index evaluated once, and unlinked from every keyed sibling (`group_sibling_unlinks`,
+// `@FR-Col-Group`: a record leaving through any member leaves every member).  Null when `place`
+// is no group member's element, so the caller keeps its own form.
+struct GroupWrite { ops: vector<ir::Node>, found: integer, base: ir::Node, tp: integer, fld: integer }
+
+fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT) -> GroupWrite? {
   d_nr = -1;
   args: vector<ir::Node> = [];
   match place {
@@ -1797,22 +1891,40 @@ fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: 
   ops += [el_ir::v_set(found, to)];
   for m in members {
     if m.off != site!.off {
-      ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+      ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
     }
   }
-  src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
-  dst_place = release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
-  ops += [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])];
   fld = -1;
   for sf in el_schema::struct_fields(e, site!.tp) {
     if fld < 0 && sf.position == site!.off {
       fld = sf#index;
     }
   }
-  if fld >= 0 {
-    ops += [el::cl(e, "OpLinkRecord", [base, ir::NdVar { n: found }, ir::NdInt { n: site!.tp }, ir::NdInt { n: fld }])];
+  GroupWrite { ops: ops, found: found, base: base, tp: site!.tp, fld: fld }
+}
+
+// `group_elem_write`'s close: `write` (built on the bound element) after the unlinks, and —
+// when `relink` — the element handed back to the siblings through `OpLinkRecord`, indexed
+// under the key it now carries.
+fn group_elem_end(e: el::El, g: GroupWrite, write: vector<ir::Node>, relink: boolean) -> ir::Node {
+  ops = g.ops + write;
+  if relink && g.fld >= 0 {
+    ops += [el::cl(e, "OpLinkRecord", [g.base, ir::NdVar { n: g.found }, ir::NdInt { n: g.tp }, ir::NdInt { n: g.fld }])];
   }
   ir::NdInsert { items: ops }
+}
+
+fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
+  rd = struct_ref(e, pt);
+  kt = el::def(e, rd).known_type;
+  g = group_elem_begin(e, vars, place, pt);
+  if g == null {
+    return null;
+  }
+  found = g!.found;
+  src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
+  dst_place = release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
+  group_elem_end(e, g!, [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])], true)
 }
 
 // `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first
@@ -1826,11 +1938,12 @@ pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
   }
 }
 
-// `Parser::stage_source_inside_place` (`@FR-H-Copy`, loft#2391): a source that may lie inside the
-// place — it reads the place's root, or is a local viewing it, or a call whose result borrows a
-// parameter — is copied into a `__ref_p2_N` of its own before the write releases the place.  A
-// call's answer bound to a local is that copy; any other source is read once into a view, and an
-// absent one stays absent.
+// `Parser::stage_source_inside_place` (`@FR-H-Copy`): a source that may lie inside the place —
+// it reads THROUGH the place, or is a call whose result borrows a parameter reading its root — is
+// copied into a `__ref_p2_N` of its own before the write releases the place.  A local is not
+// staged, and neither is the place itself (`c.tp = c.tp`), the copy's identity no-op
+// (`@FR-H-CopySelf`).  A call's answer bound to a local is that copy; any other source is read
+// once into a view, and an absent one stays absent.
 pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer) -> ir::Node {
   root = use_place_root(e, place);
   if root < 0 {
@@ -1936,6 +2049,8 @@ pub fn place_literal_route(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs:
   el_trace::route_after_literal(e, lat, if why == "" { "literal_into_place=in_place(place{notes})" } else { "literal_into_place=apart({why})" });
 }
 
+// An element is built in place only where no linked group indexes it: a grouped element's
+// write is the replace that indexes it again under the key it now carries (loft#900).
 fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer) -> boolean {
   for ra in el::def(e, rd).attributes {
     rab = el_types::base(ra.typedef[0] ?? ir::TyVoid);
@@ -2160,6 +2275,7 @@ fn collect_displaced_closures(e: el::El, tp: ir::TypeT, path_pos: vector<integer
 
 // `Parser::release_displaced_closures` (`@FR-L-CapOwn`, loft#1877): bind `___oldrec_N` views of
 // any inline closure records overwritten at `to` so their capture cascades run before the copy.
+// No hook runs: `@FR-H-Drop-Not` leaves an overwritten field's droppables to the author.
 pub fn release_displaced_closures(e: el::El, vars: el_vars::Vars, raw_to: ir::Node, to: ir::Node, tp: ir::TypeT) -> ir::Node {
   if e.first_pass {
     return to;
@@ -2210,7 +2326,10 @@ pub fn holds_closure(e: el::El, rd: integer, seen: vector<integer>) -> boolean {
 // field cleared (`clear_vector_field`: a plain field, no keyed sibling, no field index) and the
 // value appended.  An owned local is appended as it is; a borrowing local, and a call, are first
 // copied into a `__p154_rhs_N` of their own (a call borrowing nothing is held there as it is),
-// so clearing the field cannot destroy what the value still reads.  A call whose return buffer
+// so clearing the field cannot destroy what the value still reads.  The temporary is typed with
+// no deps, so it owns what it holds and is freed (loft#897); a projection into another record is
+// appended into it, never bound as an alias whose free would release that record (loft#939).
+// A call whose return buffer
 // could be the field itself (`buffer_is_the_place`) and any other value are refused by name.
 pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
   holder = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
@@ -2495,7 +2614,9 @@ pub fn record_def(t: ir::TypeT) -> integer {
 }
 
 // The struct a record place is of: a local's, a field's (`OpGetField`'s known type), an element's
-// (`OpGetVector` of a vector local); -1 for any other place.
+// (`OpGetVector` of a vector local); -1 for any other place.  A struct enum's field read, guarded
+// by its tag, is of the VARIANT that declares the field, never of the enum, which has no fields
+// (loft#977).
 pub fn record_place_def(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => record_place_def(e, vars, inner),
@@ -2588,9 +2709,13 @@ pub fn place_read(e: el::El, read: ir::Node) -> text {
   }
 }
 
+// `place_write`: a byte-stored boolean is written in its u8 form, 0/1/255 (`OpSetBoolean`,
+// @PLN17).
 pub fn place_write(e: el::El, read: ir::Node, val: ir::Node) -> ir::Node? {
   match read {
     NdBlock { block } => {
+      // A field of an OPEN instance: the write is deferred with its read, each instance storing
+      // it as the twin's write does (@PLN165 D5).
       if block[0].name == "tvfield" && len(block[0].operators) == 3 {
         return el_ir::v_block([block[0].operators[0]!, block[0].operators[1]!, block[0].operators[2]!, val], ir::TyVoid, "tvfieldset");
       }
@@ -2649,7 +2774,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   }
   }
   // A literal appended to a collection the lambda CAPTURES (`c += [x]`, `h += K { … }`,
-  // `parse_append_vector` on a place that is no variable).
+  // `parse_append_vector` on a place that is no variable): built straight into the shared
+  // store through the capture's `OpGetDbRef(__closure, …)`, @PLN93's build-into-target.
   if v < 0 && op == "+=" && (e.p.nodes[rhs] is SVecLit || e.p.nodes[rhs] is SStructLit) && e.closure_var >= 0 && match e.p.nodes[target] { SName { member: tm } => tm == "", _ => false } {
     cap = el_ex_assign::expression(e, vars, target);
     is_dbref_cap = match el_ir::unspan(cap.code) { NdCall { def_nr: cd } => el::def(e, cd).name == "OpGetDbRef", _ => false };
@@ -2727,7 +2853,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         pl = el_vars::create_unique(vars, "plink", ir::TyRefVar { inner: pli });
         el_vars::set_defined(vars, pl);
         rx = el_ex_assign::expression(e, vars, rhs);
-        comb = el_ex_null::builtin_op(e, vars, op[..-1], ex(ir::NdVar { n: pl }, pli), rx);
+        comb = el_ex_operator::builtin_op(e, vars, op[..-1], ex(ir::NdVar { n: pl }, pli), rx);
         return ex(ir::NdInsert { items: [el_ir::v_set(pl, px.code), el_ir::v_set(pl, comb.code)] }, ir::TyVoid);
       }
     }
@@ -2739,7 +2865,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       cr_ref = match el_ir::unspan(crx.code) { NdCall { def_nr: crd } => el::def(e, crd).name == "OpGetDbRef", _ => false };
       if (e.first_pass || cr_ref) && struct_ref(e, crt) >= 0 && !el_convert::struct_enum(crt) {
         cx = el_ex_assign::expression(e, vars, rhs);
-        crc = el_ex_null::builtin_op(e, vars, op[..-1], crx, cx, spelled: op);
+        crc = el_ex_operator::builtin_op(e, vars, op[..-1], crx, cx, spelled: op);
         if e.first_pass || el_types::is_unknown(crc.tp) {
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -2780,7 +2906,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     // (A local that names no store yet takes `vector_db`'s guarded mint, tested by
     // `OpVectorIsNull`, its backing never freed — the local owns the store on both paths; one
-    // that names a store already takes `absent_append_mint`'s `OpRefIsNull`.)
+    // that names a store already takes `absent_append_mint`'s `OpRefIsNull`: a local shared with
+    // a closure holds a store whose slot says ABSENT, and the append builds in that slot — a
+    // fresh backing there would split the local off the closure's store, loft#1218.)
     fresh_local = len(el_types::deps(el_vars::tp(vars, v))) == 0;
     odb = el_vars::work_vec_db(vars, ir::TyReference { n: orows!.main_def, dep: [] });
     el_vars::release_guarded_backings(vars, v);
@@ -2973,7 +3101,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     // (Carried where the function answers no text: its tail cannot hand the borrowing local up;
     // and onto a promoted `&text` buffer, which an append COPIES into — the target keeps its
     // type, only the arm blocks name what they view.)
-    if !e.first_pass && !stack && (el_ir::unspan(x.code) is NdIf) && len([for tdv in el_ex_null::text_arm_deps(e, vars, x.code) if !starts_with(el_vars::label(vars, tdv), "__work_") { tdv }]) > 0 && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyText) && !el_expressions::def_has_attr_prefix(el::def(e, e.context), "___acc") {
+    if !e.first_pass && !stack && (el_ir::unspan(x.code) is NdIf) && len([for tdv in el_ex_if::text_arm_deps(e, vars, x.code) if !starts_with(el_vars::label(vars, tdv), "__work_") { tdv }]) > 0 && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyText) && !el_expressions::def_has_attr_prefix(el::def(e, e.context), "___acc") {
       el::refuse(e, "an append of a text `if` whose arm answers a variable");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3010,7 +3138,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if bin == "+" && lvt is TyVector && e.first_pass && el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w`.)
+  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w` reads through
+  // the link, `@FR-B-Ref-Read`.)
   if bin == "+" && lvt is TyVector && el_types::peel_link(x.tp) is TyVector {
     elem = match lvt { TyVector { inner } => inner, _ => ir::TyVoid };
     xelem = match el_types::peel_link(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
@@ -3062,13 +3191,13 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // link).
   amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
   into_place = compound_writes_place(e, vars, v, el_types::base(lk));
-  if (!(lk is TyOptional) || into_place || amp_place) && (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(lk)) && (el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
+  if (!(lk is TyOptional) || into_place || amp_place) && (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(lk)) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    rc = el_ex_null::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
+    rc = el_ex_operator::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3100,17 +3229,21 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
+  // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
   r = el_ex_call::width32_op(e, bin, sv, x.tp, r);
+  // The target's mention is taken back once (loft#1816).
   el_vars::drop_use(vars, v);
-  // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`) is `τ?`, as
+  // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`,
+  // `@FR-N-Div`) is `τ?`, as
   // `change_var_type`'s nullable arm makes it (`compound_null_store`); a declared slot keeps its
-  // declaration and a link the type of the place it names.
+  // declaration (`@FR-N-Decl`) and a link the type of the place it names.
   r.tp = el_ex_call::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
   declared = vars.vars[v].argument || vars.annotated.contains(v);
   // `@FR-N-Store` (`compound_null_store`): a declared local or a parameter stepped by a value
   // that may be null is asked the store's question; a narrow slot never holds the null, its
-  // range guard gives the type's default.
+  // range guard gives the type's default (`@FR-E-Uncomp-NN`).
   if declared && !e.first_pass && !(vt is TyRefVar) && !(vt is TyOptional) && !el_convert::nstore_narrow(vt) {
     match r.tp {
       TyOptional { inner: cin } => { _ = el_convert::nstore_unwrap_report(e, cin, vt, "{if vars.vars[v].argument { "the parameter" } else { "the local" }} `{el_vars::name_of(vars, v)}`", e.at); },
@@ -3122,7 +3255,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     return ex(ir::NdNull, ir::TyVoid);
   }
   // The composed value takes the slot's range (`guard_compound_range`): a link steps the slot
-  // it names (`linked_store_target`).
+  // it names (`linked_store_target`, loft#1604).
   code = r.code;
   if !e.first_pass {
     slot = match vt { TyRefVar { inner } => inner, _ => vt };
@@ -3245,7 +3378,8 @@ pub fn key_fields(e: el::El, d: integer) -> vector<integer> {
 }
 
 // `Parser::copy_keeping_keys`: the answer copied into `place`, the place keeping its key fields
-// (`@FR-Col-Assign`) — the stored fields a keyed collection made immutable.
+// (`@FR-Col-Assign`) — the stored fields a keyed collection made immutable; a whole write through
+// a link to a keyed element lands in the record under its key (`@C186`).
 pub fn copy_keeping_keys(e: el::El, vars: el_vars::Vars, place: ir::Node, answer: ir::Node, rt: ir::TypeT) -> ir::Node {
   d = struct_ref(e, rt);
   if d < 0 {
@@ -3611,7 +3745,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
   }
   // A struct literal of the declared struct is built in place in the local, as without the
-  // annotation (`parse_object`'s destination hint).
+  // annotation (`parse_object`'s destination hint); a nullable declaration `x: S? = S { … }`
+  // too, read through its base, for the two are one slot (`@FR-N-Road`).
   if e.p.nodes[rhs!] is SStructLit && struct_ref(e, el_types::base(declared!)) >= 0 && literal_matches_struct(e, rhs!, struct_ref(e, el_types::base(declared!))) {
     vars.bind_declares = true;
     o = el_ex_into::object_into(e, vars, v, rhs!);

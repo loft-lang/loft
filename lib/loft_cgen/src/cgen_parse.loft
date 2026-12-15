@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN91 strand 12 — the C generator written in loft: `T.parse(text)` (`src/c/parse.rs`).
+// @PLN91 strand 12 — the C generator written in loft: `T.parse(text)`.
 //
 // `Stores::record_from_text` in C.  The runtime's walk (`loft_parse.h`) reads what each type
 // accepts and what an absent value leaves from `loft_ptypes`, a row per type the parse reaches,
 // written here from the program's own type table: a record's fields with their names,
 // nullability and declared defaults, an enum's variants, a narrow integer's encoding, a
 // collection's content.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
@@ -229,7 +230,8 @@ fn record_row(x: Cx, out: &text, tp: integer, fields: vector<ir::DbField>) -> te
 }
 
 // A synthetic `__nullable<S>`: its `Some` variant's value and the type and position of that
-// variant's `payload` field, which a present object is read into; nothing for another enum.
+// variant's `payload` field, which a present object is read into (`walk_parsed_into`'s `@PLN25` E2
+// arm); nothing for another enum.
 fn nullable_some(x: Cx, tp: integer, values: vector<ir::EnumPair>) -> text {
   if !x.b.types[tp].name.starts_with("__nullable<") {
     return "";

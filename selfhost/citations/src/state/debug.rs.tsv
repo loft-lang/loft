@@ -1,2 +1,9 @@
-uncarried	11
+uncarried	0
 port	selfhost/src/debug_log.loft
+registered	@PLN120	the port has no debugger: no frame view, no variables panel and no freed-store attribution for `loft debug` to read
+registered	@PLN206	the port has no debugger and loads no compiled library routine, so no static call is routed back to the interpreter for a step into
+registered	@FR-L-Narrow-Linked	the port's `stack_trace()` carries no frame's arguments or variables (STACKTRACE.md ST-6, as a native frame's), and it has no debugger, so it decodes no frame slot
+registered	@PLN167	the port's `stack_trace()` carries no frame's arguments or variables (STACKTRACE.md ST-6, as a native frame's), and it has no debugger, so it decodes no linked narrow local
+registered	loft#2073	the port's `stack_trace()` carries no frame's arguments or variables (STACKTRACE.md ST-6, as a native frame's), and it has no debugger, so it decodes no linked nullable narrow local
+registered	loft#1629	the port's `stack_trace()` carries no frame's arguments or variables (STACKTRACE.md ST-6, as a native frame's), and it has no debugger, so it reads no nullable scalar slot
+registered	@FR-N-Shape	the port's `stack_trace()` carries no frame's arguments or variables (STACKTRACE.md ST-6, as a native frame's), and it has no debugger, so it reads no nullable scalar slot

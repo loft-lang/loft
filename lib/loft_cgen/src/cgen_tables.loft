@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — the unit's type tables (`src/c/mod.rs`: `copy_type`, `describe_type`,
+// @PLN91 strand 12 U-1 — the unit's type tables (`copy_type`, `describe_type`,
 // `name_types`, `default_image`, `enum_names`, `keys_of`, and the writers `copy_table`,
 // `field_rows`, the key, enum-name and default tables of `typedefs`).  A body registers what it
 // names while it is written; the unit writes the tables after the last body.  The rows come
@@ -236,6 +236,7 @@ fn copy_table(x: Cx) -> text {
       "{tdesc_kind(r.kind)}, {r.size}, {r.elem}, 0, 0, 0"
     };
     keys = if keyed_row(x.b.types[tp]!.parts[0]!) { keys_of(x, tp) } else { "0, 0" };
+    // `@FR-H-Handle`: 2 for the `File` record, 1 for a type that can hold one.
     file = if x.b.types[tp]!.name == "File" { 2 } else if holds_file(x.b.types, tp, []) { 1 } else { 0 };
     owns = if r.owns_heap { 1 } else { 0 };
     linked = if r.linked { 1 } else { 0 };
@@ -332,7 +333,7 @@ pub fn typedefs(x: Cx, names: text) -> text {
   out + cgen_show::show_code(x) + deliver_code(x) + cgen_eq::eq_code(x) + cgen_ser::ser_code(x) + cgen_unicode::unicode_code(x) + const_code(x)
 }
 
-// ── `deliver(tag, value)` (`deliver.rs`): one `loft_dlv{tp}` walker per type the value reaches;
+// ── `deliver(tag, value)`: one `loft_dlv{tp}` walker per type the value reaches;
 // a store-internal kind answers its refusal when it is reached, as the descriptor walk does ──
 
 // `LayoutField::is_data`: the enum discriminant, an absent field and a `#` synthetic are not.

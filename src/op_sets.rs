@@ -174,8 +174,8 @@ pub(crate) struct OpSets {
     /// reference free, its tag-checked twin, the text free, and the two witness-guarded
     /// conditional frees.  Every matcher that asks *"is this a free?"* reads THIS set, because
     /// a hand-spelled name list goes blind to a new spelling at once — `check_ref_leaks`
-    /// reported a leak the compiler did not have when `OpFreeRefOrHandUp` arrived (loft#1186),
-    /// and of the nine lists this replaced no two agreed.  @FR-O-Override's contract is stated
+    /// reported a leak the compiler did not have when `OpFreeRefOrHandUp` arrived, and of the
+    /// nine lists this replaced no two agreed.  @FR-O-Override's contract is stated
     /// over this notion, not over the one name the rule spells.
     pub(crate) frees: std::sync::Arc<HashSet<u32>>,
     /// The UNCONDITIONAL reference frees — `OpFreeRef` and `OpFreeRefTag`.  A check that asks
@@ -256,8 +256,8 @@ impl OpSets {
         }
     }
 
-    /// loft#890, loft#1647 — the argument whose STORE the call `op(args)` frees whole for
-    /// itself, through the `COPY_FREE_SOURCE` bit on its constant type argument
+    /// The argument whose STORE the call `op(args)` frees whole for itself, through the
+    /// `COPY_FREE_SOURCE` bit on its constant type argument
     /// (`Stores::release_copy_source`: the store, not the record).  A variable passed there
     /// names a freed store once the call returns, so its own later free is a second release
     /// (`@FR-H-FreeTwice`).  The one home for the question: the scope pass retires the

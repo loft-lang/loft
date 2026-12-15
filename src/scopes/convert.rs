@@ -54,12 +54,12 @@ fn walk_unconditional(v: &Value, f: &mut impl FnMut(&Value)) {
 /// The call buffer a whole-value copy of a tuple MEMBER hands the release of, where that member
 /// was minted by its own initializing call (`t = (mk(11), 1)`), or `None`.
 ///
-/// `(H-Move)`: `u = t` of a tuple the function built moves `t`, member by member (loft#1361
-/// lowers it onto one copy per member).  A member built by a literal names its work-ref in the
+/// `@FR-H-Move`: `u = t` of a tuple the function built moves `t`, member by member (lowered
+/// onto one copy per member).  A member built by a literal names its work-ref in the
 /// tuple's type and [`drop_bearing_source`] finds it; a member a CALL minted names nothing
 /// there, because its store is frame-owned, and its pairing lives only in the scan's
 /// `tuple_call_mint`.  Without this the copy moved nothing, and both the copy and the member
-/// ran the hook (loft#1563).
+/// ran the hook.
 fn call_minted_member_handoff(
     (base, idx): (u16, u16),
     dest: &Value,
@@ -221,11 +221,6 @@ fn repointed_literal_accumulator(node: &Value, function: &Function) -> Option<u1
 }
 
 impl Scopes<'_> {
-    /// The per-path flag of `var` (loft#1515): `false` at function entry, set where a copy that
-    /// stops `var` runs, read at `var`'s scope-end release and at a rebind of it.  One per
-    /// variable however many copies share it — a source handed out by one arm and a destination
-    /// filled off a parameter by another ask the same question of the same record — so a second
-    /// request returns the first.
     /// The per-path flag of tuple member `(t, idx)` ([`Self::tuple_moved`]), minted on first use.
     fn tuple_moved_flag(&mut self, function: &mut Function, (t, idx): (u16, u16)) -> u16 {
         if let Some(&flag) = self.tuple_moved.get(&(t, idx)) {
@@ -400,7 +395,7 @@ impl Scopes<'_> {
                 // keeps the release with both sides (D-heap-15 records it).  Only the whole-tuple
                 // bind's copies move (`tuple_member_move`), and a returned tuple's
                 // (`synthetic_tuple_return`): `(t.0, 2)` spells a copy of a member
-                // of a container, which `(H-Copy-Refuse)` refuses, and it keeps both releases.
+                // of a container, which `@FR-H-Copy-Refuse` refuses, and it keeps both releases.
                 let certain: HashMap<u16, HashMap<u16, Option<u16>>> = tuple_call_mint
                     .iter()
                     .filter(|(t, _)| var_scope.get(t) == Some(scope))
@@ -415,7 +410,7 @@ impl Scopes<'_> {
                 let mut sole_moved: Vec<(u16, u16)> = Vec::new();
                 walk_unconditional(v, &mut |n| {
                     let Value::Block(b) = n else { return };
-                    // The whole-tuple bind, and a returned tuple: `(H-Move)` moves a variable
+                    // The whole-tuple bind, and a returned tuple: `@FR-H-Move` moves a variable
                     // this function owns when it is returned, member by member into the
                     // return record.
                     if !matches!(b.name, "tuple_member_move" | "synthetic_tuple_return") {
@@ -473,9 +468,9 @@ impl Scopes<'_> {
                             }
                         }
                         // A VECTOR member is copied by an append into the copy's own backing, and
-                        // its elements' release moves from the member's backing the same way
-                        // (loft#1588), read off the assignment the tuple holds now
-                        // (`tuple_member_now`) and only where the copy is certain to run.
+                        // its elements' release moves from the member's backing the same way,
+                        // read off the assignment the tuple holds now (`tuple_member_now`) and
+                        // only where the copy is certain to run.
                         if *d == append_d
                             && let Some(Value::TupleGet(base, idx)) = args.get(1).map(Value::unspan)
                             && var_scope.get(base) == Some(scope)
@@ -706,7 +701,7 @@ impl Scopes<'_> {
     /// end of each iteration.  A read after the loop is then a use-after-free — silent, and
     /// invisible to `LOFT_STRICT_STORES=1` because the slot really is free by then; what the
     /// read returns is whatever the allocator handed that slot next.  `--native` refuses the
-    /// program instead (`E0425`), which is the same decision made visible: the free analysis
+    /// program instead, which is the same decision made visible: the free analysis
     /// already put the local's death at the block's end and native additionally scopes the
     /// Rust `let` there.  One decision, expressed twice, half of it visible.
     ///
@@ -721,8 +716,8 @@ impl Scopes<'_> {
     /// A statement BLOCK is the same decision with one death instead of one per iteration.
     /// Every `match` lowers its arms inside a block of its own (the subject binding, then the
     /// arm chain), a scope the author never wrote: `match e { A => { t = P {…} }, … }; t.id`
-    /// freed `t` at that block's end and read it after — a freed store on the interpreter,
-    /// `E0425` on native — while the `if` spelling of the same arms declares `t` where it is
+    /// freed `t` at that block's end and read it after — a freed store on the interpreter —
+    /// while the `if` spelling of the same arms declares `t` where it is
     /// read (`scan_if`'s pre-init).
     fn locals_read_after(
         &self,
@@ -773,16 +768,6 @@ impl Scopes<'_> {
     }
 }
 
-/// @PLN85 skip_free-orphan (case a): collect the `skip_free` text `__ncc_N` temps
-/// whose null-coalesce value-block is nested (as a sub-expression) inside `node` —
-/// i.e. the temps this statement CONSUMES IN PLACE.  Descends through expression
-/// constructs (`Call`/`If`/`Insert`/…) and INTO `ncc`-named value-blocks (to reach
-/// a nested `??`), but STOPS at any other `Block`/`Loop`: those run their own
-/// `convert` and free their own temps, so descending would double-free.  A bare
-/// `Set(__ncc, …)` outside an `ncc` block (the temp's own declaration inside the
-/// ncc block) is deliberately NOT matched — only the value-block's presence counts,
-/// which is why the ncc block's own `convert` attributes no free (its statement is
-/// the declaration, not a nested ncc consumer).
 /// The `OpFreeText` releases a node's CONSUMED `__ncc_` text temps need, ready to splice in.
 ///
 /// One home for `collect_consumed_ncc_text` plus the loop that turns its answer into frees —
@@ -816,6 +801,18 @@ fn ncc_text_preinits(node: &Value, function: &Function) -> Vec<Value> {
         .collect()
 }
 
+/// @PLN85 skip_free-orphan (case a): collect the `skip_free` text `__ncc_N` temps
+/// whose null-coalesce value-block is nested (as a sub-expression) inside `node` —
+/// i.e. the temps this statement CONSUMES IN PLACE — each with whether it sits under an `If`
+/// arm (it runs on only some paths).  Descends through expression constructs
+/// (`Call`/`If`/`Insert`/…).  At an `ncc`-named value-block it collects that block's own
+/// subject temp and does NOT descend further: a nested `??` is an inner ncc block, freed by
+/// its own `convert`.  It STOPS at any other `Block`/`Loop` too: those run their own
+/// `convert` and free their own temps, so descending would double-free.  A bare
+/// `Set(__ncc, …)` outside an `ncc` block (the temp's own declaration inside the
+/// ncc block) is deliberately NOT matched — only the value-block's presence counts,
+/// which is why the ncc block's own `convert` attributes no free (its statement is
+/// the declaration, not a nested ncc consumer).
 fn collect_consumed_ncc_text(
     node: &Value,
     function: &Function,

@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Types as the parser asks them (src/data.rs `Type`'s methods, src/parser/definitions.rs
-// `parse_type`), over `ir::TypeT` — the same variants under the image's names.
+// Types as the parser asks them (`Type`'s methods and `parse_type`), over `ir::TypeT` — the same variants under the image's names.
 use ir;
 use syntax::*;
 use el;
@@ -49,6 +48,19 @@ pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
     }
   }
   cur
+}
+
+// port: `Parser::enum_context` (@PLN22 Phase 1, `@FR-T-Chk-Var`) — the enum a type names, a
+// plain or a struct enum, read through a link and a `?` (whether a slot may be absent says
+// nothing about which variants it holds); -1 when it names none.  It is what a site hands
+// `enum_hint` where Rust pushes the type on its `expected` channel: an argument's parameter, a
+// block's result, a literal's element or field.
+pub fn enum_context(e: el::El, t: ir::TypeT) -> integer {
+  match peel_link(t) {
+    TyEnum { n } => n,
+    TyReference { n } => if n >= 0 && el::def(e, n).def_type == el::DT_ENUM { n } else { -1 },
+    _ => -1
+  }
 }
 
 // `Type::has_unknown`: an unresolved stub anywhere in the type — under a `?`, a link, a tuple
@@ -120,7 +132,8 @@ pub fn is_same(a: ir::TypeT, b: ir::TypeT) -> boolean {
 // `Type::is_equal`: the same type for a conversion or a variable's retype — an integer of any
 // width, a text with any deps, an enum or a record by definition, a `&` and a `τ?` through
 // their inner type where that carries deps, a vector by its element; anything else by its whole
-// value.
+// value.  A scalar `τ?` is not peeled: its spec is its width, which is layout-bearing
+// (loft#663), so `u8?` and `integer?` stay two types.
 pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
   match a {
     TyRewritten { inner } => return is_equal(e, inner, b),
@@ -171,6 +184,20 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
     // A keyed collection: its content and keys, whatever stores it borrows.
     _ => without_deps(a) == without_deps(b)
   }
+}
+
+// port: `ConstParams::stands_for` (loft#1540) — may a function of type `have` stand where
+// the slot's function type `want` is expected?  Every parameter `want` promises `const` is
+// `const` in `have` (bits 0..31 of `consts`), the `&` return agrees (bit 32), and a `const`
+// return stands only where `want` has one (bit 33).  `is_equal` compares the shapes alone, so a
+// plain-parameter function handed to a `fn(const …)` slot would let the caller's read-only
+// value be written.  True where either side is no function.
+pub fn fn_stands_for(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hc = match have { TyFunction { consts } => consts, _ => { return true; } };
+  wc = match want { TyFunction { consts } => consts, _ => { return true; } };
+  pm = (1 << 32) - 1;
+  missing = (wc & pm) & (pm - (hc & pm));
+  missing == 0 && ((hc >> 32) & 1) == ((wc >> 32) & 1) && (((hc >> 33) & 1) == 0 || ((wc >> 33) & 1) == 1)
 }
 
 fn all_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
@@ -224,8 +251,10 @@ pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
 }
 
 // `parse_type_limit`: the bounds of `limit(lo, hi)`.  The lower bound is an `i32` above the
-// null sentinel, the upper one reaches `u32::MAX`; a bound outside those or an empty range is
-// an error in Rust, so the program never reaches here — refused all the same.
+// null sentinel, the upper one reaches `u32::MAX` and may lie below zero too, a range that is
+// `value - start` like any other (`@FR-L-Narrow-Decode`); a bound outside those is never
+// truncated into a narrower range (loft#1037), and it or an empty range is an error in Rust, so
+// the program never reaches here — refused all the same.
 fn type_limit(e: el::El, n: integer) -> ir::IntegerSpec? {
   match e.p.nodes[n] {
     SLimit { lo, hi } => {
@@ -254,7 +283,9 @@ fn bound(e: el::El, n: integer?) -> integer? {
 
 // The name a vector of `t` is registered under (`vector<integer>`, `main_vector<P>`), or "".
 // The width a narrow integer is stored in as an element (`int_part`'s rule, not nullable):
-// 1 or 2 bytes, or 0 for any other integer.
+// 1 or 2 bytes, or 0 for any other integer.  It comes from the range, as a field's width does,
+// so the element's stride is its width (`@FR-L-Ref`) and a type has one layout wherever it is
+// read (`@FR-L-Total`, `formal/layout.md`).
 pub fn narrow_width(spec: ir::IntegerSpec) -> integer {
   if spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
     return 0;
@@ -447,7 +478,8 @@ pub fn without_deps(t: ir::TypeT) -> ir::TypeT {
 }
 
 // `Type::depend`: the variables a type borrows — through a `&` and a `τ?`, a tuple's the union of
-// its elements', without the share marker.
+// its elements', without the share marker.  Which index space an entry lives in, frame variables
+// or a callee's attributes, and what the markers mean: DEPS_INVENTORY.md.
 pub fn deps(t: ir::TypeT) -> vector<integer> {
   r: vector<integer> = match t {
     TyText { dep } => dep,
@@ -533,7 +565,8 @@ pub fn key_names(t: ir::TypeT) -> vector<text> {
   }
 }
 
-// `is_collection`: a vector or a keyed collection, through a `&`.
+// `is_collection`: a vector or a keyed collection, through a `&` — the one home of the question
+// (formal/IMPLEMENTATIONS.md, checklist #4).
 pub fn is_collection(t: ir::TypeT) -> boolean {
   match t {
     TyRefVar { inner } => is_collection(inner),
@@ -554,8 +587,9 @@ pub fn parse_type(e: el::El, n: integer) -> ir::TypeT? {
 }
 
 // `parse_depended`: a standard-library return type's `[a, b]` names the parameters the answer
-// borrows from, carried as their attribute numbers on the type (`Type::with_deps`).  A name
-// the function does not take is refused, as Rust reports it.
+// borrows from, carried as their attribute numbers on the type (`Type::with_deps`) whatever
+// type it names, so the answer is a view the caller must not free (`@FR-H-View`).  A name the
+// function does not take is refused, as Rust reports it.
 fn depended(e: el::El, n: integer, deps: vector<text>) -> ir::TypeT? {
   base = type_of(e, n, false);
   if base == null {
@@ -610,12 +644,34 @@ fn detach_type(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// The type node `n` resolved; `attach` false reads it with its dependency list set aside.
+// port: key_bearing_def — the struct a `__nullable<S>` keyed element holds in its
+// `Some` payload, else the element itself.
+pub fn key_bearing_def(e: el::El, c: integer) -> integer {
+  if el::def(e, c).def_type == el::DT_ENUM && starts_with(el::def(e, c).name, "__nullable<") {
+    some = el::variant_of(e, c, "Some");
+    if some >= 0 {
+      for a in el::def(e, some).attributes {
+        if a.name == "payload" {
+          match a.typedef[0] ?? ir::TyVoid {
+            TyReference { n } => return n,
+            _ => {}
+          }
+        }
+      }
+    }
+  }
+  c
+}
+
+// The type node `n` resolved; `attach` false reads it with its dependency list set aside.  A
+// trailing `?` (`nullable`) makes it the nullable former `τ?` (`@FR-N-Opt`).
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
     STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {
       name = ty_name;
+      // The types a keyed collection's cursor lambda names, `__cursor_source`, `__cursor_item`
+      // and `__cursor_till` (`cursor_lambda`, `@FR-I-Resume`).
       if len(e.cursor_snippet) >= 2 && member == "" && len(args) == 0 && !elem_null && len(keys) == 0 && len(deps) == 0 && limit == null && !not_null && assoc == "" && !nullable {
         if name == "__cursor_source" { return detach_type(e.cursor_snippet[0]!); }
         if name == "__cursor_item" { return detach_type(e.cursor_snippet[1]!); }
@@ -627,7 +683,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       dl: vector<text> = if attach { deps } else { [] };
       // `width32_name` (`@FR-W-Name`): in a file under the 32-bit regime a plain `integer` is an
       // `i32` and a plain `float` a `single`; `integer limit(…)` names its own range, and the
-      // standard library's own definitions keep their machine width.
+      // standard library's own definitions keep their machine width — the runtime computes in
+      // 64 bits, and a 32-bit caller's answer is narrowed where the call returns (@PLN217).
       if member == "" && !e.default && e.width32_files.contains(e.file) {
         if name == "integer" && limit == null {
           name = "i32";
@@ -644,7 +701,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         // (A vector over a type variable the program mints has its `vector<__typevar_T#n>`
         // definitions and rows made where the parameter is read, `parse_function`.)
         // `e2_nullable_elem` (@FR-L-Null-Tag): a `vector<S?>` of a program's plain struct stores
-        // the tagged `__nullable<S>`, minted here with the lexer past the closing `>`.
+        // the tagged `__nullable<S>`, minted here with the lexer past the closing `>`; a
+        // `vector<S>` element stays dense and non-null (`@FR-N-Dense`).
         el_t = inner!;
         if e.source != el::STD_SOURCE {
           sd = nullable_record_of(e, el_t);
@@ -683,7 +741,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       if (name == "hash" || name == "sorted" || name == "index") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         // `sub_type_inner`'s keyed arms: a record element and its key fields (`-k` descending,
-        // which only `sorted` and `index` take).
+        // which only `sorted` and `index` take).  A keyed collection is `kind<T[k…]>` with at
+        // least one key (`@FR-Col-Hash`, `@FR-Col-Sorted`, `@FR-Col-Index`): an empty `[]`, or a
+        // second type argument instead of a key, takes the refusal below.
         inner = parse_type(e, args[0]);
         if inner == null {
           return null;
@@ -706,10 +766,14 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               el::refuse(e, "a descending hash key");
               return null;
             }
+            el::queue_key_check(e, at, sub, k, name, false);
             names += [ir::NameRef { name: k }];
           }
           h = ir::TyHash { n: sub, names: names, dep: [] };
           return if nullable { ir::TyOptional { inner: h } } else { h };
+        }
+        for k in keys {
+          el::queue_key_check(e, at, sub, if starts_with(k, "-") { k[1..] } else { k }, name, false);
         }
         sk: vector<ir::SortKey> = [];
         for k in keys {
@@ -720,6 +784,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       // `sub_type_inner`'s `trie` and `spatial` arms: a record element and its key fields, one
       // text key for a trie, the coordinate axes for a spatial index; neither takes a direction.
+      // A spatial index is the shared radix kind, its key fields the Morton-interleaved axes
+      // (@PLN48 S2, the plan's `RADIX_TREE.md` § 8); it names at least one axis
+      // (`@FR-Col-Spatial`), so an empty `[]` takes the refusal below.
       if (name == "trie" || name == "spatial") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         inner = parse_type(e, args[0]);
         if inner == null {
@@ -748,10 +815,14 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           el::refuse(e, "a trie over more than one key");
           return null;
         }
+        for k in keys {
+          el::queue_key_check(e, at, sub, k, name, true);
+        }
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
       }
-      // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`.
+      // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`,
+      // the bracket listing the attributes the cursor keeps, one bit each (`@FR-I-Keep`).
       if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(dl) == 0 && limit == null && !not_null && assoc == "" && !nullable {
         keeps = 0;
         for k in keys {
@@ -837,6 +908,16 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el::refuse(e, "a qualified type the library does not declare before its use");
         return null;
       }
+      // loft#1848 — `lib::Type` reaches only what `use lib::*` would (`qualified_refusal`).
+      if member != "" && el::use_exists(e, name) && !e.first_pass {
+        q_src = el::get_source(e, name);
+        if q_src != e.source {
+          msg = el::qualified_refusal(e, q_src, name, member, e.file);
+          if msg != "" {
+            el::diag_error(e, at, msg);
+          }
+        }
+      }
       // (`not null`, deprecated, changes nothing of a type that is no integer: `text not null`
       // is `text`.)
       // `parse_type_inner`'s `D-Template` arm: a template's arguments read and its instance
@@ -863,6 +944,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
         }
       }
+      // `T.R`: the companion type `type R` declared by the one interface among the header
+      // variable's bounds (and their supers) that names it (`@FR-G-Companion`, @PLN125 arc A);
+      // none, or two, is refused on the second pass.  `I.R` on an interface reads its own.
       if assoc != "" && member == "" && len(args) == 0 && len(keys) == 0 && len(dl) == 0 && limit == null {
         assoc_h = -1;
         for tv0 in e.type_vars {
@@ -906,7 +990,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
         return null;
       }
-      // `def_nr_in_scope`: a header variable of the function being read is its placeholder.
+      // `def_nr_in_scope`: a header variable of the function being read is its placeholder — the
+      // header introduces the spelling (`@FR-G-Gen`), so it wins over any definition of that name.
       for tv in e.type_vars {
         if tv.spelling == name {
           h = ir::TyReference { n: tv.holder, dep: [] };
@@ -972,9 +1057,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       _ = tuple_def(e, ts, el::pos_at(e, closing_paren(e, at) + 1));
       ir::TyTuple { elems: ts }
     },
-    // `fn(T, …) -> R`: the argument types, a `const` one's bit in `consts` (`ConstParams`), and
-    // the result (`void` when none is written).  A `&T` argument is `Parser::ref_var_type`'s
-    // link to `T`, as a declared `&` parameter is; a `&` tuple argument is refused by name.
+    // `fn(T, …) -> R`: the argument types, a `const` one's bit in `consts` (`ConstParams`: the
+    // function behind the reference may not write it, so a value-const value can be handed
+    // through, `@FR-Const-Value`), and the result (`void` when none is written).  A `&T` argument
+    // is `Parser::ref_var_type`'s link to `T`, as a declared `&` parameter is, since
+    // `@FR-B-Ref-Intro` admits `&τ` there too; a `&` tuple argument is refused by name.
     STyFn { at: _, args, ret, ret_amp, ret_const } => {
       ts: vector<ir::TypeT> = [];
       bits = 0;
@@ -1036,7 +1123,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // (loft#2190, `@FR-L-FnRef`: a function declared `-> (integer, text)` returns the BOXED
       // `__tuple<…>` record, so the TYPE `fn(…) -> (integer, text)` names the same result — a
       // function of exactly that type converts to it.  A result a type variable shapes is the
-      // template's to box at instantiation.)
+      // template's to box at instantiation, `@FR-G-Mono` — asked of the type, never of the
+      // context, which in a generic's own parameter list is not that generic yet.)
       rt = boxed_fn_result(e, rt);
       ir::TyFunction { args: ts, result: rt, dep: [], consts: bits }
     },
@@ -1178,12 +1266,12 @@ pub fn tuple_spelling(elems: vector<ir::TypeT>, sep: text) -> text {
   r
 }
 
-// port: data.rs tuple_def
 // The synthetic struct a tuple shape is stored as (P189): `__tuple<…>` named by its members'
 // `Type::name`, with members `_0`, `_1`, … in element order — registered in the standard
 // library's source so every file shares it, a member nullable only where its type says so, its
 // one Tuple field group covering them all.  The existing definition where the shape has one;
-// -1 (Rust's `u32::MAX`) while a member is unresolved: the pass after mints it.
+// -1 (Rust's `u32::MAX`) while a member is unresolved: the pass after mints it, so a member
+// declared below never gives one shape a second, `unknown`-named definition (loft#944).
 pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> integer {
   for t in elems {
     if type_has_unresolved(t) {
@@ -1232,7 +1320,6 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
   d
 }
 
-// port: data.rs tuple_member_stored
 // A member as a tuple stores it: an INFERRED borrow list dropped, as the name drops it; the
 // pointer marker (`u16::MAX`, a written `reference<T>`) kept.
 fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
@@ -1253,7 +1340,6 @@ fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// port: data.rs type_has_unresolved
 // Is any part of `t` a type not resolved yet?
 pub fn type_has_unresolved(t: ir::TypeT) -> boolean {
   match t {
@@ -1278,7 +1364,6 @@ pub fn any_unresolved(ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
-// port: data.rs mentions_type_var
 // Does `t` name a type variable's placeholder, or an open instance, anywhere in it?
 pub fn names_type_var(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -1304,7 +1389,6 @@ pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
-// port: data.rs is_type_var_placeholder
 // A type variable's placeholder: a struct with no fields that is its own type.
 pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
@@ -1314,7 +1398,6 @@ pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   df.def_type == el::DT_STRUCT && len(df.attributes) == 0 && match df.returned[0] ?? ir::TyVoid { TyReference { n } => n == d, _ => false }
 }
 
-// port: data.rs is_open_instance
 // An instance of a generic struct, or a tuple record, whose arguments still name a type variable.
 pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
@@ -1334,9 +1417,9 @@ pub fn is_open_instance(e: el::El, d: integer) -> boolean {
   (df.instance_of >= 0 || tuple_record) && any_names_type_var(e, df.instance_args)
 }
 
-// port: data.rs element_stack_size (`element_stack_size_in`, not owned)
 // A member's width on the eval stack: an integer 8 bytes whatever its range, a text the `Str`
-// it is passed as (16), any heap value one `DbRef` (12), a nested tuple an 8-byte step per member.
+// it is passed as (16), any heap value one `DbRef` (12: `@FR-O-One-Kind`, @C125), a nested tuple
+// an 8-byte step per member.
 pub fn element_stack_size(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => element_stack_size(inner),
@@ -1367,7 +1450,6 @@ pub fn element_stack_size(t: ir::TypeT) -> integer {
   }
 }
 
-// port: data.rs element_stack_align
 // A member's natural alignment; a nested tuple's is its widest member's.
 pub fn element_stack_align(t: ir::TypeT) -> integer {
   match t {
@@ -1417,7 +1499,6 @@ fn tuple_name(e: el::El, elems: vector<ir::TypeT>) -> text {
   "__tuple<{join([for t in elems { key_name(e, t) }], ",")}>"
 }
 
-// port: data.rs Type::name (`render` as the schema key)
 // The name a definition built from types is keyed by, as the `__tuple<…>` of a tuple shape.  It
 // differs from the reader's spelling (`display_type_name`) at an integer range, a keyed
 // collection's keys and a type variable.
@@ -1515,6 +1596,8 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
     TySingle => true,
     TyBoolean => true,
     TyCharacter => true,
+    // A fn value rides channel 2: its definition and its closure handle (`@FR-G-Own`).
+    TyFunction { args: _ } => true,
     _ => false
   }
 }
@@ -1677,7 +1760,8 @@ pub fn type_owns_hook(e: el::El, t: ir::TypeT, h: text, path: vector<integer>) -
   }
 }
 
-// Is the body being read in a file under the 32-bit regime (`Data::width32`)?
+// Is the body being read in a file under the 32-bit regime (`Data::width32`)?  A file is under it
+// when its header says `#width 32` (@FR-W-Regime); the standard library never is here.
 pub fn regime32(e: el::El) -> boolean {
   len(e.width32_files) > 0 && e.width32_files.contains(e.file)
 }
@@ -1725,7 +1809,6 @@ pub fn type_key_name(e: el::El, t: ir::TypeT) -> text {
 
 // ---- Generic type instances (@PLN165 D3–D8; plans/91-self-host/generic-instance-registration.md)
 
-// port: data.rs declared_identity
 // Definition `d` as an instance key names it: bare for the standard library's and the program's
 // own, and for a name spelled from other types (`<`, `#`); `<library>::<name>` for a library's.
 fn declared_identity(e: el::El, d: integer) -> text {
@@ -1737,7 +1820,6 @@ fn declared_identity(e: el::El, d: integer) -> text {
   }
 }
 
-// port: data.rs identity_spelling (element keys on, the default)
 // What tells one binding of a type variable from another in an instance's key: the whole type,
 // all the way down — a type variable by its placeholder's name (`T#4`), as the erasing arm's
 // `declared_identity` spells it.  "" for a shape this port does not spell yet (a function type,
@@ -1779,7 +1861,7 @@ pub fn identity_spelling(e: el::El, t: ir::TypeT) -> text {
   }
 }
 
-// port: data.rs tuple_identity
+// A tuple's identity: `__tuple<…>` over its members' identities.
 fn tuple_identity(e: el::El, members: vector<ir::TypeT>) -> text {
   parts: vector<text> = [];
   for m in members {
@@ -1795,7 +1877,6 @@ fn tuple_identity(e: el::El, members: vector<ir::TypeT>) -> text {
 // A template's variable bound to a type: the header holder and its argument.
 pub struct TypeBinding { pub holder: integer, pub bound: ir::TypeT }
 
-// port: data.rs close_open
 // `t` with `bindings` applied and every OPEN instance it writes closed — replaced by the instance
 // its arguments name once the bindings decide them (`Tree<text>`'s `kids: vector<Tree<T>>` is
 // `vector<Tree<text>>`).  A bound value is not walked again, so an open instance a binding brings
@@ -1854,8 +1935,7 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
   }
 }
 
-// port: data.rs stored_ref_read (`@FR-E-Eq`, @C91)
-// What a read of a stored `reference<E>` field hands on: for a struct-enum `E`, a value of `E`
+// `@FR-E-Eq`, @C91: what a read of a stored `reference<E>` field hands on: for a struct-enum `E`, a value of `E`
 // (its deps, the pointer marker included, unchanged); anything else as it is.  The field keeps
 // its `Reference` former.
 pub fn stored_ref_read(e: el::El, t: ir::TypeT) -> ir::TypeT {
@@ -1885,7 +1965,6 @@ fn names_def(t: ir::TypeT, h: integer) -> boolean {
   }
 }
 
-// port: data.rs type_mentions
 // Does `t` name `h` — directly, or through an open instance's own arguments (`Box<Inner<T>>`
 // mentions `T` through `Inner<T>`)?
 pub fn type_mentions(e: el::El, t: ir::TypeT, h: integer) -> boolean {
@@ -1935,7 +2014,6 @@ fn named_defs(e: el::El, t: ir::TypeT) -> vector<integer> {
   out
 }
 
-// port: data.rs open_instances_named_by
 // The open instances template `g`'s own types name — its parameters, result and variables, and
 // what those instances name in turn (their arguments, fields and variants' fields).
 fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
@@ -1980,7 +2058,6 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
   out
 }
 
-// port: data.rs is_foreign_self_reference
 // Open instance `d` of ANOTHER template than `g`, named by that template's own fields (or its
 // variants' fields): `vector<B<T>>` inside `enum B<T>`.
 fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
@@ -2008,8 +2085,7 @@ fn is_foreign_self_reference(e: el::El, d: integer, g: integer) -> boolean {
   false
 }
 
-// port: data.rs open_instance_bindings (@PLN165 D5)
-// Each OPEN instance whose arguments mention a variable this monomorph binds is closed — minted at
+// @PLN165 D5: each OPEN instance whose arguments mention a variable this monomorph binds is closed — minted at
 // the bound arguments, in creation order, so a nested one finds its inner argument paired — as
 // Rust does before declaring the monomorph, predicting its result and ranking it — each with the
 // lexer past the call, where a tuple it closes is made (`at`, else the call at `e.at`).  A tuple or a
@@ -2066,7 +2142,6 @@ fn tuples_in(t: ir::TypeT) -> vector<vector<ir::TypeT>> {
   out
 }
 
-// port: data.rs copy_instance_field
 // Give instance `d` the template field `f`: its type with the bindings applied and every open
 // instance in it closed, each tuple it holds registered first (innermost first), and the field's
 // flags.
@@ -2091,7 +2166,6 @@ fn copy_instance_field(e: el::El, d: integer, field: ir::Attribute, bindings: ve
   e.b.data.definitions[d].attributes += [a];
 }
 
-// port: data.rs instance_def
 // The instance of type template `template` at `args` (`Box<integer>`): an ordinary struct (or, for
 // an enum template, an enum with its variants) named `<template><args>` by the arguments'
 // identities, in the standard library's source, its fields the template's with each variable
@@ -2162,7 +2236,6 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   d
 }
 
-// port: data.rs fill_enum_instance
 // An enum instance is the enum and each of its variants, minted together: the variant list (each
 // a constant attribute typed as the instance, its discriminant kept) and one variant definition
 // per template variant, bare-named and parented to the instance, its payload fields closed.
@@ -2221,6 +2294,17 @@ fn boxed_fn_result(e: el::El, t: ir::TypeT) -> ir::TypeT {
       td = if concern { tuple_def_of(e, elems) } else { -1 };
       if td < 0 { t } else { ir::TyReference { n: td, dep: [] } }
     },
+    _ => t
+  }
+}
+
+// `@FR-F-Ret`, loft#2190: a function TYPE whose result
+// a substitution made a lifetime-bearing tuple names the boxed `__tuple<…>` record, as the
+// declared `fn(…) -> (integer, text)` does; a nullable fn type boxes the function it may hold.
+pub fn box_fn_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => ir::TyOptional { inner: box_fn_tuple_return(e, inner) },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: boxed_fn_result(e, result), dep: dep, consts: consts },
     _ => t
   }
 }

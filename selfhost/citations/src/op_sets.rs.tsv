@@ -1,4 +1,8 @@
-uncarried	13
+uncarried	0
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/scope_const_fn.loft
+registered	@FR-H-FreeTwice	the port asks which argument's store a call frees for itself in the scope pass's argument file (`moved_source_arg`)	selfhost/src/scope_args.loft
+registered	@FR-R-Wrapper	the port asks whether a call is a collection length where it reads one (`is_len`), not from one shared set	lib/loft_opt/src/opt_length.loft
+registered	CODE.md	the port matches a `len` method by its naming where it reads one (`is_len`)	lib/loft_opt/src/opt_length.loft
+registered	loft#854	the port builds each op set where it reads it and keeps no cache on its definitions, so the soundness of one does not arise

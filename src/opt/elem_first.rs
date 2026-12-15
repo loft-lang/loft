@@ -146,7 +146,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         // Each paired temp now IS its element's field: it depends on the element, the store it
         // lives in.  Left naming its old `__vdb` backing, a store-distinctness verdict reads a
         // push into the temp as the growth of ANOTHER store and keeps the element's address
-        // across it (the C's `(R-RecPtr)` wrote a later scalar field through a moved address).
+        // across it (the C's `@FR-R-RecPtr` wrote a later scalar field through a moved address).
         for p in &pairs {
             for b in &p.binds {
                 data.definitions[d as usize].variables.depend(b.tmp, p.elm);
@@ -423,7 +423,7 @@ fn copy_field_type(
 
 /// A joined append (@PLN164 E-2b): every arm's element is the one minted at the declaration.
 /// The other arms' elements are not aliased — a `Set` of one record variable from another
-/// binds a COPY (`(B-Copy)`), so the arm would write and file the copy — but renamed: each use
+/// binds a COPY (`@FR-B-Copy`), so the arm would write and file the copy — but renamed: each use
 /// of an alias names the pair's element instead.  Its own mint and pre-init stay as `Set`s of
 /// the alias, which [`statement`] drops.
 fn merge_arms(code: &mut Value, pairs: &[&ElemFirst]) {

@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-N-Store at a collection-literal element (loft#1232): a nullable value stored into a
+// non-null element WARNS at every width — the seam is lenient (`convert_store_lenient`), so a
+// narrow `u8` element warns where a narrow local would be refused; the value stored is the
+// call's answer.
+//
+// Plan 246 W6: the self-hosted front end stored the element with no diagnostic at all.
+//
+// CHANNEL: the warning and the assert.
+
+// @EXPECT_WARNING: a nullable `u8?` is stored into element 0 of this vector literal of the non-null type `u8`
+fn m() -> u8? { 3 }
+
+#test
+fn test_a_nullable_call_element_warns_and_stores_its_answer() {
+  v: vector<u8> = [m()];
+  assert(v[0] == 3 && len(v) == 1, "v0={v[0]} len={len(v)}");
+}

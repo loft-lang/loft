@@ -144,8 +144,8 @@ impl Scopes<'_> {
     /// of its tuples moves to just after the last of them; every other variable keeps its turn
     /// (`@FR-H-Drop`: a scope releases its owners in reverse declaration order).
     fn claimants_after_their_tuples(&self, vars: Vec<u16>) -> Vec<u16> {
-        // `LOFT_NO_CLAIMANT_ORDER=1` (STORE_RECORDS.md § The checks): registration order, as
-        // before loft#2576 — the claimant may be released ahead of the tuple that disarms it.
+        // `LOFT_NO_CLAIMANT_ORDER=1` (STORE_RECORDS.md § The checks): registration order — the
+        // claimant may be released ahead of the tuple that disarms it.
         if crate::env_once!(std::env::var_os("LOFT_NO_CLAIMANT_ORDER").is_some()) {
             return vars;
         }
@@ -214,7 +214,7 @@ impl Scopes<'_> {
     /// and leak.
     ///
     /// ⚠ Ownership is read here from a carried fact, but "empty deps" is only a PROXY for
-    /// it (loft#723) — see [`crate::variables::Function::is_skip_free`], the second fact
+    /// it — see [`crate::variables::Function::is_skip_free`], the second fact
     /// that vetoes the proxy for a borrow whose dep list was never populated.
     ///
     /// @C88 — this gate stays dep-derived; it is not simplified into "emit more frees and let
@@ -289,7 +289,7 @@ impl Scopes<'_> {
                 self.scope
             );
         }
-        // @PLN85 A.1 part i — the directly-owned heap BUFFER of EACH transferred
+        // The directly-owned heap BUFFER of EACH transferred
         // return arm (the union-of-arms SET, not just `returned_var`'s single
         // var) is freed by the caller, so suppress its scope-exit free here.
         // PATH-LOCAL: `return_sources` is this return's set, so a source dead on
@@ -306,7 +306,7 @@ impl Scopes<'_> {
         // freed, and short-circuiting the whole iteration on `return_sources`
         // would leak it (the enum-vector param-return `show()` regression).
         //
-        // loft#1150 — `.base()`, because the block this set drives is *"Vector / Reference /
+        // `.base()`, because the block this set drives is *"Vector / Reference /
         // Enum / keyed"* and a `τ?` IS one: `@FR-L-Null` gives it the same layout and the same
         // store.  Asked bare, an `Optional(Hash)` arm buffer failed the suppression and took
         // an UNCONDITIONAL scope-exit free on top of the conditional one loft#1142 emits — so
@@ -319,7 +319,7 @@ impl Scopes<'_> {
         };
         // loft#1443's second half — the closure records this frame writes OUT through a
         // `&fn(…)` link.  A write through a link DELIVERS, exactly as a `return` does
-        // (`(B-Ref-Uniform)`: a `&τ` variable is used exactly like a τ variable), so the
+        // (`@FR-B-Ref-Uniform`: a `&τ` variable is used exactly like a τ variable), so the
         // caller holds the record and this frame must not free it.  Computed once here
         // rather than per variable: the reading walks the body.
         let link_delivered = link_written_closure_records(data, function, self.d_nr);
@@ -363,14 +363,14 @@ impl Scopes<'_> {
             // delivered it through, both minted at the function's head so the store is reused)
             // is released HERE, at its own scope's end, and emptied.  Left to the backing, a loop
             // body's vector released its elements during the NEXT pass, at the re-mint, and the
-            // last pass's after the loop (loft#1565); a call-delivered one never, because the
+            // last pass's after the loop; a call-delivered one never, because the
             // backing's release looks for a binding that is out of scope by then.  Emptying it
             // is what keeps the re-mint and the backing's own release from running the hooks a
             // second time — `clear` runs none (`H-Drop-Not`).  The release is the backing's
             // (`scope_end_drop`), so a hand-off that stopped it still stops it.
             // A CAPTURED local's store is the closure record's to release (`@FR-L-CapOwn`,
             // `capture_adoption_owns_free`), at every scope's end as at the function's: released
-            // here as well, its hooks ran twice (loft#1606).
+            // here as well, its hooks ran twice.
             if let Some(backing) =
                 outer_collection_backing(function, v, &exited, self.bind_backing.get(&v).copied())
                 && !capture_adoption_owns_free(data, function, &self.capture_build_backing, v)
@@ -516,7 +516,7 @@ impl Scopes<'_> {
             | Type::Sorted(_, _, dep)
             | Type::Hash(_, _, dep)
             | Type::Index(_, _, dep)
-            // @PLN25 slice (c): peel `Optional` so an owned `vector?`/`reference?` local is
+            // Peel `Optional` so an owned `vector?`/`reference?` local is
             // still freed at scope exit (same reasoning as the `text?` case above).
             | Type::Radix(_, _, dep) | Type::Trie(_, _, dep) = function.tp(v).base()
             {
@@ -534,7 +534,7 @@ impl Scopes<'_> {
                         crate::data::DepEntry::CalleeFrame(w) => w == v,
                     })
                 });
-                // @PLN85 A.1 part i — `v` is the dep BUFFER of a borrowing
+                // `v` is the dep BUFFER of a borrowing
                 // return-source terminal (`_vec_N["__vdb_N"]`, where `_vec_N` is
                 // in `return_sources` and its dep names `v`): the buffer's store
                 // is what the caller adopts, so suppress it here.  Path-local for
@@ -589,8 +589,8 @@ impl Scopes<'_> {
                     // the caller called a live lambda over a released capture (loft#1474).
                     //
                     // [`record_leaves_frame`] is the same question asked of the VALUES in return
-                    // position, which is where loft#1444 already moved this for the fn-ref
-                    // variable's own free; the record local's free was left reading the note.
+                    // position, which already decides the fn-ref variable's own free; the record
+                    // local's free was left reading the note.
                     // Gated on the local actually being a closure record so this stays a
                     // statement about `@FR-L-CapOwn` and not a new suppression for every
                     // reference local.  One predicate, asked by `check_ref_leaks` too.
@@ -688,7 +688,7 @@ impl Scopes<'_> {
                 // `capture_adoption_owns_free` is where the rule itself lives — this is
                 // its first consumer, `check_ref_leaks` its static mirror, and
                 // `ownership_cfg`'s leak oracle the third.  It is the SIXTH site in the
-                // drifted-list family the loft#1150 note above enumerates (`is_dbref` here
+                // drifted-list family the note above enumerates (`is_dbref` here
                 // and at D-own-13, `deps_mut`, `is_keyed`, `depend`), which is why it is a
                 // call and not a `matches!` written out again.
                 let captured_ref =
@@ -835,7 +835,7 @@ impl Scopes<'_> {
                 }
                 if scope_debug && !emit {
                     // Print every conjunct of `emit` so the trace shows directly which
-                    // predicate declined the free (loft#1487).
+                    // predicate declined the free.
                     eprintln!(
                         "[scope_debug] NOT freeing '{}' (var={v}, scope={}, to_scope={to_scope}): \
                          dep_empty={} owns={owns} is_work_ref={is_work_ref} leaves_frame={leaves_frame} \
@@ -946,7 +946,7 @@ impl Scopes<'_> {
                         // takes every condition the free below takes: on the arm where `v` is a
                         // witness's store, that witness releases it and runs its hook.  Run
                         // unguarded, a lifted `??` whose default answered ran the default's hook
-                        // here and again at the default's own owner (loft#2737).
+                        // here and again at the default's own owner.
                         // `LOFT_NO_LIFT_WITNESS_HOOK_GUARD=1` runs it unguarded.
                         let hook_guarded =
                             !crate::env_once!(std::env::var_os("LOFT_NO_LIFT_WITNESS_HOOK_GUARD").is_some());
@@ -1207,7 +1207,7 @@ impl Scopes<'_> {
                         // them.  An extra guard can only REFUSE a release, and each store it
                         // refuses is one the lift releases.  The hook is guarded with the free:
                         // left bare it ran the type's drop on a record the lift had already
-                        // freed (loft#2550, `r = if c { f() ?? return } else { … }`).
+                        // freed (`r = if c { f() ?? return } else { … }`).
                         let guard = self.lift_viewer_guard(v, data);
                         // A collection buffer's hook runs over the binding it delivered to
                         // (`delivered_binding`).  A binding whose scope has ended ran that hook
@@ -1281,7 +1281,7 @@ impl Scopes<'_> {
                 // last lambda BUILT wins wherever a function makes more than one.  A closure
                 // returned through a local, with another built after it, was therefore freed
                 // under the escaping fn-ref — and freeing it cascades into everything it
-                // captured, which is how the caller read a released record (loft#1444).
+                // captured, which is how the caller read a released record.
                 // `return_sources` is the path-local fact this frame already has, and it names
                 // the value rather than the build order.
                 // …and the fn-ref that carries a record OUT through a `&fn(…)` link, the
@@ -1491,8 +1491,7 @@ impl Scopes<'_> {
                 // A rebound buffer parameter this exit HANDS OUT is not released here: the
                 // caller takes it (`@FR-O-Buffer`).  Its call site already decides per run — it
                 // copies a fresh store with `COPY_FREE_SOURCE` and protects its own argument
-                // — so a release here would free the store the return is about to read
-                // (loft#1871).
+                // — so a release here would free the store the return is about to read.
                 if param == ret_var || return_sources.contains(&param) {
                     continue;
                 }
@@ -1515,7 +1514,7 @@ impl Scopes<'_> {
             }
         }
         // loft#2145 — a view local a `&` callee rebound holds the store the write-back installed,
-        // which is its own (`(O-Latest)`); one still naming the store it views equals its
+        // which is its own (`@FR-O-Latest`); one still naming the store it views equals its
         // snapshot and releases nothing.  Re-snapshotted after the release, so a loop's next
         // pass compares against what this pass left rather than a store already released.
         for &(v, w) in &view_rebound {

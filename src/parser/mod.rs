@@ -191,7 +191,7 @@ pub struct ArmMismatch {
     pub at: Position,
 }
 
-/// What pass 1 saw of one `&` link (loft#2433, [`Parser::slot_links`]).
+/// What pass 1 saw of one `&` link (`@FR-B-Ref-Write`, [`Parser::slot_links`]).
 #[derive(Default, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -322,7 +322,7 @@ pub(crate) struct BodyStart {
     /// The name index beside `attributes`, restored with them.
     pub(crate) attr_names: std::collections::HashMap<String, usize>,
     pub(crate) variables: crate::variables::Function,
-    /// The body pass 1 left, which pass 2 reads as its lookahead (`(N-Index)`'s length locals).
+    /// The body pass 1 left, which pass 2 reads as its lookahead (`@FR-N-Index`'s length locals).
     pub(crate) code: Value,
 }
 
@@ -372,10 +372,6 @@ pub struct Parser {
     /// `type Wide = integer limit(0, 5000000000) size(4); type S = i32 size(1);` measured the
     /// second one SILENT, where it reports its own error alone.  Pinned by
     /// `parse_errors::a_refused_limit_does_not_silence_the_next_declaration`.
-    ///
-    /// (That example was `limit(-100, -1)` until loft#1630 made a range wholly below zero
-    /// DECLARABLE — so it refuses nothing now and demonstrates nothing.  An example inside a
-    /// comment is a cell nobody runs; this one went stale in one join.)
     limit_refused: bool,
     /// @PLN11 arc E — set by the driver (`main.rs`) only when the whole-program
     /// startup cache is enabled; gates [`Parser::parsed_sources`] tracking so a
@@ -491,11 +487,11 @@ pub struct Parser {
     /// ([`crate::variables::Function::store_viewers`]), while one of its COLLECTION members is
     /// parsed; empty otherwise.  Such a member is written through its field after the record
     /// is re-initialised, so a read of the local inside it — by its name or through a view,
-    /// `bl = block[0]` of a `match` on it — would read the cleared record (`(E-Asgn)`: the
+    /// `bl = block[0]` of a `match` on it — would read the cleared record (`@FR-E-Asgn`: the
     /// right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read
     /// the old value through a view of the same place).  `var_usages` sets
     /// [`Self::rebuild_watch_hit`] when the author names one, and the literal is then built
-    /// apart and bound instead (loft#1574).  Armed by `Parser::arm_rebuild_watch`.
+    /// apart and bound instead.  Armed by `Parser::arm_rebuild_watch`.
     pub(crate) rebuild_watch: Vec<u16>,
     pub(crate) rebuild_watch_hit: bool,
     /// True while parsing the LHS of a tuple destructuring — `(a, b) = expr`.
@@ -504,7 +500,7 @@ pub struct Parser {
     /// rather than resolve to that definition (loft#756).  See
     /// `Parser::at_binding_name`.
     pub(crate) in_tuple_lhs: bool,
-    /// `(T-Destr)` over places — the value the next `parse_assign_op` stores, read off the
+    /// `@FR-T-Destr` over places — the value the next `parse_assign_op` stores, read off the
     /// pattern's temp, in place of a right-hand side it would otherwise parse itself.
     pub(crate) preset_rhs: Option<(Value, Type)>,
     /// `@FR-B-Copy` — the next `parse_object_update` stages its named fields: each
@@ -1014,7 +1010,7 @@ pub struct Parser {
     #[cfg(feature = "registry")]
     undeclared_reported: std::collections::HashSet<String>,
     /// What an auto-install already answered this run: `id -> Some(version)`, or `None`
-    /// for a name the registry does not carry.  @PLN143 — a bare `use` is decided by
+    /// for a name the registry does not carry.  A bare `use` is decided by
     /// `probe_auto_install` on EVERY parse pass now that no lockfile pins it, and asking
     /// the registry twice is both the cost and a correctness question: the two passes
     /// must resolve the same file, and re-deciding gives them two chances not to.
@@ -1026,16 +1022,16 @@ pub struct Parser {
     #[cfg(feature = "registry")]
     declared_sets:
         std::collections::HashMap<String, Option<std::collections::BTreeMap<String, String>>>,
-    /// Packages already told about in the "this pin has fallen behind" notice (@PLN143
-    /// arc E), for the same reason `undeclared_reported` exists: both parse passes walk
-    /// the resolution path, and one pin reported twice reads as two.
+    /// Packages already told about in the "this pin has fallen behind" notice, for the same
+    /// reason `undeclared_reported` exists: both parse passes walk the resolution path, and
+    /// one pin reported twice reads as two.
     #[cfg(feature = "registry")]
     pin_behind_reported: std::collections::HashSet<String>,
     /// A parse governed by another program's entry (`Parser::govern_by`): that program
     /// installed what it uses and said its notices, so this parse does neither.
     governed: bool,
     /// Newest release per package as the CACHED index knows it, read at most once per run
-    /// and only when a pin is actually in force (@PLN143 arc E).  `None` until asked.
+    /// and only when a pin is actually in force.  `None` until asked.
     #[cfg(feature = "registry")]
     newest_releases: Option<std::collections::BTreeMap<String, String>>,
     /// Module names already reported as captured by another file (loft#912 / loft#949),
@@ -1074,7 +1070,7 @@ pub struct Parser {
     /// derived once per top-level parse from the current package's (and its
     /// trigger-enabled dependencies') declared triggers.  `None` until built.
     auto_use_trigger_map: Option<std::collections::HashMap<String, String>>,
-    /// `@FR-Disp-Trigger` (loft#2094) — the method names two trigger-enabled packages of ONE
+    /// `@FR-Disp-Trigger` — the method names two trigger-enabled packages of ONE
     /// search step both derive, with those packages: dropped from the map (no directory order
     /// chooses), and named by the unknown-method refusal.  Built with `auto_use_trigger_map`.
     pub(crate) auto_use_ambiguous: std::collections::HashMap<String, Vec<String>>,
@@ -1117,7 +1113,7 @@ pub struct Parser {
     #[cfg_attr(not(feature = "registry"), allow(dead_code))]
     auto_use_catalog_builders: Option<std::collections::HashMap<String, String>>,
     /// The catalogue's methods two packages provide (`method -> "a,b"`), for the refusal
-    /// that names them (loft#2094).  `None` until first asked.
+    /// that names them (`@FR-Disp-Trigger`).  `None` until first asked.
     #[cfg_attr(not(feature = "registry"), allow(dead_code))]
     auto_use_catalog_ambiguous: Option<std::collections::HashMap<String, String>>,
     /// Is this the first pass on parsing:
@@ -1165,7 +1161,7 @@ pub struct Parser {
     /// Phase B is handing out work buffers: `add_defaults` fills a callee's trailing
     /// work-buffer slots only then.
     pub(crate) filling_work_buffers: bool,
-    /// `@FR-R-WorkBuffer`'s per-frame pool (loft#1697): while callers are patched, the
+    /// `@FR-R-WorkBuffer`'s per-frame pool: while callers are patched, the
     /// work-buffer argument a call needs is `(caller, element type, k)` — the k-th of that
     /// element type within ONE call — and every call site of the frame shares it.  Calls in a
     /// frame never overlap and a callee clears its buffer on entry, so one store per slot of
@@ -1244,6 +1240,14 @@ pub struct Parser {
     pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
     /// The return site being delivered reads its value through such a call (`ret_site_reads`).
     pub(crate) ret_site_unsettled: bool,
+    /// `@FR-O-Borrow-Final` — how many constructs pass 1 could not lower because a type was not
+    /// declared yet: a call to a function declared below, a `match` over a subject whose type
+    /// is (`note_pass1_unresolved`).  A bind compares it before and after its value is read.
+    pub(crate) pass1_unresolved: u32,
+    /// `@FR-O-Borrow-Final` — the locals (function, variable) a pass-1 bind gave a value pass 1
+    /// could not lower: pass 1 never renames one onto the return buffer, since the rename is
+    /// pass 1's to make and pass 2's body may bind the local apart from it (loft#2912).
+    pub(crate) pass1_unresolved_binds: crate::fxhash::FxHashSet<(u32, u16)>,
     /// Each pass-1 definition's return dependencies (@PLN233), snapshotted as pass 1 ends, so `after_pass2` can report a function whose return protocol pass 2 changed
     /// (`LOFT_RETURN_DRIFT=1`).  Empty unless that switch is set.
     pub(crate) pass1_returns: Vec<Vec<u16>>,
@@ -1385,7 +1389,7 @@ pub struct Parser {
     /// for a `&` link, `false` for a plain bind (`@FR-B-Ref-Alias`).  Pass 2 only; read by
     /// [`Self::check_bind_spelling`].
     bind_spellings: std::collections::HashMap<(u32, u16), bool>,
-    /// loft#1371 — vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
+    /// Vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
     /// keyed `(function, name)`.  The bind SHARES the source's `DbRef`, which already
     /// aliases every element write and every append; a WHOLE-VALUE write is the one
     /// operation that would re-point the local at a fresh store instead of reaching the
@@ -1398,7 +1402,7 @@ pub struct Parser {
     /// `q -> v` and `v -> q`.
     ///
     /// A vector link SHARES the source's store, so the two names are one place: a read of
-    /// either is a read of the other, which is what `(I-Comp)`'s *"a build reads what its
+    /// either is a read of the other, which is what `@FR-I-Comp`'s *"a build reads what its
     /// destination held when the statement began"* has to be asked about.  `Value::reads_var`
     /// answers for one name, and `a = [for i in 0..r.len() { r[i] }]` under `r = &a` reads the
     /// destination without naming it.
@@ -1529,7 +1533,7 @@ pub struct Parser {
     /// that local.  A local bound inside a block ends at that block's `}` (rustc's rule), so a
     /// read from outside the path is refused.  Written and read in source order within a
     /// pass, on BOTH passes and keyed by the pass: a bind after the block ends starts a new
-    /// binding (loft#1700), and that decision mints a variable, so pass 1 must make it too.
+    /// binding, and that decision mints a variable, so pass 1 must make it too.
     pub(crate) block_path: Vec<u32>,
     /// A destructuring `for (a, b) in …`'s binders, bound by the header like the loop variable
     /// and scoped to the body the next `for` block opens.
@@ -1548,10 +1552,10 @@ pub struct Parser {
     pub(crate) bound_in_block:
         std::collections::HashMap<(bool, u32, u16), (Option<u32>, Option<u16>)>,
     /// Per open block, the spellings a bind after an ended binding re-pointed there, with the
-    /// variable each named before — restored at the block's `}` (loft#1700).
+    /// variable each named before — restored at the block's `}`.
     pub(crate) block_rebinds: Vec<Vec<(String, u16)>>,
     /// The variable a binding name just resolved to when its binding had ENDED — read by the
-    /// assignment, which splits it off once the new value's type is known (loft#1700).
+    /// assignment, which splits it off once the new value's type is known.
     /// With the loop ordinal the ended binding was made in, which decides whether loft#1145's
     /// per-loop split owns the bind instead.
     pub(crate) bind_after_end: Option<(u16, Option<u16>)>,
@@ -1711,7 +1715,7 @@ pub struct Parser {
     /// ([`Parser::next_lambda_name`]).  The same names come out of both passes because each
     /// function's body is parsed in the same token order on both.
     pub lambda_counters: HashMap<String, u32>,
-    /// The single **expected type** — the `⇐` checking mode (formal `(T-Chk)`) pushed into
+    /// The single **expected type** — the `⇐` checking mode (`@FR-T-Chk`) pushed into
     /// the value currently being parsed, where the operand's own `var_tp` does not already
     /// carry it (a call argument, a function return-body tail, an `f#read` RHS).  Set before
     /// the value is parsed and reset to `Type::Unknown(0)` after.  There is ONE channel, not
@@ -1719,7 +1723,7 @@ pub struct Parser {
     /// - a `Type::Function` → short-form lambda (`|x| {…}`) parameter inference ([`Self::lambda_hint`]);
     /// - an enum type → a bare value-position variant (`f(Red)`) resolves against it ([`Self::enum_hint`]);
     /// - a `Type::Vector` of a concrete element type → a bare literal (`[10,255,20]`, `[1, 2]`,
-    ///   `[North, South]`) is checked element by element against it (`(T-Chk-Vec)`,
+    ///   `[North, South]`) is checked element by element against it (`@FR-T-Chk-Vec`,
     ///   [`Self::vector_hint`]);
     /// - any type → an `f#read` infers its byte width from it ([`Self::read_target_type`]).
     ///
@@ -1834,10 +1838,10 @@ pub struct Parser {
     /// (`"T"` for `fn f<T: …>`) and the placeholder definition it binds; empty outside a
     /// generic function.
     ///
-    /// `formal/interfaces.md` `(G-Gen)`: a generic header *introduces* its variables, so the
+    /// `@FR-G-Gen`: a generic header *introduces* its variables, so the
     /// binding is per-header.  Two functions that both write `T` name two different
     /// variables, and `parse_type` therefore resolves a spelling against THIS header before
-    /// it asks the global definition table (loft#1300, loft#1301) —
+    /// it asks the global definition table —
     /// [`Self::def_nr_in_scope`].  @PLN25 E2 reads it too: a `vector<T>` over a header's
     /// variable stays dense, since nullability is decided by whatever the instantiation
     /// binds.  Reset per function.
@@ -2062,7 +2066,7 @@ pub struct Parser {
     /// bind (`cur = &t.left`, not a step `cur = &cur.left`): a write in a deeper loop is
     /// carried across that loop's iterations, a walk.
     pub(crate) slot_bound_depth: HashMap<(u32, u16), u16>,
-    /// `@FR-B-Ref-Write` for a link to an OUT-OF-LINE field (loft#2433): per function and link
+    /// `@FR-B-Ref-Write` for a link to an OUT-OF-LINE field: per function and link
     /// name, what pass 1 saw bound to it and whether it is written whole.  A link only ever
     /// bound to such fields and written whole keeps the FIELD it names in a slot local
     /// ([`Parser::slot_vars`]), so the write lands in the field.
@@ -2084,7 +2088,7 @@ pub struct Parser {
     /// The two spellings build the SAME IR and mean different things on an assignment
     /// place: `x?` names one place and says what to read when it is null, while `a ?? d`
     /// names two values and no place at all.  Read at the assignment dispatcher, which
-    /// peels the first and leaves the second refused (loft#1205).
+    /// peels the first and leaves the second refused (`@FR-E-Asgn-Discharge`).
     pub(crate) last_place_discharge: bool,
     /// loft#1023 — definitions whose BODY has been parsed in the current second pass.
     ///
@@ -2238,7 +2242,7 @@ pub struct Parser {
     /// `(p.field + 1) ?? 0` and `if p.field != null` are
     /// under-detected today (slice 2).
     pub(crate) last_field_read_site: Option<(u32, u32)>,
-    /// @PLAN12 Phase 6.7 — dedupe set for the per-invocation advisory
+    /// The dedupe set for the per-invocation advisory
     /// check.  Once a `(name, version)` tuple has been classified
     /// against the advisory feed during this parser's lifetime, we
     /// don't re-fire the warning.  Critical-severity matches abort
@@ -2688,6 +2692,8 @@ impl Parser {
             pass1_ended: crate::fxhash::FxHashSet::default(),
             unsettled_calls: 0,
             unsettled_sites: crate::fxhash::FxHashSet::default(),
+            pass1_unresolved: 0,
+            pass1_unresolved_binds: crate::fxhash::FxHashSet::default(),
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
@@ -3120,7 +3126,7 @@ impl Parser {
     /// it (`append_data`, `@FR-G-Mono`).
     pub(crate) const FORMAT_PENDING: i32 = i32::MIN + 1;
     /// The marker a bound `.to_text()` / `as text` call carries when its concrete type has no
-    /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `(F-Render)`.
+    /// 1-argument `operator to_text` and lowers through `(G-Sat-Print)` / `@FR-F-Render`.
     pub(crate) const TO_TEXT_PENDING: i32 = i32::MIN + 2;
     /// Pending `type_of(e)` inside a generic body (`@FR-G-Mono`).
     pub(crate) const REFLECT_TYPE_PENDING: i32 = i32::MIN + 3;
@@ -3843,8 +3849,8 @@ impl Parser {
                         .map(str::to_string)
                         .collect();
                     // A method the file DECLARES is in reach (`@FR-Disp-Trigger`): a program's
-                    // own `fn put(self: Cv, …)` must not load a library that exports a `put`
-                    // (loft#2393).  The scan sees names, not receivers, so a same-named method
+                    // own `fn put(self: Cv, …)` must not load a library that exports a `put`.
+                    // The scan sees names, not receivers, so a same-named method
                     // of another type needs its `use` — which the library's types usually
                     // supply through the type half.
                     let calls: Vec<String> = crate::libscan::scan_method_calls(&src)
@@ -4079,7 +4085,7 @@ impl Parser {
             // inside the declaration that NAMED it, so the range below holds stubs this
             // declaration only USED (still `Unknown`, not its to publish) and misses the one
             // it ADOPTED (created earlier, by a user; `note_stub_adopted` records each).  The
-            // adopting declaration decides, either way (loft#1856).
+            // adopting declaration decides, either way.
             if is_pub {
                 for d_nr in before..self.data.definitions() {
                     if self.data.def_type(d_nr) != DefType::Unknown {

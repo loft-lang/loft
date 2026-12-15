@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A library of w32-a-private-type-is-refused-through-the-qualifier.loft.
+struct HidS { b: integer }
+pub fn mk() -> integer { 3 }

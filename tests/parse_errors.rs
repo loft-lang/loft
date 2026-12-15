@@ -1727,6 +1727,22 @@ fn generator_remove_rejected() {
     .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:57");
 }
 
+/// `@FR-L-CapOwn` — a yielded lambda takes a copy of a heap value it captures, and that copy
+/// READS the generator's local: no "Variable v is never read".  The yield copy cleared the
+/// capture mark that silences the lint and counted no read of its own, so the one variable
+/// the lambdas depend on was reported unread, and deleting it as advised breaks the program.
+/// `code!` asserts the exact diagnostics: any warning fails this test.
+#[test]
+fn a_yielded_lambdas_capture_is_read() {
+    code!(
+        "fn gen() -> iterator<fn() -> integer> {
+           v = [1, 2];
+           for i in 0..2 { yield fn() -> integer { v[i]! }; }
+         }
+         fn test() { t = 0; #ends \"two\" for f in gen() { t += f(); } assert(t == 3, \"sum\"); }"
+    );
+}
+
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
 
 // ── S23 — reject generator functions as par() workers ────────────────────────

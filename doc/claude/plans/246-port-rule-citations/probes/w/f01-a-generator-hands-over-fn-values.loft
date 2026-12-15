@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-G-Own — a generator of fn values hands the consumer a lambda it owns: a named function as
+// the whole fn value, a lambda written at the yield with copies of what it captures (@C128), and
+// a call's closure as the call made it.  Each is consumed by a `for` and by `#next`; the
+// generator moving on (`v` written after the first yield) does not reach a lambda already
+// handed over.
+// @falsified-at: none — plan 246 P3 (fn generators): the port refused every generator of fn
+//   values ("an iterator of an element other than a plain scalar, a text, a record or a tuple of
+//   those") on both halves.
+
+fn named() -> integer { 4 }
+fn named2() -> integer { 9 }
+fn mk(v: vector<integer>, i: integer) -> fn() -> integer { fn() -> integer { v[i]! } }
+
+fn g_named() -> iterator<fn() -> integer> {
+  yield named;
+  yield named2;
+}
+
+fn g_lambda() -> iterator<fn() -> integer> {
+  v = [10, 20];
+  for i in 0..2 { yield fn() -> integer { v[i]! }; }
+}
+
+fn g_call() -> iterator<fn() -> integer> {
+  v = [30, 40];
+  for i in 0..2 { yield mk(v, i); }
+}
+
+fn g_moves_on() -> iterator<fn() -> integer> {
+  v = [1, 2];
+  yield fn() -> integer { len(v) * 10 + v[0]! };
+  v += [3];
+  v[0] = 7;
+  yield fn() -> integer { len(v) * 10 + v[0]! };
+}
+
+fn main() {
+  t = 0;
+  #ends "two values"
+  for f in g_named() { t += f(); }
+  #ends "two values"
+  for f in g_lambda() { t += f(); }
+  #ends "two values"
+  for f in g_call() { t += f(); }
+  // 4 + 9, 10 + 20, 30 + 40.
+  println("for {t}");
+  it = g_named();
+  a = it#next;
+  it2 = g_lambda();
+  b = it2#next;
+  c = it2#next;
+  it3 = g_call();
+  d = it3#next;
+  println("next {a()} {b()} {c()} {d()}");
+  m = g_moves_on();
+  p = m#next;
+  q = m#next;
+  // [1, 2] -> 21; [7, 2, 3] -> 37.
+  println("moved {p()} {q()}");
+}
