@@ -93,7 +93,7 @@ impl Cx<'_> {
 
     /// Every registered type's comparison.
     pub(crate) fn eq_code(&self) -> String {
-        let types = self.eq_types.borrow();
+        let types = self.table_order(&self.eq_types.borrow());
         let mut out = String::new();
         for &tp in types.iter() {
             let _ = writeln!(

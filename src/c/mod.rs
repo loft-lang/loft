@@ -815,7 +815,7 @@ impl<'a> Cx<'a> {
                 .then(|| crate::headers::type_names(self.data, self.stores));
             let names: Vec<String> = (0..self.stores.types.len())
                 .map(|tp| match &keys {
-                    Some(k) => c_ident(&k.key(tp as u16)),
+                    Some(k) => c_ident(&k.ident(tp as u16)),
                     None => c_ident(&self.stores.types[tp].name),
                 })
                 .collect();
@@ -930,6 +930,17 @@ impl<'a> Cx<'a> {
         } else {
             tp.to_string()
         }
+    }
+
+    /// The types of a helper table (`show_types`, `eq_types`, `ser_types`) in the order their
+    /// helpers are written: by number, or in a split build by the name [`Cx::table_suffix`]
+    /// gives each, since type numbers follow the files the program reached first (@PLN249 B10).
+    pub(crate) fn table_order(&self, types: &std::collections::BTreeSet<u16>) -> Vec<u16> {
+        let mut out: Vec<u16> = types.iter().copied().collect();
+        if self.split_units.get() {
+            out.sort_by_cached_key(|&tp| self.table_suffix(tp));
+        }
+        out
     }
 
     /// A whole-image load of a store minted as `tp` converts an image of another layout

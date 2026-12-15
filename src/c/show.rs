@@ -114,7 +114,7 @@ impl Cx<'_> {
     /// Every registered type's render function, and the field writer of every struct and
     /// variant among them.
     pub(crate) fn show_code(&self) -> String {
-        let types = self.show_types.borrow();
+        let types = self.table_order(&self.show_types.borrow());
         let mut out = String::new();
         // `@FR-L-OutOfLine` — a program that renders an out-of-line child renders its chains
         // as a loop (`loft_show_run`): each type's body is `loft_show1_{tp}`, run by the loop

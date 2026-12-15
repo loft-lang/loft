@@ -59,7 +59,7 @@ impl Cx<'_> {
 
     /// Every registered type's writer and reader.
     pub(crate) fn ser_code(&self) -> String {
-        let types = self.ser_types.borrow();
+        let types = self.table_order(&self.ser_types.borrow());
         let mut out = String::new();
         for &tp in types.iter() {
             let sx = self.table_suffix(tp);
