@@ -1457,7 +1457,14 @@ impl Run<'_> {
             node.for_each_child(&mut |c| walk(c, link, data, vars, target, other));
         }
         let vars = &data.def(self.d_nr).variables;
-        walk(&data.def(self.d_nr).code, x, data, vars, &mut target, &mut other);
+        walk(
+            &data.def(self.d_nr).code,
+            x,
+            data,
+            vars,
+            &mut target,
+            &mut other,
+        );
         if other { None } else { target }
     }
 
