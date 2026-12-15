@@ -321,6 +321,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   };
   scalar_subject = el_convert::plain_scalar(st) || st is TyText;
   enum_subject = el_convert::plain_enum(st);
+  // (`subject_unresolved`: a subject pass 1 cannot type lowers to a placeholder.)
+  if e.first_pass && el_types::is_unknown(st) {
+    el::note_pass1_unresolved(e);
+  }
   cs = cursor_shape(e, match st { TyRefVar { inner: cri } => cri, _ => st });
   if len(cs) == 3 {
     return cursor_match(e, vars, x, cs, arms);

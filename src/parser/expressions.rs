@@ -5540,7 +5540,13 @@ use a separate collection or add after the loop"
         self.last_forward_call = None;
         self.last_forward_value = None;
         self.assign_rhs_link = false;
+        let unresolved_mark = self.pass1_unresolved;
         let tp = self.parse_assign_op_inner(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        if op == "="
+            && let Value::Var(dst) = to.unspan()
+        {
+            self.note_unresolved_bind(*dst, unresolved_mark);
+        }
         // `@FR-B-Ref-Write` — a `&` RECORD link (`l = &h.a`) is written through by every value
         // not spelled with a `&` (`towards_set`), and that write reads the binding.  Only the
         // parsed value says which it was, so it is asked here, after the parse, and the earlier

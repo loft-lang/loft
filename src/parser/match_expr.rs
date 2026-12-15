@@ -271,6 +271,9 @@ impl Parser {
         // file may hold its declarations "in any order", so this must stay re-typeable —
         // the same first-pass escape `call_op` takes for an unresolved operand.
         let subject_unresolved = self.first_pass && subject_type.is_unknown();
+        if subject_unresolved {
+            self.note_pass1_unresolved();
+        }
 
         // @PLN35 PC1 — a CURSOR subject (a struct with a `vector<T>` source field + an integer
         // `pos` field) PREFIX-consumes: route to the vector-match over its source with cursor mode
