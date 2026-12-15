@@ -1155,6 +1155,17 @@ pub(super) fn def_reshape_hazards(
                     .collect()
             })
             .unwrap_or_default();
+        // The places the callee CLEARS: no element survives, so the index is no cure.
+        let cleared_at: HashSet<ParamPlace> = disturbed
+            .zip(callee)
+            .and_then(|(d, c)| d.get(&c))
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, d)| d.cleared)
+                    .map(|(p, _)| *p)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(params) = callee.and_then(|c| removed.get(&c)) {
             places.extend(params.iter().map(|k| {
                 (
@@ -1329,6 +1340,20 @@ pub(super) fn def_reshape_hazards(
                          may grow or remove from it while {vparam} still references an element \
                          of it, so a write through {vparam} would be lost. Pass the INDEX \
                          instead and read the element again after the call"
+                    )
+                } else if cleared_at.contains(&(slot, inner)) {
+                    // `@FR-B-Disturb` — a clear releases every element: a position kept
+                    // across the call names the new contents, not the caller's element.
+                    let cparam = if inner == ANY_FIELD {
+                        cparam
+                    } else {
+                        format!("a part of {cparam}")
+                    };
+                    format!(
+                        "{fname} clears {cparam} or gives it a new value, which releases every \
+                         element while {vparam} still references one, so a write through \
+                         {vparam} would be lost. Pass a value that does not live inside \
+                         `{cname}` instead"
                     )
                 } else if cause == ViewCause::Released {
                     format!(
