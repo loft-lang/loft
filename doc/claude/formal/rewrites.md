@@ -5927,7 +5927,14 @@ answered here rather than decided in the code.
                  R-MoveLast delivers it — a relocation where the stores are one, the
                  deep copy where they are not — after the old field's owned heap is
                  released (H-ClearRelease); an exit `return d` answers the buffer
-                 itself and moves nothing.  A branch exit is judged arm by arm, each arm
+                 itself and moves nothing.  A local whose one bind, at the body's top
+                 level, is the whole copy of d (`r = d; r.log += [e]; r`, B-Copy) and
+                 that the body answers is built in the buffer at every call: the copy is
+                 made once, and at a rebind it is the record copied onto itself
+                 (H-CopySelf), so the writes to r are writes to x's record.  It is
+                 admitted where nothing after that bind reads d or a view of d, which
+                 would read those writes, and where d is the parameter that receives x.
+                 A branch exit is judged arm by arm, each arm
                  one of these exits, however it is spelled: a tail `if c { d } else
                  { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c
                  { return d; }` before a tail literal (F-Ret: the literal arm builds

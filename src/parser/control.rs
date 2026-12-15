@@ -10800,6 +10800,67 @@ impl Parser {
                 .any(|&d| d < self.vars.count() && self.vars.is_argument(d))
     }
 
+    /// `@FR-R-Rebind` (U4, the bind form) with `@FR-B-Copy` — the by-value record parameter
+    /// whose whole copy is local `v`'s one bind, `r = p`, when no statement after that bind reads
+    /// `p` and the body has no `return`.  Such a local may BE the return buffer: the bind lowers
+    /// as a copy into it ([`Self::copy_param_into_buffer`]), made once per call where it was
+    /// made twice (into the local, then into the buffer), and at `x = f(x)`, where the caller
+    /// hands `x`'s record as the buffer and as `p`, it is a copy onto itself
+    /// (`@FR-H-CopySelf`), so the writes after it land in place.  Nothing reads `p` after the
+    /// bind, so no read can see those writes.  `None` answers every other shape: a second
+    /// bind, a bind inside a branch or a loop, a source that is not a whole by-value parameter
+    /// of `v`'s own type, a later read of the parameter, an early exit.
+    /// `LOFT_NO_PARAM_COPY_BUFFER=1` answers `None`.
+    fn param_copy_bind(&self, v: u16, body: &[Value]) -> Option<u16> {
+        // Asked on the first pass, which decides the rename: on the second the renamed local is
+        // the buffer argument, and a local the first pass kept is not renamed late.
+        if crate::keys::param_copy_buffer_off()
+            || !self.first_pass
+            || v >= self.vars.count()
+            || self.vars.is_argument(v)
+        {
+            return None;
+        }
+        let Type::Reference(td, _) = self.vars.tp(v) else {
+            return None;
+        };
+        let td = *td;
+        let mut at: Option<(usize, u16)> = None;
+        for (i, s) in body.iter().enumerate() {
+            match s.unspan() {
+                Value::Set(x, val) if *x == v => {
+                    let Value::Var(p) = val.unspan() else {
+                        return None;
+                    };
+                    if at.is_some() {
+                        return None;
+                    }
+                    at = Some((i, *p));
+                }
+                other => {
+                    if other.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == v)) {
+                        return None;
+                    }
+                }
+            }
+        }
+        let (i, p) = at?;
+        if p >= self.vars.count() || !self.vars.is_argument(p) || self.is_hidden_param(p) {
+            return None;
+        }
+        if !matches!(self.vars.tp(p), Type::Reference(d, _) if *d == td) {
+            return None;
+        }
+        if body[i + 1..].iter().any(|s| s.reads_var(p))
+            || body
+                .iter()
+                .any(|s| s.any_node(&mut |n| matches!(n, Value::Return(_))))
+        {
+            return None;
+        }
+        Some(p)
+    }
+
     fn var_views_local(&self, v: u16) -> bool {
         let mut work: Vec<u16> = vec![v];
         let mut seen: std::collections::HashSet<u16> = work.iter().copied().collect();
@@ -13685,7 +13746,7 @@ impl Parser {
     /// name (the attr↔var coupling is by name), so the var is looked up
     /// through the attr's CURRENT name.  Returns None when the context
     /// has no hidden heap attr or its var is not in this fn's table.
-    fn return_buffer(&self) -> Option<(u16, u16)> {
+    pub(crate) fn return_buffer(&self) -> Option<(u16, u16)> {
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
         let a = &def.attributes()[a_idx];
@@ -13998,7 +14059,10 @@ impl Parser {
         // buffer alone: the returned store leaks (#355 fallout, the 93-vsort
         // suite leak).  `child_allocs` counts appends, so that vector carve-out
         // is the same false positive #677 hit on the attribute path above.
-        let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2;
+        // A local whose one bind copies a by-value parameter (`param_copy_bind`) is bound once
+        // by proof, so its child allocations are appends to its fields, not rebinds.
+        let copy_bind = ctx.site == RetSite::BlockTail && self.param_copy_bind(v, body).is_some();
+        let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
         if reassigned
             && !(!is_work_ref
                 && ctx.is_plain_fn
@@ -14115,9 +14179,12 @@ impl Parser {
         // conditional rebind to a fresh call (`code = if c { body } else { … }; if d { code = fresh(code) }`) types
         // the local with no dep while the path that skips it still answers the argument
         // (`Function::has_viewed_argument`).
+        // A local whose one bind COPIES a by-value parameter (`r = self`, `@FR-B-Copy`) views
+        // nothing once that copy is made in the buffer (`param_copy_bind`).
         let views_argument = (self.var_views_an_argument(v)
             || (self.vars.has_viewed_argument(v) && !self.vars.is_argument(v)))
-            && !self.vars.is_marked_vector_borrow(v);
+            && !self.vars.is_marked_vector_borrow(v)
+            && !copy_bind;
         // loft#1493 — a candidate may BE the return buffer only if it has the return's own
         // SHAPE.  `ls` is a BORROW list: it names the locals the tail's value is reached
         // THROUGH, and for a projection arm (`b.items`) that is the CONTAINER — a record.

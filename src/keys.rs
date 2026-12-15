@@ -1935,6 +1935,17 @@ pub fn rebind_place_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_PLACE"))
 }
 
+/// `LOFT_NO_PARAM_COPY_BUFFER=1` (parse time) — a returned local whose one bind is the whole
+/// copy of a by-value record parameter (`r = self; r.pts += [p]; r`) keeps a store of its own,
+/// copied into the return buffer at the exit, instead of being built in that buffer
+/// (`@FR-R-Rebind`, `@FR-B-Copy`).  The copy is made either way; built in the buffer it is made
+/// once per call, and at `x = f(x)` it is the buffer copied onto itself, so the writes land in
+/// place.  The before-half of the A/B on one binary.
+pub fn param_copy_buffer_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_PARAM_COPY_BUFFER"))
+}
+
 /// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
 /// callee that answers a view of a parameter again, so the inner result, filled in the
 /// caller's buffer, is freed against the caller's copy of the answer: the defect the decline

@@ -2504,6 +2504,23 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
+  // `@FR-R-Rebind` (U4, the bind form) — `r = p` where `r` was made the return buffer because this
+  // copy of a by-value parameter is its one bind (`syn_param_copy_bind`): the buffer the caller
+  // offers is kept, a record minted only where it offers none (`@PLN157`), and `p` copied into it,
+  // onto itself where the caller offered `p`'s own record (`@FR-H-CopySelf`,
+  // `Parser::copy_param_into_buffer`).
+  if op == "=" && !e.first_pass && env_variable("LOFT_NO_PARAM_COPY_BUFFER") == null && v == el_ex_null::return_buffer(e, vars) && el_ex_base::hidden_param(e, vars, v) {
+    cp = match e.p.nodes[rhs!] { SName { name: pn, member } => if member == "" { el_vars::var(vars, pn) } else { -1 }, _ => -1 };
+    ctd = if cp >= 0 && vars.vars[cp].argument && !el_ex_base::hidden_param(e, vars, cp) { match el_vars::tp(vars, cp) { TyReference { n: d } => d, _ => -1 } } else { -1 };
+    vtd = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: d } => d, _ => -2 };
+    if ctd >= 0 && ctd == vtd {
+      kt = el::def(e, ctd).known_type;
+      offered = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }]));
+      mint = el_ir::v_if(offered, ir::NdNull, el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kt }]));
+      copy = el::cl(e, "OpCopyRecord", [ir::NdVar { n: cp }, ir::NdVar { n: v }, ir::NdInt { n: kt }]);
+      return ex(ir::NdInsert { items: [mint, copy] }, ir::TyVoid);
+    }
+  }
   // A `&` parameter is written through below: a scalar link writes the place it names.
   link = match el_vars::tp(vars, v) {
     TyRefVar { inner } => !(inner is TyText),

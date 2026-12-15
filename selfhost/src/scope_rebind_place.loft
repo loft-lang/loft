@@ -315,7 +315,11 @@ fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::N
     return -1;
   }
   buf_idx = hb!;
-  if own::attr_label(callee.attributes[buf_idx]!) != "__retbuf" || len(args) <= buf_idx {
+  lab = own::attr_label(callee.attributes[buf_idx]!);
+  // (A named local the buffer was promoted onto is admitted where its one bind copies a
+  // parameter into it — `param_copy`; `callee_safe` judges the rest.)
+  named = !lab.starts_with("__") && has_body(callee) && len(param_copy(b, callee, scope_fn::var(callee.variables, lab))) > 0;
+  if (lab != "__retbuf" && !named) || len(args) <= buf_idx {
     return -1;
   }
   buf = match scope_fn::unspan(args[buf_idx]!) { NdVar { n } => n, _ => return -1 };
@@ -352,6 +356,10 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
   callee = b.data.definitions[fnr]!;
   vars = callee.variables;
   buf_var = scope_fn::var(vars, "__retbuf");
+  hb = binds::hidden_return_buffer_attr(callee);
+  if buf_var < 0 && hb != null && !own::attr_label(callee.attributes[hb!]!).starts_with("__") {
+    buf_var = scope_fn::var(vars, own::attr_label(callee.attributes[hb!]!));
+  }
   if buf_var < 0 || !scope_fn::is_argument(vars, buf_var) {
     return false;
   }
@@ -374,6 +382,10 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
   viewers = scope_fn::param_record_readers(vars, p_var);
   cx = Cx { b: b, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
   body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return false };
+  pc = param_copy(b, callee, buf_var);
+  if len(pc) > 0 && !param_copy_ok(vars, body, buf_var, p_var, pc[0]!, pc[1]!) {
+    return false;
+  }
   if !returns_ok(cx, code) {
     return false;
   }
@@ -386,6 +398,84 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
     return false;
   }
   objects_ok(cx, code)
+}
+
+// port: rebind_place.rs fn param_copy — where buffer `buf` is a named local whose one bind
+// copies a parameter into it (`r = p`): `[the copy's statement index, the parameter]`, after the
+// buffer's guarded mint; `[]` for none.
+fn param_copy(b: ir::Bundle, callee: ir::Definition, buf: integer) -> vector<integer> {
+  if buf < 0 {
+    return [];
+  }
+  ops: vector<ir::Node> = match scope_fn::unspan(callee.code[0]!) { NdBlock { block } => block[0]!.operators, _ => [] };
+  for i in 1..len(ops) {
+    if guarded_mint(b, ops[i - 1]!, buf) {
+      match scope_fn::unspan(ops[i]!) {
+        NdCall { def_nr, args } => {
+          if scope_args::def_name(b, def_nr) == "OpCopyRecord" && len(args) > 1 && is_var(args[1]!, buf) {
+            match scope_fn::unspan(args[0]!) {
+              NdVar { n: q } => { return [i, q]; },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  []
+}
+
+fn is_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
+}
+
+// port: rebind_place.rs fn is_guarded_mint — `if <present> { null } else { OpDatabase(buf, …) }`.
+fn guarded_mint(b: ir::Bundle, n: ir::Node, buf: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { t, f } => (mints(b, f, buf) && scope_fn::unspan(t) is NdNull) || (mints(b, t, buf) && scope_fn::unspan(f) is NdNull),
+    _ => false
+  }
+}
+
+fn mints(b: ir::Bundle, x: ir::Node, buf: integer) -> boolean {
+  match scope_fn::unspan(x) {
+    NdCall { def_nr, args } => scope_args::def_name(b, def_nr) == "OpDatabase" && len(args) > 0 && is_var(args[0]!, buf),
+    _ => false
+  }
+}
+
+// port: rebind_place.rs fn param_copy_ok — the copy is of the parameter receiving the local,
+// nothing before it names the buffer (its entry alias aside), and nothing after it reads the
+// parameter or a view of it.
+fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, at: integer, q: integer) -> boolean {
+  if p < 0 || q != p {
+    return false;
+  }
+  for i in 0..at - 1 {
+    s = body.operators[i]!;
+    alias = match scope_fn::unspan(s) {
+      NdSet { var: w, inner } => scope_fn::is_compiler_generated(vars, w) && (match scope_fn::unspan(inner) { NdCall { args } => len(args) > 0 && is_var(args[0]!, buf), _ => false }),
+      _ => false
+    };
+    if scope_fn::names_var(s, buf) && !alias {
+      return false;
+    }
+  }
+  readers: vector<integer> = [p];
+  for w in 0..scope_fn::count(vars) {
+    if w != p && scope_fn::has(scope_fn::viewer_closure(vars, w, false), p) {
+      readers += [w];
+    }
+  }
+  for i in at + 1..len(body.operators) {
+    for w in readers {
+      if scope_fn::names_var(body.operators[i]!, w) {
+        return false;
+      }
+    }
+  }
+  true
 }
 
 // `Stores::position`: the byte offset of field `name` of type `tp`, 65535 for none.

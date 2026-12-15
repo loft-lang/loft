@@ -523,6 +523,21 @@ Failure paths the build must decline: a second bind of `r`; `r` captured, or han
 `&` parameter beside `p`; `p` nullable, or of another type than `r`; `r` bound in a loop; an
 exit that answers something other than `r`; `p` read after the bind (at a rebind only).
 
+**Built (the bind form)** on `tuxedo-loft2`, both runners and loft-in-loft, switch
+`LOFT_NO_PARAM_COPY_BUFFER`; the rule text is `(R-Rebind)`'s new sentence.  Three sites: the
+ladder renames such an `r` onto the buffer (`Parser::param_copy_bind`, pass 1; its appends
+no longer read as rebinds), the bind lowers as the guarded mint and a copy into the buffer
+(`copy_param_into_buffer`), and the rebind admits a buffer named after it (`param_copy`,
+`param_copy_ok`).  Measured on the same probe: an ordinary step copies once (11 ms
+interpreted, 6 native, from 20 and 12), and `c += i` takes 1 ms and 0 (in place).  A struct
+with text, child, vector and keyed fields is admitted; a view of `p` read after the copy, a
+copy of the other parameter and `x` handed twice decline.  Cell:
+`rules/rewrites/R-Rebind/a-rebind-whose-callee-copies-its-parameter-and-writes-the-copy-writes-in-place`.
+
+Left: a **value struct** operand (`(F-ParamValue)`) keeps its two copies, because its
+parameter's shadow is the bind's source and pass 1 renames another local; and the **literal
+holding the parameter whole** (`Add { l: self, r: o }`, `t03`, `a08`) is not built.
+
 ## The crossing batch
 
 50 cells beside the reading's 30 and the ruling's 12: `cross/` 27 (operators against recursive types, links,
