@@ -8933,7 +8933,7 @@ impl Data {
             || name.starts_with("hole_")
     }
 
-    /// `@FR-Op-Const` — does the form `name` back an expression that ANSWERS a value (`a + b`,
+    /// `@FR-Op-Const` (@C205) — does the form `name` back an expression that ANSWERS a value (`a + b`,
     /// `a < b`, `-a`, `a as T`, `"{a}"`)?  Such an operator leaves its operands as they were.
     /// The other forms change their receiver by design and are not here: `next` takes an item
     /// from its source, `lit` and `hole_<kind>` append to a format target, and the `copy` and

@@ -219,7 +219,7 @@ impl Parser {
         // `__tp_` local, and the promoted local is not marked an argument, so reporting
         // against it demotes "const parameter" to "const variable".
         let report = self.vars.const_report_var(nr);
-        // `@FR-Op-Const` — the author wrote no `const`: the operator's operand is read-only.
+        // `@FR-Op-Const` (@C205) — the author wrote no `const`: the operator's operand is read-only.
         if self.const_operands.contains(&(self.context, report)) {
             let name = self.vars.name(report).to_string();
             diagnostic!(

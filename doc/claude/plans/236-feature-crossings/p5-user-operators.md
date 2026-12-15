@@ -272,6 +272,19 @@ What each rests on, checked:
 - **B stops being one rule once C24-R1 is built.**  `a06` writes C24-R1's copy by hand:
   `a + b` leaves `a.c` at `11`, the copied `a3` keeps `1`.
 
+**Built (P5-R3, `@C205`, `(Op-Const)`).**  The operands of a form that answers a value —
+`compare`, `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, every `to_t` — are
+read-only where they share the caller's store; a write is refused naming the bind that cures
+it.  `a01`, `a05` and `a06` are refused; `a02` (a value struct), `a04`, `a07` and `a08` answer
+as before, `a07` and `a08` linear.  Both runners and loft-in-loft; `LOFT_NO_CONST_OPERANDS=1`
+gives the previous answers.  Cells: `rules/operators/Op-Const/`.
+
+The scan the rule rested on had missed four forms: compiled across the 461 files of this tree
+and the suite that define an operator, the rule as ruled refused 34, every one an `operator
+lit`, a `hole_<kind>`, or a `copy` or `drop` hook — forms that, like `next`, change their
+receiver by design.  They are excepted for `next`'s reason; with them excepted the same sweep
+refuses none, and no library or consumer operator writes an operand.
+
 **Recommended, and ruled (P5-R3): A**, after C17's form is widened.  B gives an answer that
 depends on the other operand once C24-R1 is built.  C gives the answers A gives
 wherever A compiles, and differs only by admitting a body whose text writes the
@@ -826,7 +839,7 @@ builds on it can be run:
 |---|---|---|
 | P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | a value-struct parameter, `self` and capture against the other families: a link to one inside the callee, a record update of one, a bounded generic's `T` met by one, a hook type, a library's function given this source's value struct, a coroutine that holds one; the copy left out where nothing writes, and whether `(R-ValueLocal)` drops its gate; every `&`-to-element crossing, behind P5-D2 |
 | P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | built (`@C204`); crossed: a nullable enum, a keyed collection's range, a library's generic, an enum of another source, the refusal's text |
-| C20 — an operator's operands are `const` | — (ruled A, P5-R3; built after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
+| C20 — an operator's operands are `const` | built (P5-R3, `@C205`, `(Op-Const)`) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
 | P4-R1, C17 — the whole write to a view; the update in place | `probes/p4-record-update/view/view_matrix.py` (60 of 84 as ruled) | [p4-record-update.md](p4-record-update.md) |
 
 **When a build lands** on `main`: re-run this batch (`one.sh`, six configurations) — a

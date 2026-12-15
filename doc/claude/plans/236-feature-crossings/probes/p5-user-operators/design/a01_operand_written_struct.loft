@@ -3,7 +3,7 @@
 // @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
 // an operator that WRITES its left operand: `s = a + b` changes `a`.  Refused by P5-R3.
 // EXPECT: error:
-// TODAY, before P5-R3 is built: 11 11 1 10
+// Before P5-R3 (LOFT_NO_CONST_OPERANDS=1): 11 11 1 10
 struct M { c: integer, log: vector<integer> }
 operator plus(self: M, o: M) -> M { self.c += o.c; self.log += [o.c]; self }
 fn main() { a = M { c: 1, log: [] }; b = M { c: 10, log: [] }; s = a + b; println("{s.c} {a.c} {len(a.log)} {b.c}"); }

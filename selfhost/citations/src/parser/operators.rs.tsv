@@ -7,6 +7,7 @@ port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_operator.loft
+port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
@@ -20,14 +21,7 @@ registered	@P290	The give-away answer for a site with no bracket is the port's `
 registered	loft#1154	The source-free decision for a join is made inline in the port's `keyed_join_copy`.	selfhost/src/el_ex_assign.loft
 registered	loft#1157	The `??` join's arms, its holder read as its assignment, are the port's `join_arms`.	selfhost/src/el_ex_bind.loft
 registered	tests/use_analysis.rs	A Rust test of the Rust's `use_analysis` fixture, run against the Rust only.
-registered	loft#1376	The port refuses a whole-value write through a `&` link to a record place by name ("a whole-value write through a `&` link to a record place", el_ex_assign), so `produces_whole_record` has no twin.
-registered	@PLN130	The port refuses a whole-value write through a `&` link to a record place by name ("a whole-value write through a `&` link to a record place", el_ex_assign), so the ambiguity this function settles never arises there.
-registered	@C163	The port refuses a bare `null` written into a dense record field or element ("a record place given a value of another type", `record_place_write`), so it writes no default there.
-registered	@FR-H-Copy	The port stages a source that may lie inside the place in `staged_place_source`, the twin of `stage_source_inside_place`, which the place write `record_place_write` calls.	selfhost/src/el_ex_place.loft
-registered	@FR-H-CopySelf	The place itself is not staged (`reads_through` matches only a read through the place), in the port's `staged_place_source`.	selfhost/src/el_ex_place.loft
 registered	@FR-Op-Std	The port elaborates `default/` in an `El` of its own (`frontend.loft`'s `new_el(…, true)`) before any program's definition exists, so the stdlib's bodies have no user operator to reach and `operator_member` needs no `default` early-out.
-registered	@FR-E-Asgn-Compound	A compound step on a local composes `v op x` in the port's `compound` (`call_op` on the slot's type and the right side's own type), not in an operator-file function.	selfhost/src/el_ex_place.loft
-registered	@FR-E-Op	A compound step's `v op x` is resolved as the plain binary operator in the port's `compound`.	selfhost/src/el_ex_place.loft
 registered	@C77	The `&` placement check (only a bind's whole right-hand side) is the port's syntax-diagnostics walk, its `SUnary` arm.	selfhost/src/el_diag.loft
 registered	@FR-B-Ref-StoredRef	A `&` as a struct-literal field's value is admitted by the field's type alone in the port's syntax-diagnostics walk, its `SStructLit` arm.	selfhost/src/el_diag.loft
 registered	@FR-Col-Concat	The `+` run that joins vectors is the port's `plus_run` / `vector_concat`, a `&vector` first operand read as the vector it names.	selfhost/src/el_ex_vector.loft

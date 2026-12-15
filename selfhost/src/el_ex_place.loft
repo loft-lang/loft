@@ -3505,6 +3505,11 @@ pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integ
       return;
     }
   }
+  // `@FR-Op-Const` (@C205) — the author wrote no `const`: the operator's operand is read-only.
+  if vars.const_operands.contains(nr) {
+    el::diag_error(e, at, "Cannot modify '{nm}': an operator's operands are read-only — bind a copy (`r = {nm}`), write the copy and answer it");
+    return;
+  }
   if vars.vars[nr].value_const {
     what = if is_arg { "const parameter" } else { "const variable" };
     el::diag_error(e, at, "Cannot modify {what} '{nm}'; remove 'const' or use a local copy");

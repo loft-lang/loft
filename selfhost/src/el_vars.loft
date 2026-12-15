@@ -535,6 +535,9 @@ pub struct Vars {
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,
+  // `Parser::const_operands` (`@FR-Op-Const`, @C205): the operands an `operator` holds read-only
+  // without a written `const` — a refused write names the rule.
+  pub const_operands: vector<integer>,
   // `Parser::lambda_counter`: the lambdas this body made, naming the next `__lambda_<fn>_<N>`
   pub lambdas: integer = 0,
   // The closure records (`__closure_<root>_<k>`) of the lambdas this body made — a lambda made

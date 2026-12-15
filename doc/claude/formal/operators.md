@@ -51,6 +51,19 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `self` alone and answers the item, null when the walk is done; `to_text` takes
                `self`, or `self` and `spec: text`, and answers `text`.
 
+  (Op-Const)   an operator that answers a value — `compare`, `plus`, `minus`, `times`,
+               `divided_by`, `remainder`, `negate` and every `to_t` — holds its heap operands
+               read-only: a write through one (`self.f = v`, `self.v += [x]`, `o[i] = v`) is
+               refused where it is written, naming the cure, a bind of the operand (`r = self`)
+               written and answered.  So `a + b` leaves `a` and `b` as they were, as `+` does
+               on a number.  A heap operand is one (F-ParamHeap) shares with the caller (a struct
+               that is not a value struct, a vector, a keyed collection); a value struct, a
+               scalar and a text are the operator's own values already, and a write to one is
+               admitted and stays inside the body.  The forms that change their receiver by
+               design are not bound by it: `next` takes an item from its source, `lit` and
+               `hole_<kind>` append to a format target, and the `copy` and `drop` hooks adjust
+               the record they are called on.  @C205.
+
   (Op-Mark)    only an `operator` definition backs a form.  A plain `fn` of the same name is
                an ordinary method; a use of the form on a type that has only such a method,
                and no other way to answer it, is refused naming the method and the keyword.
@@ -183,6 +196,7 @@ saying so.  `a <=> b` is the comparison itself, the `Ordering` a field-by-field 
 | rule | site | guard |
 |---|---|---|
 | Op-Def, Op-Home, Op-Shape | `Parser::check_operator_definition` (`parser/definitions.rs`) | `tests/parse_errors.rs` (`operator_*`) |
+| Op-Const | `Parser::const_operand` (`parser/definitions.rs`) marks the operands, `Data::operator_form_answers_value` names the forms, `Parser::report_const_write` (`parser/operators.rs`) words the refusal | `loft-suite/rules/operators/Op-Const/` |
 | Op-Mark, Op-Left, Op-Back | `Parser::operator_compare`, a variant on the left read as its enum by `Parser::op_left_enum` (`parser/operators.rs`) | `tests/parse_errors.rs` (`a_plain_compare_does_not_make_less_than_work`), `loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft`, `loft-suite/rules/operators/Op-Left/a-variant-on-the-left-takes-its-enums-operator.loft` |
 | Op-Order, Op-Result | `Parser::order_through_compare` | the same script |
 | Op-Back (arithmetic), Op-Compound | `Parser::operator_member`, `arith_through_operator`, the arithmetic and compound sites (`parser/operators.rs`) | `loft-suite/rules/operators/Op-Back/an-operator-plus-minus-or-times-is-one-call-of-the-left-operand.loft`, `tests/parse_errors.rs` (`operator_plus_*`, `a_plain_plus_does_not_make_plus_work`) |
