@@ -537,7 +537,10 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   - every front end of a file writes that file's header as it finishes, from the
     declarations it holds anyway, under a temporary name renamed into place, so a reader
     in another worker never maps half a file; the users rebuild only when its `@api`
-    stamp moved;
+    stamp moved.  A file no other file can reach writes none: the program's file, with
+    `main` and nothing `pub` (a `#package` file reaches its siblings without `pub`, so it
+    always writes one).  What the link unit needs of that file (B9: the store loads it
+    calls, the types it mints) comes from its own front end, which runs in every build;
   - the sidecar's lines move into the image, so a header is one file and one mapping;
   - the reader decodes only the definitions its file names: the image carries an index of
     its definitions by key, and a lookup decodes one on its first use, as a lazy store
