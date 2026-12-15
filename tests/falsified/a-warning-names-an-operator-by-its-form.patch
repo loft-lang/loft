@@ -1,0 +1,12 @@
+diff --git a/src/parser/store_check.rs b/src/parser/store_check.rs
+index 19e544220e..a4234801e0 100644
+--- a/src/parser/store_check.rs
++++ b/src/parser/store_check.rs
+@@ -927,6 +927,7 @@ impl Parser {
+                 let shown = name
+                     .strip_prefix('#')
+                     .and_then(|form| self.operator_form_written(form, Some(*d)))
++                    .filter(|_| false)
+                     .unwrap_or(name);
+                 return Some(format!(
+                     "`{shown}` may answer null: decide what that means here — `!` when it cannot \
