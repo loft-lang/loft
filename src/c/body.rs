@@ -7617,8 +7617,12 @@ impl FnWriter<'_> {
                 }
                 for a in crate::use_analysis::bracketed_ref_args(self.cx.data, self.d, x) {
                     // `@FR-R-Transient`: an argument held in the arena has no store for the
-                    // result to share — a pointer, where `.store_nr` is not even C.
-                    if a != var && self.tr_is(a) {
+                    // result to share — a pointer, where `.store_nr` is not even C.  Nor has
+                    // a value record (`@FR-R-ValueRecord`): its members are copied, never a
+                    // store the result could live in.
+                    if a != var
+                        && (self.tr_is(a) || matches!(self.shapes[a as usize], CType::Tuple(_)))
+                    {
                         continue;
                     }
                     let arg = if a == var { held.clone() } else { self.var(a) };
