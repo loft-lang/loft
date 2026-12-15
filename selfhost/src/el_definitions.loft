@@ -2474,11 +2474,6 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   if !buffered || elem is TyVoid || el_types::is_collection(elem) {
     return false;
   }
-  // (`extract_literal_values` folds a scalar element written by `OpSetInt` but not the four-byte
-  // `OpSetInt4` an `i32` element is pushed with: `const_vector_blocker` declines the twin.)
-  if el_ex_literal::push_op(el_types::base(elem)) == "OpPushInt4" {
-    return false;
-  }
   match el_types::base(elem) {
     // (`const_elem_unsupported`: a struct enum's element — `[Ci { r: 3 }]` as a `vector<Sh>` —
     // names records its variants' field writes do not describe.)
@@ -2499,12 +2494,6 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
       for a in el::def(e, n).attributes {
         b = el_types::base(a.typedef[0] ?? ir::TyVoid);
         if el_types::is_collection(b) || b is TyReference || b is TyEnum {
-          return false;
-        }
-        // (`const_literal` folds a field for the setters it knows, the 1- and 2-byte narrow
-        // ones among them; a four-byte narrow field — `OpSetInt4` / `OpSetInt4Raw`, an `i32` or
-        // `u32` — blocks the constant.)
-        if match b { TyInteger { spec: fs } => el_types::int4(fs) || el_types::uint4(fs), _ => false } {
           return false;
         }
       }

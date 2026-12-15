@@ -28,6 +28,10 @@ pub enum ConstField {
     Int(i64),
     /// A full-width 64-bit integer literal.
     Long(i64),
+    /// A 4-byte signed integer (`i32`, and `integer` at `--width 32`), `OpSetInt4`'s write.
+    Int4(i32),
+    /// A 4-byte unsigned integer (`u32`), `OpSetInt4Raw`'s write.
+    Uint4(u32),
     Float(f64),
     Single(f32),
     /// `boolean`, stored as a 0/1 byte.
@@ -186,6 +190,18 @@ fn fold_const_field(op: &str, v: &IrNode, data: &Data) -> Option<ConstField> {
     match (op, folded) {
         ("OpSetInt", Value::Int(n)) if n != i32::MIN => Some(ConstField::Int(i64::from(n))),
         ("OpSetInt", Value::Long(n)) if n != i64::MIN => Some(ConstField::Long(n)),
+        // The 4-byte setters keep `i32::MIN` and `u32::MAX` for the null: refused like
+        // `i32::MIN` above, and so is a value outside the four bytes.
+        ("OpSetInt4", Value::Int(n)) if n != i32::MIN => Some(ConstField::Int4(n)),
+        ("OpSetInt4", Value::Long(n)) => i32::try_from(n)
+            .ok()
+            .filter(|n| *n != i32::MIN)
+            .map(ConstField::Int4),
+        ("OpSetInt4Raw", Value::Int(n)) => u32::try_from(n).ok().map(ConstField::Uint4),
+        ("OpSetInt4Raw", Value::Long(n)) => u32::try_from(n)
+            .ok()
+            .filter(|n| *n != u32::MAX)
+            .map(ConstField::Uint4),
         ("OpSetFloat", Value::Float(f)) if !f.is_nan() => Some(ConstField::Float(f)),
         ("OpSetSingle", Value::Single(f)) if !f.is_nan() => Some(ConstField::Single(f)),
         ("OpSetBoolean", Value::Boolean(b)) => Some(ConstField::Bool(b)),
@@ -375,6 +391,15 @@ pub fn build_const_vectors(
             pos: 8,
         };
         for element in &values {
+            // A scalar `i32` element takes its own four bytes, as `OpPushInt4` appends it: its
+            // wrapper is named as `integer`'s is (`main_vector<integer>`), whose elements are
+            // eight, so a record claimed through the wrapper would misplace every later one.
+            if let [(0, ConstField::Int4(v))] = element.as_slice()
+                && matches!(elem_tp, Type::Integer(..))
+            {
+                stores.append_i32(&vec_ref, *v);
+                continue;
+            }
             let rec = stores.record_new(&vec_ref, vec_tp, 0);
             for (offset, val) in element {
                 // Each field at ITS OWN offset within the element — a scalar element has
@@ -388,6 +413,12 @@ pub fn build_const_vectors(
                     }
                     ConstField::Long(v) => {
                         stores.store_mut(&rec).set_long(rec.rec, at, *v);
+                    }
+                    ConstField::Int4(v) => {
+                        stores.store_mut(&rec).set_i32_raw(rec.rec, at, *v);
+                    }
+                    ConstField::Uint4(v) => {
+                        stores.store_mut(&rec).set_u32_raw(rec.rec, at, *v);
                     }
                     ConstField::Float(v) => {
                         stores.store_mut(&rec).set_float(rec.rec, at, *v);
