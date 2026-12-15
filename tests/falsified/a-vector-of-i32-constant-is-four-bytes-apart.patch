@@ -1,0 +1,12 @@
+diff --git a/src/const_literal.rs b/src/const_literal.rs
+index 33f6b384c7..b4b90f3e17 100644
+--- a/src/const_literal.rs
++++ b/src/const_literal.rs
+@@ -396,6 +396,7 @@ pub fn build_const_vectors(
+             // eight, so a record claimed through the wrapper would misplace every later one.
+             if let [(0, ConstField::Int4(v))] = element.as_slice()
+                 && matches!(elem_tp, Type::Integer(..))
++                && false
+             {
+                 stores.append_i32(&vec_ref, *v);
+                 continue;
