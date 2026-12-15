@@ -94,10 +94,14 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     lm = match e.p.nodes[re!] { SName { member: lm2 } => lm2, _ => "" };
     ld = if lq != "" { el::qualified_def(e, lq, lm) } else { -1 };
     if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM && el::variant_of(e, ld, name) >= 0 {
-      _ = el_diag::check_qualified_visibility(e, el::get_source(e, lq), lq, lm, at);
+      lq_refused = el_diag::check_qualified_visibility(e, el::get_source(e, lq), lq, lm, at);
+      if lq_refused {
+        e.skip_next_vis = true;
+      }
       kept_lhint = vars.enum_hint;
       vars.enum_hint = ld;
       lv = el_ex_name::global_name(e, vars, el::get_source(e, lq), name);
+      e.skip_next_vis = false;
       vars.enum_hint = kept_lhint;
       if e.first_pass || lv.code is NdNull {
         return lv;
@@ -1128,6 +1132,12 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // `free_call_hint`, asked per argument with the types read so far: its parameter's
         // `fn(…)` types a short lambda argument.  A qualified call asks the library alone.
         hd = if source >= 0 { look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
+        if hd < 0 && source < 0 && el_dispatch::own_set(e, name) < 0 {
+          vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+          if len(vis_dflts) == 1 {
+            hd = vis_dflts[0]!;
+          }
+        }
         // A named argument of a function the name alone selects, at or after the position
         // reached: the parameters it skips take their constant defaults, and it is read as the
         // argument of its own position, hinted as the positional spelling is (loft#1067).  Any
@@ -1243,17 +1253,17 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // `parse_map` / `parse_filter` / `parse_reduce` in the call spelling (`map(v, f)`): built in
   // place as the method spelling is, where the program declares none of its own.
-  if source < 0 && len(types) > 0 && el_types::base(first) is TyVector && !(first is TyOptional) && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+  if source < 0 && len(types) > 0 && el_ex_loop::combinator_source_elem(e, first) != null && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
     if name == "map" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::map_call(e, vars, at, list, types);
     }
     if name == "filter" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::filter_call(e, vars, at, list, types);
     }
-    if (name == "any" || name == "all" || name == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
+    if el_types::base(first) is TyVector && !(first is TyOptional) && (name == "any" || name == "all" || name == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::predicate_call(e, vars, at, name, list, types);
     }
-    if name == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
+    if el_types::base(first) is TyVector && !(first is TyOptional) && name == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
       return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
   }
@@ -1766,6 +1776,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         hint_nr = find_fn(e, name, ir::TyVector { inner: cse!, dep: [] });
       }
     }
+    if hint_nr < 0 && el_dispatch::own_set(e, name) < 0 {
+      vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+      if len(vis_dflts) == 1 {
+        hint_nr = vis_dflts[0]!;
+      }
+    }
   }
   for a in args {
     match e.p.nodes[a] {
@@ -1847,12 +1863,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if name == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
   }
-  // `parse_map`: a vector's `map` is built in place, where the program declares none of its own.
-  if name == "map" && len(list) == 2 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_map") < 0 {
+  // `parse_map`: a combinator source's `map` is built in place, where the program declares none of its own.
+  if name == "map" && len(list) == 2 && el_ex_loop::combinator_source_elem(e, x.tp) != null && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_map") < 0 {
     return el_ex_loop::map_call(e, vars, at, list, types);
   }
   // `parse_filter`, `parse_reduce`: built in place as well.
-  if name == "filter" && len(list) == 2 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_filter") < 0 {
+  if name == "filter" && len(list) == 2 && el_ex_loop::combinator_source_elem(e, x.tp) != null && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_filter") < 0 {
     return el_ex_loop::filter_call(e, vars, at, list, types);
   }
   // (`reduce` through a function VALUE, or into a non-text heap accumulator `reduce<T, U>` covers,
@@ -1883,6 +1899,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   mrecv = routed_receiver(x.tp, types);
   // (`@FR-G-Default`: a visible interface's default body answers a receiver declaring no `m`.)
   mhas_dflt = !(el_types::type_var(e, el_types::base(mrecv)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(mrecv))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
+  diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1)) } else { find_fn(e, name, mrecv) };
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
   // `fn matches(self: Lexer, …)`) is reached through the type's member — the slot's routine
@@ -1891,7 +1908,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if d < 0 && mset < 0 {
     d = slot_routine(e, routed_receiver(x.tp, types), name);
   }
-  if d < 0 && mset >= 0 {
+  if d < 0 && (mset >= 0 || len(e.diags.entries) > diag_before) {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

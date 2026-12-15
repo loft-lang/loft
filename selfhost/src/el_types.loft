@@ -505,6 +505,10 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     TyVector { inner } => if elem_name(e, inner) == "" { "" } else { "vector<{elem_name(e, inner)}>" },
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
     TyFunction { args: _ } => key_name(e, t),
+    TyTuple { elems } => {
+      td = tuple_def_of(e, elems);
+      if td >= 0 { el::def(e, td).name } else { "" }
+    },
     _ => ""
   }
 }
@@ -2599,4 +2603,21 @@ pub fn on_size_cycle(e: el::El, d: integer) -> boolean {
 
 pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
   d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
+}
+
+// `@FR-W-Lit`: whether an expected type reaches past 32-bit signed (`u32` or `i64`).
+pub fn is_wide_expect(t: ir::TypeT) -> boolean {
+  match base(peel_link(t)) {
+    TyInteger { spec } => spec.max > 2147483647,
+    _ => false
+  }
+}
+
+// `@FR-W-Lit`: whether a left operand under `#width 32` widens its binary right operand's literal
+// expectation (`u32`, `i64`, or the full 64-bit `integer` an arithmetic step on one answers).
+pub fn is_wide_operand(t: ir::TypeT) -> boolean {
+  match base(peel_link(t)) {
+    TyInteger { spec } => spec.max > 2147483647 || (spec.forced_size == 0 && spec.min == -2147483647 && spec.max == 2147483647),
+    _ => false
+  }
 }

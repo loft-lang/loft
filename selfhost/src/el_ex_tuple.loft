@@ -226,7 +226,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // A record or vector a call answers fresh is held as that call (`(mk(11), 2)`, `(od_inc(k.0), 2)`).
     ux_tp = el_types::unrewritten(x.tp);
     is_user_call = if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_") || el::def(e, cd).name.starts_with("t_"), _ => false } };
-    call_rec = (ux_tp is TyReference || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || keyed_kind(el_types::unrewritten(inner)), _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
+    call_rec = (ux_tp is TyReference || el_convert::struct_enum(ux_tp) || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || el_convert::struct_enum(el_types::unrewritten(inner)) || keyed_kind(el_types::unrewritten(inner)), _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
     if call_rec {
       items += [x.code];
       tps += [match ux_tp { TyOptional { inner } => ir::TyOptional { inner: el_types::without_deps(el_types::unrewritten(inner)) }, _ => el_types::without_deps(ux_tp) }];
@@ -1225,7 +1225,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
       // (A generic's call is, on the first pass, its predicted type over no code, `pair(40).0`,
       // loft#1365: Rust's temporary-tuple arm takes the work ref there too.)
       tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), NdNull => e.first_pass, _ => false };
-      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0)) {
+      if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0) || el_convert::struct_enum(el_types::base(mt))) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {
           el_vars::set_var_type(vars, tw, x.tp);

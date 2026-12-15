@@ -64,13 +64,16 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   ft0 = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
   inner0 = match ft0 { TyVector { inner: vi0 } => vi0, _ => ir::TyReference { n: el_types::keyed_elem(ft0), dep: [] } };
   prev_fv_eh = vars.enum_hint;
+  prev_fv_wlo = vars.wide_lit_ok;
   vars.enum_hint = match el_types::peel_link(inner0) {
     TyEnum { n: ven } => ven,
     TyReference { n: vrn } => if vrn >= 0 && el::def(e, vrn).def_type == el::DT_ENUM { vrn } else { -1 },
     _ => -1
   };
+  vars.wide_lit_ok = el_types::is_wide_expect(inner0);
   res = field_vector_inner(e, vars, v, r, d, fname, n);
   vars.enum_hint = prev_fv_eh;
+  vars.wide_lit_ok = prev_fv_wlo;
   res
 }
 
@@ -832,7 +835,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
-  object_fresh(e, vars, d, fields, wt)
+  ob = object_fresh(e, vars, d, fields, wt);
+  if !e.first_pass && qual_refused { ex(ir::NdNull, ir::TyUnknown { n: 0 }) } else { ob }
 }
 
 // The fresh-record build of a literal of `d`: on the first pass its fields read, answering the

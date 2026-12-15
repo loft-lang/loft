@@ -475,8 +475,15 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if e.p.nodes[se!] is SIf || e.p.nodes[se!] is SMatch {
           vars.stmt_pending = semi || s#index < len(stmts) - 1 || (result is TyVoid);
         }
+        stmt_prev_wlo = vars.wide_lit_ok;
+        if semi || s#index < len(stmts) - 1 {
+          vars.wide_lit_ok = false;
+        } else if !el_types::is_unknown(result) && !(result is TyVoid) {
+          vars.wide_lit_ok = el_types::is_wide_expect(result);
+        }
         x = el_ex_store::statement(e, vars, se ?? 0, orelse);
         vars.enum_hint = keep_block_hint;
+        vars.wide_lit_ok = stmt_prev_wlo;
         vars.stmt_pending = false;
         if !e.first_pass && len(before_loop) > 0 && !(x.code is NdNull) {
           x = ex(el_ir::v_block(before_loop + [x.code], ir::TyVoid, "bound"), x.tp);
@@ -1104,7 +1111,16 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   vars.site = n;
   match e.p.nodes[n] {
     SInt { v } => ex(ir::NdInt { n: v }, count_type(e)),
-    SLong { v } => ex(ir::NdLong { n: v }, ir::TyInteger { spec: wide_spec() }),
+    SLong { v } => {
+      // `@FR-W-Lit`: under `#width 32`, an unsuffixed literal past i32 is refused unless its
+      // position expects a wide integer; on pass 1 a refused literal answers i32 so an untyped
+      // local does not infer i64 from it.
+      refused_w32 = el_types::regime32(e) && !vars.wide_lit_ok;
+      if refused_w32 && !e.first_pass {
+        el::diag_error_coded(e, "literal-wider-than-32", e.p.nodes[n].at, "`{v}` does not fit a 32-bit integer, and this file is under the 32-bit regime — write `{v}l` for a 64-bit literal, or give the binding the type (`x: i64 = {v}`)");
+      }
+      ex(ir::NdLong { n: v }, if refused_w32 && e.first_pass { count_type(e) } else { ir::TyInteger { spec: wide_spec() } })
+    },
     SWide { v } => ex(ir::NdLong { n: v }, ir::TyInteger { spec: wide_spec() }),
     // `@FR-W-Lit`: a plain decimal literal is a `single` under the 32-bit regime.
     SFloat { v } => if el_types::regime32(e) { ex(ir::NdSingle { f: v as single }, ir::TySingle) } else { ex(ir::NdFloat { f: v }, ir::TyFloat) },
@@ -1318,9 +1334,12 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       ex(ir::NdNull, ir::TyNever)
     },
-    // `$` in a struct's own declaration — a field's computed value or default — is the record
-    // (`parse_var`: `Var(0)`, a reference to the struct).
+    // `$` in a struct's own declaration — a field's computed value or default, or a hoisted
+    // `$`-reading default function (`e.dollar_record`) — is the record (`Var(0)`).
     SDollar => {
+      if e.dollar_record >= 0 {
+        return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.dollar_record, dep: [] });
+      }
       if e.context >= 0 && el::def(e, e.context).def_type == el::DT_STRUCT {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.context, dep: [] });
       }
@@ -1551,7 +1570,14 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
     el_diag::check_iter_safety(e, vars, at, ir::NdVar { n: fb_known }, lsw_tp, op);
   }
   unresolved_mark = e.pass1_unresolved;
+  prev_asg_wlo = vars.wide_lit_ok;
+  if !first_bind && fb_known >= 0 {
+    vars.wide_lit_ok = el_types::is_wide_expect(el_vars::tp(vars, fb_known));
+  } else if first_bind {
+    vars.wide_lit_ok = false;
+  }
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
+  vars.wide_lit_ok = prev_asg_wlo;
   if op == "=" {
     ub = match e.p.nodes[target] { SName { name: ubn, member: ubm } => if ubm == "" { el_vars::var(vars, ubn) } else { -1 }, _ => -1 };
     if ub >= 0 {

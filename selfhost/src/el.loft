@@ -232,6 +232,13 @@ pub struct SubruleCallSite {
   pub at: integer,
 }
 
+pub struct AmbigImport {
+  pub into: integer,
+  pub key: text,
+  pub winner: integer,
+  pub rival: integer
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -480,6 +487,10 @@ pub struct El {
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
   pub refused_type_templates: vector<integer> = [],
+  pub ambiguous_imports: vector<AmbigImport> = [],
+  pub ambiguity_reported: vector<text> = [],
+  pub skip_next_vis: boolean = false,
+  pub dollar_record: integer = -1,
   pub base_def_count: integer = 0
 }
 
@@ -1247,6 +1258,9 @@ pub fn bind_import(el: El, name: text, into: integer, d: integer, public: boolea
     el.names[k] = null;
     el.names += [DefName { key: k, nr: d }];
   } else if sitting!.nr != d {
+    if def(el, sitting!.nr).source != into && def(el, sitting!.nr).def_type != DT_UNKNOWN && def(el, d).def_type != DT_UNKNOWN {
+      el.ambiguous_imports += [AmbigImport { into: into, key: name, winner: sitting!.nr, rival: d }];
+    }
     return;
   }
   if public {
@@ -1308,6 +1322,52 @@ pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stu
     }
     bind_import(el, n.key, into, n.nr, public, over_stub: over_stub);
   }
+}
+
+pub fn check_ambiguous_import(el: El, bare: text, at: integer) {
+  if el.first_pass || bare == "" {
+    return;
+  }
+  rep_key = "{el.source}\t{bare}";
+  if el.ambiguity_reported.contains(rep_key) {
+    return;
+  }
+  srcs: vector<integer> = [];
+  for ai in el.ambiguous_imports {
+    if ai.into == el.source && (ai.key == bare || ai.key == "n_{bare}") {
+      ws = def(el, ai.winner).source;
+      rs = def(el, ai.rival).source;
+      if ws != el.source && ws != STD_SOURCE && !srcs.contains(ws) {
+        srcs += [ws];
+      }
+      if rs != el.source && rs != STD_SOURCE && !srcs.contains(rs) {
+        srcs += [rs];
+      }
+    }
+  }
+  if len(srcs) < 2 {
+    return;
+  }
+  el.ambiguity_reported += [rep_key];
+  spellings: vector<text> = [];
+  for s in srcs {
+    sp = "{source_label(el, s)}::{bare}";
+    if !spellings.contains(sp) {
+      spellings += [sp];
+    }
+  }
+  // Insertion sort `spellings` alphabetically to match Rust's `spellings.sort()`.
+  for i in 1..len(spellings) {
+    cur = spellings[i]!;
+    j = i;
+    #decreases j
+    while j > 0 && spellings[j - 1]! > cur {
+      spellings[j] = spellings[j - 1]!;
+      j -= 1;
+    }
+    spellings[j] = cur;
+  }
+  diag_error(el, at, "`{bare}` is declared by more than one package here — write {join(spellings, \" or \")} to say which");
 }
 
 // `Data::import_operators`: the `operator` definitions `lib` publishes, bound privately in

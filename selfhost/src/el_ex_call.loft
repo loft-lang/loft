@@ -3556,6 +3556,14 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   if nm == "" && el_ex_base::has_nullable_vec_elem(inner) {
     nm = el_ex_base::registration_name(e, inner);
   }
+  // (`add_defaults` registers the content's `vector<T>` / `main_vector<T>` with the buffer, where
+  // no earlier site made them: at the lexer's position, the token after the call's `)` read.)
+  if el_types::base(ret) is TyVector && e.at >= 0 && nm != "" && el_schema::wants_vector_def(e, nm) {
+    el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el::past_call(e, e.at)), true);
+  }
+  if !e.first_pass && nm != "" && el::def_nr(e, "main_vector<{nm}>") >= 0 {
+    el_schema::lay_out_late(e, el::def_nr(e, "main_vector<{nm}>"));
+  }
   // The element's `vector<…>` definition may be made later on pass 1; the buffer is minted
   // there all the same, as `add_defaults` mints it, so its number is pass 1's.
   if !(el_types::base(ret) is TyVector) || (!e.first_pass && (nm == "" || el::def_nr(e, "vector<{nm}>") < 0)) {
@@ -3564,11 +3572,6 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   }
   buf = el_vars::work_ref(vars, ir::TyVector { inner: inner, dep: [] });
   el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
-  // (`add_defaults` registers the content's `vector<T>` / `main_vector<T>` with the buffer, where
-  // no earlier site made them: at the lexer's position, the token after the call's `)` read.)
-  if e.at >= 0 && nm != "" && el_schema::wants_vector_def(e, nm) {
-    el_schema::make_vector_def(e, inner, nm, el::pos_at(e, el::past_call(e, e.at)), true);
-  }
   // The declared result names the buffer when the callee delivers into it; one answering
   // something else (a `null`) declares no borrow, and the call borrows nothing.
   // (`call_dependencies` on the first pass: a callee whose result borrows a parameter there —
@@ -3717,6 +3720,10 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   }
   // (…and a bare variant there is the left enum's: `level == Fatal`, `Fatal` a used library's.)
   keep_hint = vars.enum_hint;
+  keep_bin_wlo = vars.wide_lit_ok;
+  if el_types::regime32(e) && el_types::is_wide_operand(a.tp) {
+    vars.wide_lit_ok = true;
+  }
   if e.p.nodes[r] is SName || e.p.nodes[r] is SStructLit {
     match el_types::base(a.tp) {
       TyEnum { n: hn } => { vars.enum_hint = hn; },
@@ -3725,6 +3732,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   }
   b = el_ex_assign::expression(e, vars, r);
   vars.enum_hint = keep_hint;
+  vars.wide_lit_ok = keep_bin_wlo;
   vars.lit_hint_node = -1;
   // `@FR-E-Eq` — `v == []`: the empty literal names no element type, so it is the empty value
   // of the vector it is compared with (`Parser::empty_vector_value`, as an empty `if` arm is).
@@ -4173,7 +4181,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
 // one — so the record it answers is fresh, and the holder owns it.
 fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr } => binds::is_loft_defined(el::def(e, def_nr)),
+    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || binds::is_loft_defined(el::def(e, def_nr)),
     NdCallRef { var: _ } => true,
     NdIf { cond: _, t, f } => every_tail_is_an_owned_call(e, t) && every_tail_is_an_owned_call(e, f),
     NdBlock { block } => len(block[0].operators) > 0 && every_tail_is_an_owned_call(e, block[0].operators[-1]!),
@@ -4428,27 +4436,26 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     pdc = el_ex_if::own_join_arm(e, vars, d.code, pt);
     return ex(el_ir::v_block(spre + [el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
-  if !match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false } {
-    el::refuse(e, "a struct-enum `??` on something other than a local or a loft call: {node_kind(e, x.code)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-  }
-  held = el_vars::create_unique(vars, "_ncc", el_types::without_deps(lhs));
+  owned = every_tail_is_an_owned_call(e, x.code);
+  held = el_vars::create_unique(vars, "_ncc", if owned { el_types::without_deps(lhs) } else { lhs });
   holder_free(e, vars, held, x.code);
   el_vars::register_work_ref(vars, held);
-  rt = el_types::with_deps(el_types::without_deps(lhs), [held]);
+  rt = if owned { el_types::with_deps(el_types::without_deps(lhs), [held]) } else { lhs };
   if e.first_pass {
-    return ex(ir::NdNull, rt);
+    return ex(if owned { ir::NdNull } else { el_ir::v_block([ir::NdNull], rt, "ncc") }, rt);
   }
+  el_vars::set_var_type(vars, held, if owned { el_types::without_deps(lhs) } else { lhs });
   h = ir::NdVar { n: held };
   t = el_ex_null::enum_null_test(e, vars, h, lhs);
   if t == null {
     el::refuse(e, "a `??` on a struct enum this port has no null test for");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if every_tail_is_an_owned_call(e, x.code) {
-    el_vars::set_owned_join(vars, held, default_is_owned(e, vars, d.code));
+  pdc = if owned { d.code } else { el_ex_if::own_join_arm(e, vars, d.code, rt) };
+  if owned {
+    el_vars::set_owned_join(vars, held, default_is_owned(e, vars, pdc));
   }
-  ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(el::cl(e, "OpNot", [t!]), h, d.code)], rt, "ncc"), rt)
+  ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(el::cl(e, "OpNot", [t!]), h, pdc)], rt, "ncc"), rt)
 }
 
 // An `if` whose last else arm is a call answering a record in a hidden buffer.

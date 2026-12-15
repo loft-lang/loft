@@ -190,6 +190,30 @@ pub fn finish(e: el::El, vars: el_vars::Vars, active: boolean, rw: WalkRewrite) 
   }
 }
 
+// A `map`, `filter` or `reduce` walk's source replacement (`@FR-I-Replace`).
+pub fn record_combinator(e: el::El, vars: el_vars::Vars, src_expr: ir::Node, src_tp: ir::TypeT, scratch_var: integer, held_var: integer, for_var: integer, step_var: integer) {
+  if e.first_pass || e.default {
+    return;
+  }
+  coll_tp = el_types::without_deps(el_types::peel_link(src_tp));
+  if !(el_types::is_collection(coll_tp)) {
+    return;
+  }
+  p = place_of(e, vars, src_expr);
+  if !p.valid || p.root < 0 || p.root >= len(vars.vars) || el_vars::is_compiler_generated(vars, p.root) {
+    return;
+  }
+  rw = if held_var >= 0 {
+    held(held_var, coll_tp)
+  } else if scratch_var >= 0 {
+    snapshot(scratch_var, coll_tp, for_var, step_var)
+  } else {
+    return;
+  };
+  ensure(vars);
+  vars.walk_rep[0].walks += [WalkSite { src_places: [p], direct_writes: [], inserts: [], rewrite: rw }];
+}
+
 // An `=` write's place, on the function
 // and on every enclosing walk; one that replaces an enclosing walk's source marks its statement
 // (`walk_write_mark`).  A `+=` into a keyed collection is `record_keyed_insert`'s.

@@ -256,6 +256,7 @@ pub struct Scopes {
   // loft#2594 — the record locals a literal's store moves into (`phase::literal_moves_in`), and
   // the move the last bind made (`moved_local` -1: none).
   pub literal_moves: vector<integer>,
+  pub linked_moves: vector<integer> = [],
   pub moved_local: integer,
   pub moved_av: integer,
   // @PLN239 P3 S5 — (local, temp) pairs, flat: a temp whose store the local's bind takes, reset

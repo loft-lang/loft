@@ -338,7 +338,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       binds += [m!];
     }
   }
-  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: head_len + tail_len, exact: false } }
+  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
 // Is `n` a single-element alternation (`[(A | B)]`): a group of two or more branches, each one
@@ -867,7 +867,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if len(cur) > 0 {
     binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end })];
   }
-  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: head_len + tail_len, exact: false } }
+  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
 // A variant pattern at one element of a slice (`[Kw { k }, ..rest]`): its test and its field
@@ -1859,7 +1859,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   // integer?)`) is no conversion: it stands, and the match joins it (`join_tuple_arms`).
   if el_types::base(x.tp) is TyTuple && el_types::base(expected) is TyTuple {
     tj = el_ex_if::join_tuple_arms(e, expected, x.tp);
-    if tj != null && el_types::is_equal(e, tj!, expected) {
+    if tj != null {
       return x;
     }
   }

@@ -44,6 +44,39 @@ use el_ex_proof;
 use el_ex_iter_attr;
 use el_walk_replace;
 
+// `@FR-L-OutOfLine`: the first field of `d_nr` (or of an inline struct it embeds) that is an
+// out-of-line child record, or "" when `d_nr` is fixed-width.
+pub fn first_child_field(e: el::El, d_nr: integer) -> text {
+  seen: vector<integer> = [];
+  work_d: vector<integer> = [d_nr];
+  work_p: vector<text> = [""];
+  wi = 0;
+  #ends "bounded by definitions"
+  while wi < len(work_d) {
+    cur_d = work_d[wi]!;
+    cur_p = work_p[wi]!;
+    wi += 1;
+    if cur_d < 0 || cur_d >= len(e.b.data.definitions) || seen.contains(cur_d) {
+      continue;
+    }
+    seen += [cur_d];
+    for ca in el::def(e, cur_d).attributes {
+      nm = if cur_p == "" { ca.name } else { "{cur_p}.{ca.name}" };
+      if el_schema::out_of_line(e, cur_d, ca#index) {
+        return nm;
+      }
+      match el_types::base(ca.typedef[0] ?? ir::TyVoid) {
+        TyReference { n: inner } => if !seen.contains(inner) {
+          work_d += [inner];
+          work_p += [nm];
+        },
+        _ => {}
+      }
+    }
+  }
+  ""
+}
+
 // `Parser::write_to_file` (`f += value`): the value bound to a fresh `_wf_N` that borrows what it
 // borrows, then `OpWriteFile(f, OpCreateStack(_wf_N), row)` with the value's store row
 // (`get_type`; a `character` or `boolean` its fixed-width base, `io_scalar_db_tp`; an `as`
@@ -58,6 +91,15 @@ pub fn file_append(e: el::El, vars: el_vars::Vars, f: integer, rhs: integer, x: 
   if (vt is TyReference && struct_ref(e, vt) < 0) || vt is TyEnum || vt is TyTuple || vt is TyOptional {
     refuse_known(e, x.tp, "a file write of this value: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  if !e.first_pass && struct_ref(e, vt) >= 0 {
+    sd_io = struct_ref(e, vt);
+    cf_io = first_child_field(e, sd_io);
+    if cf_io != "" {
+      snm_io = el::def(e, sd_io).name;
+      el::diag_error(e, e.at, "write_file: '{snm_io}' holds a field of its own type, '{cf_io}', and binary I/O writes only fixed-width records — a tree has no fixed width; write it as text instead (`f += \"{{v:j}}\"`, read back with `text as {snm_io}`)");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
   }
   // `ensure_io_type`, on both passes: a 1- or 2-byte integer — or a vector of one — registers its
   // `byte` / `short` row before the write takes its own (`get_type`, `short_raw` for a 2-byte
@@ -1387,6 +1429,14 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     el::refuse(e, "a keyed range of this shape");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `@FR-Slice-KeyedIter` (loft#2035): a spatial or trie range slice is a `for`-loop iterator, not a value.
+  if !e.first_pass && !vars.iterable_context {
+    if trie {
+      el::diag_error(e, e.at, "a trie prefix slice is a `for`-loop iterator, not a value — iterate it directly (`for x in t[pre..] {{ … }}`) or materialise a vector with a comprehension (`[for x in t[pre..] {{ x }}]`)");
+    } else {
+      el::diag_error(e, e.at, "a spatial slice is a `for`-loop iterator, not a value — iterate it directly (`for x in xs[(x1, y1)..(x2, y2)] {{ … }}`) or materialise a vector with a comprehension (`[for x in xs[(x1, y1)..(x2, y2)] {{ x }}]`)");
+    }
+  }
   fname = if trie { "n_trie_prefix" } else { "n_spatial_range" };
   f = el::def_nr(e, fname);
   args: vector<ir::Node> = [x.code, ir::NdInt { n: if e.first_pass { 65535 } else { el_schema::keyed_type(e, ct) } }];
@@ -2254,7 +2304,7 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   // the text is built from an empty start, the character its first operand (`OpAppendText(w, "")`,
   // then the character's concatenation operand).  Beside an integer it ADDS (`'a' + 1` is 98).
   first_b: Ex? = null;
-  if a.tp is TyCharacter && len(rights) > 0 {
+  if el_types::base(a.tp) is TyCharacter && len(rights) > 0 {
     fb = el_ex_assign::expression(e, vars, rights[0]!);
     if el_types::base(fb.tp) is TyText || el_types::base(fb.tp) is TyCharacter {
       parts: vector<Ex> = [a, fb];
@@ -2277,7 +2327,12 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
   }
   acc = a;
   for n in rights {
+    keep_plus_wlo = vars.wide_lit_ok;
+    if el_types::regime32(e) && el_types::is_wide_operand(acc.tp) {
+      vars.wide_lit_ok = true;
+    }
     b = if n#index == 0 && first_b != null { first_b! } else { el_ex_assign::expression(e, vars, n) };
+    vars.wide_lit_ok = keep_plus_wlo;
     x = el_ex_operator::builtin_op(e, vars, "+", acc, b);
     x = el_ex_call::width32_op(e, "+", acc.tp, b.tp, x);
     x.tp = el_ex_call::propagated(acc, b, x.tp);
@@ -2650,7 +2705,7 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
     TyCharacter => el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromCharacter", [x.code])]),
     TyBoolean => el::cl(e, "OpNot", [el::cl(e, "OpNeBool", [x.code, el::cl(e, "OpConvBoolFromNull", [])])]),
     TyReference { n: _ } => el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]),
-    TyEnum { n: _, is_ref } => el::cl(e, "OpNot", [el::cl(e, if is_ref { "OpConvBoolFromRef" } else { "OpConvBoolFromEnum" }, [x.code])]),
+    TyEnum { n: _, is_ref: _ } => el_ex_null::enum_null_test(e, vars, x.code, dispatch_tp) ?? ir::NdNull,
     TyVector { inner: _ } => el::cl(e, "OpVectorIsNull", [x.code]),
     TyHash { n: _ } => el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]),
     TySorted { n: _ } => el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]),

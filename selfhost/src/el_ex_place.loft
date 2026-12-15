@@ -1046,7 +1046,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     vars.lit_hint_node = rhs;
     vars.lit_hint = el_types::base(p.tp);
   }
+  prev_pa_wlo = vars.wide_lit_ok;
+  vars.wide_lit_ok = el_types::is_wide_expect(p.tp);
   x = el_ex_assign::expression(e, vars, if op == "=" && calls(e, el_ir::unspan(p.code), "OpGetDbRef") && amp_operand != null { amp_operand! } else { rhs });
+  vars.wide_lit_ok = prev_pa_wlo;
   vars.lit_hint_node = prev_lhn;
   vars.lit_hint = prev_lht;
   vars.slice_node = outer_slice;
@@ -1060,7 +1063,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // `o.v += w` of two vectors appends `w`'s elements into the place (`OpAppendVector`, the
   // element's row), as a local's `v += w` does — a `vector<T>?` source as the vector it holds
   // (`@FR-Col-Insert`: the place keeps its own type and backing).
-  if op == "+=" && el_types::base(pt) is TyVector && el_types::base(x.tp) is TyVector && !(pt is TyOptional) {
+  if op == "+=" && el_types::base(pt) is TyVector && el_types::base(x.tp) is TyVector && !compound_slot_holds_null(e, vars, p.code, pt) {
     elem = match el_types::base(pt) { TyVector { inner } => inner, _ => ir::TyVoid };
     xelem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
     if !el_types::is_equal(e, elem, xelem) {
@@ -3267,7 +3270,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    rc = el_ex_operator::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
+    rc = el_ex_operator::builtin_op(e, vars, bin, ex(ir::NdVar { n: v }, if into_place || vars.present.contains(v) || (amp_place && lk is TyOptional) { el_types::base(lk) } else { vt }), x, spelled: op);
     if e.first_pass || el_types::is_unknown(rc.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3357,6 +3360,14 @@ fn is_keyed_field_in_defs(e: el::El, d_nr: integer, fname: text) -> boolean {
   }
   snm = el::def(e, d_nr).name;
   for df in e.b.data.definitions {
+    if df.def_type == el::DT_STRUCT {
+      for da in df.attributes {
+        at0 = el_types::base(el_types::peel_link(da.typedef[0] ?? ir::TyVoid));
+        if el_types::keyed_elem(at0) == d_nr && el_types::key_names(at0).contains(fname) {
+          return true;
+        }
+      }
+    }
     dnm = df.name;
     for pfx in ["sorted<", "hash<", "index<", "radix<", "trie<"] {
       head = "{pfx}{snm}[";
@@ -3601,6 +3612,17 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
           owner_kind = if el::def(e, d_nr).def_type == el::DT_ENUM_VALUE { "variant" } else { "struct" };
           if !at_def.mutable || is_keyed_field_in_defs(e, d_nr, fname) {
             el::diag_error(e, at, "Cannot write to key field {el::def(e, d_nr).name}.{fname} create a record instead");
+          } else if rv >= 0 && rv < len(vars.vars) && (vars.vars[rv]!.amp_link || vars.amp_places.contains(rv)) {
+            for kdep in el_types::deps(el_types::peel_link(el_vars::tp(vars, rv))) {
+              if kdep >= 0 && kdep < len(vars.vars) && kdep != rv {
+                kdtp = el_types::base(el_types::peel_link(el_vars::tp(vars, kdep)));
+                if el_types::keyed_elem(kdtp) == d_nr && el_types::key_names(kdtp).contains(fname) {
+                  vnm = el_vars::name_of(vars, rv);
+                  cnm = el_vars::name_of(vars, kdep);
+                  el::diag_error(e, at, "cannot write the key field `{fname}` through `{vnm}` — `{fname}` is one of `{cnm}`'s keys, and changing it would leave the element reachable by no key, so the write cannot reach `{cnm}`. Re-insert with `{cnm}[key] = value`, or bind without `&` to work on a copy");
+                }
+              }
+            }
           }
           if at_def.const_field {
             mut_in_place = op != "=" && (el_types::is_collection(el_types::base(ft)) || (el_types::base(ft) is TyText));
@@ -4154,12 +4176,15 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.expect_node = rhs!;
   vars.expect = declared!;
   keep_decl_hint = vars.enum_hint;
+  keep_decl_wlo = vars.wide_lit_ok;
+  vars.wide_lit_ok = el_types::is_wide_expect(declared!);
   match el_types::base(declared!) {
     TyEnum { n: dhn } => { vars.enum_hint = dhn; },
     _ => {}
   }
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.enum_hint = keep_decl_hint;
+  vars.wide_lit_ok = keep_decl_wlo;
   if vars.closure_made {
     if v >= 0 && !vars.closure_bound.contains(v) {
       vars.closure_bound += [v];

@@ -127,9 +127,13 @@ pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::
   // the variables the arguments before it bound), so a bare variant (`f(Other)`, `h.m(Other)`)
   // resolves against that enum on both passes; a parameter naming no enum hands none on.
   keep_hint = vars.enum_hint;
+  keep_wlo = vars.wide_lit_ok;
+  param_tp = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
   vars.enum_hint = param_enum(e, d, i, sofar);
+  vars.wide_lit_ok = el_types::is_wide_expect(param_tp);
   x = hinted_argument_read(e, vars, node, elem, d: d, i: i, sofar: sofar);
   vars.enum_hint = keep_hint;
+  vars.wide_lit_ok = keep_wlo;
   x
 }
 

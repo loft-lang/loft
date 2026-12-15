@@ -623,16 +623,13 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           // (`@FR-F-Default-Field`) in Rust,
           // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
           // the default itself not carried.)
-          if e.first_pass && reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
+          if reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
             sn = el::def(e, d).name;
-            mname = "t_{len(sn)}{sn}___dflt_{sn}_{fname}";
-            if el::def_nr(e, mname) < 0 {
-              mat = match e.p.nodes[fi!] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, _ => leftmost_token(e, fi!) };
-              md = el::add_def(e, mname, el::pos_at(e, mat), el::DT_FUNCTION);
-              el::set_returned(e, md, t!);
-            }
-          }
-          if hoists_default(e, fi!, t!) && len(e.type_vars) == 0 {
+            prev_dr = e.dollar_record;
+            e.dollar_record = d;
+            dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
+            e.dollar_record = prev_dr;
+          } else if hoists_default(e, fi!, t!) && len(e.type_vars) == 0 {
             dv = hoisted_default(e, "__dflt_{el::def(e, d).name}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
@@ -642,6 +639,7 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           }
         }
         if !e.first_pass {
+          el_diag::reject_duplicate_index(e, d, fname, t!, e.p.nodes[f].at);
           // The second pass converts the default to the field (`set_attr_value`).
           cvx = field_computed(e, mods);
           ivx = field_init_expr(e, mods);
@@ -1108,6 +1106,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     },
     _ => {}
   }
+  vars.enum_hint = match el_types::peel_link(ft) { TyEnum { n: fen } => fen, _ => el_types::struct_enum_def(ft) };
   x = el_ex_assign::expression(e, vars, init);
   vars.enum_hint = -1;
   if x.tp is TyNull {

@@ -1143,8 +1143,10 @@ fn field_enum_hint(e: el::El, at: ir::TypeT) -> integer {
 #long "inherited"
 pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fields: vector<integer>) -> vector<ir::Node>? {
   prev_fa_eh = vars.enum_hint;
+  prev_fa_wlo = vars.wide_lit_ok;
   res = fields_at_inner(e, vars, v, r, d, fields);
   vars.enum_hint = prev_fa_eh;
+  vars.wide_lit_ok = prev_fa_wlo;
   res
 }
 
@@ -1218,6 +1220,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         }
         _ = el_diag::check_visibility(e, "literal-field", d, a, e.p.nodes[fi].at);
         vars.enum_hint = field_enum_hint(e, def.attributes[a]!.typedef[0] ?? ir::TyVoid);
+        vars.wide_lit_ok = el_types::is_wide_expect(def.attributes[a]!.typedef[0] ?? ir::TyVoid);
         // `@FR-B-OutOfLine`: an out-of-line field is written through its child record.
         if el_schema::out_of_line(e, d, a) {
           ol = out_of_line_init(e, vars, r, d, a, fe!);
@@ -2791,10 +2794,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   // function's answer appended — the function handed a `__ref_N` of the vector's type as its
   // buffer, minted here, on the second pass.
   match el_ir::unspan(at.value[0] ?? ir::NdNull) {
-    NdCall { def_nr: hd, args: _ } => {
+    NdCall { def_nr: hd, args: hda } => {
+      is_dflt = starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") || ir::def_label(el::def(e, hd)).contains("___dflt_");
+      pre_c: vector<ir::Node> = if len(hda) > 0 { [r] } else { [] };
+      pre_t: vector<ir::TypeT> = if len(hda) > 0 { [ir::TyReference { n: d, dep: [] }] } else { [] };
       // A text: the call itself, handed its work text as any text-answering call is.
-      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") && ft is TyText && base == 0 {
-        tc = el_ex_call::call_args(e, vars, hd, [], []);
+      if is_dflt && ft is TyText && base == 0 {
+        tc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
         if tc == null {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
@@ -2805,25 +2811,33 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
       // `__ref_N` of the struct's type.
       // (A struct enum's hoisted variant with fields, `hint: Ty = TyInt { n: 4 }`, the same way,
       // at the enum's known type — `@FR-F-Default-Field`, loft#2607.)
-      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") && ft is TyTuple {
+      if is_dflt && ft is TyTuple {
         btd = match el_types::base(el::def(e, hd).returned[0] ?? ir::TyVoid) { TyReference { n: btrn } => btrn, _ => -1 };
-        rkt = if btd >= 0 { el::def(e, btd).known_type } else { -1 };
-        if btd < 0 || rkt < 0 {
+        if btd < 0 {
+          tfs = el_ex_object::tuple_field_set(e, vars, match ft { TyTuple { elems: fte } => fte, _ => [] }, r, pos, ir::NdCall { def_nr: hd, args: pre_c }, ft, "tuple_field_set");
+          if tfs == null {
+            el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
+            return null;
+          }
+          return [tfs!];
+        }
+        rkt = el::def(e, btd).known_type;
+        if rkt < 0 {
           el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
           return null;
         }
         rw = el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] });
         el_vars::mark_caller_hidden_buf(vars, rw, "add_defaults");
-        return [el_ir::v_block([el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
+        return [el_ir::v_block([el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])], ir::TyVoid, "tuple_field_set")];
       }
-      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") && (ft is TyReference || match ft { TyEnum { is_ref } => is_ref, _ => false }) {
+      if is_dflt && (ft is TyReference || match ft { TyEnum { is_ref } => is_ref, _ => false }) {
         rkt = el::def(e, match ft { TyReference { n: rsd } => rsd, TyEnum { n: red } => red, _ => 0 }).known_type;
         rw = el_vars::work_ref(vars, el_types::without_deps(ft));
         // (`add_defaults`: the hidden buffer a callee answers into is the caller's.)
         el_vars::mark_caller_hidden_buf(vars, rw, "add_defaults");
-        return [el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
+        return [el::cl(e, "OpCopyRecord", [ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: rw }] }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: rkt }]), ir::NdInt { n: rkt }])];
       }
-      if starts_with(ir::def_label(el::def(e, hd)), "n___dflt_") {
+      if is_dflt && ft is TyVector {
         hin = match ft { TyVector { inner } => inner, _ => ir::TyVoid };
         hnm = el_types::elem_name(e, hin);
         hvt = if hnm == "" { -1 } else { el_schema::schema_type(e, "vector<{hnm}>") };
@@ -2838,7 +2852,7 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
         el_vars::mark_caller_hidden_buf(vars, hw, "add_defaults");
         return [
           el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
-          el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), ir::NdCall { def_nr: hd, args: [ir::NdVar { n: hw }] }, ir::NdInt { n: hrow }])
+          el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: hw }] }, ir::NdInt { n: hrow }])
         ];
       }
     },
@@ -3319,8 +3333,10 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
 #long "inherited"
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
   prev_uw_eh = vars.enum_hint;
+  prev_uw_wlo = vars.wide_lit_ok;
   res = update_writes_inner(e, vars, r, d, fields, dest_var);
   vars.enum_hint = prev_uw_eh;
+  vars.wide_lit_ok = prev_uw_wlo;
   res
 }
 
@@ -3357,6 +3373,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
         }
         fpos = field_position(e, d, fname);
         vars.enum_hint = field_enum_hint(e, def.attributes[a]!.typedef[0] ?? ir::TyVoid);
+        vars.wide_lit_ok = el_types::is_wide_expect(def.attributes[a]!.typedef[0] ?? ir::TyVoid);
         if el_schema::out_of_line(e, d, a) {
           at_ol = def.attributes[a]!.typedef[0] ?? ir::TyVoid;
           sub_d = struct_ref(e, el_types::base(at_ol));
