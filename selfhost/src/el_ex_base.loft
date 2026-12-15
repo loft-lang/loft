@@ -40,6 +40,18 @@ pub fn ex(code: ir::Node, tp: ir::TypeT) -> Ex {
   Ex { code: code, tp: tp }
 }
 
+pub fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
+  if len(elems) == 0 {
+    return false;
+  }
+  for x in elems {
+    if x is TyOptional || el_types::base(x) is TyRoutine || el_types::base(x) is TyTuple || el_types::base(x) is TyFunction {
+      return false;
+    }
+  }
+  true
+}
+
 // Into `counts`: [copies outside a loop, builds] of the local `v` — a copy inside a loop builds.
 pub fn fills(e: el::El, n: ir::Node, v: integer, looped: boolean, counts: vector<integer>) {
   match n {
@@ -915,7 +927,20 @@ pub fn display_type_name(e: el::El, t: ir::TypeT) -> text {
       pref_d = "{if ret_const_d { \"const \" } else { \"\" }}{if ret_ref_d { \"&\" } else { \"\" }}";
       if result is TyVoid { "fn({ps_d})" } else { "fn({ps_d}) -> {pref_d}{display_type_name(e, res_d)}" }
     },
-    TyIterator { step } => "iterator<{display_type_name(e, step)}>",
+    TyIterator { step, keeps } => {
+      ks_d: vector<text> = [];
+      if (keeps & 1) != 0 { ks_d += ["#count"]; }
+      if (keeps & 16) != 0 { ks_d += ["#index"]; }
+      if (keeps & 2) != 0 { ks_d += ["#last"]; }
+      if (keeps & 4) != 0 { ks_d += ["#break"]; }
+      if (keeps & 8) != 0 { ks_d += ["#remove"]; }
+      if len(ks_d) == 0 {
+        "iterator<{display_type_name(e, step)}>"
+      } else {
+        ks_txt = join(ks_d, ", ");
+        "iterator<{display_type_name(e, step)}[{ks_txt}]>"
+      }
+    },
     TyRewritten { inner } => display_type_name(e, inner),
     TyRadix { n } => "spatial<{el::def(e, n).name}>",
     TyTrie { n, key } => "trie<{el::def(e, n).name}[{key}]>",
@@ -1071,6 +1096,20 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
     NdVar { n: _ } => true,
     // A vector member of a stack tuple (`b = a.0`).
     NdTupleGet { var: _ } => true,
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "tvfield" && len(bl.operators) >= 3 {
+        match el_ir::unspan(bl.operators[2]!) {
+          NdVar { n: tbv } => {
+            tbt = el_types::unrewritten(el_types::base(el_vars::tp(vars, tbv)));
+            tbt is TyReference && len(el_types::deps(tbt)) == 0
+          },
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
     NdCall { def_nr, args } => {
       // (`is_const_view`, loft#1686: a top-level vector constant's view of the write-locked
       // constant store is read whole exactly like a bare variable — the bind copies.)
@@ -1253,6 +1292,15 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
         return place_root(e, bl.operators[2]!);
       }
+      if bl.name == "tuple_field_place" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdDrop { inner } => place_root(e, inner), _ => -1 };
+      }
+      if bl.name == "tuple_unbox" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => place_root(e, inner), _ => -1 };
+      }
+      if bl.name == "tvtupleread" && len(bl.operators) == 1 {
+        return place_root(e, bl.operators[0]!);
+      }
       -1
     },
     NdCallRef { args } => {
@@ -1426,7 +1474,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       if len(dep) > 0 {
         return el::cl(e, "OpGetDbRef", [r, pos]);
       }
-      if el::def(e, fd).def_type != el::DT_STRUCT {
+      if el::def(e, fd).def_type != el::DT_STRUCT && el::def(e, fd).def_type != el::DT_ENUM_VALUE {
         el::refuse(e, "a field read of this type");
         return null;
       }
@@ -1493,7 +1541,12 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
           }
         }
       }
-      ir::NdTuple { items: items }
+      tup_val = ir::NdTuple { items: items };
+      ret_tup_place = e.context >= 0 && e.context < len(e.b.data.definitions) && env_variable("LOFT_NO_TUPLE_PLACE_RETURN") == null && el::def(e, e.context).returned_ref && match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyReference { n: rtn } => starts_with(el::def(e, rtn).name, "__tuple<"), _ => false };
+      if ret_tup_place && ref_tuple_record_ok(elems) {
+        return el_ir::v_block([ir::NdDrop { inner: el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, td).known_type }]) }, tup_val], ir::TyTuple { elems: elems }, "tuple_field_place");
+      }
+      tup_val
     },
     TyInteger { spec } => {
       fa = def.attributes[a]!;
@@ -1945,7 +1998,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if tn < 0 {
     return -1;
   }
-  tname = el::def(e, tn).name;
+  tname = el::def(e, el::method_family(e, tn)).name;
   want = 0;
   for a in sd.attributes {
     if !a.hidden {
@@ -2305,13 +2358,13 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
     TyReference { n } => true,
     TyEnum { n } => true,
     TyRewritten { inner } => bare_over(inner, h, tuples),
-    TyVector { inner } => bare_over(inner, h),
+    TyVector { inner } => bare_over(inner, h, true),
     TyOptional { inner } => bare_over(inner, h, tuples),
     TyRefVar { inner } => bare_over(inner, h),
     TyIterator { step, inner } => bare_over(step, h) && bare_over(inner, h),
     TyFunction { args, result } => {
       for a in args {
-        if !bare_over(a, h) {
+        if !bare_over(a, h, true) {
           return false;
         }
       }
@@ -2322,7 +2375,7 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
         return !type_mentions(t, h);
       }
       for m in elems {
-        if !bare_over(m, h) {
+        if !bare_over(m, h, tuples) {
           return false;
         }
       }
@@ -2797,6 +2850,12 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   }
   rest = binds::split_key_rest(cd.name);
   t = if rest == "" { -1 } else { el::def_nr(e, rest) };
+  if t < 0 && rest != "" {
+    t = el::def_nr(e, "n_{rest}");
+  }
+  if t < 0 && rest != "" {
+    t = el::made_nr(e, "n_{rest}");
+  }
   if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
 }
 
@@ -3610,7 +3669,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
   if !empty_narrow {
     int4_rows(e, t);
   }
-  if el_schema::wants_vector_def(e, nm) {
+  if el_schema::wants_vector_def(e, nm, t: t) {
     tok = 0;
     match e.p.nodes[lit] {
       SVecLit { at } => { tok = at; },
@@ -3656,7 +3715,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     e.b.data.definitions[fvd].parent = el::source_nr(e, 0, "i32");
     e.b.data.definitions[fvd].known_type = el_schema::vector_type(e, el_schema::content_type(e, t));
   }
-  md = el::def_nr(e, "main_vector<{nm}>");
+  md = el_schema::wrapper_def_of(e, t, nm);
   // (A wrapper the second pass makes — the element declared below the literal, unknown to the
   // first — is laid out where it is made, its field's vector store type with it: Rust's
   // `main_vector<Node>` store type ahead of `vector<Node>`'s.)
@@ -3727,14 +3786,14 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
   }
   td = el_types::tuple_def(e, elems, pos);
   nm = "({sp})";
-  if el_schema::wants_vector_def(e, nm) {
+  if el_schema::wants_vector_def(e, nm, t: t) {
     el_schema::make_vector_def(e, t, nm, pos, true);
     vd = el::def_nr(e, "vector<{nm}>");
     if vd >= 0 {
       e.b.data.definitions[vd].parent = td;
     }
   }
-  md = el::def_nr(e, "main_vector<{nm}>");
+  md = el_schema::wrapper_def_of(e, t, nm);
   tk = el::def(e, td).known_type;
   if e.first_pass || md < 0 || tk == el_schema::NO_TYPE || el::def(e, md).known_type == el_schema::NO_TYPE {
     return null;
@@ -3904,7 +3963,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     },
     _ => {}
   }
-  el_schema::schema_type(e, "vector<{nm}>")
+  el_schema::elem_vector_store(e, t, nm)
 }
 
 // A plain element's read at offset 0 of `get` — a narrow integer's at its declared width, with its

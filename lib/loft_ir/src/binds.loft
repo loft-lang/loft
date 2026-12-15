@@ -999,6 +999,28 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
       if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
         return walk_slot_set(b, bl.operators[0]!, bl.operators[1]!, slot_vars, slot_reads);
       }
+      prc = own::place_ref_call_inner(value);
+      if prc != null {
+        return projection_container_walk(b, prc!, slot_vars, slot_reads);
+      }
+      if bl.name == "ncr" && len(bl.operators) >= 2 {
+        match unspan_node(bl.operators[0]!) {
+          NdSet { var: tmp, inner: rhs } => {
+            last_same = match unspan_node(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+            if last_same {
+              inner_rhs = own::place_ref_call_inner(rhs) ?? rhs;
+              is_rr = match unspan_node(inner_rhs) {
+                NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref,
+                _ => false
+              };
+              if is_rr {
+                return projection_container_walk(b, inner_rhs, slot_vars, slot_reads);
+              }
+            }
+          },
+          _ => {}
+        }
+      }
       null
     },
     NdIf { cond, t, f } => {
@@ -1022,8 +1044,15 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
         if ra == null {
           return null;
         }
-        rv = own::var_of(ra!) ?? own::discharged_variable(ra!);
-        return if rv != null { slot_read_var(b, rv!, slot_vars, slot_reads) } else { projection_container_walk(b, ra!, slot_vars, slot_reads) };
+        cs_args = call_args(b, ra!, "OpCreateStack");
+        arg0 = if cs_args != null && len(cs_args!) > 0 { cs_args![0]! } else { ra! };
+        rv = own::var_of(arg0) ?? own::discharged_variable(arg0);
+        return if rv != null { slot_read_var(b, rv!, slot_vars, slot_reads) } else { projection_container_walk(b, arg0, slot_vars, slot_reads) };
+      }
+      st_args = call_args(b, value, "OpSlotTag");
+      if st_args != null && len(st_args!) > 0 && !own::holds_no_store(b, st_args![0]!) {
+        sav = own::var_of(st_args![0]!) ?? own::discharged_variable(st_args![0]!);
+        return if sav != null { slot_read_var(b, sav!, slot_vars, slot_reads) } else { projection_container_walk(b, st_args![0]!, slot_vars, slot_reads) };
       }
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;

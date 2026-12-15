@@ -337,8 +337,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
     if !admit(e, code, vars, v, db) {
       continue;
     }
-    if dead_store(e, code, v) {
-      el::refuse(e, "a work-buffer candidate written and not read (the dead-store decline)");
+    if dead_store(e, vars, code, v) {
       continue;
     }
     // `move_after_arguments`: a local numbered before an argument takes the table's last
@@ -704,14 +703,14 @@ fn answer_can_hold(t: ir::TypeT, i: integer) -> boolean {
 }
 
 // `dead_store_accesses`' decline, read conservatively: `v` named only by its trio and as the
-// destination of writes (`OpSet…`), never read — the per-variable access classification of
-// @PLN107 S1.
-fn dead_store(e: el::El, code: ir::Node, v: integer) -> boolean {
+// destination of writes (`OpSet…`), never read.
+fn dead_store(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
   // `appended_copy` (loft#1840): a local a bind filled by one whole copy, which the program then
   // appends to — the append's own ops write into it and observe nothing of its content.
   counts: vector<integer> = [0, 0];
   el_ex_base::fills(e, code, v, false, counts);
-  (counts[0]! + counts[1]!) > 0 && reads_of(e, code, v, counts[0]! >= 1 && counts[1]! >= 1) == 0
+  appended_copy = (vars.vars[v]!.user_appended && vars.vars[v]!.copy_bound) || (counts[0]! >= 1 && counts[1]! >= 1);
+  (counts[0]! + counts[1]!) > 0 && reads_of(e, code, v, appended_copy) == 0
 }
 
 fn reads_of(e: el::El, n: ir::Node, v: integer, appended_copy: boolean) -> integer {

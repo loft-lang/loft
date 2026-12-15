@@ -62,14 +62,14 @@ fn own_buffer_item(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, elm: intege
   // records have no plain vector of their own — as Rust's arm does, `vector_def`, at the `]`.)
   bare = el_types::without_deps(inner);
   enm = el_types::elem_name(e, bare);
-  if enm != "" && el::def_nr(e, "main_vector<{enm}>") < 0 {
+  if enm != "" && el_schema::wrapper_def_of(e, bare, enm) < 0 {
     match e.p.nodes[lit] {
       SVecLit { at: lat } => { el_schema::make_vector_def(e, bare, enm, el::pos_at(e, el_ex_base::closing_bracket(e, lat)), true); },
       _ => {}
     }
     // (Laid out at once: the backing below is given its store type here, on this pass.)
-    el_schema::lay_out_late(e, el::def_nr(e, "main_vector<{enm}>"));
-  } else if enm != "" && el_schema::wants_vector_def(e, enm) {
+    el_schema::lay_out_late(e, el_schema::wrapper_def_of(e, bare, enm));
+  } else if enm != "" && el_schema::wants_vector_def(e, enm, t: bare) {
     match e.p.nodes[lit] {
       SVecLit { at: lat2 } => { el_schema::make_vector_def(e, bare, enm, el::pos_at(e, el_ex_base::closing_bracket(e, lat2)), true); },
       _ => {}
@@ -518,7 +518,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         if (reads_fld || call_reads) && !keyed_field {
           // (Asked only where the element's vector type is declared already: `vector_rows`
           // would declare it here, at a place Rust does not.)
-          known_elem = el_types::elem_name(e, inner) != "" && el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>") >= 0;
+          known_elem = el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner)) >= 0;
           rows = if known_elem { vector_rows(e, inner, 0, true) } else { null };
           row = if known_elem { el_ex_vector::append_row(e, inner) } else { -1 };
           if rows == null || row < 0 {
@@ -642,7 +642,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
     }
     if !e.first_pass && !el_ex_object::hands_to_call(e, x.code, rec) && el_ex_place::contains_place_node(x.code, place) {
       if field_snap_src < 0 {
-        known_elem_s = el_types::elem_name(e, inner) != "" && el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>") >= 0;
+        known_elem_s = el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner)) >= 0;
         rows_s = if known_elem_s { vector_rows(e, inner, 0, true) } else { null };
         row_s = if known_elem_s { el_ex_vector::append_row(e, inner) } else { -1 };
         if rows_s != null && row_s >= 0 {

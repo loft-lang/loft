@@ -1778,6 +1778,24 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
   if is_join(callee_own) { Join { base: base } } else { Borrowed { base: base } }
 }
 
+fn is_compiler_generated_var(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  lb = label_of(f.variables[v]!);
+  if !lb.starts_with("_") {
+    return false;
+  }
+  if lb.starts_with("__tp_") && base_is_dbref(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
+    for x in f.variables {
+      if x.argument && x.name == lb[5..] {
+        return false;
+      }
+    }
+  }
+  true
+}
+
 // The caller's base for the callee's borrowed
 // parameter; a call-shaped argument is rooted too, since a missing witness at a `CallRef` is
 // the over-free direction (loft#1318).
@@ -1788,6 +1806,20 @@ pub fn caller_arg_base(b: ir::Bundle, st: St, callee_d: integer, callee_base: in
   }
   def = b.data.definitions[callee_d]!;
   arg = caller_args[visible_index(def, callee_base)]!;
+  match bare(arg) {
+    NdCall { def_nr: cs, args: cargs } => {
+      if len(cargs) > 0 && def_name(b, cs) == "OpCreateStack" {
+        inner = cargs[0]!;
+        roots: vector<integer> = [];
+        if view_root_slots(b, inner, roots) && len(roots) == 1 && !is_compiler_generated_var(func, roots[0]!) {
+          return roots[0]!;
+        }
+        ci = classify(b, st, inner, func, defs);
+        return base_of(ci) ?? MAX;
+      }
+    },
+    _ => {}
+  }
   c = classify(b, st, arg, func, defs);
   base_of(c) ?? MAX
 }

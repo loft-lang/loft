@@ -1,13 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_args.loft
-registered	@FR-C-Shared	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@C93	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@FR-B-Ref-Intro	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@FR-B-Ref-Repoint	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@FR-B-Ref-Write	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@C116	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@FR-F-ParamRef	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@FR-F-ParamScalar	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@PLN102	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft shows it
-registered	@FR-C-Impure	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Impure/1918-a-par-worker-writing-through-a-view-is-refused.loft shows it
-registered	@PLN219	the port owes it: the loft-in-loft holdout loft-suite/rules/concurrency/C-Det/a-par-worker-handing-a-child-slot-to-a-writing-helper-is-refused.loft shows it
+port	selfhost/src/scope_par_writes.loft

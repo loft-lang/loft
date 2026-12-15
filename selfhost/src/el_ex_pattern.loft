@@ -338,7 +338,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       binds += [m!];
     }
   }
-  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: head_len + tail_len, exact: false } }
+  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
 // Is `n` a single-element alternation (`[(A | B)]`): a group of two or more branches, each one
@@ -867,7 +867,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if len(cur) > 0 {
     binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end })];
   }
-  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: head_len + tail_len, exact: false } }
+  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
 // A variant pattern at one element of a slice (`[Kw { k }, ..rest]`): its test and its field
@@ -1512,11 +1512,17 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
               // (The wrapper is made late on the first pass: the field is admitted there, read raw.)
-              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && struct_ref(e, el_types::base(ft)) >= 0;
+              ptr_ref = match el_types::base(ft) { TyReference { n: prn, dep: prdp } => prdp.contains(el_types::MARKER) && prn >= 0, _ => false };
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, subj);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
-              } else if ft is TyVector || opt_vec || ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
+              } else if ptr_ref {
+                sroot_p = el_ex_match::match_borrow_source(e, vars, subj);
+                inner_p = el_types::with_deps(el_types::base(ft), if sroot_p >= 0 { [sroot_p] } else { [] });
+                ft = if ft is TyOptional { ir::TyOptional { inner: inner_p } } else { inner_p };
+              } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
                 // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                 // root where the subject is read in place (`match_borrow_source`).
                 sroot = el_ex_match::match_borrow_source(e, vars, subj);
@@ -1859,7 +1865,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   // integer?)`) is no conversion: it stands, and the match joins it (`join_tuple_arms`).
   if el_types::base(x.tp) is TyTuple && el_types::base(expected) is TyTuple {
     tj = el_ex_if::join_tuple_arms(e, expected, x.tp);
-    if tj != null && el_types::is_equal(e, tj!, expected) {
+    if tj != null {
       return x;
     }
   }

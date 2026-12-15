@@ -1,3 +1,2 @@
 uncarried	0
 port	lib/loft_cgen/src/cgen_fnval.loft
-registered	@FR-I-Break	The port refuses a function value whose function has a #break parameter: dispatch_arm answers "a function value … with a hidden … buffer" for the hidden __brk_ flag.

@@ -2137,6 +2137,15 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
     shapes += [shape];
     links += [link];
   }
+  // `@FR-I-Break` — each parameter the type writes `#break` takes the caller's flag, a
+  // `&boolean` the IR appends right after the visible arguments.
+  bshape = cgen_types::ctype(ir::TyBoolean) ?? "";
+  for p in params {
+    if (match cgen_types::base(opt_names::peel_link(p)) { TyIterator { step: _, inner: _, keeps } => (keeps & 4) != 0, _ => false }) {
+      shapes += [bshape];
+      links += [true];
+    }
+  }
   if len(args) < len(shapes) {
     refuse(w, "a call through a function value with arguments left out");
     return none();
@@ -2146,10 +2155,11 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
   mode_nums: vector<integer> = [];
   // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) — the last
   // reaches each function through its place twin (`twin_name`).
+  flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
   for s in shapes {
     i = s#index;
     if links[i]! {
-      pa = place_arg(x, w, args[i]!, params[i]!, ind);
+      pa = place_arg(x, w, args[i]!, if i < len(params) { params[i]! } else { flag_tp }, ind);
       if w.why != "" {
         return none();
       }

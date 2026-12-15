@@ -601,6 +601,12 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, at: int
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
   _ = st;
   if inner != null && !is_addressable_syn(cx.p, inner) {
+    pos = el::pos_at(cx, at);
+    for dg in cx.diags.entries {
+      if dg.level == diagnostics::DG_ERROR && dg.file == pos.file && dg.line == pos.line && dg.message.contains("a `&` to a tuple names a place") {
+        return;
+      }
+    }
     el::diag_error(cx, at, "`&` requires an addressable operand (variable, field, or element)");
   }
 }
@@ -2806,6 +2812,10 @@ pub fn refuse_building_a_name_only_type(e: el::El, d_nr: integer, at: integer) -
 }
 
 pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at: integer) -> boolean {
+  if e.skip_next_vis {
+    e.skip_next_vis = false;
+    return false;
+  }
   if e.first_pass || d_nr < 0 {
     return false;
   }
@@ -2819,6 +2829,9 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
   lib = library_of(owner.position.file);
   shown = def.name;
   if kind == "field" || kind == "literal-field" || kind == "pattern-field" || kind == "key" {
+    if !owner.pub_visible && (kind == "literal-field" || kind == "pattern-field") {
+      return false;
+    }
     if kind == "literal-field" && def.def_type != el::DT_ENUM_VALUE {
       return false;
     }
@@ -2852,4 +2865,38 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
     return false;
   }
   false
+}
+
+// Reject duplicate index declarations (`@FR-Col-Group`, `@FR-L-Null`, loft#1428).
+pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir::TypeT, at: integer) {
+  match el_types::base(a_type) {
+    TyIndex { n: elem, keys } => {
+      for prev in el::def(e, d_nr).attributes {
+        if prev.name == a_name {
+          break;
+        }
+        match el_types::base(prev.typedef[0] ?? ir::TyVoid) {
+          TyIndex { n: o_elem, keys: o_keys } => {
+            if o_elem == elem && len(o_keys) == len(keys) {
+              same = true;
+              for k in keys {
+                ok = o_keys[k#index]!;
+                if ok.name != k.name || ok.asc != k.asc {
+                  same = false;
+                }
+              }
+              if same {
+                spelled = [for k in keys { if k.asc { k.name } else { "-{k.name}" } }].join(",");
+                shown = "index<{el::def(e, elem).name}[{spelled}]>";
+                el::diag_error(e, at, "'{a_name}' and '{prev.name}' are both '{shown}' in the same structure — two indexes cannot share records, because an index keeps its tree links in a field of the record and one field of links cannot hold two trees. Give the second route a different kind ('hash' or 'sorted' over the same records), or index a different key");
+                return;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
 }

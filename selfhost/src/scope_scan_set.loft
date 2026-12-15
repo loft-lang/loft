@@ -651,7 +651,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       all_c = true;
       if !is_loop_view {
         for d in scope_fn::deps(f, v) {
-          if d != mat_c! && !scope_fn::has(c_deps, d) {
+          if d != mat_c! && !scope_fn::has(c_deps, d) && (env_variable("LOFT_NO_OTHER_BIND_DEP") != null || scope_fn::reads_var(unspanned, d)) {
             all_c = false;
           }
         }
@@ -1648,6 +1648,26 @@ fn scope_in_chain(s: scope_scan::Scopes, sc: integer) -> boolean {
 // the local; where the local is inner-scoped and the buffer the function's, it takes @P378(a)'s
 // answer (`witness_buffer`), so the local's free declines while the two alias.
 fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: integer, rhs: ir::Node, at_bind: boolean, f: ir::Function) {
+  if at_bind && env_variable("LOFT_NO_LINKED_LITERAL_MOVE") == null {
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyRefVar { inner: rvi } => {
+        rv_rec = match scope_fn::base(rvi) {
+          TyReference { n: rtd } => rtd >= 0 && rtd < len(b.data.definitions) && !b.data.definitions[rtd]!.name.starts_with("__tuple<"),
+          TyEnum { is_ref: rver } => rver,
+          _ => false
+        };
+        if rv_rec && !scope_fn::link_set_repoints(b, f, v, rhs) {
+          av0 = scope_backings::construction_work_ref(scope_fn::unspan(rhs), f);
+          if av0 >= 0 && av0 != v {
+            s.moved_local = ov;
+            s.moved_av = av0;
+            return;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   if !scope_fn::is_record(scope_fn::tp(f, v)) {
     return;
   }
@@ -1680,7 +1700,8 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
     if !scope_in_chain(s, av_scope) {
       continue;
     }
-    if v_scope <= av_scope {
+    linked_move = (scope_fn::has(s.linked_moves, ov) || scope_fn::has(s.linked_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av;
+    if v_scope <= av_scope && !linked_move {
       scope_scan::put_if_absent(s.literal_buffer, av, v);
     } else if (scope_fn::has(s.literal_moves, ov) || scope_fn::has(s.literal_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av {
       if at_bind {
@@ -2053,10 +2074,14 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
-      if binds::is_loft_defined(d) || d.name.starts_with("Op") {
+      if (binds::is_loft_defined(d) && !d.returned_ref) || d.name.starts_with("Op") {
         return -1;
       }
-      for dep in scope_fn::depend(d.returned[0] ?? ir::TyVoid) {
+      rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
+      if len(rdeps) == 0 && d.returned_ref {
+        rdeps = [0];
+      }
+      for dep in rdeps {
         if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {
           continue;
         }

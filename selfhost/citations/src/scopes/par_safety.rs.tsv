@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/el_ex_match.loft
+registered	@C203	unannotated __loop_check is admitted as pure by def.purity == 0 in walk_sub_rule_pure	selfhost/src/el_ex_match.loft
+registered	@I60	scope and purity checks live across the scope_* and el_* modules	selfhost/src/el_ex_match.loft

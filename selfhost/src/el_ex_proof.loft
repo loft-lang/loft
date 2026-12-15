@@ -10,6 +10,7 @@ use el_ir;
 use el_vars;
 use el_convert;
 use el_ex_vector;
+use el_head_cells;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,
@@ -217,6 +218,12 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
     },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
+      if nm == "OpRefFromChildRec" {
+        hv0 = el_head_cells::head_cell_slot_var(e, vars, test);
+        if hv0 >= 0 {
+          return [DivProof { v: hv0, then: true }];
+        }
+      }
       if nm == "OpEqInt" && len(args) == 2 && is_zero(args[1]!) {
         tagged = tag_read_of(e, args[0]!);
         if tagged >= 0 && is_nullable_wrapper(e, el_vars::tp(vars, tagged)) {
@@ -225,9 +232,9 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       }
       if len(args) == 2 && (starts_with(nm, "OpEq") || starts_with(nm, "OpNe")) {
         for side in [0, 1] {
-          match el_ir::unspan(args[side]!) {
-            NdVar { n } => { if from_null(e, args[1 - side]!) { return [DivProof { v: n, then: starts_with(nm, "OpNe") }]; } },
-            _ => {}
+          hv = el_head_cells::head_cell_slot_var(e, vars, args[side]!);
+          if hv >= 0 && from_null(e, args[1 - side]!) {
+            return [DivProof { v: hv, then: starts_with(nm, "OpNe") }];
           }
         }
         return [];
@@ -241,9 +248,11 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       if nm != "OpRefIsNull" && nm != "OpVectorIsNull" && !starts_with(nm, "OpConvBoolFrom") {
         return [];
       }
-      match el_ir::unspan(args[0]!) {
-        NdVar { n } => [DivProof { v: n, then: starts_with(nm, "OpConvBoolFrom") }],
-        _ => []
+      hv1 = el_head_cells::head_cell_slot_var(e, vars, args[0]!);
+      if hv1 >= 0 {
+        [DivProof { v: hv1, then: starts_with(nm, "OpConvBoolFrom") }]
+      } else {
+        []
       }
     },
     _ => []

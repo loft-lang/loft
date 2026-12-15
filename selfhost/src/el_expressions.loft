@@ -112,7 +112,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       // (A `match` tail is its arms' `if` chain behind the subject's hold: each arm builds into
       // the same record.)
-      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox") || len(ab.operators) == 0 {
+      if !(ab.name == "block" || ab.name == "scalar_match" || ab.name == "match" || ab.name == "tuple_unbox" || ab.name == "ncc") || len(ab.operators) == 0 {
         return null;
       }
       r = boxed_tail_into(e, vars, el_ir::last(ab.operators), w, td);
@@ -127,8 +127,9 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   }
   def = el::def(e, td);
   members: vector<ir::Node> = [];
+  stash_ops: vector<ir::Node> = [];
   from_var = n is NdVar;
-  match n {
+  match el_ir::unspan(n) {
     NdTuple { items } => { members = items; },
     NdVar { n: tv } => {
       match el_vars::tp(vars, tv) {
@@ -140,12 +141,49 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         _ => {}
       }
     },
+    NdCallRef { var: fv, args: _ } => {
+      if fv >= 0 && fv < len(vars.vars) {
+        match el_types::base(el_vars::tp(vars, fv)) {
+          TyFunction { result } => match el_types::base(result) {
+            TyTuple { elems } => {
+              tup_tp = ir::TyTuple { elems: elems };
+              tmp = el_vars::work_ref(vars, tup_tp);
+              if !e.first_pass {
+                el_vars::set_var_type(vars, tmp, tup_tp);
+              }
+              stash_ops += [el_ir::v_set(tmp, n)];
+              for m in elems {
+                members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+              }
+            },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
+    },
+    NdCall { def_nr: scd, args: _ } => {
+      if !e.first_pass && scd >= 0 && scd < len(e.b.data.definitions) {
+        match el_types::base(el::def(e, scd).returned[0] ?? ir::TyVoid) {
+          TyTuple { elems } => {
+            tup_tp = ir::TyTuple { elems: elems };
+            tmp = el_vars::work_ref(vars, tup_tp);
+            el_vars::set_var_type(vars, tmp, tup_tp);
+            stash_ops += [el_ir::v_set(tmp, n)];
+            for m in elems {
+              members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+            }
+          },
+          _ => {}
+        }
+      }
+    },
     _ => {}
   }
   if len(members) == 0 || len(members) != len(def.attributes) {
     return null;
   }
-  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: def.known_type }])];
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: def.known_type }])] + stash_ops;
   for m in members {
     full = def.attributes[m#index]!.typedef[0] ?? ir::TyVoid;
     mt = el_types::base(full);
@@ -493,7 +531,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // (A tail `if` whose arms both leave — a bind that never arrived, `@FR-C-Never` — joins
       // nothing.)
       joins = (tl is NdIf && !diverges(tl) && !match_arms_diverge(tl)) || match tl { NdBlock { block: tb } => tb[0].name == "vector_match" || tb[0].name == "stream match", _ => false };
-      late_match = tl is NdIf && if_tail_yields_text(tl) && !def_has_attr_prefix(dd, "___acc");
+      late_match = if_tail_yields_text(tl) && !def_has_attr_prefix(dd, "___acc");
       if !e.first_pass && !was_null_tail && joins && !late_match && el_types::base(b.tp) is TyText && len(el_types::deps(el_types::base(b.tp))) > 0 {
         el::refuse(e, "a text `if` or vector match at a text function's tail, answered through an accumulator");
       }
@@ -924,7 +962,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (The first pass's element read is not built yet: the projection test of `mv_tail` decides.)
   // (On the second pass a slot rooted at a local, or read off a call's answer — named first,
   // `enum_slot_name`.)
-  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || match el_ir::unspan(raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, raw_tail(code)) >= 0 && !vars.vars[place_root(e, raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
+  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || enum_view_local_tail(e, vars, code, result) || match el_ir::unspan(raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, raw_tail(code)) >= 0 && !vars.vars[place_root(e, raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
   vars.mv_tail = mv_tail && rb >= 0 && !lambda && expr_tail && mv_result;
   if !(el_types::base(result) is TyVector) {
     vars.ret_src = raw_tail(code);
@@ -1858,7 +1896,7 @@ fn reads_call_temp(e: el::El, vars: el_vars::Vars, ts: integer, body_tp: ir::Typ
 // `MaterializeView`, and as no work ref can be a struct enum's buffer the reserved buffer is
 // bound and takes the copy (`Bind`, the work ref substituted out).
 fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> boolean {
-  if el_types::struct_enum_def(result) < 0 || result is TyOptional {
+  if el_types::struct_enum_def(result) < 0 {
     return false;
   }
   match el_ir::unspan(raw_tail(code)) {
@@ -2447,12 +2485,12 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       // (loft#2286, loft#1616: on the second pass a pooled `__work_N` is promoted only where the
       // first pass promoted it — its number follows the pool, not the role — and another
       // compiler temp only where the first pass published no hidden text buffer.)
-      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && ((pa.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa }]) > 0) {
+      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && match pa.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti } => el_types::base(pti) is TyText, _ => false } { pa }]) > 0) {
         continue;
       }
       // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
       // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
-      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
+      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && match pa2.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti2 } => el_types::base(pti2) is TyText, _ => false } { pa2 }]) > 0 {
         continue;
       }
       na = el::attribute(nm, stack);
@@ -2474,7 +2512,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
     held = false;
     for ha in el::def(e, d).attributes {
-      if ha.hidden && (ha.typedef[0]) is TyRefVar && own::attr_label(ha) != "__work_ret" {
+      if ha.hidden && (match ha.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) && own::attr_label(ha) != "__work_ret" {
         held = true;
       }
     }
@@ -4039,6 +4077,15 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
           ops += [op];
         }
         bl.operators = ops;
+      }
+      if !e.first_pass && len(vars.head_vars) > 0 {
+        hpre: vector<ir::Node> = [];
+        for hv in vars.head_vars {
+          hcell = vars.head_cells[hv#index]!;
+          hkt = el::def(e, hcell).known_type;
+          hpre += [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: hkt }])];
+        }
+        bl.operators = hpre + bl.operators;
       }
       // Each promoted text parameter's shadow is seeded from the parameter, ahead of the work
       // texts (`finish_body`'s `promoted_text_args`).

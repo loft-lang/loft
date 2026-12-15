@@ -187,7 +187,9 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     }
   }
   s.null_led_first = null_led_first_binds_in(b, orig_code);
-  s.literal_moves = literal_moves_in(b, orig_code, orig_vars, s.null_led_first);
+  lm = literal_moves_in(b, orig_code, orig_vars, s.null_led_first);
+  s.literal_moves = lm.moves;
+  s.linked_moves = lm.linked;
   callref_join_bases_in(s, b, orig_code, s.callref_join_bases);
   s.views_to_materialise = scope_view_walk::collect_views_to_materialise(b, orig_code, orig_vars, ops.disturbed);
   // `LOFT_TRACE_DISTURB=1` — each view the walk copies, and the container a disturbance reached
@@ -313,7 +315,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` parameter is re-pointed to lives for the whole
   // function.
   slot_cells: vector<integer> = [];
-  collect_slot_cells(s, orig_code, function, slot_cells);
+  collect_slot_cells(s, b, orig_code, function, slot_cells);
   for c in slot_cells {
     scope_scan::set_scope_of(s, c, 0);
     s.var_order += [c];
@@ -1041,12 +1043,17 @@ fn led_by(nulls: vector<integer>, here: vector<integer>) -> boolean {
   false
 }
 
+pub struct LiteralMoves {
+  pub moves: vector<integer>,
+  pub linked: vector<integer>
+}
+
 // The record locals a scope moves a literal's store into:
 // bound two or more times in their FIRST binding (loft#2688: a bind outside the block of the
 // local's first bind is another binding, `@FR-B-Scope`; `LOFT_NO_MOVE_PER_BINDING=1` counts every
-// bind of the name), every bind an owning one, so the local owns its store on every path and a
-// literal built for it moves into it (loft#2594).
-pub fn literal_moves_in(b: ir::Bundle, code: ir::Node, f: ir::Function, null_led_first: vector<integer>) -> vector<integer> {
+// bind of the name), every bind an owning one, or bound once and linked by `OpCreateStack`, so the
+// local owns its store on every path and a literal built for it moves into it (loft#2594).
+pub fn literal_moves_in(b: ir::Bundle, code: ir::Node, f: ir::Function, null_led_first: vector<integer>) -> LiteralMoves {
   any = false;
   for v in 0..scope_fn::count(f) {
     if literal_candidate(f, v) {
@@ -1054,18 +1061,31 @@ pub fn literal_moves_in(b: ir::Bundle, code: ir::Node, f: ir::Function, null_led
     }
   }
   if !any {
-    return [];
+    return LiteralMoves { moves: [], linked: [] };
   }
-  w = LiteralWalk { path: [], next: 0, counts: [], owning: [], firsts: [], per_binding: env_variable("LOFT_NO_MOVE_PER_BINDING") == null };
+  w = LiteralWalk { path: [], next: 0, counts: [], owning: [], firsts: [], linked: [], per_binding: env_variable("LOFT_NO_MOVE_PER_BINDING") == null };
   literal_walk(b, code, f, w);
   out: vector<integer> = [];
+  lout: vector<integer> = [];
+  allow_linked = env_variable("LOFT_NO_LINKED_LITERAL_MOVE") == null;
   for c in w.counts {
     v = c#index;
-    if c >= 2 && w.owning[v]! && !scope_fn::has(null_led_first, v) {
-      out += [v];
+    if c > 0 && w.owning[v]! && !scope_fn::has(null_led_first, v) {
+      if c >= 2 {
+        out += [v];
+      } else if allow_linked && scope_fn::has(w.linked, v) {
+        is_tup = match scope_fn::base(scope_fn::tp(f, v)) {
+          TyReference { n: tdn } => tdn >= 0 && tdn < len(b.data.definitions) && b.data.definitions[tdn]!.name.starts_with("__tuple<"),
+          _ => false
+        };
+        if !is_tup {
+          out += [v];
+          lout += [v];
+        }
+      }
     }
   }
-  out
+  LiteralMoves { moves: out, linked: lout }
 }
 
 // The walk's state: the blocks around the node (`path`, each by the order it was entered), the
@@ -1077,6 +1097,7 @@ struct LiteralWalk {
   counts: vector<integer>,
   owning: vector<boolean>,
   firsts: vector<scope_scan::VarList>,
+  linked: vector<integer>,
   per_binding: boolean
 }
 
@@ -1103,6 +1124,14 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
       }
       if !literal_owning_bind(b, inner, v, f) {
         w.owning[v] = false;
+      }
+    },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpCreateStack" && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) {
+        NdVar { n: lv } => if literal_candidate(f, lv) && !scope_fn::has(w.linked, lv) {
+          w.linked += [lv];
+        },
+        _ => {}
       }
     },
     _ => {}
@@ -1210,11 +1239,11 @@ fn has_block(n: ir::Node, nm: text) -> boolean {
   false
 }
 
-// `Set(p, OpCreateStack(Var(c)))` with `p` a parameter and `c` a compiler cell.
-fn collect_slot_cells(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, out: vector<integer>) {
+// `Set(p, OpCreateStack(Var(c)))` with `p` a parameter or local slot link and `c` a compiler cell.
+fn collect_slot_cells(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n {
     NdSet { var: p, inner } => {
-      if scope_fn::is_argument(f, p) {
+      if scope_fn::is_argument(f, p) || binds::slot_link_def(b, scope_fn::tp(f, p)) != null {
         match scope_fn::unspan(inner) {
           NdCall { def_nr, args } => if def_nr == s.ops.create_stack && len(args) == 1 {
             match args[0]! {
@@ -1231,7 +1260,7 @@ fn collect_slot_cells(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, out: 
     _ => {}
   }
   for c in scope_fn::children(n) {
-    collect_slot_cells(s, c, f, out);
+    collect_slot_cells(s, b, c, f, out);
   }
 }
 

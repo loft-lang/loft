@@ -175,7 +175,7 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
     },
     // Argument by argument and the result (including `-> &` place-return bit), whatever the value carries or holds `const`.
     TyFunction { args: fa, result: ra, consts: ca } => match b {
-      TyFunction { args: fb, result: rb, consts: cb } => ((ca >> 32) & 1) == ((cb >> 32) & 1) && len(fa) == len(fb) && all_equal(e, fa, fb) && is_equal(e, ra, rb),
+      TyFunction { args: fb, result: rb, consts: cb } => ((ca >> 32) & 1) == ((cb >> 32) & 1) && len(fa) == len(fb) && fn_args_equal(e, fa, fb) && is_equal(e, ra, rb),
       _ => false
     },
     TyIterator { step: sa, inner: ia } => match b {
@@ -187,7 +187,7 @@ pub fn is_equal(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
-// port: `ConstParams::stands_for` (loft#1540) — may a function of type `have` stand where
+// May a function of type `have` stand where
 // the slot's function type `want` is expected?  Every parameter `want` promises `const` is
 // `const` in `have` (bits 0..31 of `consts`), the `&` return agrees (bit 32), and a `const`
 // return stands only where `want` has one (bit 33).  `is_equal` compares the shapes alone, so a
@@ -199,6 +199,23 @@ pub fn fn_stands_for(have: ir::TypeT, want: ir::TypeT) -> boolean {
   pm = (1 << 32) - 1;
   missing = (wc & pm) & (pm - (hc & pm));
   missing == 0 && ((hc >> 32) & 1) == ((wc >> 32) & 1) && (((hc >> 33) & 1) == 0 || ((wc >> 33) & 1) == 1)
+}
+
+pub fn declares_break(t: ir::TypeT) -> boolean {
+  match base(peel_link(t)) {
+    TyIterator { keeps } => (keeps & 4) != 0,
+    _ => false
+  }
+}
+
+fn fn_args_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
+  for x in a {
+    y = b[x#index] ?? ir::TyVoid;
+    if !is_equal(e, x, y) || declares_break(x) != declares_break(y) {
+      return false;
+    }
+  }
+  true
 }
 
 fn all_equal(e: el::El, a: vector<ir::TypeT>, b: vector<ir::TypeT>) -> boolean {
@@ -505,6 +522,10 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     TyVector { inner } => if elem_name(e, inner) == "" { "" } else { "vector<{elem_name(e, inner)}>" },
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
     TyFunction { args: _ } => key_name(e, t),
+    TyTuple { elems } => {
+      td = tuple_def_of(e, elems);
+      if td >= 0 { el::def(e, td).name } else { "" }
+    },
     _ => ""
   }
 }
@@ -793,7 +814,22 @@ pub fn key_bearing_def(e: el::El, c: integer) -> integer {
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
-    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, not_null, assoc, nullable } => {
+    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable } => {
+      if inline_size != null && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_TYPE) {
+        sz_tok = match e.p.nodes[inline_size!] { SInt { at: sat } => sat, _ => at };
+        sz_pos = el::pos_at(e, sz_tok);
+        sz_msg = "`size(…)` is a property of a NAMED type — write it in a `type` alias (`type Small = integer limit(0, 200) size(1);`) and use that name here";
+        already_sz = false;
+        for dg in e.diags.entries {
+          if dg.file == sz_pos.file && dg.line == sz_pos.line && dg.message == sz_msg {
+            already_sz = true;
+            break;
+          }
+        }
+        if !already_sz {
+          el::diag_error(e, sz_tok, sz_msg);
+        }
+      }
       name = ty_name;
       // The types a keyed collection's cursor lambda names, `__cursor_source`, `__cursor_item`
       // and `__cursor_till` (`cursor_lambda`, `@FR-I-Resume`).
@@ -1360,7 +1396,7 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       // (A type variable's placeholder is spelled as its row is registered, `__typevar_<name>`,
       // as `elem_name` spells a bare one: `vector<(__typevar_T#4, __typevar_U#1)>`.)
-      m = match t { TyReference { n, dep } => if n >= 0 && len(dep) == 0 && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
+      m = match t { TyReference { n, dep } => if n >= 0 && !dep.contains(MARKER) && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
     }
     // A narrow integer member is spelled by its range (`integer(0, 255)`).
     if m == "" {
@@ -1370,9 +1406,13 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       m = match t { TyTuple { elems: ie } => { isp = tuple_spelling_e(e, ie, ", "); if isp == "" { "" } else { "({isp})" } }, _ => "" };
     }
-    // A struct-enum member by its enum's name (`(integer, En)`), as `Type::name` spells it.
+    // An enum member by its enum's name (`(integer, En)`), as `Type::name` spells it.
     if m == "" {
-      m = match t { TyEnum { n: sen, is_ref: ser } => if ser && sen >= 0 { el::def(e, sen).name } else { "" }, _ => "" };
+      m = match t { TyEnum { n: sen } => if sen >= 0 { el::def(e, sen).name } else { "" }, _ => "" };
+    }
+    // A nullable member by its inner spelling followed by `?`.
+    if m == "" {
+      m = match t { TyOptional { inner: oi } => { osp = tuple_spelling_e(e, [oi], sep); if osp == "" { "" } else { "{osp}?" } }, _ => "" };
     }
     // A vector member as its type is named (`vector<integer>`).
     if m == "" {
@@ -1413,12 +1453,15 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
     }
   }
   nm = tuple_name(e, elems);
-  d = el::def_nr(e, nm);
+  d = el::source_nr(e, el::STD_SOURCE, nm);
+  if d < 0 {
+    d = el::def_nr(e, nm);
+  }
   if d >= 0 {
     return d;
   }
   d = el::add_def(e, nm, pos, el::DT_STRUCT);
-  e.b.data.definitions[d].source = el::STD_SOURCE;
+  el::make_global(e, d);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
   idx: vector<integer> = [];
   size = 0;
@@ -2433,7 +2476,7 @@ fn boxed_fn_result(e: el::El, t: ir::TypeT) -> ir::TypeT {
           concern = true;
         }
       }
-      td = if concern { tuple_def_of(e, elems) } else { -1 };
+      td = if concern { tuple_def(e, [for m in elems { without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if td < 0 { t } else { ir::TyReference { n: td, dep: [] } }
     },
     _ => t
@@ -2599,4 +2642,21 @@ pub fn on_size_cycle(e: el::El, d: integer) -> boolean {
 
 pub fn element_is_link_word(e: el::El, d: integer) -> boolean {
   d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !starts_with(el::def(e, d).name, "__") && on_size_cycle(e, d)
+}
+
+// `@FR-W-Lit`: whether an expected type reaches past 32-bit signed (`u32` or `i64`).
+pub fn is_wide_expect(t: ir::TypeT) -> boolean {
+  match base(peel_link(t)) {
+    TyInteger { spec } => spec.max > 2147483647,
+    _ => false
+  }
+}
+
+// `@FR-W-Lit`: whether a left operand under `#width 32` widens its binary right operand's literal
+// expectation (`u32`, `i64`, or the full 64-bit `integer` an arithmetic step on one answers).
+pub fn is_wide_operand(t: ir::TypeT) -> boolean {
+  match base(peel_link(t)) {
+    TyInteger { spec } => spec.max > 2147483647 || (spec.forced_size == 0 && spec.min == -2147483647 && spec.max == 2147483647),
+    _ => false
+  }
 }

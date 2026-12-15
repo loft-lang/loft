@@ -64,13 +64,16 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
   ft0 = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
   inner0 = match ft0 { TyVector { inner: vi0 } => vi0, _ => ir::TyReference { n: el_types::keyed_elem(ft0), dep: [] } };
   prev_fv_eh = vars.enum_hint;
+  prev_fv_wlo = vars.wide_lit_ok;
   vars.enum_hint = match el_types::peel_link(inner0) {
     TyEnum { n: ven } => ven,
     TyReference { n: vrn } => if vrn >= 0 && el::def(e, vrn).def_type == el::DT_ENUM { vrn } else { -1 },
     _ => -1
   };
+  vars.wide_lit_ok = el_types::is_wide_expect(inner0);
   res = field_vector_inner(e, vars, v, r, d, fname, n);
   vars.enum_hint = prev_fv_eh;
+  vars.wide_lit_ok = prev_fv_wlo;
   res
 }
 
@@ -228,7 +231,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       SStructLit { name: ln, member: lm, base: lb } => if lb == null { el::qualified_def(e, ln, lm) } else { -1 },
       _ => -1
     };
-    if !vars.hint_declined && ird >= 0 && e.p.nodes[it] is SStructLit && lit_d == ird {
+    if !vars.hint_declined && ird >= 0 && e.p.nodes[it] is SStructLit && (lit_d == ird || (el::def(e, ird).instance_of >= 0 && lit_d == el::def(e, ird).instance_of)) {
       fs: vector<integer> = [];
       match e.p.nodes[it] {
         SStructLit { name: qn, member, fields: lf, base } => {
@@ -567,6 +570,22 @@ pub fn hands_to_call(e: el::El, n: ir::Node, v: integer) -> boolean {
   }
 }
 
+// The generic-instance target type a literal or template-qualified variant standing in a place of
+// type `tp` inherits (loft#2731, `@FR-G-Type`), or `TyVoid` when `tp` names no generic instance.
+pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
+  if is_nullable_wrapper(e, tp) {
+    pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(tp));
+    if pay >= 0 && el::def(e, pay).instance_of >= 0 {
+      return ir::TyOptional { inner: ir::TyReference { n: pay, dep: [] } };
+    }
+  }
+  match el_types::base(tp) {
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).instance_of >= 0 { tp } else { ir::TyVoid },
+    TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).instance_of >= 0 { tp } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
 // What a struct literal builds: a struct, or an enum's struct variant (a record whose `enum`
 // field, left out of every literal, is written its ordinal as an omitted field's default).
 pub fn literal_def(e: el::El, d: integer) -> boolean {
@@ -832,7 +851,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
-  object_fresh(e, vars, d, fields, wt)
+  ob = object_fresh(e, vars, d, fields, wt);
+  if !e.first_pass && qual_refused { ex(ir::NdNull, ir::TyUnknown { n: 0 }) } else { ob }
 }
 
 // The fresh-record build of a literal of `d`: on the first pass its fields read, answering the
@@ -908,6 +928,7 @@ pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
       }
       nl!
     },
+    TyTuple { elems } => ir::NdTuple { items: [for m in elems { to_default(e, m) }] },
     _ => {
       el::refuse(e, "an omitted field of this type: {type_kind(t)}");
       ir::NdNull
@@ -1343,7 +1364,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
   // work ref first, named on both passes.
   if len(items) == 0 && len(vts) == len(elems) {
     tv = match el_ir::unspan(val) { NdVar { n: lv } => lv, _ => -1 };
-    if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdBlock) {
+    if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdCallRef || el_ir::unspan(val) is NdBlock || el_ir::unspan(val) is NdIf) {
       tv = el_vars::work_ref(vars, el_types::with_deps(vt, []));
       ops += [el_ir::v_set(tv, val)];
     }
@@ -1363,10 +1384,30 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     mt = el_types::base(m);
     ht = el_types::base(vts[m#index]!);
     rec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
+    sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht);
+    pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
     vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
     fn_fit = mt is TyFunction && ht is TyFunction;
-    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || vec_fit || fn_fit;
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || sen_fit || pen_fit || vec_fit || fn_fit;
     item = items[m#index]!;
+    if (m is TyOptional) && (ht is TyNull) {
+      if mt is TyText {
+        item = el::cl(e, "OpConvTextFromNull", []);
+        fits = true;
+      } else if mt is TyEnum && !el_convert::struct_enum(mt) {
+        pen0 = match mt { TyEnum { n: pen_n } => pen_n, _ => -1 };
+        if pen0 >= 0 {
+          item = ir::NdEnum { ord: 0, tp: el::def(e, pen0).known_type };
+          fits = true;
+        }
+      } else {
+        mnl = el_convert::null_of(e, mt);
+        if mnl != null {
+          item = mnl!;
+          fits = true;
+        }
+      }
+    }
     // `@FR-C-Tuple` over `@FR-C-Num`: an integer member widens into a float one.
     plain_int = match ht { TyInteger { spec: hs } => hs.forced_size == 0 && el_types::narrow_width(hs) == 0, _ => false };
     if mt is TyFloat && plain_int {
@@ -1378,8 +1419,9 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     }
     ta = el::def(e, td).attributes[m#index]!;
     mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
-    if rec_fit {
-      rkt = ir::NdInt { n: el::def(e, struct_ref(e, mt)).known_type };
+    if rec_fit || sen_fit {
+      rkt_d = if rec_fit { struct_ref(e, mt) } else { el_types::struct_enum_def(mt) };
+      rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
       ops += [el::cl(e, "OpCopyRecord", [item, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
     } else if vec_fit {
       mvin2 = match mt { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
@@ -1434,7 +1476,7 @@ pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) 
       if len(dep) > 0 {
         return el::cl(e, "OpSetDbRef", [r, pos, val]);
       }
-      if el::def(e, fd).def_type == el::DT_STRUCT {
+      if el::def(e, fd).def_type == el::DT_STRUCT || el::def(e, fd).def_type == el::DT_ENUM_VALUE {
         k = ir::NdInt { n: el::def(e, fd).known_type };
         return el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, pos, k]), k]);
       }

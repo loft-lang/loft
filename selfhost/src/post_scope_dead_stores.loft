@@ -1,0 +1,1999 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — post-scope `lost-write` diagnostics (`src/use_analysis` + `src/effect_confined`):
+//   1. `warn_dead_stores` (`@FR-B-Copy`, `@FR-F-ParamValue`, loft#1840, loft#1864)
+//   2. `report_lost_field_writes` (`@FR-B-Copy`, `@FR-F-Ret`)
+//   3. `report_writes_dead_after` (`@FR-B-Copy`)
+
+use ir;
+use own;
+use el;
+use el_ir;
+use syntax;
+use diagnostics;
+use scope_fn;
+use scope_pure;
+use scope_pure_reuse;
+use scope_view_walk;
+use opt_vr_disturb;
+use ir_param_value_copy;
+
+fn pure_write_target(nm: text) -> integer {
+  if nm == "OpCopyRecord" {
+    return 1;
+  }
+  if nm.starts_with("OpSet") || nm == "OpDatabase" || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpAppendCopy" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpSliceVector" || nm == "OpSliceView" || nm.starts_with("OpPush") {
+    return 0;
+  }
+  -1
+}
+
+fn pure_own_writes(nm: text) -> vector<integer> {
+  if nm == "OpAdoptVector" {
+    return [0, 1];
+  }
+  tw = scope_pure::text_write_target(nm);
+  if tw >= 0 { [tw] } else { [] }
+}
+
+struct VarDeclPos {
+  name: text,
+  line: integer,
+  col: integer
+}
+
+struct ReadWrite {
+  reads: integer,
+  writes: integer
+}
+
+struct PairU16 {
+  a: integer,
+  b: integer
+}
+
+struct MemoBool {
+  key: integer,
+  val: boolean
+}
+
+struct MemoApart {
+  def_nr: integer,
+  param: integer,
+  val: boolean
+}
+
+struct WrittenParamsMemo {
+  def_nr: integer,
+  vars: vector<integer>
+}
+
+struct FieldWriteSite {
+  off: integer,
+  has_pos: boolean,
+  file: text,
+  line: integer,
+  col: integer
+}
+
+struct FieldUsesState {
+  v: integer,
+  copied: boolean,
+  has_cur: boolean,
+  cur: ir::Position,
+  line: integer,
+  written: vector<FieldWriteSite>,
+  read: vector<integer>,
+  whole: boolean
+}
+
+struct LostSite {
+  has_pos: boolean,
+  file: text,
+  line: integer,
+  col: integer
+}
+
+struct PathLiveState {
+  v: integer,
+  group: vector<integer>,
+  mat: vector<integer>,
+  vs_copies: vector<integer>,
+  breaks: vector<boolean>,
+  continues: vector<boolean>,
+  has_span: boolean,
+  span: ir::Position,
+  line: integer,
+  lost: vector<LostSite>,
+  has_reach: boolean,
+  reach: vector<integer>
+}
+
+fn def_name(b: ir::Bundle, op: integer) -> text {
+  if op < 0 || op >= len(b.data.definitions) {
+    return "";
+  }
+  b.data.definitions[op]!.name
+}
+
+// OpSets::frees + drop_functions
+fn releases_first_arg(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRefOrHandUp" || nm == "OpFreeText" || nm == "OpFreeStack" || nm.starts_with("n___drop_")
+}
+
+// projection_ops
+fn is_proj_op(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  own::is_projection_op(b, op) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable" || nm == "OpGetDbRef" || nm == "OpWalkVec"
+}
+
+// is_length_op_name
+fn is_length_op(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  (nm.starts_with("t_") && nm.ends_with("_len")) || nm == "OpLengthVector" || nm == "OpLengthHash" || nm == "OpLengthIndex" || nm == "OpLengthSorted" || nm == "OpLengthSpatial" || nm == "OpLengthTrie"
+}
+
+// OpSets::write_first_arg
+fn is_write_first_arg(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  starts_with(nm, "OpSet")
+    || starts_with(nm, "OpPush")
+    || starts_with(nm, "OpAppendStack")
+    || starts_with(nm, "OpClearStack")
+    || starts_with(nm, "OpFormat")
+    || nm == "OpNewRecord"
+    || nm == "OpNewRecordNP"
+    || nm == "OpAppendCopy"
+    || nm == "OpAppendVector"
+    || nm == "OpSliceVector"
+    || nm == "OpKeepVectorRange"
+    || nm == "OpPrependVector"
+    || nm == "OpAppendTextBytes"
+    || nm == "OpKeepRange"
+    || nm == "OpAppendText"
+    || nm == "OpAppendCharacter"
+    || nm == "OpClearVector"
+    || nm == "OpClearText"
+    || nm == "OpClearKeyed"
+    || nm == "OpFillKeyed"
+    || nm == "OpHashAdd"
+    || nm == "OpHashRemove"
+    || nm == "OpInsertVector"
+    || nm == "OpRemoveVector"
+    || nm == "OpReverseVector"
+    || nm == "OpSortVector"
+    || nm == "OpFinishRecord"
+    || nm == "OpAdoptChildRec"
+    || nm == "OpMoveChildRec"
+    || nm == "OpChildRecInPlace"
+    || nm == "OpDemoteRec"
+}
+
+// is_setter
+fn is_setter(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  starts_with(nm, "OpSet")
+    || nm == "OpAdoptChildRec"
+    || nm == "OpMoveChildRec"
+    || nm == "OpChildRecInPlace"
+    || nm == "OpDemoteRec"
+}
+
+fn is_fill_dest(b: ir::Bundle, op: integer) -> boolean {
+  nm = def_name(b, op);
+  nm == "OpPreAllocVector" || nm == "OpFinishRecord" || nm == "OpAppendText" || nm == "OpAppendCharacter" || starts_with(nm, "OpFormat")
+}
+
+fn copy_fill_dest(b: ir::Bundle, op: integer) -> integer {
+  nm = def_name(b, op);
+  if nm == "OpReplaceVector" { return 0; }
+  if nm == "OpReplaceKeyed" { return 1; }
+  -1
+}
+
+fn is_value_struct_local(b: ir::Bundle, tp: ir::TypeT) -> boolean {
+  match scope_fn::base(tp) {
+    TyReference { n } => n >= 0 && n < len(b.data.definitions) && b.data.definitions[n]!.value_struct,
+    _ => false
+  }
+}
+
+fn is_mat_or_copy(f: ir::Function, mat: vector<integer>, v: integer) -> boolean {
+  if v < 0 || v >= scope_fn::count(f) {
+    return false;
+  }
+  vr = f.variables[v]!;
+  vr.copy_bound || vr.materialised || (v < len(mat) && mat[v]! >= 0)
+}
+
+// place_root
+fn place_root(b: ir::Bundle, node: ir::Node) -> integer {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => n,
+    NdTupleGet { var } => var,
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if (is_proj_op(b, def_nr) || starts_with(nm, "OpGet") || nm == "OpRefFromChildRec" || nm == "OpVarRef" || nm == "OpCreateStack") && len(args) > 0 {
+        place_root(b, args[0]!)
+      } else {
+        -1
+      }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 { place_root(b, ops[-1]!) } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+fn projection_root(b: ir::Bundle, rhs: ir::Node) -> integer {
+  u = el_ir::unspan(rhs);
+  if u is NdVar {
+    return -1;
+  }
+  place_root(b, u)
+}
+
+fn compute_vs_copies(b: ir::Bundle, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  n = scope_fn::count(f);
+  for v in 0..n {
+    lbl = scope_fn::fn_label(f, v);
+    if starts_with(lbl, "__vs_src_") {
+      parsed = lbl[9..len(lbl)] as integer ?? -1;
+      if parsed >= 0 && !out.contains(parsed) {
+        out += [parsed];
+      }
+    }
+    if ir_param_value_copy::param_copy_of(b, f, v) >= 0 && !out.contains(v) {
+      out += [v];
+    }
+    // Pre-scope `b_lint` value-struct local (before `scope_value_struct` rewrites it)
+    if !scope_fn::is_argument(f, v) && is_value_struct_local(b, scope_fn::tp(f, v)) && !out.contains(v) {
+      out += [v];
+    }
+  }
+  out
+}
+
+fn appended_copy(f: ir::Function, mat: vector<integer>, vs_copies: vector<integer>, v: integer) -> boolean {
+  if v < 0 || v >= scope_fn::count(f) {
+    return false;
+  }
+  f.variables[v]!.user_appended && (is_mat_or_copy(f, mat, v) || vs_copies.contains(v))
+}
+
+fn bump_read(acc: vector<ReadWrite>, v: integer) {
+  if v >= 0 && v < len(acc) {
+    acc[v].reads += 1;
+  }
+}
+
+fn bump_write(acc: vector<ReadWrite>, v: integer) {
+  if v >= 0 && v < len(acc) {
+    acc[v].writes += 1;
+  }
+}
+
+// classify_length_subject
+fn classify_length_subject(b: ir::Bundle, f: ir::Function, mat: vector<integer>, vs_copies: vector<integer>, node: ir::Node, acc: vector<ReadWrite>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => {
+      if appended_copy(f, mat, vs_copies, n) {
+        bump_read(acc, n);
+      }
+    },
+    NdCall { def_nr, args } => {
+      if is_proj_op(b, def_nr) && len(args) > 0 {
+        classify_length_subject(b, f, mat, vs_copies, args[0]!, acc);
+        for k in 1..len(args) {
+          classify_access(b, f, mat, vs_copies, args[k]!, acc);
+        }
+      } else {
+        classify_access(b, f, mat, vs_copies, u, acc);
+      }
+    },
+    _ => classify_access(b, f, mat, vs_copies, u, acc)
+  }
+}
+
+// classify_write_base
+fn classify_write_base(b: ir::Bundle, f: ir::Function, mat: vector<integer>, vs_copies: vector<integer>, node: ir::Node, acc: vector<ReadWrite>, count_target: boolean) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => {
+      if count_target {
+        bump_write(acc, n);
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if (is_proj_op(b, def_nr) || nm == "OpRefFromChildRec") && len(args) > 0 {
+        classify_write_base(b, f, mat, vs_copies, args[0]!, acc, count_target);
+        for k in 1..len(args) {
+          classify_access(b, f, mat, vs_copies, args[k]!, acc);
+        }
+      } else {
+        classify_access(b, f, mat, vs_copies, u, acc);
+      }
+    },
+    _ => classify_access(b, f, mat, vs_copies, u, acc)
+  }
+}
+
+// classify_written_back
+fn classify_written_back(b: ir::Bundle, f: ir::Function, mat: vector<integer>, vs_copies: vector<integer>, node: ir::Node, base: ir::Node, off: ir::Node, acc: vector<ReadWrite>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if len(args) == 2 && starts_with(nm, "OpGet") && el_ir::unspan(args[0]!) == el_ir::unspan(base) && el_ir::unspan(args[1]!) == el_ir::unspan(off) {
+        return;
+      }
+      if starts_with(nm, "Op") && !is_write_first_arg(b, def_nr) {
+        for a in args {
+          classify_written_back(b, f, mat, vs_copies, a, base, off, acc);
+        }
+        return;
+      }
+      classify_access(b, f, mat, vs_copies, u, acc);
+    },
+    _ => classify_access(b, f, mat, vs_copies, u, acc)
+  }
+}
+
+// classify_access (`@FR-B-Copy`, `@FR-F-ParamValue`)
+fn classify_access(b: ir::Bundle, f: ir::Function, mat: vector<integer>, vs_copies: vector<integer>, node: ir::Node, acc: vector<ReadWrite>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => bump_read(acc, n),
+    NdTupleGet { var } => bump_read(acc, var),
+    NdFnRef { var } => bump_read(acc, var),
+    NdTuplePut { var, inner } => {
+      bump_write(acc, var);
+      classify_access(b, f, mat, vs_copies, inner, acc);
+    },
+    NdCallRef { var, args } => {
+      bump_read(acc, var);
+      for a in args {
+        classify_access(b, f, mat, vs_copies, a, acc);
+      }
+    },
+    NdCall { def_nr, args } => {
+      if releases_first_arg(b, def_nr) {
+        return;
+      }
+      nm = def_name(b, def_nr);
+      if nm == "OpDatabase" && len(args) > 0 {
+        v0 = match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        if v0 >= 0 && vs_copies.contains(v0) {
+          for k in 1..len(args) {
+            classify_access(b, f, mat, vs_copies, args[k]!, acc);
+          }
+          return;
+        }
+      }
+      if is_length_op(b, def_nr) && len(args) > 0 {
+        classify_length_subject(b, f, mat, vs_copies, args[0]!, acc);
+        for k in 1..len(args) {
+          classify_access(b, f, mat, vs_copies, args[k]!, acc);
+        }
+        return;
+      }
+      cfd = copy_fill_dest(b, def_nr);
+      if cfd >= 0 && cfd < len(args) {
+        for a in args {
+          if a#index == cfd {
+            classify_write_base(b, f, mat, vs_copies, a, acc, false);
+          } else {
+            classify_access(b, f, mat, vs_copies, a, acc);
+          }
+        }
+        return;
+      }
+      if len(args) > 0 && is_fill_dest(b, def_nr) {
+        pr0 = place_root(b, args[0]!);
+        if pr0 >= 0 && appended_copy(f, mat, vs_copies, pr0) {
+          classify_write_base(b, f, mat, vs_copies, args[0]!, acc, false);
+          for k in 1..len(args) {
+            classify_access(b, f, mat, vs_copies, args[k]!, acc);
+          }
+          return;
+        }
+      }
+      if is_write_first_arg(b, def_nr) && len(args) > 0 {
+        setter = is_setter(b, def_nr);
+        classify_write_base(b, f, mat, vs_copies, args[0]!, acc, setter);
+        prw = place_root(b, args[0]!);
+        param_copy = prw >= 0 && ir_param_value_copy::param_copy_of(b, f, prw) >= 0;
+        for k in 1..len(args) {
+          if setter && param_copy && k >= 2 && len(args) >= 3 {
+            classify_written_back(b, f, mat, vs_copies, args[k]!, args[0]!, args[1]!, acc);
+          } else {
+            classify_access(b, f, mat, vs_copies, args[k]!, acc);
+          }
+        }
+        return;
+      }
+      if nm == "OpCopyRecord" && len(args) >= 2 {
+        classify_access(b, f, mat, vs_copies, args[0]!, acc);
+        elem_write = !(el_ir::unspan(args[1]!) is NdVar);
+        classify_write_base(b, f, mat, vs_copies, args[1]!, acc, elem_write);
+        for k in 2..len(args) {
+          classify_access(b, f, mat, vs_copies, args[k]!, acc);
+        }
+        return;
+      }
+      for a in args {
+        classify_access(b, f, mat, vs_copies, a, acc);
+      }
+    },
+    _ => {
+      for c in scope_fn::children(u) {
+        classify_access(b, f, mat, vs_copies, c, acc);
+      }
+    }
+  }
+}
+
+// dead_store_accesses
+pub fn dead_store_accesses(b: ir::Bundle, body: ir::Node, f: ir::Function, mat: vector<integer>, vs_copies: vector<integer>) -> vector<ReadWrite> {
+  n = scope_fn::count(f);
+  acc: vector<ReadWrite> = [for _ in 0..n { ReadWrite { reads: 0, writes: 0 } }];
+  classify_access(b, f, mat, vs_copies, body, acc);
+  for v in 0..n {
+    if appended_copy(f, mat, vs_copies, v) {
+      acc[v].writes += 1;
+    }
+  }
+  acc
+}
+
+fn collect_view_group_edges(b: ir::Bundle, f: ir::Function, node: ir::Node, binds: &vector<PairU16>, write_backs: &vector<PairU16>, sets: vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: t, inner: rhs } => {
+      if t >= 0 && t < len(sets) {
+        sets[t] += 1;
+      }
+      bv = projection_root(b, rhs);
+      if bv >= 0 && bv != t && t >= 0 && t < scope_fn::count(f) {
+        tp = scope_fn::tp(f, t);
+        if own::heap_def_nr(scope_fn::base(tp)) != null && scope_fn::depend(tp).contains(bv) {
+          binds += [PairU16 { a: t, b: bv }];
+        }
+      }
+    },
+    NdCall { def_nr, args } => {
+      if def_name(b, def_nr) == "OpCopyRecord" && len(args) >= 2 && !(el_ir::unspan(args[1]!) is NdVar) {
+        m = place_root(b, args[0]!);
+        d = place_root(b, args[1]!);
+        if m >= 0 && d >= 0 {
+          write_backs += [PairU16 { a: m, b: d }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_view_group_edges(b, f, c, binds, write_backs, sets);
+  }
+}
+
+fn view_root_of(base: vector<integer>, start: integer) -> integer {
+  v = start;
+  n = len(base);
+  for _ in 0..n + 1 {
+    if v < 0 || v >= n || base[v]! < 0 {
+      break;
+    }
+    v = base[v]!;
+  }
+  v
+}
+
+// with_view_groups (loft#1864)
+fn with_view_groups(b: ir::Bundle, body: ir::Node, f: ir::Function, mat: vector<integer>, acc: vector<ReadWrite>) -> vector<ReadWrite> {
+  n = scope_fn::count(f);
+  binds: vector<PairU16> = [];
+  write_backs: vector<PairU16> = [];
+  sets: vector<integer> = [for _ in 0..n { 0 }];
+  collect_view_group_edges(b, f, body, binds, write_backs, sets);
+  if len(binds) == 0 && len(write_backs) == 0 {
+    return acc;
+  }
+  base: vector<integer> = [for _ in 0..n { -1 }];
+  for p in binds {
+    t = p.a;
+    bv = p.b;
+    if t >= 0 && t < n && sets[t]! == 1 && !scope_fn::is_argument(f, t) && !scope_fn::is_captured(f, t) && !is_mat_or_copy(f, mat, t) {
+      tp = scope_fn::tp(f, t);
+      if !(scope_fn::base(tp) is TyRefVar) && !is_value_struct_local(b, tp) && own::heap_def_nr(scope_fn::base(tp)) != null && scope_fn::depend(tp).contains(bv) {
+        base[t] = bv;
+      }
+    }
+  }
+  internal: vector<integer> = [for _ in 0..n { 0 }];
+  writes: vector<integer> = [for _ in 0..n { 0 }];
+  grouped: vector<boolean> = [for _ in 0..n { false }];
+  for t in 0..n {
+    if base[t]! >= 0 {
+      r = view_root_of(base, t);
+      grouped[r] = true;
+      internal[r] += 1;
+    }
+  }
+  for wb in write_backs {
+    if wb.a >= 0 && wb.a < n && wb.b >= 0 && wb.b < n {
+      r = view_root_of(base, wb.a);
+      if view_root_of(base, wb.b) == r {
+        grouped[r] = true;
+        internal[r] += 1;
+      }
+    }
+  }
+  reads: vector<integer> = [for _ in 0..n { 0 }];
+  for v in 0..n {
+    r = view_root_of(base, v);
+    if grouped[r] {
+      reads[r] += acc[v]!.reads;
+      writes[r] += acc[v]!.writes;
+    }
+  }
+  for r in 0..n {
+    if grouped[r] && base[r]! < 0 {
+      rem = reads[r]! - internal[r]!;
+      acc[r].reads = if rem > 0 { rem } else { 0 };
+      acc[r].writes = writes[r]!;
+    }
+  }
+  acc
+}
+
+fn bound_only_to_null_walk(b: ir::Bundle, node: ir::Node, v: integer, any_set: &boolean, non_null: &boolean) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var, inner } => {
+      if var == v {
+        any_set = true;
+        iu = el_ir::unspan(inner);
+        is_n = (iu is NdNull) || match iu {
+          NdCall { def_nr, args } => len(args) == 0 && (def_name(b, def_nr) == "OpNullRefSentinel" || def_name(b, def_nr) == "OpConvTextFromNull"),
+          _ => false
+        };
+        if !is_n {
+          non_null = true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    bound_only_to_null_walk(b, c, v, any_set, non_null);
+  }
+}
+
+fn bound_only_to_null(b: ir::Bundle, body: ir::Node, v: integer) -> boolean {
+  any_set = false;
+  non_null = false;
+  bound_only_to_null_walk(b, body, v, any_set, non_null);
+  any_set && !non_null
+}
+
+fn is_synth_buffer_label(lbl: text) -> boolean {
+  starts_with(lbl, "__vdb") || starts_with(lbl, "__ref") || starts_with(lbl, "__kvb") || starts_with(lbl, "__lift") || starts_with(lbl, "__work")
+}
+
+fn copies_a_parameter(f: ir::Function, v: integer, base: integer) -> boolean {
+  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !(scope_fn::base(scope_fn::tp(f, base)) is TyRefVar) && v != base && (scope_fn::base(scope_fn::tp(f, v)) is TyVector || scope_fn::is_keyed(scope_fn::tp(f, v)))
+}
+
+fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<integer>, v: integer) -> boolean {
+  tp = scope_fn::tp(f, v);
+  if is_mat_or_copy(f, mat, v) || is_value_struct_local(b, tp) {
+    return true;
+  }
+  ow = own::ownership_of(b, own::ops_of(b), d_nr, ir::NdVar { n: v });
+  match ow {
+    Owned => true,
+    Unknown => true,
+    Borrowed { base } => base == v || (base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base))) || copies_a_parameter(f, v, base),
+    Join { base } => base == v || (base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base))) || copies_a_parameter(f, v, base)
+  }
+}
+
+// collect_arg_roots & arg_roots
+fn collect_arg_roots(b: ir::Bundle, arg: ir::Node, env: vector<ir::Node>, depth: integer, out: &vector<integer>) {
+  if depth > 16 {
+    return;
+  }
+  u = el_ir::unspan(arg);
+  match u {
+    NdVar { n } => {
+      found = -1;
+      k = len(env) - 1;
+      #decreases k + 1
+      while k >= 0 {
+        match el_ir::unspan(env[k]!) {
+          NdSet { var: t, inner } => if t == n {
+            found = k;
+            break;
+          },
+          _ => {}
+        }
+        k -= 1;
+      }
+      if found >= 0 {
+        match el_ir::unspan(env[found]!) {
+          NdSet { inner } => collect_arg_roots(b, inner, env, depth + 1, out),
+          _ => {}
+        }
+      } else if !out.contains(n) {
+        out += [n];
+      }
+    },
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if is_proj_op(b, def_nr) && len(args) > 0 {
+        collect_arg_roots(b, args[0]!, env, depth + 1, out);
+      } else if len(args) == 1 && (nm == "OpCreateStack" || nm == "OpVarRef") {
+        collect_arg_roots(b, args[0]!, env, depth + 1, out);
+      }
+    },
+    NdIf { t, f } => {
+      collect_arg_roots(b, t, env, depth + 1, out);
+      collect_arg_roots(b, f, env, depth + 1, out);
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        next_env = env + items[..len(items) - 1];
+        before = len(out);
+        last = items[-1]!;
+        collect_arg_roots(b, last, next_env, depth + 1, out);
+        if len(out) == before {
+          match el_ir::unspan(last) {
+            NdCall { args } => if len(args) > 0 {
+              match el_ir::unspan(args[0]!) {
+                NdVar { n: tv } => { out += [tv]; },
+                _ => {}
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        next_env = env + ops[..len(ops) - 1];
+        collect_arg_roots(b, ops[-1]!, next_env, depth + 1, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_arg_roots(b, arg, [], 0, out);
+  out
+}
+
+fn find_field_written_vars_walk(b: ir::Bundle, node: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr, args } => {
+      nm = def_name(b, def_nr);
+      if is_write_first_arg(b, def_nr) && len(args) > 0 {
+        r = place_root(b, args[0]!);
+        if r >= 0 && !out.contains(r) {
+          out += [r];
+        }
+      } else if (nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup") && len(args) >= 2 {
+        r2 = place_root(b, args[1]!);
+        if r2 >= 0 && !out.contains(r2) {
+          out += [r2];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    find_field_written_vars_walk(b, c, out);
+  }
+}
+
+// links_reach_their_places
+fn links_reach_their_places(f: ir::Function, written: &vector<integer>) {
+  n = scope_fn::count(f);
+  for _ in 0..n + 2 {
+    to_add: vector<integer> = [];
+    for v in written {
+      if v >= 0 && v < n && !scope_fn::is_argument(f, v) {
+        vr = f.variables[v]!;
+        is_gen = !vr.user_named && (vr.made || starts_with(vr.name, "_"));
+        is_lnk = is_gen || vr.amp_link || vr.was_loop_var || (scope_fn::base(scope_fn::tp(f, v)) is TyRefVar);
+        if is_lnk {
+          for dv in scope_fn::depend(scope_fn::tp(f, v)) {
+            if dv >= 0 && dv < n && !written.contains(dv) && !to_add.contains(dv) {
+              to_add += [dv];
+            }
+          }
+        }
+      }
+    }
+    if len(to_add) == 0 {
+      break;
+    }
+    written += to_add;
+  }
+}
+
+fn lookup_written_memo(memo: vector<WrittenParamsMemo>, d: integer) -> integer {
+  for m in memo {
+    if m.def_nr == d {
+      return m#index;
+    }
+  }
+  -1
+}
+
+fn collect_onward_param_calls(b: ir::Bundle, f: ir::Function, node: ir::Node, out: &vector<PairU16>, callees: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: c, args } => {
+      if !starts_with(def_name(b, c), "Op") {
+        for arg in args {
+          for v in arg_roots(b, arg) {
+            if v >= 0 && v < scope_fn::count(f) && scope_fn::is_argument(f, v) {
+              callees += [c];
+              out += [PairU16 { a: arg#index, b: v }];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_onward_param_calls(b, f, ch, out, callees);
+  }
+}
+
+// callee_written_params
+pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<WrittenParamsMemo>, visiting: vector<integer>) -> vector<integer> {
+  mi = lookup_written_memo(memo, callee);
+  if mi >= 0 {
+    return memo[mi]!.vars;
+  }
+  if callee < 0 || callee >= len(b.data.definitions) || visiting.contains(callee) {
+    return [];
+  }
+  def = b.data.definitions[callee]!;
+  body = def.code[0] ?? ir::NdNull;
+  if el_ir::unspan(body) is NdNull {
+    return [];
+  }
+  next_vis = visiting + [callee];
+  raw: vector<integer> = [];
+  find_field_written_vars_walk(b, body, raw);
+  links_reach_their_places(def.variables, raw);
+  written: vector<integer> = [];
+  for v in raw {
+    if v >= 0 && v < scope_fn::count(def.variables) && scope_fn::is_argument(def.variables, v) && !(scope_fn::tp(def.variables, v) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, v), "__") {
+      written += [v];
+    }
+  }
+  pairs: vector<PairU16> = [];
+  callees: vector<integer> = [];
+  collect_onward_param_calls(b, def.variables, body, pairs, callees);
+  for p in pairs {
+    c_nr = callees[p#index]!;
+    cw = callee_written_params(b, c_nr, memo, next_vis);
+    if cw.contains(p.a) && !written.contains(p.b) {
+      written += [p.b];
+    }
+  }
+  memo += [WrittenParamsMemo { def_nr: callee, vars: written }];
+  written
+}
+
+fn lookup_bool_memo(memo: vector<MemoBool>, k: integer) -> integer {
+  for m in memo {
+    if m.key == k {
+      return m#index;
+    }
+  }
+  -1
+}
+
+fn find_fnrefs_in(node: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdFnRef { def_nr } => if def_nr >= 0 { out += [def_nr]; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    find_fnrefs_in(c, out);
+  }
+}
+
+fn collect_local_closure_defs(node: ir::Node, x: integer, made: &vector<integer>, other: &boolean) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: to, inner: rhs } => {
+      if to == x && !(el_ir::unspan(rhs) is NdNull) {
+        found: vector<integer> = [];
+        find_fnrefs_in(rhs, found);
+        if len(found) > 0 {
+          made += [found[-1]!];
+        } else {
+          other = true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_local_closure_defs(c, x, made, other);
+  }
+}
+
+// local_closure_confined
+fn local_closure_confined(b: ir::Bundle, def: ir::Definition, x: integer, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+  if x < 0 || x >= scope_fn::count(def.variables) || scope_fn::is_argument(def.variables, x) {
+    return false;
+  }
+  made: vector<integer> = [];
+  other = false;
+  collect_local_closure_defs(def.code[0] ?? ir::NdNull, x, made, other);
+  if other || len(made) == 0 {
+    return false;
+  }
+  wm: vector<WrittenParamsMemo> = [];
+  for d in made {
+    if d < 0 || d >= len(b.data.definitions) || !effect_confined(b, d, memo, visiting) || len(callee_written_params(b, d, wm, [])) > 0 {
+      return false;
+    }
+  }
+  true
+}
+
+fn effect_confined_walk(b: ir::Bundle, def: ir::Definition, node: ir::Node, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(b.data.definitions) {
+        return false;
+      }
+      nm = def_name(b, d);
+      if nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct" {
+        r0 = if len(args) > 0 { scope_pure::root(b, args[0]!) } else { -1 };
+        if r0 < 0 || scope_fn::is_argument(def.variables, r0) {
+          return false;
+        }
+      } else if starts_with(nm, "Op") || (el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull) {
+        if !(scope_pure::reads_only(nm) || scope_pure_reuse::pure_native(b, d)) {
+          ow = pure_own_writes(nm);
+          if len(ow) == 0 {
+            return false;
+          }
+          for t_idx in ow {
+            if t_idx >= 0 {
+              rt = if t_idx < len(args) { scope_pure::root(b, args[t_idx]!) } else { -1 };
+              if rt < 0 {
+                return false;
+              }
+            }
+          }
+        }
+      } else if !effect_confined(b, d, memo, visiting) {
+        return false;
+      }
+    },
+    NdCallRef { var: x } => {
+      if !local_closure_confined(b, def, x, memo, visiting) {
+        return false;
+      }
+    },
+    NdYield => return false,
+    NdParallel => return false,
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !effect_confined_walk(b, def, c, memo, visiting) {
+      return false;
+    }
+  }
+  true
+}
+
+// effect_confined (`@FR-B-Copy`)
+pub fn effect_confined(b: ir::Bundle, fn_nr: integer, memo: &vector<MemoBool>, visiting: vector<integer>) -> boolean {
+  mi = lookup_bool_memo(memo, fn_nr);
+  if mi >= 0 {
+    return memo[mi]!.val;
+  }
+  if fn_nr < 0 || fn_nr >= len(b.data.definitions) || visiting.contains(fn_nr) {
+    return false;
+  }
+  def = b.data.definitions[fn_nr]!;
+  body = def.code[0] ?? ir::NdNull;
+  if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
+    return false;
+  }
+  ok = effect_confined_walk(b, def, body, memo, visiting + [fn_nr]);
+  memo += [MemoBool { key: fn_nr, val: ok }];
+  ok
+}
+
+// copied_place_callee & copies_a_reachable_place
+fn copies_a_reachable_place(b: ir::Bundle, f: ir::Function, arg: ir::Node) -> boolean {
+  match el_ir::unspan(arg) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) {
+        return false;
+      }
+      def = b.data.definitions[def_nr]!;
+      if def.returned_ref || !(starts_with(def.name, "n_") || starts_with(def.name, "t_")) || (el_ir::unspan(def.code[0] ?? ir::NdNull) is NdNull) {
+        return false;
+      }
+      for j in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
+        if j >= 0 && j < len(args) {
+          match el_ir::unspan(args[j]!) {
+            NdVar { n: v } => if v >= 0 && v < scope_fn::count(f) && !starts_with(scope_fn::fn_label(f, v), "_") {
+              return true;
+            },
+            _ => {}
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// copies_a_place
+fn copies_a_place(b: ir::Bundle, f: ir::Function, rhs: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(rhs);
+  match u {
+    NdVar { n: x } => x != v && x >= 0 && x < scope_fn::count(f) && !starts_with(scope_fn::fn_label(f, x), "_") && !f.variables[x]!.was_loop_var,
+    _ => copies_a_reachable_place(b, f, u)
+  }
+}
+
+fn binds_a_returned_place_walk(b: ir::Bundle, f: ir::Function, node: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: to, inner: rhs } => if to == v && copies_a_place(b, f, rhs, v) {
+      return true;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if binds_a_returned_place_walk(b, f, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+fn content_ref_def(tp: ir::TypeT) -> integer {
+  bt = scope_fn::base(tp);
+  match bt {
+    TyVector { inner } => match scope_fn::base(inner) { TyReference { n } => n, _ => -1 },
+    TyHash { n } => n,
+    TyIndex { n } => n,
+    TySorted { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  }
+}
+
+// holds_a_group (`@FR-Col-Group`)
+fn holds_a_group(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  seen: vector<integer> = [];
+  for a in b.data.definitions[d]!.attributes {
+    ed = content_ref_def(a.typedef[0] ?? ir::TyVoid);
+    if ed >= 0 {
+      if seen.contains(ed) {
+        return true;
+      }
+      seen += [ed];
+    }
+  }
+  false
+}
+
+// Reach kind: 0 = None, 1 = Whole, 2 = Field(off)
+struct ReachVerdict {
+  kind: integer,
+  off: integer
+}
+
+fn field_uses_base_field(b: ir::Bundle, v: integer, node: ir::Node) -> ReachVerdict {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => if n == v { ReachVerdict { kind: 1, off: 0 } } else { ReachVerdict { kind: 0, off: 0 } },
+    NdCall { def_nr, args } => {
+      if is_proj_op(b, def_nr) && len(args) >= 2 {
+        sub = field_uses_base_field(b, v, args[0]!);
+        if sub.kind == 1 {
+          match el_ir::unspan(args[1]!) {
+            NdInt { n: k } => ReachVerdict { kind: 2, off: k },
+            _ => ReachVerdict { kind: 0, off: 0 }
+          }
+        } else {
+          sub
+        }
+      } else {
+        ReachVerdict { kind: 0, off: 0 }
+      }
+    },
+    _ => ReachVerdict { kind: 0, off: 0 }
+  }
+}
+
+fn field_uses_here(st: FieldUsesState, off: integer) -> FieldWriteSite {
+  if st.has_cur && st.line > 0 && st.cur.line != st.line {
+    return FieldWriteSite { off: off, has_pos: true, file: st.cur.file, line: st.line, col: 1 };
+  }
+  if st.has_cur {
+    return FieldWriteSite { off: off, has_pos: true, file: st.cur.file, line: st.cur.line, col: st.cur.pos };
+  }
+  if st.line > 0 {
+    return FieldWriteSite { off: off, has_pos: true, file: "", line: st.line, col: 1 };
+  }
+  FieldWriteSite { off: off, has_pos: false, file: "", line: 0, col: 1 }
+}
+
+fn field_uses_visit_chain_args(b: ir::Bundle, f: ir::Function, mat: vector<integer>, st: FieldUsesState, node: ir::Node) {
+  match el_ir::unspan(node) {
+    NdCall { def_nr, args } => {
+      if is_proj_op(b, def_nr) && len(args) > 0 {
+        field_uses_visit_chain_args(b, f, mat, st, args[0]!);
+        for k in 1..len(args) {
+          field_uses_visit(b, f, mat, st, args[k]!);
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+fn field_uses_write_at(b: ir::Bundle, f: ir::Function, mat: vector<integer>, st: FieldUsesState, dest: ir::Node, has_setter_fld: boolean, setter_fld: ir::Node) -> boolean {
+  rv = field_uses_base_field(b, st.v, dest);
+  if rv.kind == 2 {
+    field_uses_visit_chain_args(b, f, mat, st, dest);
+    if st.copied {
+      st.written += [field_uses_here(st, rv.off)];
+    }
+    return true;
+  }
+  if rv.kind == 1 {
+    if st.copied && has_setter_fld {
+      match el_ir::unspan(setter_fld) {
+        NdInt { n: k } => { st.written += [field_uses_here(st, k)]; },
+        _ => {}
+      }
+    }
+    return true;
+  }
+  false
+}
+
+// FieldUses::visit
+fn field_uses_visit(b: ir::Bundle, f: ir::Function, mat: vector<integer>, st: FieldUsesState, node: ir::Node) {
+  match node {
+    NdSpan { pos, inner } => {
+      was_has = st.has_cur;
+      was_cur = st.cur;
+      st.has_cur = true;
+      st.cur = pos;
+      field_uses_visit(b, f, mat, st, inner);
+      st.has_cur = was_has;
+      st.cur = was_cur;
+      return;
+    },
+    NdLine { n } => {
+      st.line = n;
+      return;
+    },
+    NdVar { n } => if n == st.v {
+      st.whole = true;
+      return;
+    },
+    NdSet { var: to, inner: rhs } => if to == st.v {
+      field_uses_visit(b, f, mat, st, rhs);
+      vs_proj = is_value_struct_local(b, scope_fn::tp(f, st.v)) && projection_root(b, rhs) >= 0;
+      st.copied = copies_a_place(b, f, rhs, st.v) || is_mat_or_copy(f, mat, st.v) || vs_proj;
+      return;
+    },
+    NdCall { def_nr, args } => {
+      if releases_first_arg(b, def_nr) {
+        return;
+      }
+      nm = def_name(b, def_nr);
+      if nm == "OpDatabase" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: st.v } {
+        return;
+      }
+      if nm == "OpCopyRecord" && len(args) >= 2 {
+        field_uses_visit(b, f, mat, st, args[0]!);
+        if el_ir::unspan(args[1]!) == ir::NdVar { n: st.v } {
+          st.copied = true;
+        } else if !field_uses_write_at(b, f, mat, st, args[1]!, false, ir::NdNull) {
+          field_uses_visit(b, f, mat, st, args[1]!);
+        }
+        for k in 2..len(args) {
+          field_uses_visit(b, f, mat, st, args[k]!);
+        }
+        return;
+      }
+      if is_write_first_arg(b, def_nr) && len(args) > 0 {
+        setter = is_setter(b, def_nr);
+        has_sf = setter && len(args) > 1;
+        sf = if has_sf { args[1]! } else { ir::NdNull };
+        if field_uses_write_at(b, f, mat, st, args[0]!, has_sf, sf) {
+          rv0 = field_uses_base_field(b, st.v, args[0]!);
+          skip = if setter && rv0.kind == 1 { 2 } else { 1 };
+          for k in skip..len(args) {
+            field_uses_visit(b, f, mat, st, args[k]!);
+          }
+        } else {
+          for a in args {
+            field_uses_visit(b, f, mat, st, a);
+          }
+        }
+        return;
+      }
+      if len(args) >= 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: st.v } && (is_proj_op(b, def_nr) || starts_with(nm, "OpGet")) {
+        match el_ir::unspan(args[1]!) {
+          NdInt { n: k } => if !st.read.contains(k) { st.read += [k]; },
+          _ => { st.whole = true; }
+        }
+        for k in 1..len(args) {
+          field_uses_visit(b, f, mat, st, args[k]!);
+        }
+        return;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(node) {
+    field_uses_visit(b, f, mat, st, c);
+  }
+}
+
+fn mentions_any(node: ir::Node, group: vector<integer>) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => if group.contains(n) { return true; },
+    NdTupleGet { var } => if group.contains(var) { return true; },
+    NdTuplePut { var } => if group.contains(var) { return true; },
+    NdFnRef { var } => if group.contains(var) { return true; },
+    NdCallRef { var } => if group.contains(var) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if mentions_any(c, group) {
+      return true;
+    }
+  }
+  false
+}
+
+fn group_namings(node: ir::Node, group: vector<integer>) -> integer {
+  u = el_ir::unspan(node);
+  cnt = match u {
+    NdVar { n } => if group.contains(n) { 1 } else { 0 },
+    NdTupleGet { var } => if group.contains(var) { 1 } else { 0 },
+    NdTuplePut { var } => if group.contains(var) { 1 } else { 0 },
+    NdFnRef { var } => if group.contains(var) { 1 } else { 0 },
+    NdCallRef { var } => if group.contains(var) { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(u) {
+    cnt += group_namings(c, group);
+  }
+  cnt
+}
+
+fn holds_jump(node: ir::Node) -> boolean {
+  u = el_ir::unspan(node);
+  if (u is NdReturn) || (u is NdBreak) || (u is NdContinue) {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if holds_jump(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn steps_into(b: ir::Bundle, rhs: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(rhs);
+  match u {
+    NdCall { def_nr, args } => {
+      if len(args) == 1 {
+        return place_root(b, args[0]!) == v;
+      }
+      if def_name(b, def_nr) == "OpGetField" && len(args) > 0 {
+        match el_ir::unspan(args[0]!) {
+          NdCall { args: inner } => if len(inner) == 1 {
+            return steps_into(b, args[0]!, v);
+          },
+          _ => {}
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn answers_apart(b: ir::Bundle, rhs: ir::Node, group: vector<integer>) -> boolean {
+  match el_ir::unspan(rhs) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) {
+        return false;
+      }
+      def = b.data.definitions[def_nr]!;
+      if def.returned_ref || starts_with(def.name, "Op") || (el_ir::unspan(def.code[0] ?? ir::NdNull) is NdNull) || def.def_type != el::DT_FUNCTION {
+        return false;
+      }
+      for j in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
+        if j < 0 || j >= len(args) || mentions_any(args[j]!, group) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn spread_taint_step(b: ir::Bundle, node: ir::Node, taint: vector<integer>, reached: &vector<integer>, wm: &vector<WrittenParamsMemo>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: to, inner: rhs } => if mentions_any(rhs, taint) && !taint.contains(to) && !reached.contains(to) {
+      reached += [to];
+    },
+    NdTuplePut { var: to, inner: rhs } => if mentions_any(rhs, taint) && !taint.contains(to) && !reached.contains(to) {
+      reached += [to];
+    },
+    NdCall { def_nr: c, args } => {
+      any_t = false;
+      for a in args {
+        if mentions_any(a, taint) {
+          any_t = true;
+        }
+      }
+      if any_t && c >= 0 && c < len(b.data.definitions) {
+        nm = def_name(b, c);
+        wt = pure_write_target(nm);
+        if wt >= 0 && wt < len(args) {
+          for r in arg_roots(b, args[wt]!) {
+            if !taint.contains(r) && !reached.contains(r) {
+              reached += [r];
+            }
+          }
+        } else if starts_with(nm, "Op") && scope_pure::reads_only(nm) {
+        } else if starts_with(nm, "Op") || (el_ir::unspan(b.data.definitions[c]!.code[0] ?? ir::NdNull) is NdNull) {
+          for a in args {
+            for r in arg_roots(b, a) {
+              if !taint.contains(r) && !reached.contains(r) {
+                reached += [r];
+              }
+            }
+          }
+        } else {
+          cw = callee_written_params(b, c, wm, []);
+          for a in args {
+            if cw.contains(a#index) {
+              for r in arg_roots(b, a) {
+                if !taint.contains(r) && !reached.contains(r) {
+                  reached += [r];
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    spread_taint_step(b, ch, taint, reached, wm);
+  }
+}
+
+fn spread_taint(b: ir::Bundle, code: ir::Node, seed: vector<integer>, wm: &vector<WrittenParamsMemo>) -> vector<integer> {
+  taint = [for s in seed { s }];
+  for _ in 0..64 {
+    reached: vector<integer> = [];
+    spread_taint_step(b, code, taint, reached, wm);
+    if len(reached) == 0 {
+      break;
+    }
+    taint += reached;
+  }
+  taint
+}
+
+fn node_tail(node: ir::Node) -> ir::Node {
+  u = el_ir::unspan(node);
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 { node_tail(ops[-1]!) } else { ir::NdNull }
+    },
+    _ => u
+  }
+}
+
+fn any_return_mentions(node: ir::Node, taint: vector<integer>) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdReturn { inner } => if mentions_any(inner, taint) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if any_return_mentions(c, taint) {
+      return true;
+    }
+  }
+  false
+}
+
+// answer_apart_from
+fn answer_apart_from(b: ir::Bundle, callee: integer, p: integer, wm: &vector<WrittenParamsMemo>, memo: &vector<MemoApart>) -> boolean {
+  for ma in memo {
+    if ma.def_nr == callee && ma.param == p {
+      return ma.val;
+    }
+  }
+  if callee < 0 || callee >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[callee]!;
+  ret = def.returned[0] ?? ir::TyVoid;
+  if ret is TyVoid {
+    return true;
+  }
+  body = def.code[0] ?? ir::NdNull;
+  if def.returned_ref || starts_with(def.name, "Op") || (el_ir::unspan(body) is NdNull) || def.def_type != el::DT_FUNCTION || scope_fn::depend(ret).contains(p) {
+    return false;
+  }
+  taint = spread_taint(b, body, [p], wm);
+  carried = mentions_any(node_tail(body), taint) || any_return_mentions(body, taint);
+  res = !carried;
+  memo += [MemoApart { def_nr: callee, param: p, val: res }];
+  res
+}
+
+fn check_path_eligibility_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, node: ir::Node, v: integer, copies: &boolean, other: &boolean, gen: &boolean) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: to, inner: rhs } => if to == v {
+      ru = el_ir::unspan(rhs);
+      is_null_s = (ru is NdNull) || match ru {
+        NdCall { def_nr, args } => len(args) == 0 && def_name(b, def_nr) == "OpNullRefSentinel",
+        _ => false
+      };
+      if is_null_s {
+      } else if !(ru is NdVar) && place_root(b, ru) == v {
+      } else if steps_into(b, ru, v) {
+      } else if copies_a_place(b, f, rhs, v) {
+        copies = true;
+      } else if is_mat_or_copy(f, mat, v) && place_root(b, ru) >= 0 && place_root(b, ru) != v {
+        copies = true;
+      } else if is_value_struct_local(b, scope_fn::tp(f, v)) && projection_root(b, ru) >= 0 && projection_root(b, ru) != v {
+        copies = true;
+      } else {
+        other = true;
+      }
+    },
+    NdYield => { gen = true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    check_path_eligibility_walk(b, f, mat, c, v, copies, other, gen);
+  }
+}
+
+fn grow_path_group_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, node: ir::Node, group: &vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: to, inner: rhs } => {
+      if to >= 0 && to < scope_fn::count(f) && !group.contains(to) && !starts_with(scope_fn::fn_label(f, to), "__own_") {
+        mat_proj = is_mat_or_copy(f, mat, to) && to != group[0]! && place_root(b, rhs) >= 0;
+        bt = scope_fn::base(scope_fn::tp(f, to));
+        plain_sc = (bt is TyInteger) || (bt is TyBoolean) || (bt is TyFloat) || (bt is TySingle) || (bt is TyCharacter) || (bt is TyText) || match bt { TyEnum { is_ref } => !is_ref, _ => false };
+        if !mat_proj && !plain_sc && mentions_any(rhs, group) && !answers_apart(b, rhs, group) {
+          group += [to];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    grow_path_group_walk(b, f, mat, c, group);
+  }
+}
+
+fn path_jump_target(targets: vector<boolean>, k: integer) -> boolean {
+  idx = len(targets) - 1 - k;
+  if idx >= 0 && idx < len(targets) { targets[idx]! } else { true }
+}
+
+fn path_jump_live_walk(node: ir::Node, breaks: vector<boolean>, continues: vector<boolean>, live: &boolean) {
+  u = el_ir::unspan(node);
+  match u {
+    NdLoop => { live = true; },
+    NdYield => { live = true; },
+    NdBreak { n } => if path_jump_target(breaks, n) { live = true; },
+    NdContinue { n } => if path_jump_target(continues, n) { live = true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    path_jump_live_walk(c, breaks, continues, live);
+  }
+}
+
+fn path_call_writes(b: ir::Bundle, node: ir::Node, v: integer, wm: &vector<WrittenParamsMemo>) -> integer {
+  u = el_ir::unspan(node);
+  w = 0;
+  match u {
+    NdCall { def_nr: callee, args } => {
+      if callee >= 0 && callee < len(b.data.definitions) && !starts_with(def_name(b, callee), "Op") && !(el_ir::unspan(b.data.definitions[callee]!.code[0] ?? ir::NdNull) is NdNull) {
+        cw = callee_written_params(b, callee, wm, []);
+        for a in args {
+          if cw.contains(a#index) && arg_roots(b, a).contains(v) {
+            w += 1;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    w += path_call_writes(b, c, v, wm);
+  }
+  w
+}
+
+fn arg_in_copy(b: ir::Bundle, a: ir::Node, v: integer) -> boolean {
+  roots = arg_roots(b, a);
+  if len(roots) == 0 {
+    return false;
+  }
+  for r in roots {
+    if r != v {
+      return false;
+    }
+  }
+  true
+}
+
+fn has_any_callref(node: ir::Node) -> boolean {
+  u = el_ir::unspan(node);
+  if u is NdCallRef {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if has_any_callref(c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean, outward: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>, excused: &integer) -> boolean {
+  u = el_ir::unspan(node);
+  if is_top_outward {
+    match u {
+      NdSet { inner } => {
+        return writes_only_copy_walk(b, inner, false, outward, st, confined, apart, wm, excused);
+      },
+      _ => {}
+    }
+  }
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(b.data.definitions) {
+        return false;
+      }
+      nm = def_name(b, d);
+      if starts_with(nm, "Op") || (el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull) {
+        wt = pure_write_target(nm);
+        if wt >= 0 {
+          if wt >= len(args) || !arg_in_copy(b, args[wt]!, st.v) {
+            return false;
+          }
+        } else if !(scope_pure::reads_only(nm) || scope_pure_reuse::pure_native(b, d)) {
+          return false;
+        }
+      } else if effect_confined(b, d, confined, []) {
+        cw = callee_written_params(b, d, wm, []);
+        for a in args {
+          if cw.contains(a#index) && !arg_in_copy(b, a, st.v) {
+            return false;
+          }
+        }
+        if outward {
+          for a in args {
+            named = group_namings(a, st.group);
+            if named > 0 {
+              if arg_in_copy(b, a, st.v) && answer_apart_from(b, d, a#index, wm, apart) {
+                excused += named;
+              } else {
+                return false;
+              }
+            }
+          }
+        }
+      } else {
+        return false;
+      }
+    },
+    NdSet { var: to } => if !st.group.contains(to) { return false; },
+    NdCallRef { var: x } => {
+      if !outward || !st.has_reach || st.reach.contains(x) {
+        return false;
+      }
+    },
+    NdYield => return false,
+    NdParallel => return false,
+    NdReturn => return false,
+    NdBreak => return false,
+    NdContinue => return false,
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if !writes_only_copy_walk(b, c, false, outward, st, confined, apart, wm, excused) {
+      return false;
+    }
+  }
+  true
+}
+
+// PathLive::writes_only_the_copy
+fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+  top = el_ir::unspan(node);
+  outward = match top {
+    NdSet { var: to, inner: rhs } => !st.group.contains(to) && match el_ir::unspan(rhs) {
+      NdCall { def_nr: d } => d >= 0 && d < len(b.data.definitions) && !starts_with(def_name(b, d), "Op") && !(el_ir::unspan(b.data.definitions[d]!.code[0] ?? ir::NdNull) is NdNull),
+      _ => false
+    },
+    _ => false
+  };
+  top_quiet = outward || match top {
+    NdCall { def_nr: d } => if starts_with(def_name(b, d), "Op") {
+      pure_write_target(def_name(b, d)) >= 0
+    } else {
+      d >= 0 && d < len(b.data.definitions) && ((b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyVoid)
+    },
+    _ => false
+  };
+  if !top_quiet {
+    return false;
+  }
+  if outward && !st.has_reach && has_any_callref(node) {
+    st.reach = spread_taint(b, body, st.group, wm);
+    st.has_reach = true;
+  }
+  excused = 0;
+  ok = writes_only_copy_walk(b, top, outward, outward, st, confined, apart, wm, excused);
+  ok && (!outward || group_namings(top, st.group) == excused)
+}
+
+fn path_record_lost(st: PathLiveState) {
+  if st.has_span && st.line > 0 && st.span.line != st.line {
+    st.lost += [LostSite { has_pos: true, file: st.span.file, line: st.line, col: 1 }];
+    return;
+  }
+  if st.has_span {
+    st.lost += [LostSite { has_pos: true, file: st.span.file, line: st.span.line, col: st.span.pos }];
+    return;
+  }
+  if st.line > 0 {
+    st.lost += [LostSite { has_pos: true, file: "", line: st.line, col: 1 }];
+    return;
+  }
+  st.lost += [LostSite { has_pos: false, file: "", line: 0, col: 1 }];
+}
+
+fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+  if holds_jump(node) {
+    live = out || mentions_any(node, st.group);
+    path_jump_live_walk(node, st.breaks, st.continues, live);
+    return live;
+  }
+  acc: vector<ReadWrite> = [for _ in 0..scope_fn::count(f) { ReadWrite { reads: 0, writes: 0 } }];
+  classify_access(b, f, st.mat, st.vs_copies, node, acc);
+  reads = 0;
+  writes = 0;
+  for g in st.group {
+    if g >= 0 && g < len(acc) {
+      reads += acc[g]!.reads;
+      writes += acc[g]!.writes;
+    }
+  }
+  writes += path_call_writes(b, node, st.v, wm);
+  if report && writes > 0 && !out {
+    path_record_lost(st);
+  }
+  if writes > 0 && writes_only_the_copy(b, body, node, st, confined, apart, wm) {
+    return out;
+  }
+  kills = len(st.group) == 1 && match el_ir::unspan(node) {
+    NdSet { var: to, inner: rhs } => to == st.v && place_root(b, rhs) != st.v,
+    _ => false
+  };
+  reads > 0 || (out && !kills)
+}
+
+fn path_seq(b: ir::Bundle, f: ir::Function, body: ir::Node, ops: vector<ir::Node>, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+  lines: vector<integer> = [];
+  ln = st.line;
+  for op in ops {
+    match op {
+      NdLine { n } => { ln = n; },
+      _ => {}
+    }
+    lines += [ln];
+  }
+  after = out;
+  k = len(ops) - 1;
+  #decreases k + 1
+  while k >= 0 {
+    st.line = lines[k]!;
+    after = path_live_in(b, f, body, ops[k]!, after, report, st, confined, apart, wm);
+    k -= 1;
+  }
+  after
+}
+
+// PathLive::live_in
+fn path_live_in(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+  match node {
+    NdSpan { pos, inner } => {
+      was_has = st.has_span;
+      was_sp = st.span;
+      st.has_span = true;
+      st.span = pos;
+      r = path_live_in(b, f, body, inner, out, report, st, confined, apart, wm);
+      st.has_span = was_has;
+      st.span = was_sp;
+      r
+    },
+    NdLine { n } => {
+      st.line = n;
+      out
+    },
+    NdBlock { block } => path_seq(b, f, body, block[0]!.operators, out, report, st, confined, apart, wm),
+    NdInsert { items } => path_seq(b, f, body, items, out, report, st, confined, apart, wm),
+    NdIf { cond, t, f: fe } => {
+      is_mach = match el_ir::unspan(cond) {
+        NdCall { def_nr } => def_name(b, def_nr) == "OpDistinctStore",
+        _ => false
+      };
+      if is_mach {
+        return out;
+      }
+      lt = path_live_in(b, f, body, t, out, report, st, confined, apart, wm);
+      le = path_live_in(b, f, body, fe, out, report, st, confined, apart, wm);
+      path_stmt(b, f, body, cond, lt || le, false, st, confined, apart, wm)
+    },
+    NdLoop { block } => {
+      lops = block[0]!.operators;
+      head = false;
+      for _ in 0..8 {
+        st.breaks += [out];
+        st.continues += [head];
+        nxt = path_seq(b, f, body, lops, head, false, st, confined, apart, wm);
+        st.breaks = st.breaks[..len(st.breaks) - 1];
+        st.continues = st.continues[..len(st.continues) - 1];
+        if nxt == head {
+          break;
+        }
+        head = nxt;
+      }
+      st.breaks += [out];
+      st.continues += [head];
+      r = path_seq(b, f, body, lops, head, report, st, confined, apart, wm);
+      st.breaks = st.breaks[..len(st.breaks) - 1];
+      st.continues = st.continues[..len(st.continues) - 1];
+      r
+    },
+    NdBreak { n } => path_jump_target(st.breaks, n),
+    NdContinue { n } => path_jump_target(st.continues, n),
+    NdReturn { inner } => path_stmt(b, f, body, inner, false, false, st, confined, apart, wm),
+    NdSet { var: to } => if starts_with(scope_fn::fn_label(f, to), "__own_") { out } else { path_stmt(b, f, body, node, out, report, st, confined, apart, wm) },
+    NdParallel => out || mentions_any(node, st.group),
+    NdYield => out || mentions_any(node, st.group),
+    _ => path_stmt(b, f, body, node, out, report, st, confined, apart, wm)
+  }
+}
+
+fn scan_var_decl_pos_node(e: el::El, node: integer, out: &vector<VarDeclPos>) {
+  if node < 0 || node >= len(e.p.nodes) {
+    return;
+  }
+  record_nm = "";
+  record_at = -1;
+  match e.p.nodes[node]! {
+    SParam { at, name } => { record_nm = name; record_at = at; },
+    SLet { at, name, e: rhs } => {
+      record_nm = name;
+      record_at = at;
+      if rhs != null { scan_var_decl_pos_node(e, rhs!, out); }
+    },
+    SAssign { at, target, e: rhs } => {
+      match e.p.nodes[target]! {
+        SName { name, member } => if member == "" { record_nm = name; record_at = at; },
+        _ => scan_var_decl_pos_node(e, target, out)
+      }
+      if rhs != null { scan_var_decl_pos_node(e, rhs!, out); }
+    },
+    SFor { at, binds, source, filter, body } => {
+      if len(binds) > 0 {
+        record_nm = binds[0]!;
+        record_at = at;
+      }
+      scan_var_decl_pos_node(e, source, out);
+      if filter != null { scan_var_decl_pos_node(e, filter!, out); }
+      if body != null { scan_var_decl_pos_node(e, body!, out); }
+    },
+    SBlock { stmts } => { for it in stmts { scan_var_decl_pos_node(e, it, out); } },
+    SIf { cond, then: tb, other: ob } => {
+      scan_var_decl_pos_node(e, cond, out);
+      scan_var_decl_pos_node(e, tb, out);
+      if ob != null { scan_var_decl_pos_node(e, ob!, out); }
+    },
+    SWhile { cond, body } => {
+      scan_var_decl_pos_node(e, cond, out);
+      if body != null { scan_var_decl_pos_node(e, body!, out); }
+    },
+    SMatch { subject, arms } => {
+      scan_var_decl_pos_node(e, subject, out);
+      for ar in arms { scan_var_decl_pos_node(e, ar, out); }
+    },
+    SArm { guard, body } => {
+      if guard != null { scan_var_decl_pos_node(e, guard!, out); }
+      if body != null { scan_var_decl_pos_node(e, body!, out); }
+    },
+    _ => {}
+  }
+  if record_nm != "" && record_at >= 0 {
+    already = false;
+    for vp in out {
+      if vp.name == record_nm {
+        already = true;
+      }
+    }
+    if !already {
+      pos = el::pos_at(e, record_at);
+      out += [VarDeclPos { name: record_nm, line: pos.line, col: pos.pos }];
+    }
+  }
+}
+
+fn collect_fn_var_positions(e: el::El, tree: integer, def_name_str: text, def_pos: ir::Position) -> vector<VarDeclPos> {
+  out: vector<VarDeclPos> = [];
+  if tree < 0 || tree >= len(e.p.nodes) {
+    return out;
+  }
+  items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+  for it in items {
+    match e.p.nodes[it]! {
+      SFn { at, name, params, body } => {
+        pos = el::pos_at(e, at);
+        if "n_{name}" == def_name_str || pos.line == def_pos.line {
+          for p in params {
+            scan_var_decl_pos_node(e, p, out);
+          }
+          if body != null {
+            scan_var_decl_pos_node(e, body!, out);
+          }
+          return out;
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn lookup_var_pos(vpos: vector<VarDeclPos>, name: text, def_pos: ir::Position) -> PairU16 {
+  for vp in vpos {
+    if vp.name == name {
+      return PairU16 { a: vp.line, b: if vp.col > 0 { vp.col } else { 1 } };
+    }
+  }
+  PairU16 { a: def_pos.line, b: if def_pos.pos > 0 { def_pos.pos } else { 1 } }
+}
+
+// report_writes_dead_after (`@FR-B-Copy`)
+fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
+  f = def.variables;
+  bt = scope_fn::base(scope_fn::tp(f, v));
+  is_plain = (bt is TyInteger) || (bt is TyBoolean) || (bt is TyFloat) || (bt is TySingle) || (bt is TyCharacter) || match bt { TyEnum { is_ref } => !is_ref, _ => false };
+  if is_plain {
+    return false;
+  }
+  body = def.code[0] ?? ir::NdNull;
+  copies = false;
+  other = false;
+  gen = false;
+  check_path_eligibility_walk(b, f, mat, body, v, copies, other, gen);
+  if !copies || other || gen {
+    return false;
+  }
+  group: vector<integer> = [v];
+  for _ in 0..32 {
+    before = len(group);
+    grow_path_group_walk(b, f, mat, body, group);
+    if len(group) == before {
+      break;
+    }
+  }
+  st = PathLiveState {
+    v: v,
+    group: group,
+    mat: mat,
+    vs_copies: vs_copies,
+    breaks: [],
+    continues: [],
+    has_span: false,
+    span: def.position,
+    line: 0,
+    lost: [],
+    has_reach: false,
+    reach: []
+  };
+  _ = path_live_in(b, f, body, body, false, true, st, confined, apart, wm);
+  if len(st.lost) == 0 {
+    return false;
+  }
+  name = scope_fn::written_name(f, v);
+  fb = lookup_var_pos(vpos, name, def.position);
+  seen: vector<PairU16> = [];
+  for ls in st.lost {
+    ln = if ls.has_pos && ls.line > 0 { ls.line } else { fb.a };
+    cl = if ls.has_pos && ls.col > 0 { ls.col } else { fb.b };
+    dup = false;
+    for s in seen {
+      if s.a == ln && s.b == cl {
+        dup = true;
+      }
+    }
+    if dup {
+      continue;
+    }
+    seen += [PairU16 { a: ln, b: cl }];
+    fl = if ls.has_pos && ls.file != "" { ls.file } else { def_file };
+    msg = "'{name}' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`{name} = …`) copies the place it reads, so the write lands in the copy, which is freed unread.";
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
+  }
+  true
+}
+
+// report_lost_field_writes (`@FR-B-Copy`, `@FR-F-Ret`)
+fn report_lost_field_writes(e: el::El, b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, def_file: text, vpos: vector<VarDeclPos>, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  if report_writes_dead_after(e, b, def, mat, vs_copies, v, def_file, vpos, confined, apart, wm) {
+    return;
+  }
+  f = def.variables;
+  d = match scope_fn::base(scope_fn::tp(f, v)) { TyReference { n } => n, _ => -1 };
+  if d < 0 || d >= len(b.data.definitions) || b.data.definitions[d]!.def_type != el::DT_STRUCT || holds_a_group(b, d) {
+    return;
+  }
+  body = def.code[0] ?? ir::NdNull;
+  copies = is_mat_or_copy(f, mat, v) || is_value_struct_local(b, scope_fn::base(scope_fn::tp(f, v))) || binds_a_returned_place_walk(b, f, body, v);
+  if !copies {
+    return;
+  }
+  st = FieldUsesState {
+    v: v,
+    copied: false,
+    has_cur: false,
+    cur: def.position,
+    line: 0,
+    written: [],
+    read: [],
+    whole: false
+  };
+  field_uses_visit(b, f, mat, st, body);
+  if st.whole {
+    return;
+  }
+  name = scope_fn::written_name(f, v);
+  fb = lookup_var_pos(vpos, name, def.position);
+  reported: vector<integer> = [];
+  for fw in st.written {
+    if st.read.contains(fw.off) || reported.contains(fw.off) {
+      continue;
+    }
+    reported += [fw.off];
+    ln = if fw.has_pos && fw.line > 0 { fw.line } else { fb.a };
+    cl = if fw.has_pos && fw.col > 0 { fw.col } else { fb.b };
+    fl = if fw.has_pos && fw.file != "" { fw.file } else { def_file };
+    msg = "'{name}' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.";
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, fl, ln, cl);
+  }
+}
+
+// warn_dead_stores
+pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
+  dmap = opt_vr_disturb::params_map(b);
+  confined: vector<MemoBool> = [];
+  apart: vector<MemoApart> = [];
+  wm: vector<WrittenParamsMemo> = [];
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
+      continue;
+    }
+    def_file = if def.position.file == "" { e.file } else { def.position.file };
+    f = def.variables;
+    n = scope_fn::count(f);
+    mat = scope_view_walk::collect_views_to_materialise(b, body, f, dmap);
+    vs_copies = compute_vs_copies(b, f);
+    raw = dead_store_accesses(b, body, f, mat, vs_copies);
+    acc = with_view_groups(b, body, f, mat, raw);
+    vpos = collect_fn_var_positions(e, tree, def.name, def.position);
+    for v in 0..n {
+      param = ir_param_value_copy::param_copy_of(b, f, v);
+      if param >= 0 {
+        if acc[v]!.reads == 0 && acc[v]!.writes > 0 {
+          pnm = scope_fn::written_name(f, param);
+          ppos = lookup_var_pos(vpos, pnm, def.position);
+          pmsg = "'{pnm}' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.";
+          diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", pmsg, def_file, ppos.a, ppos.b);
+        }
+        continue;
+      }
+      raw_name = f.variables[v]!.name;
+      if starts_with(raw_name, "_") || raw_name.contains("#") || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || el::def_nr(e, raw_name) >= 0 {
+        continue;
+      }
+      tp = scope_fn::tp(f, v);
+      if tp is TyRefVar {
+        continue;
+      }
+      reads = acc[v]!.reads;
+      write_targets = acc[v]!.writes;
+      if reads > 0 {
+        report_lost_field_writes(e, b, def, mat, vs_copies, v, def_file, vpos, confined, apart, wm);
+        continue;
+      }
+      if !(reads == 0 && write_targets > 0) {
+        continue;
+      }
+      if (tp is TyOptional) && bound_only_to_null(b, body, v) {
+        continue;
+      }
+      if !local_owns_copy(b, d_nr, f, mat, v) {
+        continue;
+      }
+      name = scope_fn::written_name(f, v);
+      pos = lookup_var_pos(vpos, name, def.position);
+      msg = "'{name}' is mutated but its value is never read — the write is LOST. A whole-value bind (`{name} = …`) COPIES the heap value, so the mutation lands in the copy, not the source.";
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, def_file, pos.a, pos.b);
+    }
+  }
+}

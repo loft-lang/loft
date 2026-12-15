@@ -3,6 +3,8 @@ port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_head_cells.loft
+port	selfhost/src/el_loop_walk.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_capture_adoption.loft
 port	selfhost/src/scope_use_analysis.loft
@@ -10,7 +12,6 @@ port	selfhost/src/scope_value_struct.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check in el_ex_assign (loop_marker, bound_check)	selfhost/src/el_ex_assign.loft
-port	selfhost/src/el_loop_walk.loft
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-E-Assert	the port fails a marker's check with the same `n_assert` call	selfhost/src/el_ex_assign.loft
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
@@ -65,8 +66,6 @@ registered	@PLN104	The text-return promotion is the port's `__tret` module, whic
 registered	@PLN167	The store-kind `&text` parameter twinning is the port's store-text module, which cites the plan.	selfhost/src/el_store_text.loft
 registered	loft#918	The text-return promotion runs once both passes are done in the port's `promote_text_returns`, beside the issue.	selfhost/src/el_tret.loft
 registered	@PLN233	Cited on the snapshot only the `LOFT_RETURN_DRIFT` switch reads, which the port does not have.
-registered	@FR-B-OutOfLine	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
-registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	@FR-B-Ref-Alias	The port refuses a link through a local first bound as a copy in its syntax diagnostics walk.	selfhost/src/el_diag.loft
 registered	@FR-I-Comp	A build that reads the vector it fills is staged by the port's `literal_reads_dest`.	selfhost/src/el_ex_literal.loft
@@ -75,7 +74,6 @@ registered	@FR-G-Companion	An associated type's bound names resolve in the port'
 registered	@FR-E-Record	An anonymous record's fields are read by the port's syntax parser (`anon_struct`), which admits no shorthand.	lib/loft_syntax/src/syntax.loft
 registered	loft#1301	The port refuses two bounds requiring one method at two arities (`bound_stubs`) on the first pass, where it makes the stubs, so it keeps no origin for pass 2.
 registered	@FR-Col-Unordered	An `unordered(c)` walk skips the key sort in the port's loop module.	selfhost/src/el_ex_loop.loft
-registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rules/iteration/I-Break/a-written-break-reaches-pub-lambdas-and-values.loft shows it
 registered	@FR-I-Last	A loop's `#last` is answered by the port's iterator attributes.	selfhost/src/el_ex_iter_attr.loft
 registered	@FR-I-Cursor	`x as iterator<T>` is the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	loft#2673	A return copied into a buffer its source may be is tested in the port's `unless_source_is_buffer`, beside the issue.	selfhost/src/el_ex_copy.loft

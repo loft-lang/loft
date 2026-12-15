@@ -42,6 +42,37 @@ use el_ex_for;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
+fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::TypeT) -> integer {
+  sd = struct_literal_def(e, it);
+  if sd >= 0 {
+    return sd;
+  }
+  vd = variant_literal_def(e, it);
+  if vd >= 0 {
+    return vd;
+  }
+  lc = el_ex_object::literal_context(e, item_want);
+  if lc is TyVoid {
+    return -1;
+  }
+  el_ex_place::unqualify_literal(e, it);
+  match e.p.nodes[it] {
+    SStructLit { name: ln, member: lm, fields: lfs, base: lb } => {
+      if lb != null || (lm != "" && !el::use_exists(e, ln)) {
+        return -1;
+      }
+      raw = el::qualified_def(e, ln, lm);
+      li = el_ex_object::literal_instance(e, vars, raw, lfs, expected: lc);
+      if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) && !el_types::is_open_instance(e, if el::def(e, li).def_type == el::DT_ENUM_VALUE { el::def(e, li).parent } else { li }) {
+        li
+      } else {
+        -1
+      }
+    },
+    _ => -1
+  }
+}
+
 fn vector_element_row(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyFloat => el::def(e, el::source_nr(e, 0, "float")).known_type,
@@ -453,6 +484,15 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                     },
                     _ => {}
                   }
+                } else if item_literal_def(e, vars, it, fvi2) >= 0 {
+                  gid1 = item_literal_def(e, vars, it, fvi2);
+                  match e.p.nodes[it] {
+                    SStructLit { fields: gfs } => {
+                      name_fields(e, gid1, gfs);
+                      first_pass_fields(e, vars, gid1, gfs, holder: fpe);
+                    },
+                    _ => {}
+                  }
                 } else if fvi2 is TyVector && e.p.nodes[it] is SVecLit && fpe >= 0 {
                   mint_nested_elms(e, vars, fpe, it, fvi2);
                   nit = nested_item_type(e, vars, it, fvi2);
@@ -477,29 +517,33 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
           _ = el_ex_loop::comprehension_into(e, vars, -1, fe!, declared: match at { TyVector { inner: fi0 } => fi0, _ => ir::TyUnknown { n: 0 } }, field_deps: if holder >= 0 { [holder] } else { [] });
           vars.comp_place = [];
         } else {
+          outer_en1 = vars.expect_node;
+          outer_ex1 = ex(ir::NdNull, vars.expect);
+          flc1 = el_ex_object::literal_context(e, at);
           if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
             vars.expect_node = fe!;
             vars.expect = at;
+          } else if !(flc1 is TyVoid) {
+            vars.expect_node = fe!;
+            vars.expect = flc1;
           }
           if el_types::base(at) is TyFunction && e.p.nodes[fe!] is SLambda {
             vars.lambda_node = fe!;
             vars.lambda_hint = el_types::base(at);
           }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
-          fpx = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          fx_p1 = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
           // `@FR-H-RefHome`: a tuple member a pointer field names, met on this pass too
-          // (`set_field_check`'s `note_member_home`), so a write before it in a loop is refused.
-          if el_types::is_pointer(at) {
-            el_ex_into::note_member_home(e, vars, fpx.code);
+          // (`set_field_check`'s `note_stored_ref_value`), so a write before it in a loop is refused.
+          if el_types::is_pointer(at) && !(fx_p1.tp is TyNull) {
+            el_ex_into::note_stored_ref_value(e, vars, fx_p1.code);
           }
           if vars.lambda_node == fe! {
             vars.lambda_node = -1;
             vars.lambda_hint = ir::TyVoid;
           }
-          if keyed_kind(el_types::base(at)) && !(at is TyOptional) {
-            vars.expect_node = -1;
-            vars.expect = ir::TyVoid;
-          }
+          vars.expect_node = outer_en1;
+          vars.expect = outer_ex1.tp;
           // A function-valued field's `__fn_ref_tmp` is minted on this pass too
           // (`fn_ref_slot_dnr`), so the variables number alike.
           if el_types::base(at) is TyFunction {
@@ -655,6 +699,20 @@ fn appended_literal(e: el::El, n: integer) -> boolean {
     }
   }
   false
+}
+
+fn widen_tuple_variant_members(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => {
+      wi = widen_tuple_variant_members(e, inner);
+      ir::TyOptional { inner: wi }
+    },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { widen_tuple_variant_members(e, m) }] },
+    _ => {
+      pe = el_ex_deliver::variant_parent(e, t);
+      if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { t }
+    }
+  }
 }
 
 fn may_read_vec_place(e: el::El, vars: el_vars::Vars, v: integer, xs: vector<Ex>, recs: vector<integer>) -> boolean {
@@ -851,17 +909,21 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       rec_at += [-1];
       continue;
     }
-    sd = struct_literal_def(e, it);
-    if sd < 0 {
-      sd = variant_literal_def(e, it);
-    }
+    item_want0 = if el_types::is_unknown(declared) { held_elem } else { declared };
+    sd = item_literal_def(e, vars, it, item_want0);
     rec_at += [if sd >= 0 { it } else { -1 }];
     if sd >= 0 {
       recs += [it];
       if e.first_pass {
-        literal_field_exprs(e, vars, it, holder: elm);
+        match e.p.nodes[it] {
+          SStructLit { fields: ifs0 } => {
+            name_fields(e, sd, ifs0);
+            first_pass_fields(e, vars, sd, ifs0, holder: elm);
+          },
+          _ => { literal_field_exprs(e, vars, it, holder: elm); }
+        }
       }
-      xs += [ex(ir::NdNull, ir::TyReference { n: sd, dep: [] })];
+      xs += [ex(ir::NdNull, if el::def(e, sd).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, sd).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: sd, dep: [] } })];
     } else if e.p.nodes[it] is SComprehension && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0) {
       // A comprehension item of a vector-of-vectors literal builds directly into its element.
       nested += [it];
@@ -908,10 +970,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`; read
       // through `base`, a `vector<B?>` element answers the same, loft#1416.)
       keep_hint = vars.enum_hint;
+      keep_it_wlo = vars.wide_lit_ok;
       keep_ln = vars.lambda_node;
       keep_lh = ex(ir::NdNull, vars.lambda_hint);
       item_want = if el_types::is_unknown(declared) { held_elem } else { declared };
       vars.enum_hint = item_enum(e, declared, held_elem, xs);
+      vars.wide_lit_ok = el_types::is_wide_expect(item_want);
       // (An item of a `vector<fn(…)>` is a lambda's inference context, as a call argument is:
       // the element type names the signature, loft#1067.)
       if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {
@@ -920,6 +984,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       xs += [el_ex_assign::expression(e, vars, it)];
       vars.enum_hint = keep_hint;
+      vars.wide_lit_ok = keep_it_wlo;
       vars.lambda_node = keep_ln;
       vars.lambda_hint = keep_lh.tp;
     }
@@ -959,8 +1024,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   }
   if mixed && mixed_enum < 0 {
+    iw_m = if el_types::is_unknown(declared) { held_elem } else { declared };
+    r0_d = item_literal_def(e, vars, recs[0]!, iw_m);
     for it in recs {
-      if struct_literal_def(e, it) < 0 || struct_literal_def(e, it) != struct_literal_def(e, recs[0]!) {
+      it_d = item_literal_def(e, vars, it, iw_m);
+      if it_d < 0 || it_d != r0_d {
         el::refuse(e, "a vector literal mixing struct literals and other items");
         return refused_build();
       }
@@ -1028,12 +1096,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     // `parse_item`'s variant join (`@FR-C-Var`): items that are variants of one struct enum
-    // make the element that enum.
+    // make the element that enum, including inside an inferred tuple element (`widen_variant_members`).
     // (One variant alone makes the enum the element as well: `[Vn { rs: 4 }]` is a
     // `vector<W>`.)
     pe = el_ex_deliver::variant_parent(e, in_t);
     if pe >= 0 {
       in_t = ir::TyEnum { n: pe, is_ref: true, dep: [] };
+    } else if in_t is TyTuple {
+      in_t = widen_tuple_variant_members(e, in_t);
     }
   }
   if el_types::is_unknown(in_t) {
@@ -1522,7 +1592,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   }
   push = push_op(in_t);
   if len(recs) > 0 {
-    rd = struct_literal_def(e, recs[0]);
+    rd = item_literal_def(e, vars, recs[0], in_t);
     // The element temp is typed as its record (`Reference(type_def_nr(parent_tp.content()))`),
     // except where no context gives the literal an element type: it keeps the bare reference.
     // A struct enum's element is typed as the enum, each variant literal built into it.
@@ -1564,10 +1634,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           SStructLit { fields: pfs } => { pfields = pfs; },
           _ => {}
         }
-        pid = struct_literal_def(e, it);
-        if pid < 0 {
-          pid = variant_literal_def(e, it);
-        }
+        pid = item_literal_def(e, vars, it, in_t);
+        name_fields(e, pid, pfields);
         pfl = el_ex_into::object_fields(e, vars, elm, pid, pfields);
         if pfl == null {
           return refused_build();
@@ -1600,7 +1668,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             el::refuse(e, "a vector literal mixing variant literals with a value that is no plain value of their enum: {type_kind(mx.tp)}");
             return refused_build();
           }
-          ls += [el::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if el_ex_link::gives_away_its_store(e, mx.code) { 32768 } else { 0 }) + 16384 }])];
+          mx_give = el_ex_link::gives_away_its_store(e, mx.code);
+          ls += [el::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if mx_give { 32768 } else { 0 }) + 16384 }])];
+          ls += el_ex_link::disarm_copied_work_ref(e, vars, mx.code, mx_give);
           ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
           continue;
         }
@@ -1617,10 +1687,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         SStructLit { fields: fs } => { fields = fs; },
         _ => {}
       }
-      id = struct_literal_def(e, it);
-      if id < 0 {
-        id = variant_literal_def(e, it);
-      }
+      id = item_literal_def(e, vars, it, in_t);
+      name_fields(e, id, fields);
       fl: vector<ir::Node>? = null;
       if fields_first {
         pa = pre_at[it#index] ?? -1;
@@ -1785,11 +1853,29 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
         // A record member is copied into its slot of the element (`set_field`), a vector member
         // appended into its field.
-        narrow = match elems[m#index] ?? ir::TyVoid { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0, _ => false };
-        if struct_ref(e, elems[m#index] ?? ir::TyVoid) >= 0 || narrow || el_types::base(elems[m#index] ?? ir::TyVoid) is TyVector || el_convert::struct_enum(el_types::base(elems[m#index] ?? ir::TyVoid)) {
-          ls += [el_ex_object::set_field(e, td, m#index, at, m)];
+        mt_el = elems[m#index] ?? ir::TyVoid;
+        m_val = m;
+        if (mt_el is TyOptional) && (el_ir::unspan(m) is NdNull) {
+          mt_b = el_types::base(mt_el);
+          if mt_b is TyText {
+            m_val = el::cl(e, "OpConvTextFromNull", []);
+          } else if (mt_b is TyEnum) && !el_convert::struct_enum(mt_b) {
+            pen_e = match mt_b { TyEnum { n: pen_n } => pen_n, _ => -1 };
+            if pen_e >= 0 {
+              m_val = ir::NdEnum { ord: 0, tp: el::def(e, pen_e).known_type };
+            }
+          } else {
+            mnl_e = el_convert::null_of(e, mt_b);
+            if mnl_e != null {
+              m_val = mnl_e!;
+            }
+          }
+        }
+        narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0, _ => false };
+        if struct_ref(e, mt_el) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+          ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
         } else {
-          ls += [el::cl(e, el_ex_object::tuple_set_op(elems[m#index] ?? ir::TyVoid), [at, ir::NdInt { n: fs[m#index]!.position }, m])];
+          ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];
         }
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
@@ -1873,7 +1959,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     kt = el::def(e, senum).known_type;
     for x in xs {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
-      ls += [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 }) + 16384 }])];
+      se_give = el_ex_link::gives_away_its_store(e, x.code);
+      ls += [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if se_give { 32768 } else { 0 }) + 16384 }])];
+      ls += el_ex_link::disarm_copied_work_ref(e, vars, x.code, se_give);
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
     }
     xs = [];

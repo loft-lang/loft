@@ -48,6 +48,7 @@ use own;
 use el_def_package;
 use diagnostics;
 use el_keys;
+use el_head_cells;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -66,7 +67,10 @@ pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
           concern = true;
         }
       }
-      td = if concern { el_types::tuple_def_of(e, elems) } else { -1 };
+      td = if concern { el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
+      if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, td);
+      }
       if td < 0 { t } else { ir::TyReference { n: td, dep: [] } }
     },
     _ => t
@@ -123,33 +127,7 @@ pub fn elab_file(e: el::El, file: integer) {
 }
 
 pub fn record_deferred_lambda_fields(e: el::El) {
-  if len(e.deferred_lambda_fields) == 0 {
-    return;
-  }
-  kept: vector<el::DeferredLambdaField> = [];
-  for df in e.deferred_lambda_fields {
-    if df.stub < 0 || df.stub >= len(e.b.data.definitions) {
-      continue;
-    }
-    if el::def(e, df.stub).def_type == el::DT_UNKNOWN {
-      kept += [df];
-      continue;
-    }
-    if el::def(e, df.stub).def_type != el::DT_STRUCT {
-      continue;
-    }
-    fa = el_ex_base::attr_nr(el::def(e, df.stub), df.field);
-    if fa < 0 || !(el_types::base(el::def(e, df.stub).attributes[fa]!.typedef[0] ?? ir::TyVoid) is TyFunction) {
-      continue;
-    }
-    prev = el::def(e, df.stub).attributes[fa]!.assigned_lambda_d_nr;
-    if prev < 0 || prev == el::NONE {
-      e.b.data.definitions[df.stub].attributes[fa].assigned_lambda_d_nr = df.lambda;
-    } else if prev != df.lambda {
-      el_ex_object::unite_closure_records(e, prev, df.lambda);
-    }
-  }
-  e.deferred_lambda_fields = kept;
+  el_head_cells::record_deferred_lambda_fields(e);
 }
 
 fn top_item(e: el::El, it: integer) {
@@ -325,7 +303,9 @@ pub fn resolve_adopted_stubs(e: el::El) {
     }
     sh += 1;
   }
+  el_head_cells::mint_head_cells(e);
   el_schema::fill_all(e, lay_from);
+  el_head_cells::close_cursor_breaks(e);
   for ed in 0..len(e.b.data.definitions) {
     edef = el::def(e, ed);
     if edef.synthetic == "enum_dispatcher" && edef.returned_ref {
@@ -623,16 +603,13 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           // (`@FR-F-Default-Field`) in Rust,
           // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
           // the default itself not carried.)
-          if e.first_pass && reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
+          if reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
             sn = el::def(e, d).name;
-            mname = "t_{len(sn)}{sn}___dflt_{sn}_{fname}";
-            if el::def_nr(e, mname) < 0 {
-              mat = match e.p.nodes[fi!] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, _ => leftmost_token(e, fi!) };
-              md = el::add_def(e, mname, el::pos_at(e, mat), el::DT_FUNCTION);
-              el::set_returned(e, md, t!);
-            }
-          }
-          if hoists_default(e, fi!, t!) && len(e.type_vars) == 0 {
+            prev_dr = e.dollar_record;
+            e.dollar_record = d;
+            dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
+            e.dollar_record = prev_dr;
+          } else if hoists_default(e, fi!, t!) && len(e.type_vars) == 0 {
             dv = hoisted_default(e, "__dflt_{el::def(e, d).name}_{fname}", tn!, fi!);
           } else {
             dv = field_default_value(e, fi!, t!);
@@ -642,6 +619,7 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           }
         }
         if !e.first_pass {
+          el_diag::reject_duplicate_index(e, d, fname, t!, e.p.nodes[f].at);
           // The second pass converts the default to the field (`set_attr_value`).
           cvx = field_computed(e, mods);
           ivx = field_init_expr(e, mods);
@@ -1108,6 +1086,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     },
     _ => {}
   }
+  vars.enum_hint = match el_types::peel_link(ft) { TyEnum { n: fen } => fen, _ => el_types::struct_enum_def(ft) };
   x = el_ex_assign::expression(e, vars, init);
   vars.enum_hint = -1;
   if x.tp is TyNull {
@@ -1587,10 +1566,11 @@ fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer
       el::set_returned(e, d, t!);
     }
   }
-  if size != null && e.first_pass {
+  eff_sz = if size != null { size } else if tp != null { match e.p.nodes[tp!] { STy { inline_size } => inline_size, _ => null } } else { null };
+  if eff_sz != null && e.first_pass {
     width = -1;
     sat = at;
-    match e.p.nodes[size ?? 0] {
+    match e.p.nodes[eff_sz!] {
       SInt { at: sa, v } => {
         width = v;
         sat = sa;
@@ -2983,7 +2963,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             // (A vector over a type variable the PROGRAM mints has its definitions made here as
             // well, under the placeholder's registered name; the library's own exist already.)
             own_var = match inner { TyReference { n: ivn } => el_types::type_var(e, inner) >= 0 && el::def(e, ivn).source != el::STD_SOURCE, _ => false };
-            if bat >= 0 && nm != "" && !el_types::is_unknown(inner) && (len(e.type_vars) == 0 || own_var) && el::def_nr(e, "main_vector<{nm}>") < 0 {
+            if bat >= 0 && nm != "" && !el_types::is_unknown(inner) && (len(e.type_vars) == 0 || own_var) && el_schema::wrapper_def_of(e, inner, nm) < 0 {
               el_schema::make_vector_def(e, inner, nm, el::pos_at(e, bat), true);
               // (The placeholder has its row already, so its vector row is made at once — ahead
               // of the wrapper's.)
@@ -2996,6 +2976,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
       }
     }
+    el_head_cells::declare_break_flags(e, vars);
+    el_head_cells::load_fn_head_cells(e, vars);
     // `Parser::parse_function`'s return buffer (pass 1): a record, struct-enum or vector result
     // is delivered through a last, hidden `__retbuf` parameter of the result's base type.
     // A template whose result depends on its variable takes no buffer: its instances decide
@@ -3122,15 +3104,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       e.loops_p1 += [e.context * 65536 + vars.loops_started];
     }
     if infers && e.first_pass {
-      it = el_types::without_deps(vars.tail_tp[0] ?? ir::TyVoid);
+      it = boxed_tuple_return(e, el_types::without_deps(vars.tail_tp[0] ?? ir::TyVoid));
       // (A text answer takes the lambda's hidden `&text` buffer, `__work_ret`, which is made
       // with a DECLARED text result; any answer but a plain scalar is not carried here.)
       // (A record or a vector answer takes the lambda's late return buffer, reserved between the
-      // passes as any lambda's is; a tuple, a keyed collection or a function is not carried.)
+      // passes as any lambda's is; a keyed collection or a function is not carried.)
       ib = el_types::base(it);
       // (A short lambda answering a record parameter merges that parameter's attribute index into
       // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs` in `control.rs`.)
-      if ib is TyReference {
+      if (ib is TyReference) && !starts_with(el::def(e, match ib { TyReference { n: rdn } => rdn, _ => 0 }).name, "__tuple<") {
         ds: vector<integer> = [];
         for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
           pa = if tv >= 0 && tv < len(vars.vars) && vars.vars[tv]!.argument { el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, tv)) } else { -1 };
@@ -3140,7 +3122,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         it = el_types::with_deps(it, ds);
       }
-      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
+      if !(ib is TyText) && !el_ex_generic::scalar_type(it) && !(ib is TyReference) && !(ib is TyVector) && !(ib is TyTuple) && !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) {
         el::refuse(e, "a short lambda answering a tuple, a keyed collection or a function its position does not name");
       }
       el::set_returned(e, e.context, if !(it is TyVoid) && !el_types::is_unknown(it) && !(it is TyNull) { it } else { ir::TyVoid });
@@ -3781,6 +3763,16 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
       } else if len(block[0].operators) > 0 {
         inner_env = env + block[0].operators;
+        if bn == "tuple_field_place" && len(block[0].operators) > 0 {
+          match el_ir::unspan(block[0].operators[0]!) { NdDrop { inner: tfp } => { place_leaf_roots(e, vars, tfp, inner_env, marks, direct: false); return; }, _ => {} }
+        }
+        if bn == "tuple_unbox" && len(block[0].operators) > 0 {
+          match el_ir::unspan(block[0].operators[0]!) { NdSet { inner: tub } => { place_leaf_roots(e, vars, tub, inner_env, marks, direct: false); return; }, _ => {} }
+        }
+        if bn == "tvtupleread" && len(block[0].operators) == 1 {
+          place_leaf_roots(e, vars, block[0].operators[0]!, inner_env, marks, direct: false);
+          return;
+        }
         if (bn == "place_ref_call" || bn == "place_ref_ret") && len(block[0].operators) >= 2 {
           match el_ir::unspan(block[0].operators[-2]!) {
             NdSet { inner: pr_call } => {
@@ -3888,6 +3880,9 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       }
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
         el_vars::set_amp_link(vars, v);
+        if e.first_pass && !e.slot_links.contains(e.context * 65536 + v) {
+          e.slot_links += [e.context * 65536 + v];
+        }
       }
       for op in rev(env) {
         match el_ir::unspan(op) {

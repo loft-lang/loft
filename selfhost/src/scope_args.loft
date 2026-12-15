@@ -23,6 +23,7 @@ use scope_scan_set;
 use scope_handoff;
 use scope_move_elide;
 use opt_names;
+use lower;
 use scope_handoff;
 use scope_backings;
 use ir_fill_loop;
@@ -145,13 +146,12 @@ fn no_bind() -> ArmBind {
 // Does the image have a
 // `main_vector<T>` wrapper definition for `inner`?
 pub fn has_vector_wrapper(b: ir::Bundle, inner: ir::TypeT) -> boolean {
-  key = vector_type_key(b, inner);
-  if key == null {
+  nm = lower::wrapper_name_of(b, inner);
+  if nm == null {
     return false;
   }
-  nm = "main_vector<{key!}>";
   for d in b.data.definitions {
-    if d.name == nm {
+    if d.name == nm! {
       return true;
     }
   }
@@ -1848,16 +1848,29 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
 // the program has no `main_vector<T>` for the element type.
 fn copy_vector_into_lift(s: scope_scan::Scopes, b: ir::Bundle, src: ir::Node, elem: ir::TypeT, tp: ir::Node, preamble: vector<ir::Node>, f: ir::Function) -> ir::Node? {
   key = vector_type_key(b, elem);
-  if key == null {
+  wnm = lower::wrapper_name_of(b, elem);
+  if key == null || wnm == null {
     return null;
   }
-  wrapper = scope_fn::def_nr(b, "main_vector<{key!}>");
-  vec_def = scope_fn::def_nr(b, "vector<{key!}>");
-  if wrapper < 0 || vec_def < 0 {
+  wrapper = scope_fn::def_nr(b, wnm!);
+  wkt = if wrapper >= 0 { b.data.definitions[wrapper]!.known_type } else { -1 };
+  vec_kt = if wkt >= 0 && wkt < len(b.types) && len(b.types[wkt]!.parts) > 0 {
+    match b.types[wkt]!.parts[0]! {
+      PtStruct { fields } => if len(fields) > 0 { fields[0]!.content } else { -1 },
+      _ => -1,
+    }
+  } else {
+    -1
+  };
+  if vec_kt < 0 {
+    vdf = scope_fn::def_nr(b, "vector<{key!}>");
+    vec_kt = if vdf < 0 { -1 } else { b.data.definitions[vdf]!.known_type };
+  }
+  if wrapper < 0 || wkt < 0 || vec_kt < 0 {
     return null;
   }
   tmp = scope_scan::new_lift_var(s, f, ir::TyReference { n: wrapper, dep: [] });
-  field = scope_fn::op(b, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: b.data.definitions[vec_def]!.known_type }]);
+  field = scope_fn::op(b, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: vec_kt }]);
   preamble += [scope_fn::op(b, "OpDatabase", [ir::NdVar { n: tmp }, ir::NdInt { n: b.data.definitions[wrapper]!.known_type }])];
   preamble += [scope_fn::op(b, "OpSetInt4", [ir::NdVar { n: tmp }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
   preamble += [scope_fn::op(b, "OpAppendVector", [field, src, tp])];

@@ -2315,21 +2315,80 @@ fn is_vector(ts: vector<ir::TypeT>) -> boolean {
 
 // The `main_vector<T>` wrapper of vector type `ts` (`Data::owned_vector_type`): the type of the
 // definition named `main_vector<` the element's key name `>`; null when the image has none.
+fn is_type_placeholder(d: ir::Definition, nr: integer) -> boolean {
+  len(d.attributes) == 0 && d.def_type == 5 && match d.returned[0] ?? ir::TyVoid {
+    TyReference { n, dep: _ } => n == nr,
+    _ => false,
+  }
+}
+
+fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &text) {
+  cur = t0;
+  #ends "cur steps into one inner type former per round"
+  while true {
+    bt = binds::base(cur);
+    d = match bt {
+      TyReference { n, dep: _ } => n,
+      TyEnum { n, is_ref: _, dep: _ } => n,
+      _ => -1,
+    };
+    if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) && !is_type_placeholder(b.data.definitions[d]!, d) {
+      dnm = b.data.definitions[d]!.name;
+      earlier = false;
+      for fd in 0..d {
+        fdef = b.data.definitions[fd]!;
+        ft = fdef.def_type;
+        if fdef.name == dnm && !is_type_placeholder(fdef, fd) && (ft == 5 || ft == 3 || ft == 4 || ft == 7 || ft == 11) {
+          earlier = true;
+          break;
+        }
+      }
+      if earlier {
+        seen += [d];
+        out += "#{d}";
+      }
+      return;
+    }
+    match bt {
+      TyVector { inner, dep: _ } => { cur = inner; }
+      TyRefVar { inner } => { cur = inner; }
+      TyRewritten { inner } => { cur = inner; }
+      TyTuple { elems } => {
+        for m in elems {
+          wrapper_disambig(b, m, seen, out);
+        }
+        return;
+      }
+      _ => { return; }
+    }
+  }
+}
+
+pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text? {
+  key = type_key(b, inner);
+  if key == null {
+    return null;
+  }
+  out = "main_vector<{key!}>";
+  seen: vector<integer> = [];
+  wrapper_disambig(b, inner, seen, out);
+  out
+}
+
 pub fn main_vector_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
   t = ts[0];
   if t == null {
     return null;
   }
-  key = match binds::base(t) {
-    TyVector { inner: i, dep: _ } => type_key(b, i),
+  name = match binds::base(t) {
+    TyVector { inner: i, dep: _ } => wrapper_name_of(b, i),
     _ => null,
   };
-  if key == null {
+  if name == null {
     return null;
   }
-  name = "main_vector<{key}>";
   for d in b.data.definitions {
-    if d.name == name {
+    if d.name == name! {
       return d.known_type;
     }
   }
