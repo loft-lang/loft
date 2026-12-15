@@ -3324,6 +3324,25 @@ impl Parser {
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// `@FR-Op-Const` (@PLN236 P5-R3) — is `a` an operand an `operator` holds read-only?  Every
+    /// operand of a form that answers a value ([`crate::data::Data::operator_form_answers_value`])
+    /// whose write would reach the caller's value (`@FR-F-ParamHeap`: a struct that is not a
+    /// value struct, a vector, a keyed collection).  A value struct, a scalar and a text are the
+    /// operator's own values already, so a write to one changes nothing the caller holds and
+    /// stays admitted.
+    fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
+        if !is_operator
+            || !crate::data::Data::operator_form_answers_value(written)
+            || a.label().starts_with("__")
+            || crate::keys::const_operands_off()
+        {
+            return false;
+        }
+        let tp = a.typedef.base();
+        crate::data::holds_dbref(tp)
+            && !matches!(tp, Type::Reference(td, _) if self.data.is_value_struct(*td))
+    }
+
     // @F16 — functions & declarations (pub, parameters, return)
     pub(crate) fn parse_function(&mut self) -> bool {
         let fn_at = *self.lexer.peek_pos();
@@ -3970,7 +3989,7 @@ impl Parser {
                         // a text arg's read-only-borrow auto-promotion (parse_assign_op)
                         // is decided on the FIRST pass, so the flag must exist by then to
                         // suppress promotion and let the write reach the const guard.
-                        if a.constant {
+                        if a.constant || self.const_operand(is_operator, &as_written, a) {
                             self.vars.set_value_const(v_nr);
                         }
                     }
@@ -3989,8 +4008,11 @@ impl Parser {
                         self.vars.set_type(a_nr as u16, a.typedef.clone());
                     }
                     self.change_var_type(a_nr as u16, &a.typedef);
-                    if a.constant {
+                    if a.constant || self.const_operand(is_operator, &as_written, a) {
                         self.vars.set_value_const(a_nr as u16);
+                    }
+                    if !a.constant && self.const_operand(is_operator, &as_written, a) {
+                        self.const_operands.insert((self.context, a_nr as u16));
                     }
                 }
             }

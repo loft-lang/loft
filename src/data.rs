@@ -8865,6 +8865,20 @@ impl Data {
             || name.starts_with("hole_")
     }
 
+    /// `@FR-Op-Const` — does the form `name` back an expression that ANSWERS a value (`a + b`,
+    /// `a < b`, `-a`, `a as T`, `"{a}"`)?  Such an operator leaves its operands as they were.
+    /// The other forms change their receiver by design and are not here: `next` takes an item
+    /// from its source, `lit` and `hole_<kind>` append to a format target, and the `copy` and
+    /// `drop` hooks adjust the record they are called on.  A form added to
+    /// [`Self::is_operator_form_name`] is placed on one side of this line or the other.
+    #[must_use]
+    pub fn operator_form_answers_value(name: &str) -> bool {
+        matches!(
+            name,
+            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate"
+        ) || name.starts_with("to_")
+    }
+
     /// `@FR-Op-Hook` (C23-R1) — the three hooks the compiler calls on its own, `operator drop`,
     /// `operator copy` and `operator lit` / `hole_<kind>`, keyed by their form as every
     /// operator is ([`Self::op_key`]): `t_<n><Type>_#drop`, never a name a program calls.
