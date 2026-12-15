@@ -1,3 +1,2 @@
 uncarried	0
 port	selfhost/src/ir_buffer_guards.loft
-registered	@FR-G-Arg-Rebind	the port owes it: `remint_keeps_store`, so a re-mint into the buffer keeps the live-buffer summary; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
