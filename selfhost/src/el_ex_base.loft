@@ -4268,6 +4268,19 @@ fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
   order = form == "compare" && spelled != "<=>";
   t = cure_spelling(e, types[0]!, order);
   u = if len(types) > 1 { cure_spelling(e, types[1]!, order) } else { t };
+  // `@FR-Op-Home` — a type another package declares takes operators only there: the cure is
+  // never a definition this program writes; one the package keeps private is named.
+  ld = match el_types::base(el_types::unlink(types[0]!)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  home = if ld >= 0 { el::def(e, el::method_family(e, ld)).source } else { e.source };
+  if home != e.source {
+    lib = el::source_label(e, home);
+    hf = if spelled == "<=>" { "" } else { operator_form_of(spelled, len(types)) };
+    hn = el::def(e, el::method_family(e, ld)).name;
+    if hf != "" && el::source_nr(e, home, "t_{len(hn)}{hn}_{el::op_key(hf)}") >= 0 {
+      return "; `{lib}`'s `operator {hf}` on `{t}` is not `pub`";
+    }
+    return "; only `{lib}`, which declares `{t}`, can define it";
+  }
   if form == "compare" && spelled != "<=>" {
     return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";
   }
