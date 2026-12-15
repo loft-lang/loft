@@ -1403,12 +1403,38 @@ impl Run<'_> {
         }
         let mut target: Option<u16> = None;
         let mut other = false;
-        fn walk(node: &Value, link: u16, data: &Data, target: &mut Option<u16>, other: &mut bool) {
+        fn walk(
+            node: &Value,
+            link: u16,
+            data: &Data,
+            vars: &crate::variables::Function,
+            target: &mut Option<u16>,
+            other: &mut bool,
+        ) {
             if let Value::Set(set, rhs) = node
                 && *set == link
             {
                 match rhs.unspan() {
                     Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => {
+                        match args.first().map(Value::unspan) {
+                            Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
+                                *target = Some(*var);
+                            }
+                            _ => *other = true,
+                        }
+                    }
+                    // `l = &p` of a `&` PARAMETER `p` copies its pointer (`OpVarRef(p)`): the
+                    // link names the caller's place, as `p` does, so its whole write is `p`'s.
+                    // `LOFT_RECORDS_NO_LINK_PARAM_HAND_ON=1` reads it as a re-point.
+                    Value::Call(op, args)
+                        if data.def(*op).name() == "OpVarRef"
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
+                            )
+                            && matches!(args.first().map(Value::unspan), Some(Value::Var(v))
+                                if vars.is_argument(*v)
+                                    && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))) =>
+                    {
                         match args.first().map(Value::unspan) {
                             Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
                                 *target = Some(*var);
@@ -1428,9 +1454,10 @@ impl Run<'_> {
                     _ => {}
                 }
             }
-            node.for_each_child(&mut |c| walk(c, link, data, target, other));
+            node.for_each_child(&mut |c| walk(c, link, data, vars, target, other));
         }
-        walk(&data.def(self.d_nr).code, x, data, &mut target, &mut other);
+        let vars = &data.def(self.d_nr).variables;
+        walk(&data.def(self.d_nr).code, x, data, vars, &mut target, &mut other);
         if other { None } else { target }
     }
 
@@ -1498,6 +1525,17 @@ impl Run<'_> {
             Value::Call(d, _) if data.def(*d).name() == "OpRefFromChildRec");
         // The link reads what its target holds, so both are bound to the written value.
         let s = if !releases {
+            // `@FR-F-ParamRef` — a link to a `&` PARAMETER writes the caller's place: the value
+            // is the caller's from here, as at a whole write through the parameter itself.
+            // `LOFT_RECORDS_NO_LINK_PARAM_HAND_ON=1` leaves it held by the link.
+            if function.is_argument(t)
+                && matches!(function.tp(t).base(), crate::data::Type::RefVar(_))
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
+                )
+            {
+                Self::hand_on(&mut s, &value);
+            }
             self.bind(&mut s, t, &value);
             self.bind(&mut s, x, &value);
             s
