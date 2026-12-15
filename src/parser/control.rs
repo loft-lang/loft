@@ -659,10 +659,14 @@ pub(super) fn mark_forward_call(code: &mut Value) {
     let stand_in = v_block(vec![Value::Null], Type::Unknown(0), FORWARD_CALL);
     match code {
         Value::Block(bl) if bl.name != FORWARD_CALL => {
-            if let Some(last) = bl.operators.last_mut()
-                && matches!(last.unspan(), Value::Null)
-            {
-                *last = stand_in;
+            // The null [`arm_body_is_null`] finds: the block's last operator, or the tail of a
+            // block that is its last operator.
+            if let Some(last) = bl.operators.last_mut() {
+                if matches!(last.unspan(), Value::Null) {
+                    *last = stand_in;
+                } else if matches!(last, Value::Block(_)) {
+                    mark_forward_call(last);
+                }
             }
         }
         Value::Null => *code = stand_in,

@@ -1527,10 +1527,19 @@ impl Parser {
             let fact = std::mem::take(&mut self.operand_fact);
             self.match_arm_facts.push(fact); // @PLN187
         }
-        if (bare_null && matches!(arm_code.unspan(), Value::Null))
-            || (block_arm && self.block_tail_null_literal)
-        {
+        let written_null = (bare_null && matches!(arm_code.unspan(), Value::Null))
+            || (block_arm && self.block_tail_null_literal);
+        if written_null {
             self.null_literal_arms += 1;
+        }
+        // `@FR-N-Join` on pass 1 — an arm that ends in a bare `Value::Null` the source did not
+        // write is the placeholder of an expression pass 1 cannot build yet, whatever type it
+        // was given: a method call on a struct of a module parsed later is typed by its name
+        // and leaves no IR.  Marked here, the one body every arm kind parses through, it is no
+        // `null` arm to the join, so `match s { A => b.v.contains(g), _ => false }` stays
+        // `boolean`, as the `if` twin does (`first_pass_null_arm`, loft#2305).
+        if self.first_pass && !written_null && arm_body_is_null(arm_code) {
+            mark_forward_call(arm_code);
         }
         self.vars.restore_write_state(&arm_write_state);
         self.end_pattern_arm();
