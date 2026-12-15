@@ -11414,6 +11414,14 @@ use a separate collection or add after the loop"
     /// `@FR-F-ParamValue` (@C198) — is a by-value parameter of this type the callee's own value
     /// record: a plain value struct, present or `V?` (`@FR-N-Shape`: the `?` is a presence bit
     /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+    /// `@FR-Op-Hook` — is `v` the `self` of the hook being parsed?  A hook acts on that value
+    /// itself, so it takes no by-value copy (`@FR-F-ParamValue`).
+    pub(crate) fn hook_self(&self, v: u16) -> bool {
+        self.vars.name(v) == "self"
+            && self.context != u32::MAX
+            && crate::data::Data::is_hook_key(self.data.def(self.context).name())
+    }
+
     pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
         matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
             && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())

@@ -8466,6 +8466,7 @@ impl Parser {
                 if self.vars.is_argument(v)
                     && !self.vars.label(v).starts_with("__")
                     && !matches!(self.vars.tp(v), Type::RefVar(_))
+                    && !self.hook_self(v)
                     && (Self::tuple_carries_heap(self.vars.tp(v))
                         || self.is_value_param(self.vars.tp(v)))
                 {

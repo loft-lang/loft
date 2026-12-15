@@ -976,6 +976,8 @@ impl Parser {
                     || vars.label(v).starts_with("__")
                     || matches!(vars.tp(v), Type::RefVar(_))
                     || !self.is_value_param(vars.tp(v))
+                    // `@FR-Op-Hook`: the `self` of a hook is the value it acts on, never a copy.
+                    || (pname == "self" && crate::data::Data::is_hook_key(&self.data.definitions[d].name))
                     || (0..count).any(|s| vars.promoted_from(s) == v)
                 {
                     continue;
