@@ -1101,6 +1101,60 @@ fn run_cc(cmd: &mut Spawn) -> std::io::Result<loft::platform::process::Ran> {
     out
 }
 
+/// The object cache at `dir` exists, made private to this user, or cannot be made.
+fn cache_dir_ready(dir: &std::path::Path) -> bool {
+    let made = fa::create_dir_all(dir).is_ok();
+    if made {
+        crate::native_utils::tighten_cache_dir(dir);
+    }
+    made
+}
+
+/// At most 4 unit compiles at once unless `LOFT_C_UNITS_JOBS` says otherwise: every unit's
+/// compile parses its head (~150 MB of gcc for a small program), and a runner building many
+/// programs at once (the suite runs 8) multiplies it.  A single large build — the gate's tools —
+/// sets it to the cores it has.
+fn units_jobs() -> usize {
+    std::env::var("LOFT_C_UNITS_JOBS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(4)
+}
+
+/// @PLN249 B10d — each unit's size and C compile cost, by the file it holds, in the table
+/// beside the headers (`unit_times`).
+fn record_unit_times(
+    cache: Option<&std::path::Path>,
+    sizes: Vec<(String, u64)>,
+    program: &str,
+    jobs: &[SplitJob],
+) {
+    let Some(dir) = crate::unit_times::table_dir(cache) else {
+        return;
+    };
+    let mut rows: Vec<(String, crate::unit_times::Row)> = sizes
+        .into_iter()
+        .map(|(file, bytes)| {
+            let row = crate::unit_times::Row {
+                unit_bytes: Some(bytes),
+                program: program.to_string(),
+                ..crate::unit_times::Row::default()
+            };
+            (file, row)
+        })
+        .collect();
+    for job in jobs {
+        if let (Some((ms, kib)), Some((_, row))) =
+            (job.cost, rows.iter_mut().find(|(f, _)| *f == job.file))
+        {
+            row.cc_ms = Some(ms);
+            row.cc_kib = kib;
+        }
+    }
+    crate::unit_times::record(&dir, &rows);
+}
+
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
@@ -1132,13 +1186,7 @@ fn split_build(
         .filter(|f| !f.starts_with("-flto"))
         .cloned()
         .collect();
-    let cache = cache.filter(|dir| {
-        let made = fa::create_dir_all(dir).is_ok();
-        if made {
-            crate::native_utils::tighten_cache_dir(dir);
-        }
-        made
-    });
+    let cache = cache.filter(|dir| cache_dir_ready(dir));
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)
         .filter(|u| !u.is_empty())
@@ -1201,38 +1249,8 @@ fn split_build(
             cost: None,
         });
     }
-    // At most 4 compiles at once unless `LOFT_C_UNITS_JOBS` says otherwise: every unit's compile
-    // parses its head (~150 MB of gcc for a small program), and a runner building many
-    // programs at once (the suite runs 8) multiplies it.  A single large build — the gate's
-    // tools — sets it to the cores it has.
-    let width = std::env::var("LOFT_C_UNITS_JOBS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(4);
-    let failed = compile_units(cc, &mut jobs, width)?;
-    if let Some(dir) = crate::unit_times::table_dir(cache) {
-        let mut rows: Vec<(String, crate::unit_times::Row)> = sizes
-            .into_iter()
-            .map(|(file, bytes)| {
-                let row = crate::unit_times::Row {
-                    unit_bytes: Some(bytes),
-                    program: program.clone(),
-                    ..crate::unit_times::Row::default()
-                };
-                (file, row)
-            })
-            .collect();
-        for job in &jobs {
-            if let (Some((ms, kib)), Some((_, row))) =
-                (job.cost, rows.iter_mut().find(|(f, _)| *f == job.file))
-            {
-                row.cc_ms = Some(ms);
-                row.cc_kib = kib;
-            }
-        }
-        crate::unit_times::record(&dir, &rows);
-    }
+    let failed = compile_units(cc, &mut jobs, units_jobs())?;
+    record_unit_times(cache, sizes, &program, &jobs);
     if let Some(failed) = failed {
         remove_scratch(&scratch);
         return Ok(failed);

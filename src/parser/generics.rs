@@ -1283,7 +1283,7 @@ impl Parser {
         // parsed yet when the call instantiates, so the monomorph above was built from the
         // PASS-1 body.  Record it and re-derive once the whole file is through.
         if !self.first_pass {
-            if self.pass2_bodies.contains(&g_nr) {
+            if self.pass2_bodies.contains(&g_nr) || self.data.final_templates.contains(&g_nr) {
                 self.pass2_bodies.insert(d_nr);
             } else {
                 self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));

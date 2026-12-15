@@ -9962,6 +9962,12 @@ fn main() {
     }
     if p.diagnostics.level() < Level::Error {
         let t = std::time::Instant::now();
+        // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
+        if std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+            || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        {
+            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database);
+        }
         scopes::check(&mut p.data, &mut p.database);
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
         // the IR passes and the program's close: the oracle the scope pass written in loft

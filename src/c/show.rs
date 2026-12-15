@@ -124,12 +124,12 @@ impl Cx<'_> {
                 if self.stores.child_rec_is_value(c))
         });
         // `@C177` — the overrides a DISPLAY render calls are declared ahead of the renders.
-        for &tp in types.iter() {
+        for &tp in &types {
             if let Some(proto) = self.display_override_proto(tp) {
                 out.push_str(&proto);
             }
         }
-        for &tp in types.iter() {
+        for &tp in &types {
             let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,
@@ -142,13 +142,13 @@ impl Cx<'_> {
                 );
             }
         }
-        for &tp in types.iter() {
+        for &tp in &types {
             let t = &self.stores.types[tp as usize];
             if let Parts::Struct(fields) | Parts::EnumValue(_, fields) = &t.parts {
                 self.fields_fn(&mut out, tp, fields, chains);
             }
         }
-        for &tp in types.iter() {
+        for &tp in &types {
             let sx = self.table_suffix(tp);
             let body = if chains {
                 let _ = writeln!(
@@ -349,6 +349,10 @@ impl Cx<'_> {
             "loft_push_char(cx, s, '}');"
         };
         let t = &self.stores.types[tp as usize];
+        if let Some(call) = scalar_show(&t.parts) {
+            let _ = writeln!(out, "    (void) fmt; (void) ind;\n    {call}");
+            return;
+        }
         let complex = i32::from(t.is_complex());
         let fx = self.table_suffix(tp);
         match &t.parts {
@@ -398,41 +402,6 @@ impl Cx<'_> {
                     i32::from(e.is_complex()),
                     i32::from(matches!(e.parts, Parts::Struct(_) | Parts::EnumValue(..))),
                     self.show_fn(*elem)
-                );
-            }
-            Parts::Byte(min, nullable) => {
-                let _ = writeln!(
-                    out,
-                    "    (void) fmt; (void) ind;\n    loft_show_byte(cx, s, r, {min}, {});",
-                    i32::from(*nullable)
-                );
-            }
-            Parts::Short(min, nullable) => {
-                let _ = writeln!(
-                    out,
-                    "    (void) fmt; (void) ind;\n    loft_show_short(cx, s, r, {min}, {});",
-                    i32::from(*nullable)
-                );
-            }
-            Parts::ShortRaw(min, nullable) => {
-                let _ = writeln!(
-                    out,
-                    "    (void) fmt; (void) ind;\n    loft_show_short_raw(cx, s, r, {min}, {});",
-                    i32::from(*nullable)
-                );
-            }
-            Parts::Int(_, nullable) => {
-                let _ = writeln!(
-                    out,
-                    "    (void) fmt; (void) ind;\n    loft_show_int4(cx, s, r, {});",
-                    i32::from(*nullable)
-                );
-            }
-            Parts::IntRaw(_, nullable) => {
-                let _ = writeln!(
-                    out,
-                    "    (void) fmt; (void) ind;\n    loft_show_int_raw(cx, s, r, {});",
-                    i32::from(*nullable)
                 );
             }
             Parts::DbRef => {
@@ -537,4 +506,18 @@ impl Cx<'_> {
         }
         out.push_str("    default:\n        loft_push_cstr(cx, s, (fmt & 2) || v == 0 || v == 255 ? \"null\" : \"?\");\n    }\n");
     }
+}
+
+/// The C call that renders a scalar field of `parts`, or `None` for any other type.
+fn scalar_show(parts: &Parts) -> Option<String> {
+    Some(match parts {
+        Parts::Byte(min, n) => format!("loft_show_byte(cx, s, r, {min}, {});", i32::from(*n)),
+        Parts::Short(min, n) => format!("loft_show_short(cx, s, r, {min}, {});", i32::from(*n)),
+        Parts::ShortRaw(min, n) => {
+            format!("loft_show_short_raw(cx, s, r, {min}, {});", i32::from(*n))
+        }
+        Parts::Int(_, n) => format!("loft_show_int4(cx, s, r, {});", i32::from(*n)),
+        Parts::IntRaw(_, n) => format!("loft_show_int_raw(cx, s, r, {});", i32::from(*n)),
+        _ => return None,
+    })
 }

@@ -115,6 +115,7 @@ mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod placed_facts;
+pub use placed_facts::snapshot_parse_facts;
 pub(crate) use placed_facts::*;
 mod par_writes;
 mod phase;

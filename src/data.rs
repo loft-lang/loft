@@ -6455,6 +6455,20 @@ pub struct Data {
     /// @PLN249 B10 — every other body fact of [`Self::bodied_elsewhere`]'s functions, by name
     /// (`scopes::placed_facts`), from their headers: `scopes::placed_fact` reads it.
     pub facts_elsewhere: HashMap<(u32, &'static str), String>,
+    /// @PLN249 B6 — the generic templates placed from a header with their body: final from
+    /// the start, so an instance made from one is never rebuilt from a later pass's body.
+    pub final_templates: HashSet<u32>,
+    /// @PLN249 B10 — the `Parse` facts (`scopes::placed_facts::Phase`) of this program's own
+    /// functions, taken before the scope pass, and whether they were.
+    pub parse_facts: HashMap<(u32, &'static str), String>,
+    pub parse_facts_taken: bool,
+    /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
+    /// with their variable tables: what a header carries for them.
+    pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
+    /// @PLN249 B6 — the travelling bodies of functions placed from a header that are compiled
+    /// in their own unit (not a generic template, whose body is its `code`): a caller copies
+    /// one from here.
+    pub bodies_elsewhere: HashMap<u32, (Value, crate::variables::Function)>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -7581,6 +7595,11 @@ impl Data {
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),
+            final_templates: HashSet::new(),
+            parse_facts: HashMap::new(),
+            parse_facts_taken: false,
+            parse_bodies: HashMap::new(),
+            bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),
@@ -13730,6 +13749,32 @@ impl Data {
         }
     }
 
+    /// A generic FUNCTION's template (`DefType::Generic`): a caller makes its instances from
+    /// its IR, so a header carries its body (@PLN249 B6).
+    #[must_use]
+    pub fn is_generic_template(&self, d_nr: u32) -> bool {
+        self.definitions
+            .get(d_nr as usize)
+            .is_some_and(|d| d.def_type == DefType::Generic)
+    }
+
+    /// Does a caller copy `d`'s body (@PLN249 B6)?  A generic template's instances are made
+    /// from it, and so is the store-text instance of a function with a `&text` parameter a
+    /// caller hands a text field (`Parser::mint_store_text_instance`): a header carries such
+    /// a body, as the parse left it.
+    #[must_use]
+    pub fn body_travels(&self, d_nr: u32) -> bool {
+        self.is_generic_template(d_nr)
+            || self.definitions.get(d_nr as usize).is_some_and(|d| {
+                d.def_type == DefType::Function
+                    && d.attributes.iter().any(|a| {
+                        !a.hidden
+                            && matches!(a.typedef.base(), Type::RefVar(inner)
+                                if matches!(inner.base(), Type::Text(_)))
+                    })
+            })
+    }
+
     /// An instance of a generic FUNCTION bound to a type VARIABLE (`i_1U_n_hole`), minted while
     /// another template's body was parsed: `relay<U>` calling `hole(u)` binds `hole`'s `T` to
     /// `U`.  It is the function-side twin of [`Self::is_open_instance`] — a stand-in for its
@@ -13744,22 +13789,6 @@ impl Data {
     /// method stub (`OpLt(self: Self, …)`) is emitted on purpose — so the answer is `false`
     /// for every definition this does not positively recognise, and a `false` only keeps a
     /// function the backends generated already.
-    /// A generic FUNCTION's template: no instance, and a parameter or the result names a type
-    /// variable.  A caller makes its instances from its IR, so a header carries its body
-    /// (@PLN249 B6).
-    #[must_use]
-    pub fn is_generic_template(&self, d_nr: u32) -> bool {
-        let Some(d) = self.definitions.get(d_nr as usize) else {
-            return false;
-        };
-        d.def_type == DefType::Function
-            && !d.is_instance()
-            && (self.mentions_type_var(&d.returned)
-                || d.attributes
-                    .iter()
-                    .any(|a| self.mentions_type_var(&a.typedef)))
-    }
-
     #[must_use]
     pub fn is_placeholder_instance(&self, d_nr: u32) -> bool {
         let Some(d) = self.definitions.get(d_nr as usize) else {

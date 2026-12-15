@@ -61,14 +61,14 @@ impl Cx<'_> {
     pub(crate) fn ser_code(&self) -> String {
         let types = self.table_order(&self.ser_types.borrow());
         let mut out = String::new();
-        for &tp in types.iter() {
+        for &tp in &types {
             let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,
                 "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le);\nstatic void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n);"
             );
         }
-        for &tp in types.iter() {
+        for &tp in &types {
             let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,

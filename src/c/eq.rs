@@ -91,18 +91,24 @@ impl Cx<'_> {
         !f.name.starts_with('#') && f.other_indexes().first() != Some(&u16::MAX)
     }
 
-    /// Every registered type's comparison.
-    pub(crate) fn eq_code(&self) -> String {
-        let types = self.table_order(&self.eq_types.borrow());
+    /// The forward declaration of each comparison, so one may call any other.
+    fn eq_declarations(&self, types: &[u16]) -> String {
         let mut out = String::new();
-        for &tp in types.iter() {
+        for &tp in types {
             let _ = writeln!(
                 out,
                 "static int {}(loft_cx *cx, loft_ref a, loft_ref b);",
                 self.eq_fn(tp)
             );
         }
-        for &tp in types.iter() {
+        out
+    }
+
+    /// Every registered type's comparison.
+    pub(crate) fn eq_code(&self) -> String {
+        let types = self.table_order(&self.eq_types.borrow());
+        let mut out = self.eq_declarations(&types);
+        for &tp in &types {
             let t = &self.stores.types[tp as usize];
             let _ = writeln!(
                 out,

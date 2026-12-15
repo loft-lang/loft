@@ -1476,32 +1476,42 @@ fn through_fn_values(
     opaque
 }
 
+/// `LOFT_TRACE_DISTURB`: one line for a parameter found disturbed, and the callee it was
+/// disturbed through.
+fn trace_disturbance(
+    data: &Data,
+    d_nr: u32,
+    (slot, off): ParamPlace,
+    d: ParamDisturbance,
+    via: Option<u32>,
+) {
+    let def = data.def(d_nr);
+    let field = if off == ANY_FIELD {
+        "whole".to_string()
+    } else {
+        format!("+{off}")
+    };
+    let via = via.map_or(String::new(), |c| format!(", via {}", data.def(c).name()));
+    let pname = if slot & CAPTURE_SLOT_BIT != 0 {
+        format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
+    } else {
+        def.variables.name(slot).to_string()
+    };
+    eprintln!(
+        "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
+        def.name(),
+        d.cause,
+        d.at.depth
+    );
+}
+
 pub fn disturbed_params_map(
     data: &Data,
     database: Option<&crate::database::Stores>,
 ) -> DisturbedParams {
     let mut out = DisturbedParams::default();
     let trace = crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some());
-    let say = |d_nr: u32, (slot, off): ParamPlace, d: ParamDisturbance, via: Option<u32>| {
-        let def = data.def(d_nr);
-        let field = if off == ANY_FIELD {
-            "whole".to_string()
-        } else {
-            format!("+{off}")
-        };
-        let via = via.map_or(String::new(), |c| format!(", via {}", data.def(c).name()));
-        let pname = if slot & CAPTURE_SLOT_BIT != 0 {
-            format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
-        } else {
-            def.variables.name(slot).to_string()
-        };
-        eprintln!(
-            "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
-            def.name(),
-            d.cause,
-            d.at.depth
-        );
-    };
+    let say = |d_nr, place, d, via| trace_disturbance(data, d_nr, place, d, via);
     let mut work: Vec<(u32, ParamPlace)> = Vec::new();
     // (callee, its param slot) -> every (caller, the caller's own place, where it sits) that
     // feeds it.

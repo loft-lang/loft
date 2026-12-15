@@ -699,12 +699,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
             .map_or(0, |m| m.len()),
         build: crate::cache::build_signature(),
         uses: uses_of(data, source),
-        imports: data
-            .applied_imports()
-            .iter()
-            .filter(|a| a.into_source == source)
-            .map(|a| (data.source_label(a.lib_source), a.name.clone(), a.public))
-            .collect(),
+        imports: imports_of(data, source),
         aliases: aliases_of(data, source),
         package: file_of(data, source).is_some_and(|f| data.file_shares_package(f)),
         width32: data.width32_source(source),
@@ -713,32 +708,45 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         writes: written_params(data, &own),
         returns: return_classes(data, &own),
         params: param_facts(data, &own),
-        facts: own
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| data.has_loft_body(d))
-            .flat_map(|(i, &d)| {
-                crate::scopes::facts_of(cx, d)
-                    .into_iter()
-                    .filter_map(|(n, a)| {
-                        let a = renumber_defs(&a, |d| local.get(&d).copied())?;
-                        Some((i as u32, n.to_string(), a))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect(),
-        never_mints: own
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| data.has_loft_body(d) && crate::use_analysis::never_mints(data, d))
-            .map(|(i, _)| i as u32)
-            .collect(),
+        facts: facts_of_file(cx, &own, &local),
+        never_mints: never_mints_of(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
         guard_free: guard_free_of(data, &own),
         closure_params: closure_params_of(data, &own),
         buffers: buffers_of(data, &own),
     }
+}
+
+/// The carried body facts of the file's functions (`scopes::placed_facts`), each `#<def>` in
+/// an answer renumbered to the header's own numbering; an answer naming a definition the
+/// header does not hold is dropped, which is the absent answer.
+fn facts_of_file(
+    cx: &mut crate::scopes::FactCx,
+    own: &[u32],
+    local: &HashMap<u32, u32>,
+) -> Vec<(u32, String, String)> {
+    let mut out = Vec::new();
+    for (i, &d) in own.iter().enumerate() {
+        if !cx.data.has_loft_body(d) {
+            continue;
+        }
+        for (n, a) in crate::scopes::facts_of(cx, d) {
+            if let Some(a) = renumber_defs(&a, |d| local.get(&d).copied()) {
+                out.push((i as u32, n.to_string(), a));
+            }
+        }
+    }
+    out
+}
+
+/// The file's functions that mint no store (`use_analysis::never_mints`), by header number.
+fn never_mints_of(data: &Data, own: &[u32]) -> Vec<u32> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.has_loft_body(d) && crate::use_analysis::never_mints(data, d))
+        .map(|(i, _)| i as u32)
+        .collect()
 }
 
 /// The stub a header holds for outside definition `d`: its key, and what makes a tuple or a
@@ -784,10 +792,6 @@ fn calls_a_store_load(data: &Data, d: u32) -> bool {
     })
 }
 
-/// What a placed file's bodies do, which a caller asks and a declaration cannot answer: which
-/// functions have loft code (`Data::has_loft_body`) and which parameters each writes through
-/// (`use_analysis::callee_written_params`).  `placed` maps a header's place to its definition.
-#[cfg(feature = "mmap")]
 /// A fact's answer with every definition it names (`#<nr>`, `scopes::placed_facts`) renumbered
 /// by `to`: the program's numbers to the header's own on writing, and back on placing.  `None`
 /// when one names a definition `to` has no number for — a fact that names another file's
@@ -812,7 +816,70 @@ fn renumber_defs(answer: &str, to: impl Fn(u32) -> Option<u32>) -> Option<String
     Some(out)
 }
 
+/// A method is a member of its receiver's type (`Data::add_fn`): a struct of the file's own
+/// carries its members in the header, but a method on a type of another file — a built-in
+/// (`fn fi(self: integer)`) or another file's struct — adds its member to a definition the
+/// header names only by key.  Each placed method whose receiver lacks the member gets it here,
+/// the dense receiver's method taking the slot where both nullabilities are declared, as the
+/// parse gives it.
+#[cfg(feature = "mmap")]
+fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32]) {
+    for &d in placed {
+        let def = data.def(d);
+        if def.def_type != crate::data::DefType::Function
+            || def.attributes.first().is_none_or(|a| a.name != "self")
+        {
+            continue;
+        }
+        let Some(name) = Data::split_key(def.name()).map(|k| k.rest.to_string()) else {
+            continue;
+        };
+        let type_nr = data.referent_def_nr(&def.attributes[0].typedef);
+        if type_nr == u32::MAX || data.def(type_nr).source == def.source {
+            continue;
+        }
+        let dense = !def.attributes[0].typedef.link_nullable();
+        let at = data.attr(type_nr, &name);
+        if at == usize::MAX {
+            let a_nr = data.add_attribute(lexer, type_nr, &name, Type::Routine(d));
+            data.definitions[type_nr as usize].attributes[a_nr].mutable = false;
+            data.definitions[type_nr as usize].attributes[a_nr].constant = true;
+        } else if dense
+            && matches!(data.def(type_nr).attributes[at].typedef, Type::Routine(o)
+                if data.def(o).attributes.first().is_some_and(|a| a.typedef.link_nullable()))
+        {
+            data.definitions[type_nr as usize].attributes[at].typedef = Type::Routine(d);
+        }
+    }
+}
+
+/// What a placed file's bodies do, which a caller asks and a declaration cannot answer: which
+/// functions have loft code (`Data::has_loft_body`) and which parameters each writes through
+/// (`use_analysis::callee_written_params`).  `placed` maps a header's place to its definition.
+#[cfg(feature = "mmap")]
 fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
+    let finals: Vec<u32> = placed
+        .iter()
+        .copied()
+        .filter(|&d| data.is_generic_template(d) && *data.def(d).code() != Value::Null)
+        .collect();
+    data.final_templates.extend(finals);
+    // Any other travelling body is compiled in its own unit: it leaves the declaration, so this
+    // program sees a declaration only, and waits for the caller that copies it.
+    for &d in placed {
+        if data.body_travels(d)
+            && !data.is_generic_template(d)
+            && *data.def(d).code() != Value::Null
+        {
+            let def = &mut data.definitions[d as usize];
+            let code = std::mem::replace(&mut def.code, Value::Null);
+            let vars = std::mem::replace(
+                &mut def.variables,
+                crate::variables::Function::new(&def.name, ""),
+            );
+            data.bodies_elsewhere.insert(d, (code, vars));
+        }
+    }
     data.bodied_elsewhere
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
     for (i, w) in &header.writes {
@@ -1027,6 +1094,16 @@ fn uses_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The `use` imports applied into file `source`: the label of the file each names, the name
+/// (all when `None`) and whether it is re-exported.
+fn imports_of(data: &Data, source: u16) -> Vec<(String, Option<(String, String)>, bool)> {
+    data.applied_imports()
+        .iter()
+        .filter(|a| a.into_source == source)
+        .map(|a| (data.source_label(a.lib_source), a.name.clone(), a.public))
+        .collect()
+}
+
 /// The qualifiers the bare uses of file `source` bind, where one is not its library's label.
 fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
     data.bare_uses_of(source)
@@ -1179,15 +1256,21 @@ fn without_lines(json: &str) -> String {
     out
 }
 
-/// What a header holds of definition `d`: [`declaration`], and for a generic template its body
-/// and variable table too, which a caller's instance is made from (@PLN249 B6).
+/// What a header holds of definition `d`: [`declaration`], and for a body a caller copies
+/// ([`Data::body_travels`]) its body and variable table too, as the parse left them
+/// (@PLN249 B6).
 #[must_use]
 pub fn declaration_of(data: &Data, d: u32) -> Definition {
     let def = data.def(d);
-    if data.is_generic_template(d) {
-        return def.clone();
+    if !data.body_travels(d) {
+        return declaration(def);
     }
-    declaration(def)
+    let mut whole = def.clone();
+    if let Some((code, vars)) = data.parse_bodies.get(&d) {
+        whole.code = code.clone();
+        whole.variables = vars.clone();
+    }
+    whole
 }
 
 /// An outside definition as a header names it: its key as its name, nothing else.
@@ -1499,71 +1582,82 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else if let Some(list) = line.strip_prefix("@bodied ") {
             header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
-        } else if let Some(list) = line.strip_prefix("@closure_params ") {
-            header.closure_params = list
-                .split(' ')
-                .filter_map(|t| {
-                    let mut n = t.split(':');
-                    Some((
-                        n.next()?.parse().ok()?,
-                        n.next()?.parse().ok()?,
-                        n.next()?.parse().ok()?,
-                    ))
-                })
-                .collect();
-        } else if let Some(rest) = line.strip_prefix("@buffer ") {
-            let mut it = rest.split(' ').filter_map(|n| n.parse::<u32>().ok());
-            if let (Some(i), Some(bits)) = (it.next(), it.next()) {
-                header.buffers.push((i, u8::try_from(bits).unwrap_or(0)));
-            }
-        } else if let Some(list) = line.strip_prefix("@guard_free ") {
-            header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
-        } else if let Some(r) = line.strip_prefix("@params ") {
-            let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
-            if let [i, kind, ref ps @ ..] = n[..] {
-                header.params.push((
-                    i,
-                    u8::try_from(kind).unwrap_or(u8::MAX),
-                    ps.iter().filter_map(|&p| u16::try_from(p).ok()).collect(),
-                ));
-            }
-        } else if let Some(f) = line.strip_prefix("@fact ") {
-            let mut it = f.splitn(3, ' ');
-            if let (Some(Ok(i)), Some(name)) = (it.next().map(str::parse::<u32>), it.next()) {
-                header
-                    .facts
-                    .push((i, name.to_string(), it.next().unwrap_or("").to_string()));
-            }
-        } else if let Some(list) = line.strip_prefix("@never_mints ") {
-            header.never_mints = list.split(' ').filter_map(|n| n.parse().ok()).collect();
-        } else if let Some(r) = line.strip_prefix("@returns ") {
-            let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
-            if let [i, k, b] = n[..] {
-                header.returns.push((
-                    i,
-                    u8::try_from(k).unwrap_or(3),
-                    u16::try_from(b).unwrap_or(u16::MAX),
-                ));
-            }
-        } else if let Some(list) = line.strip_prefix("@writes ") {
-            let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());
-            if let Some(i) = n.next() {
-                header
-                    .writes
-                    .push((i, n.filter_map(|p| u16::try_from(p).ok()).collect()));
-            }
-        } else if let Some(s) = line.strip_prefix("@shared ") {
-            let f: Vec<&str> = s.splitn(3, '\t').collect();
-            if let [i, attr, tp] = f[..]
-                && let (Ok(i), Ok(tp)) = (i.parse(), crate::ir_schema::type_from_json(tp))
-            {
-                header.shared.push((i, attr.to_string(), tp));
-            }
-        } else {
+        } else if !read_fact_line(&mut header, line) {
             header.type_keys.push(line.to_string());
         }
     }
     Ok(header)
+}
+
+/// One line of a header's key file that carries a body fact of a function (`@closure_params`,
+/// `@buffer`, `@guard_free`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
+/// `@shared`), read into `header`; false for any other line.
+#[cfg(feature = "mmap")]
+fn read_fact_line(header: &mut Header, line: &str) -> bool {
+    if let Some(list) = line.strip_prefix("@closure_params ") {
+        header.closure_params = list
+            .split(' ')
+            .filter_map(|t| {
+                let mut n = t.split(':');
+                Some((
+                    n.next()?.parse().ok()?,
+                    n.next()?.parse().ok()?,
+                    n.next()?.parse().ok()?,
+                ))
+            })
+            .collect();
+    } else if let Some(rest) = line.strip_prefix("@buffer ") {
+        let mut it = rest.split(' ').filter_map(|n| n.parse::<u32>().ok());
+        if let (Some(i), Some(bits)) = (it.next(), it.next()) {
+            header.buffers.push((i, u8::try_from(bits).unwrap_or(0)));
+        }
+    } else if let Some(list) = line.strip_prefix("@guard_free ") {
+        header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+    } else if let Some(r) = line.strip_prefix("@params ") {
+        let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+        if let [i, kind, ref ps @ ..] = n[..] {
+            header.params.push((
+                i,
+                u8::try_from(kind).unwrap_or(u8::MAX),
+                ps.iter().filter_map(|&p| u16::try_from(p).ok()).collect(),
+            ));
+        }
+    } else if let Some(f) = line.strip_prefix("@fact ") {
+        let mut it = f.splitn(3, ' ');
+        if let (Some(Ok(i)), Some(name)) = (it.next().map(str::parse::<u32>), it.next()) {
+            header
+                .facts
+                .push((i, name.to_string(), it.next().unwrap_or("").to_string()));
+        }
+    } else if let Some(list) = line.strip_prefix("@never_mints ") {
+        header.never_mints = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+    } else if let Some(r) = line.strip_prefix("@returns ") {
+        let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+        if let [i, k, b] = n[..] {
+            header.returns.push((
+                i,
+                u8::try_from(k).unwrap_or(3),
+                u16::try_from(b).unwrap_or(u16::MAX),
+            ));
+        }
+    } else if let Some(list) = line.strip_prefix("@writes ") {
+        let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());
+        if let Some(i) = n.next() {
+            header
+                .writes
+                .push((i, n.filter_map(|p| u16::try_from(p).ok()).collect()));
+        }
+    } else if let Some(s) = line.strip_prefix("@shared ") {
+        let f: Vec<&str> = s.splitn(3, '\t').collect();
+        if let [i, attr, tp] = f[..]
+            && let (Ok(i), Ok(tp)) = (i.parse(), crate::ir_schema::type_from_json(tp))
+        {
+            header.shared.push((i, attr.to_string(), tp));
+        }
+    } else {
+        return false;
+    }
+    true
 }
 
 /// The header at `path` of source file `file`, when it can stand for the file.
@@ -1742,6 +1836,7 @@ pub fn place_group(
     for ((header, _, _), placed) in group.iter().zip(&placed_of) {
         make_tuples(data, stores, lexer, header, placed)?;
         make_vector_wrappers(data, lexer, placed);
+        adopt_methods(data, lexer, placed);
     }
     for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
         if header.package {
