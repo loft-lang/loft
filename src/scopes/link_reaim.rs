@@ -17,13 +17,16 @@
 //! event has ended.
 //!
 //! A removal by position follows too (C13 step 5), where it is a statement of its own in the
-//! bind's block from the vector the link names a whole element of
+//! bind's block, or in an arm of an `if` or a block of its own under it, from the vector the
+//! link names a whole element of
 //! ([`super::view_walk::ViewWalk::followable_removal_links`]): the link's position becomes a
 //! local written beside the bind, moved one down where the removal lay before it, and where the
 //! removal takes the link's own element the link names a kept copy the frame owns (C14, G2) —
 //! see [`removal_fixups`].  An insert by position follows the same way (C13 step 1): the
 //! position moves one up where the insert lay at or before it ([`insert_fixup`]).  The bind
-//! ends at the move.
+//! ends at the move; where the move sits in one arm, it ends after the `if` too, since the
+//! arms' binds are joined (`Reaim::merge_arms`).  A move in a loop under the bind is not
+//! followed: the loop can run it again after the bind has ended.
 //!
 //! Any other event — a reorder, a new value, a callee's disturbance a by-index form cannot
 //! follow — still ends the link, and the refusal reads the rewritten body as it read the old
@@ -84,6 +87,10 @@ pub(super) struct Reaim {
     /// Each statement a block holds, by its own address and its unspanned one, so a re-bind
     /// can be written after it.
     pub placeable: HashSet<*const Value>,
+    /// @PLN236 C13 steps 1 and 5 — a block → the block that holds it, where it runs at most once
+    /// each time that block runs: it is an arm of an `if` or a block of its own in a
+    /// statement.  A block in a loop, or in any other expression, has no entry.
+    pub parent: HashMap<*const Value, *const Value>,
     /// Each claim of a keyed add, `_elm = OpNewRecord(c, …)` → the add it begins
     /// ([`KeyedAdd`]).
     pub keyed_adds: HashMap<*const Value, KeyedAdd>,
@@ -223,6 +230,8 @@ impl Reaim {
         let mut block_of = HashMap::new();
         let mut keyed_adds = HashMap::new();
         let mut inserts = HashMap::new();
+        let mut parent = HashMap::new();
+        block_parents(code, None, &mut parent);
         code.walk(&mut |n| {
             if let Value::Block(b) = n
                 && insert_call(n, data).is_some()
@@ -250,17 +259,29 @@ impl Reaim {
         Reaim {
             block_of,
             placeable,
+            parent,
             keyed_adds,
             inserts,
             ..Reaim::default()
         }
     }
 
-    /// Do the bind and the statement at `stmt` sit in one block, so the move runs once for
-    /// each bind?
+    /// Does the statement at `stmt` sit in the bind's block, or in a block under it through
+    /// arms of an `if` and blocks of their own only (C13 steps 1 and 5), so the move runs at most
+    /// once each time the bind runs, after it?  A loop on the way can run it again after the
+    /// bind has ended at its first run, so it answers no.
     pub fn same_block_at(&self, bind: &Bind, stmt: *const Value) -> bool {
-        let block = |s: *const Value| self.block_of.get(&s).copied();
-        block(bind.at).is_some_and(|b| block(stmt) == Some(b))
+        let Some(&home) = self.block_of.get(&bind.at) else {
+            return false;
+        };
+        let mut at = self.block_of.get(&stmt).copied();
+        while let Some(b) = at {
+            if b == home {
+                return true;
+            }
+            at = self.parent.get(&b).copied();
+        }
+        false
     }
 
     /// @PLN236 C13 steps 1 and 5 — `link` follows the removal or the insert `stmt`: its bind
@@ -637,6 +658,39 @@ fn pure_element_projection(rhs: &Value, data: &Data) -> bool {
     }
     let mut elements = 0;
     pure(rhs, data, &mut elements) && elements > 0
+}
+
+/// @PLN236 C13 steps 1 and 5 — record, for each block under `enclosing`, the block it runs in at
+/// most once per run of that one: a block reached through `if` nodes (an arm, or a block in
+/// a condition) and spans only.  Anything else on the way — a loop, a call, a set — starts
+/// afresh with no enclosing block, so a block it holds has no entry and a move there is never
+/// taken for one in the bind's block.
+fn block_parents(
+    v: &Value,
+    enclosing: Option<*const Value>,
+    parent: &mut HashMap<*const Value, *const Value>,
+) {
+    match v {
+        Value::Block(b) => {
+            let me = std::ptr::from_ref(v);
+            if let Some(e) = enclosing {
+                parent.insert(me, e);
+            }
+            for o in &b.operators {
+                block_parents(o, Some(me), parent);
+            }
+        }
+        Value::Loop(b) => {
+            let me = std::ptr::from_ref(v);
+            for o in &b.operators {
+                block_parents(o, Some(me), parent);
+            }
+        }
+        Value::If(..) | Value::Span(_) => {
+            v.for_each_child(&mut |c| block_parents(c, enclosing, parent))
+        }
+        _ => v.for_each_child(&mut |c| block_parents(c, None, parent)),
+    }
 }
 
 fn locals_of(v: &Value) -> Vec<u16> {
