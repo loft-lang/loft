@@ -299,3 +299,101 @@ pub fn handle_rhs_kinds(b: ir::Bundle, rhs: ir::Node) -> vector<boolean> {
   }
   [views > 0, views < len(leaves)]
 }
+
+pub fn clone_type(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyText { dep } => ir::TyText { dep: [for d in dep { d }] },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: n, is_ref: is_ref, dep: [for d in dep { d }] },
+    TyReference { n, dep } => ir::TyReference { n: n, dep: [for d in dep { d }] },
+    TyRefVar { inner } => {
+      ci = clone_type(inner);
+      ir::TyRefVar { inner: ci }
+    },
+    TyVector { inner, dep } => {
+      ci = clone_type(inner);
+      ir::TyVector { inner: ci, dep: [for d in dep { d }] }
+    },
+    TyIterator { step, inner, keeps } => {
+      cs = clone_type(step);
+      ci = clone_type(inner);
+      ir::TyIterator { step: cs, inner: ci, keeps: keeps }
+    },
+    TySorted { n, keys, dep } => ir::TySorted { n: n, keys: [for k in keys { ir::SortKey { name: k.name, asc: k.asc } }], dep: [for d in dep { d }] },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: n, keys: [for k in keys { ir::SortKey { name: k.name, asc: k.asc } }], dep: [for d in dep { d }] },
+    TyRadix { n, names, dep } => ir::TyRadix { n: n, names: [for nm in names { ir::NameRef { name: nm.name } }], dep: [for d in dep { d }] },
+    TyHash { n, names, dep } => ir::TyHash { n: n, names: [for nm in names { ir::NameRef { name: nm.name } }], dep: [for d in dep { d }] },
+    TyTrie { n, key, dep } => ir::TyTrie { n: n, key: key, dep: [for d in dep { d }] },
+    TyFunction { args, result, dep, consts } => {
+      ca = [for a in args { clone_type(a) }];
+      cr = clone_type(result);
+      ir::TyFunction { args: ca, result: cr, dep: [for d in dep { d }], consts: consts }
+    },
+    TyRewritten { inner } => {
+      ci = clone_type(inner);
+      ir::TyRewritten { inner: ci }
+    },
+    TyTuple { elems } => ir::TyTuple { elems: [for e in elems { clone_type(e) }] },
+    TyOptional { inner } => {
+      ci = clone_type(inner);
+      ir::TyOptional { inner: ci }
+    },
+    _ => t
+  }
+}
+
+pub fn clone_node(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => {
+      ci = clone_node(inner);
+      ir::NdSpan { pos: ir::Position { file: pos.file, line: pos.line, pos: pos.pos }, inner: ci }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { clone_node(a) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { clone_node(a) }] },
+    NdBlock { block } => {
+      bl = block[0];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: [for o in bl.operators { clone_node(o) }], result: [for r in bl.result { clone_type(r) }], scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      ir::NdLoop { block: [ir::Block { name: bl.name, operators: [for o in bl.operators { clone_node(o) }], result: [for r in bl.result { clone_type(r) }], scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { clone_node(x) }] },
+    NdSet { var, inner } => {
+      ci = clone_node(inner);
+      ir::NdSet { var: var, inner: ci }
+    },
+    NdReturn { inner } => {
+      ci = clone_node(inner);
+      ir::NdReturn { inner: ci }
+    },
+    NdIf { cond, t, f } => {
+      cc = clone_node(cond);
+      ct = clone_node(t);
+      cf = clone_node(f);
+      ir::NdIf { cond: cc, t: ct, f: cf }
+    },
+    NdDrop { inner } => {
+      ci = clone_node(inner);
+      ir::NdDrop { inner: ci }
+    },
+    NdIter { var, create, next, init } => {
+      cc = clone_node(create);
+      cn = clone_node(next);
+      ci = clone_node(init);
+      ir::NdIter { var: var, create: cc, next: cn, init: ci }
+    },
+    NdKeys { keys } => ir::NdKeys { keys: [for k in keys { ir::Key { type_nr: k.type_nr, position: k.position, start: k.start } }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { clone_node(x) }] },
+    NdTuplePut { var, idx, inner } => {
+      ci = clone_node(inner);
+      ir::NdTuplePut { var: var, idx: idx, inner: ci }
+    },
+    NdYield { inner } => {
+      ci = clone_node(inner);
+      ir::NdYield { inner: ci }
+    },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: var, t: [for tp in t { clone_type(tp) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for a in arms { clone_node(a) }] },
+    _ => n
+  }
+}

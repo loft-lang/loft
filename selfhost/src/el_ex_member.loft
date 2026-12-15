@@ -888,7 +888,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     p1_args = [for g in given { g.code }];
     vars.arg_pres = saved_pres;
     vars.arg_posts = saved_posts;
-    return el_ex_link::wrap_place_call_ref(e, vars, v, ir::NdCallRef { var: v, args: p1_args }, rt, pts, fconsts, p1_args);
+    return el_ex_link::wrap_place_call_ref(e, vars, ir::NdCallRef { var: v, args: p1_args }, rt, pts, fconsts, p1_args);
   }
   break_mark = len(vars.break_check_flags);
   vis_len = len(list);
@@ -940,7 +940,12 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       }
     }
   }
-  wrapped = el_ex_link::wrap_place_call_ref(e, vars, v, call, rt, pts, fconsts, list);
+  slot_ret = el_ex_link::callref_slot_return_param(e, rt, pts, fconsts) >= 0;
+  fold_pres = len(posts) == 0 && ((fconsts >> 32) & 1) != 0 && (slot_ret || el_ex_link::link_slot_kt(e, rt, true, ((fconsts >> 33) & 1) != 0) < 0) && (slot_ret || binds::out_of_line_def(e.b, rt) != null || (el_types::base(rt) is TyRefVar)) && (!e.first_pass || (el_types::base(rt) is TyRefVar));
+  wrapped = el_ex_link::wrap_place_call_ref(e, vars, call, rt, pts, fconsts, list, pre_ops: if fold_pres { pres } else { [] });
+  if fold_pres {
+    pres = [];
+  }
   out_ex = if len(posts) > 0 {
     if el_types::base(wrapped.tp) is TyVoid {
       ex(el_ir::v_block(pres + [wrapped.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid)
@@ -965,7 +970,7 @@ pub fn fnref_text_buffer_vars(e: el::El, vars: el_vars::Vars, params: integer, r
   [for _i in 0..fnref_text_buffers(e, params, ret) { el_vars::work_text(vars) }]
 }
 
-// port: data.rs fnref_text_buffers
+// fnref_text_buffers
 // For a text result: the most hidden text buffers any text function of `params` visible
 // parameters takes, at least one.  None for any other result.
 pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer {
@@ -991,7 +996,7 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
   most
 }
 
-// port: control.rs push_fnref_text_buffers
+// push_fnref_text_buffers
 // One cleared `OpCreateStack` argument per buffer, after the visible arguments (the callee's
 // order: visible parameters, then work buffers, then the closure the call reads from the value).
 pub fn push_fnref_text_buffers(e: el::El, work_vars: vector<integer>) -> vector<ir::Node> {
@@ -1363,7 +1368,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return sz!;
     }
   }
-  // `deliver` / `expose` / `release(tag, value)` (control.rs, @PLN105): builtins by name, void
+  // `deliver` / `expose` / `release(tag, value)` (control, @PLN105): builtins by name, void
   // on both passes; the second lowers each to its op with the value by VALUE and its type's
   // store row (`get_type`): a record's, or a keyed collection's.
   if d < 0 && source < 0 && len(list) == 2 && (name == "deliver" || name == "expose" || name == "release") {
@@ -2148,7 +2153,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
     return free;
   }
   td = el::def(e, tn);
-  // port: data.rs candidates — a variant dispatches on its enum, unless it declares the method
+  // candidates — a variant dispatches on its enum, unless it declares the method
   // under its own name; then the lookup below stays on the variant.
   declares_own = false;
   if td.def_type == el::DT_ENUM_VALUE {

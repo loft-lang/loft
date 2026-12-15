@@ -651,7 +651,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       all_c = true;
       if !is_loop_view {
         for d in scope_fn::deps(f, v) {
-          if d != mat_c! && !scope_fn::has(c_deps, d) {
+          if d != mat_c! && !scope_fn::has(c_deps, d) && (env_variable("LOFT_NO_OTHER_BIND_DEP") != null || scope_fn::reads_var(unspanned, d)) {
             all_c = false;
           }
         }

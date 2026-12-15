@@ -88,7 +88,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             ud0 = uvd_h;
           }
         }
-        // port: objects.rs parse_object_update (dest = Some(v))
+        // parse_object_update (dest = Some(v))
         if vars.bind_declares {
           ud = ud0;
           if !el_ex_object::literal_def(e, ud) {
@@ -1059,10 +1059,11 @@ fn vector_of(e: el::El, t: ir::TypeT, elem: integer) -> boolean {
   }
 }
 
-// port: members.rs fn referenced_vector_local — record `(context, v)` when a stored reference is
-// set to an element of a local collection.
+// referenced_vector_local / referenced_record_local — record `(context, v)`
+// when a stored reference is set to an element of a local collection or to a named record local.
 pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
-  match el_ir::unspan(val) {
+  u = el_ir::unspan(val);
+  match u {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && len(args) > 0 {
         nm = el::def(e, def_nr).name;
@@ -1084,6 +1085,207 @@ pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
     },
     _ => {}
   }
+  rec_u = match u {
+    NdBlock { block } => if len(block[0].operators) > 0 { el_ir::unspan(block[0].operators[-1]!) } else { ir::NdNull },
+    _ => u
+  };
+  match rec_u {
+    NdVar { n: rv } => if rv >= 0 && rv < len(vars.vars) && !vars.vars[rv].argument && !starts_with(el_vars::label(vars, rv), "__") && (el_types::base(el_vars::tp(vars, rv)) is TyReference) {
+      rkey = e.context * 65536 + rv;
+      if !e.referenced_locals.contains(rkey) {
+        e.referenced_locals += [rkey];
+      }
+    },
+    _ => {}
+  }
+}
+
+// note_member_home (`@FR-H-RefHome`, @PLN236 P3-D28).
+pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
+  u = el_ir::unspan(val);
+  stash_x = -1;
+  stash_t = -1;
+  stash_k = -1;
+  match u {
+    NdBlock { block } => {
+      for op in block[0].operators {
+        match el_ir::unspan(op) {
+          NdSet { var: sx, inner: srhs } => match el_ir::unspan(srhs) {
+            NdTupleGet { var: st, idx: sk } => { stash_x = sx; stash_t = st; stash_k = sk; },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
+      if len(block[0].operators) > 0 {
+        u = el_ir::unspan(block[0].operators[-1]!);
+      }
+    },
+    _ => {}
+  }
+  mt = -1;
+  mk = -1;
+  match u {
+    NdTupleGet { var: tt, idx: tk } => { mt = tt; mk = tk; },
+    NdVar { n: vx } => if vx == stash_x { mt = stash_t; mk = stash_k; },
+    _ => {}
+  }
+  if mt >= 0 && mt < len(vars.vars) && !vars.vars[mt].argument {
+    has_rm = false;
+    for rm in e.referenced_members {
+      if rm.ctx == e.context && rm.t == mt && rm.k == mk {
+        has_rm = true;
+      }
+    }
+    if !has_rm {
+      e.referenced_members += [el::RefMember { ctx: e.context, t: mt, k: mk }];
+    }
+    if !e.first_pass {
+      skey = mt * 4096 + mk;
+      if !vars.referenced_members_seen.contains(skey) {
+        vars.referenced_members_seen += [skey];
+      }
+    }
+  }
+}
+
+fn tuple_member_of_param(vars: el_vars::Vars, t: integer, k: integer) -> integer {
+  if t < 0 || t >= len(vars.vars) {
+    return -1;
+  }
+  param = -1;
+  if vars.vars[t].argument {
+    param = t;
+  } else if starts_with(el_vars::label(vars, t), "__tp_") {
+    pnm = el_vars::label(vars, t)[5..];
+    for pv in vars.vars {
+      if pv.argument && pv.name == pnm {
+        param = pv#index;
+      }
+    }
+  }
+  if param < 0 {
+    return -1;
+  }
+  match el_types::base(el_vars::tp(vars, param)) {
+    TyTuple { elems } => if k >= 0 && k < len(elems) && (el_types::base(elems[k]!) is TyReference) { param } else { -1 },
+    _ => -1
+  }
+}
+
+fn vector_of_tuples_kt(e: el::El, kt: integer) -> boolean {
+  if kt < 0 || kt >= len(e.b.types) {
+    return false;
+  }
+  match e.b.types[kt]!.parts[0] ?? ir::PtBase {
+    PtVector { content: ec } => ec >= 0 && ec < len(e.b.types) && starts_with(e.b.types[ec]!.name, "__tuple<"),
+    _ => false
+  }
+}
+
+// refuse_reference_into_a_tuple_element (`@FR-H-LongRef`, @PLN236 P3-D25).
+pub fn refuse_reference_into_a_tuple_element(e: el::El, vars: el_vars::Vars, val: ir::Node) {
+  if e.first_pass {
+    return;
+  }
+  cur = el_ir::unspan(val);
+  match cur {
+    NdBlock { block } => if len(block[0].operators) > 0 {
+      match el_ir::unspan(block[0].operators[-1]!) {
+        NdVar { n: bx } => {
+          for bop in block[0].operators {
+            match el_ir::unspan(bop) {
+              NdSet { var: by, inner: brhs } => if by == bx { cur = el_ir::unspan(brhs); },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  vec_of = "";
+  hit = false;
+  for _ in 0..64 {
+    step = false;
+    match cur {
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpGetField" || nm == "OpRefFromChildRec" {
+          if len(args) == 0 {
+            return;
+          }
+          cur = el_ir::unspan(args[0]!);
+          step = true;
+        } else if nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" {
+          if len(args) == 0 {
+            return;
+          }
+          match el_ir::unspan(args[0]!) {
+            NdVar { n: vx } => if vx >= 0 && vx < len(vars.vars) && match el_types::base(el_vars::tp(vars, vx)) { TyVector { inner: ve } => el_types::base(ve) is TyTuple, _ => false } {
+              vec_of = "`{el_vars::written_name_of(vars, vx)}`";
+              hit = true;
+            },
+            NdCall { def_nr: fd, args: fa } => if el::def(e, fd).name == "OpGetField" && len(fa) >= 3 {
+              fkt = match el_ir::unspan(fa[2]!) { NdInt { n: ikt } => ikt, _ => -1 };
+              if vector_of_tuples_kt(e, fkt) {
+                vec_of = "a vector";
+                hit = true;
+              }
+            },
+            _ => {}
+          }
+        }
+      },
+      NdTupleGet { var: tt, idx: tk } => {
+        tp_arg = tuple_member_of_param(vars, tt, tk);
+        if tp_arg >= 0 {
+          pnm2 = el_vars::written_name_of(vars, tp_arg);
+          el::diag_error(e, e.at, "a stored reference cannot name a record inside the tuple parameter `{pnm2}`: the caller's tuple may be an element of a vector, which moves it. Pass the record itself (`{pnm2}.0`) as a parameter of its own");
+          return;
+        }
+      },
+      NdVar { n: lx } => if lx >= 0 && lx < len(vars.vars) && match el_types::base(el_vars::tp(vars, lx)) { TyReference { n: ld, dep: ldeps } => len(ldeps) > 0 && starts_with(el::def(e, ld).name, "__tuple<"), _ => false } {
+        vec_of = "a vector";
+        hit = true;
+      },
+      _ => {}
+    }
+    if !step {
+      break;
+    }
+  }
+  if hit {
+    el::diag_error(e, e.at, "a stored reference cannot name a record inside an element of {vec_of}: its elements are tuples, which the vector moves when it changes, and the reference would read another element. Make the element a struct (`struct E {{ … }}`), whose records keep their place");
+  }
+}
+
+// refuse_referenced_member_write (`@FR-H-RefHome`, @PLN236 P3-D28).
+pub fn refuse_referenced_member_write(e: el::El, vars: el_vars::Vars, t: integer, k: integer) {
+  if e.first_pass || env_variable("LOFT_NO_MEMBER_HOME_REFUSAL") != null {
+    return;
+  }
+  in_lp = len(vars.active_loops) > 0 || vars.whiles > 0;
+  has_any = false;
+  if in_lp {
+    for rm in e.referenced_members {
+      if rm.ctx == e.context && rm.t == t && rm.k == k {
+        has_any = true;
+      }
+    }
+  }
+  if !vars.referenced_members_seen.contains(t * 4096 + k) && !has_any {
+    return;
+  }
+  tnm = el_vars::written_name_of(vars, t);
+  el::diag_error(e, e.at, "cannot give `{tnm}.{k}` a new value while a stored reference names its record — the record would be freed under the reference. Write its fields instead (`{tnm}.{k}.field = …`), or hold the record in a variable of its own and store a reference to that");
+}
+
+pub fn note_stored_ref_value(e: el::El, vars: el_vars::Vars, val: ir::Node) {
+  note_referenced_local(e, vars, val);
+  note_member_home(e, vars, val);
+  refuse_reference_into_a_tuple_element(e, vars, val);
 }
 
 // `@FR-H-RefHome` (`Parser::note_member_home`): a stored reference set to a tuple local's member
@@ -1571,7 +1773,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             // A pointer field takes a nullable or dense record: its null is the reference
             // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
-            note_referenced_local(e, vars, fc!);
+            note_stored_ref_value(e, vars, fc!);
             // (`@FR-H-RefHome`: a fresh record — a literal, a call's result — whose home lasts
             // one loop pass is built in the holder's store, or refused where it is written, by
             // `el_refhome`'s walk: `Place`, `offered_buffer`.)
@@ -1597,7 +1799,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             continue;
           }
           // `@FR-L-Escape`: a fn local that ever held a closure has no record of the field's
-          // own to give it (closures.rs `fn_ref_field_set`, the `Var` arm).
+          // own to give it (closures `fn_ref_field_set`, the `Var` arm).
           held = match el_ir::unspan(x.code) { NdVar { n: hv } => el_ex_object::fn_local_captures(vars, hv, 0), _ => false };
           if held {
             el::diag_error(e, -1, "a closure held in a variable cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
@@ -2021,7 +2223,7 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
   ops
 }
 
-// `Parser::vector_clear_lowering` (`fields.rs`): non-null when clearing `place` resets group views
+// `Parser::vector_clear_lowering` (`fields`): non-null when clearing `place` resets group views
 // or releases linked records, else null so plain `t_6vector_clear` stands.
 pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
   if e.first_pass {
@@ -2595,7 +2797,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
       return el::cl(e, "OpSetChildRec", [field, x.code, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 }) }]);
     }
     // A child read from another slot (`t.right = t.left`) or any other record value (`o.g` read
-    // through its tag) is set as it is read: the copy is the set's own (`members.rs:691-705`).
+    // through its tag) is set as it is read: the copy is the set's own (`members:691-705`).
     if same && (calls(e, xc, "OpRefFromChildRec") || from_tag) {
       return el::cl(e, "OpSetChildRec", [field, x.code, k]);
     }
@@ -2753,7 +2955,7 @@ fn child_chain_of(e: el::El, vars: el_vars::Vars, field: ir::Node, val: ir::Node
       break;
     }
     base = match cur { NdCall { args } => if len(args) == 3 && el_ir::unspan(args[1]!) is NdInt { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
-    // port: members.rs child_chain_of — a field link that keeps `field` itself.
+    // child_chain_of — a field link that keeps `field` itself.
     bv = match base { NdVar { n: vn } => vn, _ => -1 };
     if bv >= 0 {
       hit = slot_keeps_field(vars, bv, ufield);
@@ -3198,7 +3400,7 @@ fn rehome_variant_default(n: ir::Node, own: integer, fresh: integer) -> ir::Node
   }
 }
 
-// port: objects.rs judge_update_base (`@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`)
+// judge_update_base (`@FR-B-Copy`, `@FR-E-Record`, `@FR-C-Ref`, `@FR-B-Ref-Uniform`)
 pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at: integer) -> ir::TypeT? {
   if td_nr < 0 {
     return null;
@@ -3309,7 +3511,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
     _ = el_ex_assign::expression(e, vars, base);
     return ex(ir::NdNull, ret_bare);
   }
-  wt = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else if is_var { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  wt = ret_bare;
   w = el_vars::work_ref_p2(vars, wt);
   kt = ir::NdInt { n: el::def(e, d).known_type };
   wr = ir::NdVar { n: w };
@@ -3329,7 +3531,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
 }
 
 // An update's named fields written into the record at `r` (after `OpCopyRecord(base, r, kt)`), in
-// the literal's order: supports const-field diagnosis and every field type (`objects.rs:8835-9037`).
+// the literal's order: supports const-field diagnosis and every field type (`objects:8835-9037`).
 #long "inherited"
 pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fields: vector<integer>, dest_var: integer = -1) -> vector<ir::Node>? {
   prev_uw_eh = vars.enum_hint;
@@ -3492,6 +3694,9 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
         if el_types::is_pointer(at) {
           amp_inner = match e.p.nodes[fe!] { SUnary { op: uo, e: ue } => if uo == "&" { ue } else { null }, _ => null };
           px = el_ex_assign::expression(e, vars, if amp_inner != null { amp_inner! } else { fe! });
+          if !(px.tp is TyNull) {
+            note_stored_ref_value(e, vars, px.code);
+          }
           out += [el::cl(e, "OpSetDbRef", [r, ir::NdInt { n: fpos }, if px.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { px.code }])];
           continue;
         }

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Bodies: blocks and statements (src/parser/control.rs `parse_block_inner`), expressions
-// (src/parser/expressions.rs, operators.rs) and operator calls (compare.rs `call_op_as`,
-// calls.rs `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
+// Bodies: blocks and statements (src/parser/control `parse_block_inner`), expressions
+// (src/parser/expressions, operators) and operator calls (compare `call_op_as`,
+// calls `call_nr`), elaborated from the syntax tree.  Each answers the IR it built and its
 // type, as the Rust functions fill `code` and return the type.
 use el_ex_base::*;
 use ir;
@@ -193,7 +193,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       }
       continue;
     }
-    // port: members.rs `emit_set_one_element`'s keyed arm and `keyed_member_write` — a keyed
+    // `emit_set_one_element`'s keyed arm and `keyed_member_write` — a keyed
     // member read off a tuple variable is a place, copied into the record's own field
     // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
     // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the
@@ -924,7 +924,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (The first pass's element read is not built yet: the projection test of `mv_tail` decides.)
   // (On the second pass a slot rooted at a local, or read off a call's answer — named first,
   // `enum_slot_name`.)
-  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || match el_ir::unspan(raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, raw_tail(code)) >= 0 && !vars.vars[place_root(e, raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
+  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || enum_view_local_tail(e, vars, code, result) || match el_ir::unspan(raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, raw_tail(code)) >= 0 && !vars.vars[place_root(e, raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
   vars.mv_tail = mv_tail && rb >= 0 && !lambda && expr_tail && mv_result;
   if !(el_types::base(result) is TyVector) {
     vars.ret_src = raw_tail(code);
@@ -1858,7 +1858,7 @@ fn reads_call_temp(e: el::El, vars: el_vars::Vars, ts: integer, body_tp: ir::Typ
 // `MaterializeView`, and as no work ref can be a struct enum's buffer the reserved buffer is
 // bound and takes the copy (`Bind`, the work ref substituted out).
 fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> boolean {
-  if el_types::struct_enum_def(result) < 0 || result is TyOptional {
+  if el_types::struct_enum_def(result) < 0 {
     return false;
   }
   match el_ir::unspan(raw_tail(code)) {
@@ -2252,7 +2252,7 @@ fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
 
 // The table test of `Parser::work_buffer_candidate` with the definition declines a body can
 // meet (`work_buffer_def_decline`): a plain local `v: vector<scalar>` viewing one `__vdb_N`, in
-// a function a caller hands arguments.  The promotion itself (src/parser/work_buffer.rs, after
+// a function a caller hands arguments.  The promotion itself (src/parser/work_buffer, after
 // pass 2) is not ported, so a body it may rewrite is refused rather than answered unpromoted.
 pub fn work_buffer_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
   d = el::def(e, e.context);
@@ -2532,7 +2532,7 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
   }
 }
 
-// `is_match_wrapper` (control.rs): the names a `match` lowers its block under — the one list
+// `is_match_wrapper` (control): the names a `match` lowers its block under — the one list
 // `if_tail_yields_text` and `text_branch_into` look through.
 pub fn is_match_wrapper(name: text) -> boolean {
   name == "match" || name == "scalar_match" || name == "vector_match" || name == "struct_match" || name == "tuple_match" || name == "stream match" || name == "cursor match"

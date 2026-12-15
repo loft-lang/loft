@@ -11,7 +11,7 @@
 // @I58 — Parser (two-pass recursive descent to IR): a file's declarations and the `use`s that
 // import into it, read twice over one syntax tree.
 //
-// The declarations of a file (src/parser/definitions.rs and the item loop of src/parser/mod.rs
+// The declarations of a file (src/parser/definitions and the item loop of src/parser/mod
 // `parse_file`), elaborated from the syntax tree.  Each function is named after the Rust one it
 // ports, and keeps its order of effects: a definition is added where the Rust parser adds it,
 // at the position the Rust lexer stands on then (`el::pos_at` of the token it is peeking).
@@ -357,7 +357,7 @@ fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT?
   }
 }
 
-// ── the use region (src/parser/mod.rs `parse_file`, src/parser/imports.rs) ──
+// ── the use region (src/parser/mod `parse_file`, src/parser/imports) ──
 
 // A `#package` directive among a file's items.
 fn has_package_directive(p: syntax::Syntax, items: vector<integer>) -> boolean {
@@ -675,7 +675,7 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
         a.nullable = nullable;
         // A `pub` field is readable and writable wherever its type is visible (`@FR-F-Visible`).
         a.pub_field = public;
-        // `Parser::mark_const_field` (src/parser/definitions.rs ~7615): a `const` field that is not
+        // `Parser::mark_const_field` (src/parser/definitions ~7615): a `const` field that is not
         // computed is write-once at construction (@PLN40), and the image says so
         // (`Attribute::const_field`) for the passes and backends that read it.  A computed (virtual) field is refused above.
         a.const_field = fixed;
@@ -1692,7 +1692,7 @@ fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, varian
   e.type_vars = saved_tv;
 }
 
-// `@FR-G-Regular` (`src/parser/definitions.rs:8781-8855`): a generic struct or enum may name
+// `@FR-G-Regular` (`src/parser/definitions:8781-8855`): a generic struct or enum may name
 // itself in its fields only at its own type variables, unchanged (`kids: vector<Tree<T>>`).
 fn irregular_self_instance(e: el::El, d_nr: integer, own: vector<integer>, t: ir::TypeT) -> integer {
   bt = el_types::base(t);
@@ -2364,13 +2364,13 @@ fn symbolic_member(form: text, arity: integer) -> text {
   ""
 }
 
-// `rename` (src/parser/mod.rs): an operator token's name in `Op…` spellings.
+// `rename` (src/parser/mod): an operator token's name in `Op…` spellings.
 fn op_rename(tok: text) -> text {
   if tok == "[]" { return "Index"; }
   tok
 }
 
-// One parameter as `parse_arguments` collects it (src/data.rs `Argument`).
+// One parameter as `parse_arguments` collects it (src/data `Argument`).
 pub struct Argument {
   pub name: text,
   pub typedef: ir::TypeT,
@@ -3108,7 +3108,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       // passes as any lambda's is; a tuple, a keyed collection or a function is not carried.)
       ib = el_types::base(it);
       // (A short lambda answering a record parameter merges that parameter's attribute index into
-      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs` in `control.rs`.)
+      // `returned` on pass 1, as `ref_return` does after `adopted_ret_defs` in `control`.)
       if ib is TyReference {
         ds: vector<integer> = [];
         for tv in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
@@ -3760,6 +3760,16 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
       } else if len(block[0].operators) > 0 {
         inner_env = env + block[0].operators;
+        if bn == "tuple_field_place" && len(block[0].operators) > 0 {
+          match el_ir::unspan(block[0].operators[0]!) { NdDrop { inner: tfp } => { place_leaf_roots(e, vars, tfp, inner_env, marks, direct: false); return; }, _ => {} }
+        }
+        if bn == "tuple_unbox" && len(block[0].operators) > 0 {
+          match el_ir::unspan(block[0].operators[0]!) { NdSet { inner: tub } => { place_leaf_roots(e, vars, tub, inner_env, marks, direct: false); return; }, _ => {} }
+        }
+        if bn == "tvtupleread" && len(block[0].operators) == 1 {
+          place_leaf_roots(e, vars, block[0].operators[0]!, inner_env, marks, direct: false);
+          return;
+        }
         if (bn == "place_ref_call" || bn == "place_ref_ret") && len(block[0].operators) >= 2 {
           match el_ir::unspan(block[0].operators[-2]!) {
             NdSet { inner: pr_call } => {
@@ -3827,7 +3837,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         }
         pa = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
         if pa >= 0 {
-          // port: control.rs check_place_return_value's `PlaceRoot::Param` arm — a copy in the
+          // check_place_return_value's `PlaceRoot::Param` arm — a copy in the
           // frame roots no place, and a `const` one no writable place.
           pat = el::def(e, e.context).attributes[pa]!.typedef[0] ?? ir::TyVoid;
           pab = el_types::base(pat);
@@ -3867,6 +3877,9 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       }
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
         el_vars::set_amp_link(vars, v);
+        if e.first_pass && !e.slot_links.contains(e.context * 65536 + v) {
+          e.slot_links += [e.context * 65536 + v];
+        }
       }
       for op in rev(env) {
         match el_ir::unspan(op) {
@@ -4126,7 +4139,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
     return "";
   }
   td = el::def(e, tn);
-  // port: data.rs key_type_name — a variant keys on its own name, as any type does.  An
+  // key_type_name — a variant keys on its own name, as any type does.  An
   // instance keys on its template, `t_4Grid_at`, as a `vector<τ>` receiver keys on `vector`
   // (loft#1539), and its member slot is the template's (`method_family`).
   if td.instance_of >= 0 {
@@ -4310,7 +4323,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
 }
 
 
-// @C140 `AliasFact::encode` of a declared type (src/data.rs): `""` plain, `a<n>` a user `type`
+// @C140 `AliasFact::encode` of a declared type (src/data): `""` plain, `a<n>` a user `type`
 // alias, `v<f>` a vector whose elements carry a fact, `t(<f>,…)` a tuple whose members do (`_`
 // a plain member).  The type is read off its syntax as `parse_type`, `sub_type` and
 // `parse_type_full` record it: the alias arm names a `type` definition outside the standard

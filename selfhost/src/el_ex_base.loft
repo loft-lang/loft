@@ -40,6 +40,18 @@ pub fn ex(code: ir::Node, tp: ir::TypeT) -> Ex {
   Ex { code: code, tp: tp }
 }
 
+pub fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
+  if len(elems) == 0 {
+    return false;
+  }
+  for x in elems {
+    if x is TyOptional || el_types::base(x) is TyRoutine || el_types::base(x) is TyTuple || el_types::base(x) is TyFunction {
+      return false;
+    }
+  }
+  true
+}
+
 // Into `counts`: [copies outside a loop, builds] of the local `v` — a copy inside a loop builds.
 pub fn fills(e: el::El, n: ir::Node, v: integer, looped: boolean, counts: vector<integer>) {
   match n {
@@ -881,7 +893,7 @@ pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node?
   el_convert::convert_store(e, vars, x.code, x.tp, to)
 }
 
-// port: data.rs display_type_name (`type_name_with`, named)
+// display_type_name (`type_name_with`, named)
 // A type as its reader writes it: an integer by its source spelling, inside a collection or a
 // function type too (loft#1824); an instance of a generic struct as its template applied to its
 // arguments, never by its key, which no program can write (loft#2072); any other type by its name.
@@ -944,7 +956,7 @@ pub fn instance_display(e: el::El, n: integer) -> text {
   "{el::def(e, d.instance_of).name}<{join([for a in d.instance_args { display_type_name(e, a) }], ", ")}>"
 }
 
-// port: data.rs integer_spec_name
+// integer_spec_name
 // An integer's source spelling: `integer` / `byte` for the templates (`IntegerSpec::
 // source_name`), a width alias by its range — never by width and sign alone (loft#1247) — else
 // an alias some source declares, else the range.
@@ -969,7 +981,7 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if a != "" { a } else { "integer limit({s.min}, {s.max})" }
 }
 
-// port: data.rs integer_alias_any_source (all sources)
+// integer_alias_any_source (all sources)
 // The first type alias of exactly this range and width, the standard library's first; "" for
 // none.  The range and the width identify the type (a slot's not-null claim does not), the width
 // the alias's own `size(N)` where its range is plain (loft#1938); a user's alias is the fallback,
@@ -1021,7 +1033,7 @@ pub fn leftmost(e: el::El, n: integer) -> integer {
   }
 }
 
-// port: objects.rs parse_var_inner (`Value::Var(into)` without `.` / `[` / `#` / `as`)
+// parse_var_inner (`Value::Var(into)` without `.` / `[` / `#` / `as`)
 pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
   n = n0;
   for _step in 0..64 {
@@ -1084,6 +1096,20 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
     NdVar { n: _ } => true,
     // A vector member of a stack tuple (`b = a.0`).
     NdTupleGet { var: _ } => true,
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "tvfield" && len(bl.operators) >= 3 {
+        match el_ir::unspan(bl.operators[2]!) {
+          NdVar { n: tbv } => {
+            tbt = el_types::unrewritten(el_types::base(el_vars::tp(vars, tbv)));
+            tbt is TyReference && len(el_types::deps(tbt)) == 0
+          },
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
     NdCall { def_nr, args } => {
       // (`is_const_view`, loft#1686: a top-level vector constant's view of the write-locked
       // constant store is read whole exactly like a bare variable — the bind copies.)
@@ -1266,6 +1292,15 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
         return place_root(e, bl.operators[2]!);
       }
+      if bl.name == "tuple_field_place" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdDrop { inner } => place_root(e, inner), _ => -1 };
+      }
+      if bl.name == "tuple_unbox" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => place_root(e, inner), _ => -1 };
+      }
+      if bl.name == "tvtupleread" && len(bl.operators) == 1 {
+        return place_root(e, bl.operators[0]!);
+      }
       -1
     },
     NdCallRef { args } => {
@@ -1439,7 +1474,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       if len(dep) > 0 {
         return el::cl(e, "OpGetDbRef", [r, pos]);
       }
-      if el::def(e, fd).def_type != el::DT_STRUCT {
+      if el::def(e, fd).def_type != el::DT_STRUCT && el::def(e, fd).def_type != el::DT_ENUM_VALUE {
         el::refuse(e, "a field read of this type");
         return null;
       }
@@ -1506,7 +1541,12 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
           }
         }
       }
-      ir::NdTuple { items: items }
+      tup_val = ir::NdTuple { items: items };
+      ret_tup_place = e.context >= 0 && e.context < len(e.b.data.definitions) && env_variable("LOFT_NO_TUPLE_PLACE_RETURN") == null && el::def(e, e.context).returned_ref && match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyReference { n: rtn } => starts_with(el::def(e, rtn).name, "__tuple<"), _ => false };
+      if ret_tup_place && ref_tuple_record_ok(elems) {
+        return el_ir::v_block([ir::NdDrop { inner: el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, td).known_type }]) }, tup_val], ir::TyTuple { elems: elems }, "tuple_field_place");
+      }
+      tup_val
     },
     TyInteger { spec } => {
       fa = def.attributes[a]!;
@@ -2012,7 +2052,7 @@ fn iface_or_stub_method(name: text) -> text {
   key_rest(name)
 }
 
-// port: data.rs operator_form_of_member with data.rs operator_member_with (`@FR-Op-Bound`, `@FR-G-Sat`)
+// operator_form_of_member with data operator_member_with (`@FR-Op-Bound`, `@FR-G-Sat`)
 // The concrete `operator` method answering bound stub `d` at `[h ↦ bound]`, or -1.
 pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> integer {
   sd = el::def(e, d);
@@ -2345,7 +2385,7 @@ pub fn bare_over(t: ir::TypeT, h: integer, tuples: boolean = false) -> boolean {
   }
 }
 
-// port: control.rs rewrite_text_returns_into
+// rewrite_text_returns_into
 // Every `return x` inside `n` written into the buffer first.
 pub fn into_buffer(n: ir::Node, tv: integer) -> ir::Node {
   match n {
@@ -2620,7 +2660,7 @@ fn collect_view_sets(n: ir::Node, out: vector<VarSet>) {
   }
 }
 
-// port: control.rs ViewWalk::template_call_views (loft#1872) — co-inductive check over a call to
+// ViewWalk::template_call_views (loft#1872) — co-inductive check over a call to
 // a generic template in a mutual recursion (`pick` -> `pick_again` -> `pick`).
 fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>, seen: vector<integer>) -> boolean {
   callee = el::def(e, d);
@@ -2772,7 +2812,7 @@ pub fn rebind_witness_op(e: el::El, o: ir::Node, p: integer, orig: integer) -> b
   }
 }
 
-// port: generics.rs promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
+// promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
 // a `text` parameter an instance body assigns gets an owned `__tp_<name>` shadow seeded at entry.
 fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
   match n {
@@ -2819,7 +2859,7 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
 }
 
-// port: expressions.rs fn is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
+// is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
 // of this type the callee's own value record, a plain value struct, present or `V?` (`@FR-N-Shape`).
 // `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
 pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
@@ -2829,7 +2869,7 @@ pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
-// port: expressions.rs fn value_param_seed — the entry seed of a value-struct parameter's shadow
+// value_param_seed — the entry seed of a value-struct parameter's shadow
 // `sh`: its own record, a copy of parameter `pp`'s (`sh = null; OpDatabase; OpCopyRecord`), which
 // `ir_param_value_copy` drops where no call of the function can write a store.  A `V?`
 // parameter's copy is made only where the argument is present (`@FR-B-Copy` over `@FR-L-Null`).
@@ -2854,7 +2894,7 @@ pub fn value_param_seed(e: el::El, vars: el_vars::Vars, sh: integer, pp: integer
   [el_ir::v_set(sh, ir::NdNull)] + fill
 }
 
-// port: generics.rs fn promote_value_params — `@FR-F-ParamValue` (@C198): a parameter the instance
+// promote_value_params — `@FR-F-ParamValue` (@C198): a parameter the instance
 // binds to a value struct (`p: T` at `T = V`) gets the shadow a plain function's parse gives it,
 // seeded with a copy at entry, every use renamed; a closure that captured the parameter captures
 // the shadow.  A parameter the template already shadowed keeps its one.
@@ -2965,7 +3005,7 @@ fn copy_returned_params_in(vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, tai
   }
 }
 
-// port: control.rs copy_param_returns_of_fresh_instance (loft#2179, loft#2206)
+// copy_param_returns_of_fresh_instance (loft#2179, loft#2206)
 pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
   ret = el::def(e, d).returned[0] ?? ir::TyVoid;
   rb = el_types::base(ret);
@@ -4085,7 +4125,7 @@ pub fn wide_spec() -> ir::IntegerSpec {
   ir::IntegerSpec { min: -2147483647, max: 4294967295, not_null: false, forced_size: 0 }
 }
 
-// `rename` (src/parser/mod.rs): an operator token's `Op…` name.
+// `rename` (src/parser/mod): an operator token's `Op…` name.
 pub fn rename(op: text) -> text {
   if op == "*" { return "Mul"; }
   if op == "+" { return "Add"; }
@@ -4109,7 +4149,7 @@ pub fn rename(op: text) -> text {
   op
 }
 
-// port: generics.rs has_bound_for_method
+// has_bound_for_method
 // Does a bound of the type variable `holder` (else of the function being read) declare `method`
 // with `arity` parameters?
 pub fn has_bound_for_method(e: el::El, method: text, holder: integer, arity: integer) -> boolean {
@@ -4383,7 +4423,7 @@ fn has_null_ref_sentinel(e: el::El, n: ir::Node) -> boolean {
   false
 }
 
-// `Parser::place_buffer_of` (src/parser/expressions.rs): `@FR-R-Place`'s admission for "the buffer
+// `Parser::place_buffer_of` (src/parser/expressions): `@FR-R-Place`'s admission for "the buffer
 // IS the place", shared by `h.v = f(…)` and `H { v: f(…) }`.
 pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node) -> PlaceBuf? {
   if e.first_pass || (env_variable("LOFT_NO_BUFFER_IS_PLACE") ?? "0") != "0" {
@@ -4417,7 +4457,7 @@ pub fn place_buffer_of(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::No
   }
 }
 
-// `Parser::place_answer_copy` (src/parser/expressions.rs): `@FR-R-Place`'s foreign-exit clause —
+// `Parser::place_answer_copy` (src/parser/expressions): `@FR-R-Place`'s foreign-exit clause —
 // the call handed the place, then its answer copied in when the exit taken answered another store.
 pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::Node, vr: integer, elem_tp: ir::Node) -> vector<ir::Node> {
   tp = el_types::with_deps(el_vars::tp(vars, vr), [vr]);
@@ -4430,7 +4470,7 @@ pub fn place_answer_copy(e: el::El, vars: el_vars::Vars, to: ir::Node, rhs: ir::
   [el_ir::v_set(ans, rhs), ir::NdIf { cond: same, t: ir::NdNull, f: copy }]
 }
 
-// `Parser::callee_buffer_exits` (src/parser/expressions.rs): the callee half of "the buffer IS
+// `Parser::callee_buffer_exits` (src/parser/expressions): the callee half of "the buffer IS
 // the place".  `null` where the callee may not be placed, `false` where every exit answers its
 // hidden buffer, `true` where some exit answers a store the caller never owns instead (a global
 // constant, a parameter, a field of either), which the call site copies in after the call.
@@ -4800,7 +4840,7 @@ pub fn keyed_frame_release(e: el::El, vars: el_vars::Vars, coll: ir::Node, coll_
   true
 }
 
-// `@FR-I-For` (`objects.rs:5911`): is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
+// `@FR-I-For` (`objects:5911`): is `n` a loop source place (variable, `OpGet*` / `OpVarRef` chain, or `tvfield` off one)?
 pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: _ } => true,
@@ -4810,7 +4850,7 @@ pub fn is_loop_source_place(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// `@FR-I-For` (`objects.rs:5894`): record on the innermost active loop every place a loop source reads.
+// `@FR-I-For` (`objects:5894`): record on the innermost active loop every place a loop source reads.
 pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   if len(vars.active_loops) == 0 {
     return;
@@ -4839,7 +4879,7 @@ pub fn record_loop_source_places(e: el::El, vars: el_vars::Vars, n: ir::Node) {
   }
 }
 
-// `@FR-I-For` (`expressions.rs:2116`): raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
+// `@FR-I-For` (`expressions:2116`): raise a held `loop-source-written` notice unless `next_stmt_expr` leaves the loop (`return`, or bare `break` of the innermost loop).
 pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer = -1) {
   if len(vars.pending_loop_write) == 0 {
     return;
@@ -4888,7 +4928,7 @@ fn loop_source_root(e: el::El, n: ir::Node) -> integer {
   place_root(e, cur)
 }
 
-// `@FR-I-For` (`expressions.rs:2073`): hold a `loop-source-written` notice when a loop body writes a place its loop's source read.
+// `@FR-I-For` (`expressions:2073`): hold a `loop-source-written` notice when a loop body writes a place its loop's source read.
 pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: ir::Node, op: text, f_type: ir::TypeT) {
   if e.first_pass || len(vars.loop_source_places) == 0 {
     return;
