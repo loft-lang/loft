@@ -732,9 +732,11 @@ impl Parser {
             Value::Call(fn_nr, args) => {
                 let def = &self.data.def(*fn_nr);
                 // User function with code (not a built-in op)
+                // A body placed from its file's header (@PLN249) is one too: it holds no code
+                // here, and `Data::has_loft_body` is the spelling that knows.
                 def.name().starts_with("n_")
                     && !def.returned_ref
-                    && *def.code() != Value::Null
+                    && (*def.code() != Value::Null || self.data.bodied_elsewhere.contains(fn_nr))
                     && !self.answers_caller_buffer(*fn_nr, args)
             }
             // Struct constructor blocks allocate a store too — when assigned
