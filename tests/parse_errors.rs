@@ -6264,7 +6264,7 @@ fn operator_plus_of_the_wrong_shape() {
 #[test]
 fn operator_times_on_a_built_in_type() {
     code!("operator times(self: integer, k: text) -> integer { self + len(k) }\nfn test() { }")
-        .error("`operator times` defines `*` for a type of its own package, and `integer` is not one; a built-in type already has its arithmetic at operator_times_on_a_built_in_type:1:52");
+        .error("`operator times` defines `*` for a type of its own package, and `integer` is not one; a built-in type already has its arithmetic; a built-in `self` takes a definition only where the other operand is a struct or enum of this package at operator_times_on_a_built_in_type:1:52");
 }
 
 #[test]
