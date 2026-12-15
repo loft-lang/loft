@@ -7,11 +7,23 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Open — measured, not built.  `P0` is done: [probe.md](probe.md) holds what a build costs
-today and what a file's C unit depends on, with the scripts in [probes/](probes/).  Nothing in
-the compiler is changed yet.  [design.md](design.md) cuts the work into steps: a quick path
-that makes the whole-program build of a large program faster without the header (Part A), then
-the per-file build (Part B), each step with the code it changes and a guard that can fail alone.
+Active — built through B10b and the first lil classes of B10; nothing links per file yet.
+Part A is in, and Part B through B8: a file's front end and C from its own source and the
+headers it uses, the program's unit equal to the whole build's cut.  B10a (a file's unit roots
+what another file can call) and B10b (names by key) hold on the toy program; on
+`selfhost/bench/lil_elab.loft`, `lex` and `ir` built alone equal their cuts, and the classes the
+other files showed are listed in [design.md](design.md) § B10.  Still to build: B10c (weak
+copies, checked), B9 (the link unit), B10d (the driver), the lil classes still open, and the
+loft-in-loft twin (B11).  [probe.md](probe.md) holds what a build cost before; the scripts are in
+[probes/](probes/).
+
+**Where it applies (owner, 2026-12-15).**  The per-file build becomes the default of the
+SEMANTICS tier (`--native`, the test runner, lil's stages: NATIVE.md § Optimisation tiers) once
+it passes its gate: every lil file built alone equals its cut, the linked program answers as the
+one-unit build over the suite and `lil_check`, and one edited body costs one front end and one C
+compile.  The performance and shipped tiers stay whole-program: the first measures exactly what
+the second ships.  A plain native-emit of lil_elab takes 32 minutes and 6.9 GB; one of its files
+built alone takes one to two.
 
 Today the unit of compilation is the program.  `LOFT_C_UNITS=1` cuts the C into one unit per
 file, but only after the whole program is parsed, typed and written; and each unit's text
