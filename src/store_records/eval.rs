@@ -1030,6 +1030,30 @@ impl Run<'_> {
         self.assign_bound(node, x, val, st)
     }
 
+    /// A tuple literal (after its block's leading statements) bound into tuple local `x`: each
+    /// member holds what its element names.  The caller checked every member has a key.
+    fn bind_tuple_literal(
+        &mut self,
+        x: u16,
+        prefix: &[Value],
+        xs: &[Value],
+        st: State,
+    ) -> Option<(State, Val)> {
+        let st = if prefix.is_empty() {
+            st
+        } else {
+            self.seq(prefix, st)?.0
+        };
+        let (mut s, vals) = self.tuple_elems(xs, st)?;
+        for (i, value) in vals.iter().enumerate() {
+            let k = member_key(x, i as u16).expect("checked by the caller");
+            self.bind(&mut s, k, value);
+        }
+        self.shapes_tuple_members(&mut s, x, xs);
+        self.shapes_args_done(&mut s, xs);
+        Some((s, Val::null()))
+    }
+
     /// [`Self::assign`] once a tuple local's members are settled.
     fn assign_bound(
         &mut self,
@@ -1076,19 +1100,7 @@ impl Run<'_> {
                 .and_then(|n| member_key(x, n.saturating_sub(1)))
                 .is_some()
         {
-            let st = if prefix.is_empty() {
-                st
-            } else {
-                self.seq(prefix, st)?.0
-            };
-            let (mut s, vals) = self.tuple_elems(xs, st)?;
-            for (i, value) in vals.iter().enumerate() {
-                let k = member_key(x, i as u16).expect("checked above");
-                self.bind(&mut s, k, value);
-            }
-            self.shapes_tuple_members(&mut s, x, xs);
-            self.shapes_args_done(&mut s, xs);
-            return Some((s, Val::null()));
+            return self.bind_tuple_literal(x, prefix, xs, st);
         }
         if self
             .first_sets
@@ -1116,27 +1128,16 @@ impl Run<'_> {
                 // record this function was handed (a cascade's `__held_fn`) is that record's
                 // to release, not a store of this frame's.
                 FirstArm::FnRef if value.pts.iter().any(|p| matches!(p, Pt::Store(_))) => value,
-                // …and a copy of a fn PARAMETER (`q = p`) names the closure record the caller
-                // built, as `p` does: a yield of `q` hands it over (`Carries::yields`,
-                // loft#2909).  Only the copy itself: a value merely answering what a parameter
-                // names (an advance of a generator handed one) binds nothing, as before.  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` binds it to nothing.
-                FirstArm::FnRef
-                    if matches!(val.unspan(), Value::Var(p) if function.is_argument(*p))
-                        && value.pts.iter().any(|p| matches!(p, Pt::Param(_)))
-                        && !crate::env_once!(
-                            std::env::var_os("LOFT_RECORDS_NO_FN_PARAM_COPY").is_some()
-                        ) =>
-                {
-                    Val {
-                        pts: value
-                            .pts
-                            .iter()
-                            .copied()
-                            .filter(|p| matches!(p, Pt::Param(_) | Pt::Null))
-                            .collect(),
-                        corr: BTreeSet::new(),
-                    }
-                }
+                // …and a copy of a fn PARAMETER names the closure record the caller built.
+                FirstArm::FnRef if super::fn_param_copy(function, val, &value) => Val {
+                    pts: value
+                        .pts
+                        .iter()
+                        .copied()
+                        .filter(|p| matches!(p, Pt::Param(_) | Pt::Null))
+                        .collect(),
+                    corr: BTreeSet::new(),
+                },
                 FirstArm::FnRef => Val::null(),
                 FirstArm::Text
                 | FirstArm::RefVar
@@ -2071,6 +2072,38 @@ impl Run<'_> {
         }
     }
 
+    /// The trace's pair relation: each kept pair of places, and its combinations (`=` one
+    /// store).
+    fn trace_pairs(&self, o: &mut String, st: &State) {
+        let key = |k: &SKey| format!("#{}{}", k.site, if k.older { "'" } else { "" });
+        if !st.rel.is_empty() {
+            o.push_str("\n    pairs:");
+            let pt = |p: &Pt| match p {
+                Pt::Store(k) => key(k),
+                Pt::Null => "null".to_string(),
+                other => format!("{other:?}"),
+            };
+            let place = |p: &super::pairs::Place| match p {
+                super::pairs::Place::Var(x) => self.var_name(*x),
+                super::pairs::Place::Slot(r, off) => format!("{}@{off}", self.var_name(*r)),
+            };
+            for ((p, q), cs) in &st.rel {
+                let combos: Vec<String> = cs
+                    .iter()
+                    .map(|(r, a, b, same)| {
+                        let rec = if *r == Pt::Null {
+                            String::new()
+                        } else {
+                            format!("{}:", pt(r))
+                        };
+                        format!("{rec}{}{}{}", pt(a), if *same { "=" } else { "," }, pt(b))
+                    })
+                    .collect();
+                let _ = write!(o, " ({},{})[{}]", place(p), place(q), combos.join(" "));
+            }
+        }
+    }
+
     /// `LOFT_STORE_TRACE=<fn substring>`: each statement of a matching function, with what
     /// every variable names, every store's statuses and holders, and every closure record's
     /// capture slots (with the stores live only through them) after it.
@@ -2152,33 +2185,7 @@ impl Run<'_> {
                 }
             }
         }
-        // The pair relation: each kept pair of places, and its combinations (`=` one store).
-        if !st.rel.is_empty() {
-            o.push_str("\n    pairs:");
-            let pt = |p: &Pt| match p {
-                Pt::Store(k) => key(k),
-                Pt::Null => "null".to_string(),
-                other => format!("{other:?}"),
-            };
-            let place = |p: &super::pairs::Place| match p {
-                super::pairs::Place::Var(x) => self.var_name(*x),
-                super::pairs::Place::Slot(r, off) => format!("{}@{off}", self.var_name(*r)),
-            };
-            for ((p, q), cs) in &st.rel {
-                let combos: Vec<String> = cs
-                    .iter()
-                    .map(|(r, a, b, same)| {
-                        let rec = if *r == Pt::Null {
-                            String::new()
-                        } else {
-                            format!("{}:", pt(r))
-                        };
-                        format!("{rec}{}{}{}", pt(a), if *same { "=" } else { "," }, pt(b))
-                    })
-                    .collect();
-                let _ = write!(o, " ({},{})[{}]", place(p), place(q), combos.join(" "));
-            }
-        }
+        self.trace_pairs(&mut o, st);
         if st.shapes.active() {
             let _ = write!(o, "\n    {}", self.shapes_show(&st.shapes));
         }

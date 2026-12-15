@@ -1083,6 +1083,30 @@ impl Carries {
     fn new() -> Self {
         Self::default()
     }
+
+    /// Adds what one run of `d` found; a callee's carries only grow.  True when any is new.
+    fn grow(
+        &mut self,
+        d: u32,
+        pairs: BTreeSet<(u16, u16)>,
+        yields: BTreeSet<u16>,
+        links: BTreeSet<(u16, u16)>,
+    ) -> bool {
+        let mut changed = false;
+        let entry = self.pairs.entry(d).or_default();
+        for c in pairs {
+            changed |= entry.insert(c);
+        }
+        let entry = self.yields.entry(d).or_default();
+        for y in yields {
+            changed |= entry.insert(y);
+        }
+        let entry = self.links.entry(d).or_default();
+        for l in links {
+            changed |= entry.insert(l);
+        }
+        changed
+    }
 }
 
 /// One record per creation site.
@@ -1202,6 +1226,10 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
 const STEP_BUDGET: usize = 4_000_000;
 
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of one walk (imprecise, traced, member_tuple, releasing): no two are states of one thing"
+)]
 struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
@@ -2165,6 +2193,49 @@ fn line_note(line: u32) -> String {
     }
 }
 
+/// A run's findings as report lines, and its shape output with the findings the heap graphs
+/// veto moved into it (@PLN237 H2).
+fn finding_lines(data: &Data, d: u32, run: &Run) -> (Vec<String>, ShapeOut) {
+    let mut shape = shape_out(run);
+    let mut lines: Vec<String> = Vec::new();
+    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
+    for (f, line) in &run.findings {
+        let detail = terms
+            .as_ref()
+            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
+        let text = format!(
+            "store-{} {}{detail}{}",
+            f.kind,
+            site_label(run, f.site),
+            line_note(*line)
+        );
+        // The heap graphs veto a store-lifetime finding about a local they
+        // followed there with every target known (@PLN237 H2).
+        let subject = f.detail.split('`').nth(1).unwrap_or_default();
+        // @C180 — not a store a factory's closure shares: the graphs do not
+        // follow a call's answer into the arguments it captured.
+        let vetoed = if run.unvetoable(f) {
+            false
+        } else if f.kind == "leak" {
+            run.shape.vetoes_leak(f.site)
+        } else {
+            run.shape.vetoes(f.kind, subject, *line)
+        };
+        if f.kind == "leak"
+            && run.shape.explain
+            && let Some(why) = run.shape.leak_kept_by(f.site)
+        {
+            eprintln!("    leak of site {} kept: {why}", f.site);
+        }
+        if shapes::on() && vetoed {
+            shape.vetoed.push(text);
+        } else {
+            lines.push(text);
+        }
+    }
+    (lines, shape)
+}
+
 fn analyse_all(
     data: &Data,
     ops: &Ops,
@@ -2193,43 +2264,7 @@ fn analyse_all(
                 }
                 let (answer, imprecise, lines, shape, run_carries, run_yields, run_links) = {
                     let run = run_fn(data, ops, sum, holds, carries, d);
-                    let mut shape = shape_out(&run);
-                    let mut lines: Vec<String> = Vec::new();
-                    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
-                    for (f, line) in &run.findings {
-                        let detail = terms
-                            .as_ref()
-                            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
-                        let text = format!(
-                            "store-{} {}{detail}{}",
-                            f.kind,
-                            site_label(&run, f.site),
-                            line_note(*line)
-                        );
-                        // The heap graphs veto a store-lifetime finding about a local they
-                        // followed there with every target known (@PLN237 H2).
-                        let subject = f.detail.split('`').nth(1).unwrap_or_default();
-                        // @C180 — not a store a factory's closure shares: the graphs do not
-                        // follow a call's answer into the arguments it captured.
-                        let vetoed = if run.unvetoable(f) {
-                            false
-                        } else if f.kind == "leak" {
-                            run.shape.vetoes_leak(f.site)
-                        } else {
-                            run.shape.vetoes(f.kind, subject, *line)
-                        };
-                        if f.kind == "leak"
-                            && run.shape.explain
-                            && let Some(why) = run.shape.leak_kept_by(f.site)
-                        {
-                            eprintln!("    leak of site {} kept: {why}", f.site);
-                        }
-                        if shapes::on() && vetoed {
-                            shape.vetoed.push(text);
-                        } else {
-                            lines.push(text);
-                        }
-                    }
+                    let (lines, shape) = finding_lines(data, d, &run);
                     (
                         run.answer,
                         run.imprecise,
@@ -2253,19 +2288,7 @@ fn analyse_all(
                     slow.push((us, d));
                 }
                 changed |= settle(sum, holds, d, answer, imprecise);
-                // A callee's carries only grow: the pairs any run found.
-                let entry = carries.pairs.entry(d).or_default();
-                for c in run_carries {
-                    changed |= entry.insert(c);
-                }
-                let entry = carries.yields.entry(d).or_default();
-                for y in run_yields {
-                    changed |= entry.insert(y);
-                }
-                let entry = carries.links.entry(d).or_default();
-                for l in run_links {
-                    changed |= entry.insert(l);
-                }
+                changed |= carries.grow(d, run_carries, run_yields, run_links);
                 found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
@@ -2552,6 +2575,16 @@ fn print_records(run: &Run, name: &str, sum: Summary) {
             line_note(*line)
         );
     }
+}
+
+/// A copy of a fn PARAMETER (`q = p`): it names the closure record the caller built, as `p`
+/// does, so a yield of `q` hands it over (`Carries::yields`, loft#2909).  Only the copy
+/// itself: a value merely answering what a parameter names (an advance of a generator handed
+/// one) binds nothing.  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` binds it to nothing.
+fn fn_param_copy(function: &crate::variables::Function, val: &Value, value: &Val) -> bool {
+    matches!(val.unspan(), Value::Var(p) if function.is_argument(*p))
+        && value.pts.iter().any(|p| matches!(p, Pt::Param(_)))
+        && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FN_PARAM_COPY").is_some())
 }
 
 /// Does `v` end — through its blocks' tails and both arms of every `if` — in tuple literals

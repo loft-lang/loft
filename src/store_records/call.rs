@@ -1156,7 +1156,7 @@ impl Run<'_> {
                 )
         };
         let outer_releasing = std::mem::replace(&mut self.releasing, releasing);
-        let mut evaluate = || -> Option<(State, Vec<Val>)> {
+        let evaluate = || -> Option<(State, Vec<Val>)> {
             Some(if own_record_op {
                 let mut s = st;
                 let mut vals = Vec::with_capacity(args.len());
