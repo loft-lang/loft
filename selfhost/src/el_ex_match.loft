@@ -617,7 +617,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // (An open tuple result — a `null` member, loft#1682 — expects nothing of the next arm:
         // the arms join member by member below.)
         was_unsettled = unsettled(result);
-        expected = if was_unsettled || el_ex_if::open_tuple(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+        expected = if was_unsettled || el_ex_if::open_tuple_arm(e, result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
         facts = el_ex_proof::assume_guard(e, vars, ug);
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
@@ -691,16 +691,15 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           null_arm = true;
         }
         tuple_open_join = !unsettled(result) && (el_ex_if::open_tuple(result) || el_ex_if::open_tuple(b.tp)) && el_types::base(result) is TyTuple && el_types::base(b.tp) is TyTuple;
-        if tuple_open_join {
-          tj0 = el_ex_if::join_tuple_arms(e, result, b.tp);
-          if tj0 == null {
-            if !e.first_pass {
-              el::refuse(e, "match tuple arms that do not join: {type_kind(b.tp)}");
-            }
-          } else {
-            result = tj0!;
-            tuple_joined = true;
+        tuple_diff_join = !unsettled(result) && !tuple_open_join && el_types::base(result) is TyTuple && el_types::base(b.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(result), el_types::without_deps(b.tp));
+        tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
+        if tuple_open_join && tj_cand == null {
+          if !e.first_pass {
+            el::refuse(e, "match tuple arms that do not join: {type_kind(b.tp)}");
           }
+        } else if tj_cand != null {
+          result = tj_cand!;
+          tuple_joined = true;
         } else if !unsettled(result) && sibling_variants(e, b.tp, result) && !el_types::is_equal(e, el_types::base(b.tp), el_types::base(result)) {
           // Two variants of one enum join to the enum (`@FR-C-Var`) — `?` where either arm may be
           // absent (`@FR-N-Join`): two variant-or-null `if` arms.  The join keeps what the arms
@@ -2083,9 +2082,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             pat_names += [pns];
             alts += [SliceArmAlt { cond: asa!.cond, binds: abinds }];
-            shapes += [asa!.shape];
             prechain += asa!.pre;
           }
+          shapes += [SliceShape { min: -1, exact: true }];
           for sc in shared {
             everywhere = len([for pns in pat_names if !pns.contains(sc.name) { 1 }]) == 0;
             if everywhere {
@@ -2113,7 +2112,6 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               return void;
             }
             ag = agx.code;
-            shapes = shapes[..len(shapes) - len(pats)];
           }
           aexpected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
           ab = el_ex_pattern::empty_vector_arm(e, vars, body, aexpected) ?? el_ex_pattern::arm_body(e, vars, body, aexpected);
@@ -2188,7 +2186,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           cond = if cond == null { gc } else { el_ir::v_if(cond!, gc, ir::NdBoolean { b: false }) };
           binds = [];
           if !total && len(shapes) > 0 && e.p.nodes[pn] is PSlice {
-            shapes = shapes[..len(shapes) - 1];
+            shapes[len(shapes) - 1] = SliceShape { min: -1, exact: true };
+          } else {
+            shapes += [SliceShape { min: -1, exact: true }];
           }
           total = false;
         }
@@ -2348,18 +2348,24 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       result = ir::TyOptional { inner: result };
     }
   }
-  if !e.first_pass && !total && len(vars.cursor) > 0 {
+  exhaustive = total || (len(vars.cursor) == 0 && lengths_covered(shapes));
+  if !e.first_pass && !exhaustive && len(vars.cursor) > 0 {
     el::refuse(e, "a cursor match with no `_` arm");
     return void;
   }
-  if !e.first_pass && !total && !lengths_covered(shapes) {
-    el::refuse(e, "a vector match whose arms leave a length unmatched");
-    return void;
+  if !e.first_pass && !exhaustive {
+    el::diag_error(e, e.at, "match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`)");
   }
-  // The last arm is the chain's end: it is the one every length left over reaches.
-  chain = (out[-1] ?? SMArm { guard: null, code: ir::NdNull }).code;
-  for a in rev(out[..len(out) - 1]) {
-    chain = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, chain) };
+  // The last arm is the chain's end when exhaustive; otherwise fall back to the result's null.
+  chain = if exhaustive {
+    (out[-1] ?? SMArm { guard: null, code: ir::NdNull }).code
+  } else {
+    el_convert::null_of(e, el_types::base(result)) ?? ir::NdNull
+  };
+  arm_top = if exhaustive { len(out) - 1 } else { len(out) };
+  for ai in rev(0..arm_top) {
+    ca = out[ai]!;
+    chain = if ca.guard == null { ca.code } else { el_ir::v_if(ca.guard!, ca.code, chain) };
   }
   if len(vars.cursor) == 0 && el_ex_base::is_nullable_wrapper(e, result) && has_null_arm {
     npt = ir::TyOptional { inner: ir::TyReference { n: el_ex_into::nullable_payload(e, el_types::struct_enum_def(result)), dep: el_types::deps(result) } };
@@ -2868,25 +2874,28 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     seg_pats = [];
     ruled = true;
   }
-  SliceArm { binds: binds, cond: cond, shape: SliceShape { min: total, exact: false }, pre: pre }
+  SliceArm { binds: binds, cond: cond, shape: SliceShape { min: -1, exact: true }, pre: pre }
 }
 
 // `slice_arms_cover_every_length`: one arm open from some length (a rest), and an exact arm for
 // every length below it.
 pub fn lengths_covered(shapes: vector<SliceShape>) -> boolean {
-  if len(shapes) == 0 || shapes[-1]!.exact {
+  if len(shapes) == 0 || shapes[-1]!.min < 0 {
     return false;
   }
   open = -1;
   for s0 in shapes {
-    if !s0.exact && (open < 0 || s0.min < open) {
+    if s0.min >= 0 && !s0.exact && (open < 0 || s0.min < open) {
       open = s0.min;
     }
+  }
+  if open < 0 {
+    return false;
   }
   for n in 0..open {
     found = false;
     for s0 in shapes {
-      if s0.exact && s0.min == n {
+      if s0.min >= 0 && s0.exact && s0.min == n {
         found = true;
       }
     }
@@ -3182,6 +3191,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       alt_binds += hsa!.binds;
       names += hsa!.names;
     } else if (head_pat[h#index] ?? -1) >= 0 {
+      elem_refutable = true;
       hpn = head_pat[h#index] ?? -1;
       // (A capture of the element binds it first, a view of the subject's element.)
       if h != "_" && h != "" {
@@ -3201,6 +3211,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       // do: `[a, Pickup { store }, c]` binds `store` first.)
       alt_binds += va!.binds;
     } else if (head_blit[h#index] ?? -1) >= 0 {
+      elem_refutable = true;
       hbx = el_ex_assign::expression(e, vars, head_blit[h#index] ?? 0);
       hbe = el_ex_null::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), hbx);
       cond = el_ir::v_if(cond, hbe.code, ir::NdBoolean { b: false });
@@ -3226,6 +3237,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     at = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, tidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, tidx]) };
     tvnode = tail_vnode[t#index] ?? -1;
     if tvnode >= 0 && penum_def >= 0 {
+      elem_refutable = true;
       tvnm = match e.p.nodes[tvnode] { PName { name: tvpn } => tvpn, _ => "" };
       tva = attr_nr(el::def(e, penum_def), tvnm);
       if tva >= 0 {
@@ -3264,6 +3276,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       alt_binds += tsa!.binds;
       names += tsa!.names;
     } else if (tail_pat[t#index] ?? -1) >= 0 {
+      elem_refutable = true;
       tpn = tail_pat[t#index] ?? -1;
       if t != "_" && t != "" {
         tev = pattern_bind(vars, t, named_t, names);
@@ -3280,6 +3293,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       }
       alt_binds += va!.binds;
     } else if (tail_blit[t#index] ?? -1) >= 0 {
+      elem_refutable = true;
       tbx = el_ex_assign::expression(e, vars, tail_blit[t#index] ?? 0);
       tbe = el_ex_null::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), tbx);
       cond = el_ir::v_if(cond, tbe.code, ir::NdBoolean { b: false });
@@ -3309,6 +3323,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for hl in head_lit + tail_lit {
     hsub = all_sub[hl#index] ?? -1;
     if hl < 0 && hsub >= 0 {
+      elem_refutable = true;
       si = hl#index;
       spos = if si < len(head_lit) { si } else { si - len(head_lit) - len(tail_lit) };
       sat2 = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: spos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: spos }]) };
@@ -3340,6 +3355,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       cond = el_ir::v_if(cond, el_ir::v_block([el_ir::v_set(sfp, slice_elem(e, elm, sat2)), sc!], ir::TyBoolean, "field_sub"), ir::NdBoolean { b: false });
     }
     if hl >= 0 {
+      elem_refutable = true;
       li = hl#index;
       lpos = if li < len(head_lit) { li } else { li - len(head_lit) - len(tail_lit) };
       lat = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: lpos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: lpos }]) };
@@ -3368,7 +3384,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if len(cur) > 0 {
     binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: fixed }]))];
   }
-  SliceArm { binds: binds, cond: cond, shape: if elem_refutable { SliceShape { min: -1, exact: true } } else { SliceShape { min: fixed, exact: !has_rest } } }
+  SliceArm { binds: binds, cond: cond, shape: if elem_refutable { SliceShape { min: -1, exact: true } } else { SliceShape { min: if has_rest { fixed + plus_rest } else { fixed }, exact: !has_rest } } }
 }
 
 // The `PGroup` a slice element is when it is an optional group `( … )?` or an alternation of

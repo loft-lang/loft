@@ -1293,6 +1293,9 @@ fn satisfies(e: el::El, d: integer, b: el_ex_method::Binding) -> boolean {
         return false;
       }
     }
+    if len(ibounds) > 1 && len(conflicting_bound_defaults(e, ibounds, concrete, bt)) > 0 {
+      return false;
+    }
   }
   for ph in ab.vars {
     atp = ab.types[ph#index] ?? ir::TyVoid;
@@ -1345,6 +1348,8 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       continue;
     }
     checked_methods += [sig_tag];
+    found = -1;
+    shown_method = method;
     if c.operator_form || method.starts_with("Op") {
       om = el_ex_base::bound_op_member(e, c#index, self_nr, concrete_type);
       if om >= 0 {
@@ -1363,74 +1368,78 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
         op_plain = if method.starts_with("#") { method[1..] } else { method };
         tt_op = el_ex_method::find_fn(e, method, concrete_type);
         if tt_op >= 0 && el::def(e, tt_op).operator_form && len(visible_params(e, tt_op)) == want_arity {
-          continue;
-        }
-        tt_plain = el_ex_method::find_fn(e, op_plain, concrete_type);
-        if tt_plain >= 0 && !el::def(e, tt_plain).operator_form {
-          out += ["`{op_plain}` is a plain `fn`, and the interface asks for `operator {op_plain}`"];
-          continue;
-        }
-        if method == "#to_text" && want_arity == 1 && structurally_printable(e, concrete) {
-          continue;
+          found = tt_op;
+          shown_method = op_plain;
+        } else {
+          tt_plain = el_ex_method::find_fn(e, op_plain, concrete_type);
+          if tt_plain >= 0 && !el::def(e, tt_plain).operator_form {
+            out += ["`{op_plain}` is a plain `fn`, and the interface asks for `operator {op_plain}`"];
+            continue;
+          }
+          if method == "#to_text" && want_arity == 1 && structurally_printable(e, concrete) {
+            continue;
+          }
         }
       }
-      std_op = el_ex_method::find_fn(e, method, concrete_type);
-      if std_op >= 0 && el::def(e, std_op).source == el::STD_SOURCE && len(visible_params(e, std_op)) == want_arity {
+      if found < 0 {
+        std_op = el_ex_method::find_fn(e, method, concrete_type);
+        if std_op >= 0 && el::def(e, std_op).source == el::STD_SOURCE && len(visible_params(e, std_op)) == want_arity {
+          continue;
+        }
+        prim_suf = match el_types::base(concrete_type) {
+          TyInteger => "Int",
+          TyFloat => "Float",
+          TySingle => "Single",
+          TyText => "Text",
+          TyCharacter => "Character",
+          TyBoolean => "Bool",
+          _ => ""
+        };
+        if prim_suf != "" {
+          p_op = el::source_nr(e, el::STD_SOURCE, "{method}{prim_suf}");
+          if p_op < 0 && prim_suf == "Int" {
+            p_op = el::source_nr(e, el::STD_SOURCE, "{method}Long");
+          }
+          if p_op >= 0 && len(visible_params(e, p_op)) == want_arity {
+            continue;
+          }
+        }
+        out += ["missing {method}"];
         continue;
       }
-      prim_suf = match el_types::base(concrete_type) {
-        TyInteger => "Int",
-        TyFloat => "Float",
-        TySingle => "Single",
-        TyText => "Text",
-        TyCharacter => "Character",
-        TyBoolean => "Bool",
-        _ => ""
-      };
-      if prim_suf != "" {
-        p_op = el::source_nr(e, el::STD_SOURCE, "{method}{prim_suf}");
-        if p_op < 0 && prim_suf == "Int" {
-          p_op = el::source_nr(e, el::STD_SOURCE, "{method}Long");
+    } else {
+      // A variant's own type first, its enum's methods the fallback (`@FR-G-Sat`).
+      if cdef.def_type == el::DT_ENUM_VALUE {
+        found = el_ex_method::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
+      }
+      if found < 0 {
+        found = el_ex_method::find_fn(e, method, concrete_type);
+      }
+      // @PLN25 E2 — a synth `__nullable<S>` satisfies through `S`'s methods.
+      if found < 0 && cdef.name.starts_with("__nullable<") && cdef.name.ends_with(">") {
+        s = el::def_nr(e, cdef.name[11..len(cdef.name) - 1]);
+        if s >= 0 {
+          found = el_ex_method::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
         }
-        if p_op >= 0 && len(visible_params(e, p_op)) == want_arity {
+      }
+      if found < 0 {
+        dflt = el_ex_base::interface_default_fn(e, c#index);
+        if dflt >= 0 {
+          unoverridden += [c#index];
+          unoverridden_names += [method];
+          unoverridden_tmpls += [dflt];
           continue;
         }
-      }
-      out += ["missing {method}"];
-      continue;
-    }
-    // A variant's own type first, its enum's methods the fallback (`@FR-G-Sat`).
-    found = -1;
-    if cdef.def_type == el::DT_ENUM_VALUE {
-      found = el_ex_method::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
-    }
-    if found < 0 {
-      found = el_ex_method::find_fn(e, method, concrete_type);
-    }
-    // @PLN25 E2 — a synth `__nullable<S>` satisfies through `S`'s methods.
-    if found < 0 && cdef.name.starts_with("__nullable<") && cdef.name.ends_with(">") {
-      s = el::def_nr(e, cdef.name[11..len(cdef.name) - 1]);
-      if s >= 0 {
-        found = el_ex_method::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
-      }
-    }
-    if found < 0 {
-      dflt = el_ex_base::interface_default_fn(e, c#index);
-      if dflt >= 0 {
-        unoverridden += [c#index];
-        unoverridden_names += [method];
-        unoverridden_tmpls += [dflt];
+        out += ["missing {method}"];
         continue;
       }
-      out += ["missing {method}"];
-      continue;
     }
     if len(visible_params(e, found)) != want_arity {
-      out += ["{method} arity mismatch"];
+      out += ["{shown_method} arity mismatch"];
       continue;
     }
     if el::def(e, found).def_type == el::DT_GENERIC {
-      out += ["{method} is a template"];
+      out += ["{shown_method} is a template"];
       continue;
     }
     have = visible_params(e, found);
@@ -1440,12 +1449,14 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       w0 = if self_nr >= 0 { el_ex_base::substitute(p, self_nr, concrete_type) } else { p };
       w = substitute_all(w0, assoc);
       have_p = have[p#index] ?? ir::TyVoid;
-      wi = identity(e, el_types::peel_link(w));
-      hi = identity(e, el_types::peel_link(have_p));
-      if wi != "" && hi != "" && wi != hi {
+      pw = el_types::peel_link(w);
+      ph = el_types::peel_link(have_p);
+      wi = identity(e, pw);
+      hi = identity(e, ph);
+      if wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph) {
         param_bad = true;
         if param_why == "" {
-          param_why = "'{method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
+          param_why = "'{shown_method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
         }
       }
     }
@@ -1466,17 +1477,96 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     got = el::def(e, found).returned[0] ?? ir::TyVoid;
     want_ref = c.returned_ref;
     got_ref = el::def(e, found).returned_ref;
+    ord_def = el::def_nr(e, "Ordering");
+    is_cmp_ord = shown_method == "compare" && ord_def >= 0 && match el_types::peel_link(got) { TyEnum { n: on } => on == ord_def, _ => false };
     want_id = identity(e, el_types::peel_link(want));
     got_id = identity(e, el_types::peel_link(got));
-    if (want_ref != got_ref) || ((el_types::peel_link(want) is TyVoid) != (el_types::peel_link(got) is TyVoid)) || (!(el_types::peel_link(want) is TyVoid) && want_id != "" && want_id != got_id) {
+    if !is_cmp_ord && ((want_ref != got_ref) || ((el_types::peel_link(want) is TyVoid) != (el_types::peel_link(got) is TyVoid)) || (!(el_types::peel_link(want) is TyVoid) && want_id != "" && want_id != got_id && !variant_of(e, el_types::peel_link(got), el_types::peel_link(want)) && !variant_of(e, el_types::peel_link(want), el_types::peel_link(got)))) {
       got_shown = if el_types::peel_link(got) is TyVoid { "nothing" } else if got_ref && !(el_types::base(got) is TyRefVar) { "'&{source_type_name(e, got)}'" } else { "'{source_type_name(e, got)}'" };
       want_shown = if el_types::peel_link(want) is TyVoid { "nothing" } else if want_ref && !(el_types::base(want) is TyRefVar) { "'&{source_type_name(e, want)}'" } else { "'{source_type_name(e, want)}'" };
-      out += ["'{method}' returns {got_shown} but the interface declares {want_shown}"];
+      out += ["'{shown_method}' returns {got_shown} but the interface declares {want_shown}"];
       continue;
     }
   }
-  if len(out) == 0 && len(unoverridden) > 0 && has_default_cycle(e, unoverridden, unoverridden_names, unoverridden_tmpls) {
-    out += ["mutually recursive defaults"];
+  if len(out) == 0 && len(unoverridden) > 0 {
+    cyc = find_default_cycle(e, unoverridden, unoverridden_names, unoverridden_tmpls);
+    if cyc != "" {
+      out += ["satisfies only through mutually recursive defaults ({cyc}) — implement at least one of them"];
+    }
+  }
+  out
+}
+
+fn conflicting_bound_defaults(e: el::El, bounds: vector<integer>, concrete: integer, bt: ir::TypeT) -> vector<text> {
+  out: vector<text> = [];
+  cdef = el::def(e, concrete);
+  base_ct = el_types::without_deps(el_types::peel_link(bt));
+  concrete_type = if !((cdef.returned[0] ?? ir::TyVoid) is TyVoid) { cdef.returned[0]! } else { base_ct };
+  concrete_name = source_type_name(e, bt);
+  self_nr = el::def_nr(e, "Self");
+  seen_m: vector<text> = [];
+  seen_a: vector<integer> = [];
+  seen_if: vector<integer> = [];
+  for iface in bounds {
+    for c in e.b.data.definitions {
+      if c.parent != iface || c.def_type != el::DT_FUNCTION {
+        continue;
+      }
+      method = el_definitions::interface_method_name(c.name);
+      if method == "" || el_ex_base::interface_default_fn(e, c#index) < 0 {
+        continue;
+      }
+      want = len(visible_params(e, c#index));
+      found = -1;
+      if cdef.def_type == el::DT_ENUM_VALUE {
+        found = el_ex_method::find_fn(e, method, ir::TyReference { n: concrete, dep: [] });
+      }
+      if found < 0 {
+        found = el_ex_method::find_fn(e, method, concrete_type);
+      }
+      overridden = false;
+      if found >= 0 && len(visible_params(e, found)) == want {
+        have = visible_params(e, found);
+        fits = true;
+        for p in visible_params(e, c#index) {
+          w = if self_nr >= 0 { el_ex_base::substitute(p, self_nr, concrete_type) } else { p };
+          pw = el_types::peel_link(w);
+          ph = el_types::peel_link(have[p#index] ?? ir::TyVoid);
+          wi = identity(e, pw);
+          hi = identity(e, ph);
+          if wi != "" && hi != "" && wi != hi && !variant_of(e, ph, pw) && !variant_of(e, pw, ph) {
+            fits = false;
+          }
+        }
+        overridden = fits;
+      }
+      if overridden {
+        continue;
+      }
+      hit = -1;
+      for sm in seen_m {
+        if sm == method && seen_a[sm#index]! == want && seen_if[sm#index]! != iface {
+          hit = sm#index;
+        }
+      }
+      if hit >= 0 {
+        prev_if = seen_if[hit]!;
+        if el::interface_extends(e, prev_if, iface) {
+          continue;
+        }
+        if el::interface_extends(e, iface, prev_if) {
+          seen_if[hit] = iface;
+          continue;
+        }
+        b1 = el::def(e, prev_if).name;
+        b2 = el::def(e, iface).name;
+        out += ["'{concrete_name}' inherits conflicting default implementations of '{method}' from '{b1}' and '{b2}' — implement 'fn {method}(self: {concrete_name}, …)' to choose one"];
+      } else {
+        seen_m += [method];
+        seen_a += [want];
+        seen_if += [iface];
+      }
+    }
   }
   out
 }
@@ -1492,10 +1582,18 @@ pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_method::Binding, at
     }
     ibounds = var_bounds(e, d, v, v#index == 0);
     checked_methods: vector<text> = [];
+    var_emitted = false;
     for iface in ibounds {
       fails = satisfaction_failures(e, iface, concrete, bt, ab, checked_methods);
       for why in fails {
         el::diag_error(e, at, "'{source_type_name(e, bt)}' does not satisfy interface '{el::def(e, iface).name}': {why}");
+        emitted = true;
+        var_emitted = true;
+      }
+    }
+    if !var_emitted && len(ibounds) > 1 {
+      for cmsg in conflicting_bound_defaults(e, ibounds, concrete, bt) {
+        el::diag_error(e, at, cmsg);
         emitted = true;
       }
     }
@@ -1524,6 +1622,11 @@ pub fn report_failed_generic_bounds(e: el::El, source: integer, set: integer, na
     m_fn = el_ex_method::find_fn(e, name, types[0]!, source);
     if m_fn >= 0 && el::def(e, m_fn).def_type == el::DT_GENERIC && !cands.contains(m_fn) {
       cands += [m_fn];
+    }
+  }
+  for df in el_ex_base::visible_iface_defaults(e, source, name) {
+    if !cands.contains(df) {
+      cands += [df];
     }
   }
   for g in cands {
@@ -1560,20 +1663,20 @@ fn collect_default_edges(e: el::El, n: ir::Node, arities: vector<integer>, names
   }
 }
 
-fn has_default_cycle(e: el::El, children: vector<integer>, names: vector<text>, tmpls: vector<integer>) -> boolean {
+fn find_default_cycle(e: el::El, children: vector<integer>, names: vector<text>, tmpls: vector<integer>) -> text {
   cnt = len(children);
   arities = [for ch in children { len(visible_params(e, ch)) }];
-  // Flat adjacency matrix `cnt * cnt` so no nested vector indexing is needed.
+  // Direct adjacency + Floyd-Warshall reachability so we reconstruct the exact cycle path `a -> b -> a`.
+  direct_adj: vector<boolean> = [for _k in 0..cnt * cnt { false }];
   adj: vector<boolean> = [for _k in 0..cnt * cnt { false }];
   for t in tmpls {
     edges: vector<integer> = [];
     collect_default_edges(e, el::def(e, t).code[0] ?? ir::NdNull, arities, names, edges);
     for w in edges {
+      direct_adj[t#index * cnt + w] = true;
       adj[t#index * cnt + w] = true;
     }
   }
-  // Transitive closure (Floyd-Warshall): `cnt` is the number of un-overridden methods of one
-  // interface (typically 1..8), and any `i -> ... -> i` diagonal marks a cycle.
   for k in 0..cnt {
     for i in 0..cnt {
       if adj[i * cnt + k]! {
@@ -1585,12 +1688,38 @@ fn has_default_cycle(e: el::El, children: vector<integer>, names: vector<text>, 
       }
     }
   }
+  start = -1;
   for i in 0..cnt {
-    if adj[i * cnt + i]! {
-      return true;
+    if start < 0 && adj[i * cnt + i]! {
+      start = i;
     }
   }
-  false
+  if start < 0 {
+    return "";
+  }
+  path: vector<text> = [names[start]!];
+  visited: vector<integer> = [start];
+  cur = start;
+  for _step in 0..cnt + 1 {
+    if direct_adj[cur * cnt + start]! {
+      path += [names[start]!];
+      return join(path, " -> ");
+    }
+    nxt = -1;
+    for j in 0..cnt {
+      if nxt < 0 && direct_adj[cur * cnt + j]! && adj[j * cnt + start]! && !visited.contains(j) {
+        nxt = j;
+      }
+    }
+    if nxt < 0 {
+      break;
+    }
+    visited += [nxt];
+    path += [names[nxt]!];
+    cur = nxt;
+  }
+  path += [names[start]!];
+  join(path, " -> ")
 }
 
 // port: bounds.rs var_bounds

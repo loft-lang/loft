@@ -1573,6 +1573,26 @@ fn scope_in_chain(s: scope_scan::Scopes, sc: integer) -> boolean {
 
 // port: scan_set.rs fn pair_adopted_literal_buffers
 fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: integer, rhs: ir::Node, at_bind: boolean, f: ir::Function) {
+  if at_bind && env_variable("LOFT_NO_LINKED_LITERAL_MOVE") == null {
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyRefVar { inner: rvi } => {
+        rv_rec = match scope_fn::base(rvi) {
+          TyReference { n: rtd } => rtd >= 0 && rtd < len(b.data.definitions) && !b.data.definitions[rtd]!.name.starts_with("__tuple<"),
+          TyEnum { is_ref: rver } => rver,
+          _ => false
+        };
+        if rv_rec && !scope_fn::link_set_repoints(b, f, v, rhs) {
+          av0 = scope_backings::construction_work_ref(scope_fn::unspan(rhs), f);
+          if av0 >= 0 && av0 != v {
+            s.moved_local = ov;
+            s.moved_av = av0;
+            return;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   if !scope_fn::is_record(scope_fn::tp(f, v)) {
     return;
   }
@@ -1603,7 +1623,8 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
     if !scope_in_chain(s, av_scope) {
       continue;
     }
-    if v_scope <= av_scope {
+    linked_move = (scope_fn::has(s.linked_moves, ov) || scope_fn::has(s.linked_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av;
+    if v_scope <= av_scope && !linked_move {
       scope_scan::put_if_absent(s.literal_buffer, av, v);
     } else if (scope_fn::has(s.literal_moves, ov) || scope_fn::has(s.literal_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av {
       if at_bind {

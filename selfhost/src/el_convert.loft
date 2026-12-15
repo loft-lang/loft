@@ -1538,6 +1538,20 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         if as_is {
           return code;
         }
+        match el_ir::unspan(code) {
+          NdTuple { items } => if len(items) == len(want) {
+            conv_items: vector<ir::Node> = [];
+            for w in want {
+              cm = convert_store(e, vars, items[w#index]!, have[w#index]!, w, quiet: quiet);
+              if cm == null {
+                return null;
+              }
+              conv_items += [cm!];
+            }
+            return ir::NdTuple { items: conv_items };
+          },
+          _ => {}
+        }
       }
     },
     _ => {}

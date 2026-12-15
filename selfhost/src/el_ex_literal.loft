@@ -623,6 +623,20 @@ fn appended_literal(e: el::El, n: integer) -> boolean {
   false
 }
 
+fn widen_tuple_variant_members(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => {
+      wi = widen_tuple_variant_members(e, inner);
+      ir::TyOptional { inner: wi }
+    },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { widen_tuple_variant_members(e, m) }] },
+    _ => {
+      pe = el_ex_deliver::variant_parent(e, t);
+      if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { t }
+    }
+  }
+}
+
 fn may_read_vec_place(e: el::El, vars: el_vars::Vars, v: integer, xs: vector<Ex>, recs: vector<integer>) -> boolean {
   targets: vector<integer> = [v];
   for p in vars.vec_link_pairs {
@@ -870,6 +884,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // (`@FR-T-Chk-Var`: an item checked at a plain enum element resolves a bare variant name
       // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`.)
       keep_hint = vars.enum_hint;
+      keep_it_wlo = vars.wide_lit_ok;
       keep_ln = vars.lambda_node;
       keep_lh = ex(ir::NdNull, vars.lambda_hint);
       item_want = if el_types::is_unknown(declared) { held_elem } else { declared };
@@ -884,12 +899,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       vars.enum_hint = item_eh;
+      vars.wide_lit_ok = el_types::is_wide_expect(item_want);
       if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {
         vars.lambda_node = it;
         vars.lambda_hint = el_types::base(item_want);
       }
       xs += [el_ex_assign::expression(e, vars, it)];
       vars.enum_hint = keep_hint;
+      vars.wide_lit_ok = keep_it_wlo;
       vars.lambda_node = keep_ln;
       vars.lambda_hint = keep_lh.tp;
     }
@@ -998,12 +1015,14 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     // `parse_item`'s variant join (`@FR-C-Var`): items that are variants of one struct enum
-    // make the element that enum.
+    // make the element that enum, including inside an inferred tuple element (`widen_variant_members`).
     // (One variant alone makes the enum the element as well: `[Vn { rs: 4 }]` is a
     // `vector<W>`.)
     pe = el_ex_deliver::variant_parent(e, in_t);
     if pe >= 0 {
       in_t = ir::TyEnum { n: pe, is_ref: true, dep: [] };
+    } else if in_t is TyTuple {
+      in_t = widen_tuple_variant_members(e, in_t);
     }
   }
   if el_types::is_unknown(in_t) {

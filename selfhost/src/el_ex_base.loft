@@ -1837,7 +1837,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if tn < 0 {
     return -1;
   }
-  tname = el::def(e, tn).name;
+  tname = el::def(e, el::method_family(e, tn)).name;
   want = 0;
   for a in sd.attributes {
     if !a.hidden {
@@ -2658,6 +2658,12 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   }
   rest = binds::split_key_rest(cd.name);
   t = if rest == "" { -1 } else { el::def_nr(e, rest) };
+  if t < 0 && rest != "" {
+    t = el::def_nr(e, "n_{rest}");
+  }
+  if t < 0 && rest != "" {
+    t = el::made_nr(e, "n_{rest}");
+  }
   if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
 }
 

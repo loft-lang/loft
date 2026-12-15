@@ -71,6 +71,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         hint_nr = find_fn(e, name, ir::TyVector { inner: cse!, dep: [] });
       }
     }
+    if hint_nr < 0 && el_dispatch::own_set(e, name) < 0 {
+      vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+      if len(vis_dflts) == 1 {
+        hint_nr = vis_dflts[0]!;
+      }
+    }
   }
   for a in args {
     match e.p.nodes[a] {
@@ -150,12 +156,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if name == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
   }
-  // `parse_map`: a vector's `map` is built in place, where the program declares none of its own.
-  if name == "map" && len(list) == 2 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[1]!) is TyFunction && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_map") < 0 {
+  // `parse_map`: a combinator source's `map` is built in place, where the program declares none of its own.
+  if name == "map" && len(list) == 2 && el_ex_loop::combinator_source_elem(e, x.tp) != null && el_types::base(types[1]!) is TyFunction && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_map") < 0 {
     return el_ex_loop::map_call(e, vars, at, list, types);
   }
   // `parse_filter`, `parse_reduce`: built in place as well.
-  if name == "filter" && len(list) == 2 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[1]!) is TyFunction && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_filter") < 0 {
+  if name == "filter" && len(list) == 2 && el_ex_loop::combinator_source_elem(e, x.tp) != null && el_types::base(types[1]!) is TyFunction && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_filter") < 0 {
     return el_ex_loop::filter_call(e, vars, at, list, types);
   }
   // (`reduce` through a function VALUE, or into a non-text heap accumulator `reduce<T, U>` covers,
@@ -185,6 +191,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   mset = el_dispatch::own_set(e, name);
   mrecv = el_ex_stmt::routed_receiver(x.tp, types);
   mhas_dflt = !(el_types::type_var(e, el_types::base(mrecv)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(mrecv))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
+  diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1)) } else { find_fn(e, name, mrecv) };
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
   // `fn matches(self: Lexer, …)`) is reached through the type's member — the slot's routine
@@ -193,7 +200,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if d < 0 && mset < 0 {
     d = slot_routine(e, el_ex_stmt::routed_receiver(x.tp, types), name);
   }
-  if d < 0 && mset >= 0 {
+  if d < 0 && (mset >= 0 || len(e.diags.entries) > diag_before) {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

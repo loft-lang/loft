@@ -82,6 +82,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       vars.expect = el_types::without_deps(el_types::base(result));
     }
     ret_mark = e.unsettled_calls;
+    prev_ret_wlo = vars.wide_lit_ok;
+    vars.wide_lit_ok = el_types::is_wide_expect(result);
     v = if hinted && e.p.nodes[x!] is SVecLit && el_ex_place::vec_lit_len(e, x!) == 0 && el_types::base(result) is TyVector {
       vt = el_types::without_deps(el_types::base(result));
       // The vector's definitions are made where a value literal makes them, at its `]`, when
@@ -102,6 +104,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     } else {
       el_ex_assign::expression(e, vars, x!)
     };
+    vars.wide_lit_ok = prev_ret_wlo;
     e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:ret:{jump_at}", ret_mark);
     if hinted {
       vars.expect_node = outer_expect_node;

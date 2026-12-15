@@ -256,7 +256,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // An untyped `[]` then arm gives the `else` nothing to be read against (`true_type`
   // unknown, as a `null` arm's).
   then_empty = el_ex_literal::syntax_tail_empty(e, then) && !(el_types::base(expected) is TyVector);
-  arm_exp = if then_empty || null_then || t.tp is TyNever || t.tp is TyVoid || open_tuple(t.tp) { chain_expected } else { arm_expectation(t.tp) };
+  arm_exp = if then_empty || null_then || t.tp is TyNever || t.tp is TyVoid || open_tuple_arm(e, t.tp) { chain_expected } else { arm_expectation(t.tp) };
   else_eh = match el_types::base(t.tp) { TyEnum { n: en2 } => en2, _ => eh };
   else_prev_eh = vars.enum_hint;
   if else_eh >= 0 {
@@ -330,17 +330,19 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       _ => {}
     }
   }
-  // loft#1682 (`tuple_join_open`): an arm answering a tuple with a `null` member has no type
-  // of its own either — the arms join member by member (`join_tuple_arms`) and each tail is
-  // converted to that join (`convert_arm_tail`).  A pair that does not join is refused by name.
-  if open_tuple(t.tp) || open_tuple(f.tp) {
-    jt = join_tuple_arms(e, t.tp, f.tp);
-    if jt == null {
-      if !e.first_pass {
-        el::refuse(e, "`if` tuple arms that do not join: {type_kind(f.tp)}");
-      }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  // loft#1682 (`tuple_join_open`) & `@FR-C-Var` (`@FR-C-Tuple`): tuple arms with a `null` member
+  // or sibling enum-variant members join member by member (`join_tuple_arms`), each tail converted.
+  tuple_open = open_tuple(t.tp) || open_tuple(f.tp);
+  tuple_diff = el_types::base(t.tp) is TyTuple && el_types::base(f.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(t.tp), el_types::without_deps(f.tp));
+  jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
+  if tuple_open && jt_tup == null {
+    if !e.first_pass {
+      el::refuse(e, "`if` tuple arms that do not join: {type_kind(f.tp)}");
     }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if jt_tup != null {
+    jt = jt_tup;
     then_keeps = !open_tuple(t.tp) && match t.tp {
       TyTuple { elems: kte } => match jt! {
         TyTuple { elems: kje } => len(kte) == len(kje) && len([for km in kte if !el_types::is_equal(e, el_types::without_deps(el_types::base(km)), el_types::without_deps(el_types::base(kje[km#index]!))) { 1 }]) == 0,
@@ -1103,6 +1105,15 @@ pub fn made_in_loop(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
 pub fn open_tuple(t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyTuple { elems } => len([for x in elems if (el_types::base(x) is TyNull || open_tuple(x)) { x }]) > 0,
+    _ => false
+  }
+}
+
+// `tuple_join_open` including variant members (`@FR-C-Var`): a tuple arm naming a variant stays
+// open so a sibling arm naming another variant joins to their enum instead of failing conversion.
+pub fn open_tuple_arm(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => len([for x in elems if (el_types::base(x) is TyNull || el_ex_deliver::variant_parent(e, el_types::base(x)) >= 0 || open_tuple_arm(e, x)) { x }]) > 0,
     _ => false
   }
 }

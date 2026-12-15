@@ -572,6 +572,8 @@ pub struct Vars {
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set
   // while an item is checked at an enum element; -1 elsewhere.
   pub enum_hint: integer = -1,
+  pub iterable_context: boolean = false,
+  pub wide_lit_ok: boolean = false,
   // H7's loop buffer partners, `buf * 65536 + partner` (`rotate_loop_retbufs`).
   pub rot_partners: vector<integer> = [],
   // Compiler temporaries the port reads through a syntax name of its own making
@@ -1379,7 +1381,8 @@ fn integer_bytes(s: ir::IntegerSpec) -> integer {
 }
 
 // `Function::variant_join` (`@FR-C-Var`): two different variants of one struct enum — or a
-// variant and the enum — joined to the enum, `?` when either is; null for any other pair.
+// variant and the enum — joined to the enum, `?` when either is, and element-wise through a tuple;
+// null for any other pair.
 pub fn variant_join(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
   cb = el_types::base(cur);
   tb = el_types::base(t);
@@ -1387,6 +1390,30 @@ pub fn variant_join(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
   te = variant_enum(e, tb);
   j: ir::TypeT? = null;
   match cb {
+    TyTuple { elems: ca } => {
+      match tb {
+        TyTuple { elems: na } => if len(ca) == len(na) {
+          widened = false;
+          out: vector<ir::TypeT> = [];
+          for cm in ca {
+            nm = na[cm#index]!;
+            mj = variant_join(e, cm, nm);
+            if mj != null {
+              widened = true;
+              out += [mj!];
+            } else if el_types::is_equal(e, cm, nm) {
+              out += [cm];
+            } else {
+              return null;
+            }
+          }
+          if widened {
+            j = ir::TyTuple { elems: out };
+          }
+        },
+        _ => {}
+      }
+    },
     TyReference { n: a, dep } => {
       match tb {
         TyReference { n: b } => { if a != b && ce >= 0 && te == ce { j = ir::TyEnum { n: ce, is_ref: true, dep: dep }; } },

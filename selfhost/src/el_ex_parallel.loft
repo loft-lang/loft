@@ -7,20 +7,178 @@ use el_ex_base::*;
 use ir;
 use el;
 use el_ir;
+use el_types;
 use el_vars;
 use el_ex_assign;
+use binds;
 
-// `Parser::parse_parallel` (`@F33`): each arm an expression, a null arm dropped, the block
-// `Parallel(arms)` typed void.  An arm runs in a worker of its own: it may read an enclosing
-// local (copied in), but writing one — a local defined at the opening brace — or naming a
-// parameter is Rust's error (`reject_unsound_parallel_captures`), refused here by name.
-pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_ex_base::Ex {
-  outer: vector<integer> = [];
-  for vi in 0..len(vars.vars) {
-    if vars.defined[vi] ?? false {
-      outer += [vi];
+fn is_mutating_op(nm: text) -> boolean {
+  starts_with(nm, "OpSet") || starts_with(nm, "OpPush")
+    || nm == "OpReplaceKeyed" || nm == "OpClearKeyed" || nm == "OpAppendVector"
+    || nm == "OpClearVector" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpCopyRecord"
+    || nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpHashRemove"
+}
+
+fn base_var(e: el::El, n: ir::Node) -> integer {
+  cur = n;
+  for _step in 0..32 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar { n: v } => return v,
+      NdTupleGet { var: v } => return v,
+      NdCall { def_nr, args } => {
+        if def_nr >= 0 && def_nr < len(e.b.data.definitions) && starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 {
+          cur = args[0]!;
+        } else {
+          return -1;
+        }
+      },
+      _ => return -1
     }
   }
+  -1
+}
+
+fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vector<integer>) -> boolean {
+  if fn_nr < 0 || fn_nr >= len(e.b.data.definitions) {
+    return false;
+  }
+  if seen.contains(fn_nr * 64 + slot) {
+    return false;
+  }
+  seen += [fn_nr * 64 + slot];
+  def = el::def(e, fn_nr);
+  if slot < 0 || slot >= len(def.attributes) {
+    return false;
+  }
+  body = def.code[0] ?? ir::NdNull;
+  if body is NdNull {
+    return true;
+  }
+  node_writes_var(e, body, slot, seen)
+}
+
+fn node_writes_var(e: el::El, n: ir::Node, target: integer, seen: &vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: v, inner } => {
+      if v == target {
+        return true;
+      }
+      return node_writes_var(e, inner, target, seen);
+    },
+    NdTuplePut { var: v, inner } => {
+      if v == target {
+        return true;
+      }
+      return node_writes_var(e, inner, target, seen);
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        nm = el::def(e, def_nr).name;
+        if is_mutating_op(nm) && len(args) > 0 && base_var(e, args[0]!) == target {
+          return true;
+        }
+        if binds::is_loft_defined(el::def(e, def_nr)) {
+          for a in args {
+            if base_var(e, a) == target && callee_writes_param(e, def_nr, a#index, seen) {
+              return true;
+            }
+          }
+        }
+      }
+      for a in args {
+        if node_writes_var(e, a, target, seen) {
+          return true;
+        }
+      }
+      return false;
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if node_writes_var(e, c, target, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_heap_or_coll(tp: ir::TypeT) -> boolean {
+  b = el_types::base(el_types::peel_link(tp));
+  el_types::is_heap_record(b) || el_types::is_collection(b)
+}
+
+fn note_violation(vars: el_vars::Vars, encl: vector<boolean>, v: integer, kind: integer, out_v: &vector<integer>, out_k: &vector<integer>) {
+  if v >= 0 && v < len(encl) && encl[v]! && !el_vars::is_compiler_generated(vars, v) {
+    if kind == 1 && !vars.vars[v]!.argument {
+      return;
+    }
+    out_v += [v];
+    out_k += [kind];
+  }
+}
+
+fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl: vector<boolean>, out_v: &vector<integer>, out_k: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: v, inner } => {
+      note_violation(vars, encl, v, 2, out_v, out_k);
+      collect_parallel_violations(e, vars, inner, encl, out_v, out_k);
+      return;
+    },
+    NdTuplePut { var: v, inner } => {
+      note_violation(vars, encl, v, 2, out_v, out_k);
+      collect_parallel_violations(e, vars, inner, encl, out_v, out_k);
+      return;
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        if is_mutating_op(el::def(e, def_nr).name) && len(args) > 0 {
+          host = base_var(e, args[0]!);
+          if host >= 0 {
+            note_violation(vars, encl, host, 2, out_v, out_k);
+          }
+        }
+        if binds::is_loft_defined(el::def(e, def_nr)) {
+          for a in args {
+            host2 = base_var(e, a);
+            seen: vector<integer> = [];
+            if host2 >= 0 && host2 < len(vars.vars) && is_heap_or_coll(el_vars::tp(vars, host2)) && callee_writes_param(e, def_nr, a#index, seen) {
+              note_violation(vars, encl, host2, 2, out_v, out_k);
+            }
+          }
+        }
+      }
+      for a in args {
+        collect_parallel_violations(e, vars, a, encl, out_v, out_k);
+      }
+      return;
+    },
+    NdCallRef { var: v, args } => {
+      note_violation(vars, encl, v, 1, out_v, out_k);
+      for a in args {
+        collect_parallel_violations(e, vars, a, encl, out_v, out_k);
+      }
+      return;
+    },
+    NdVar { n: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
+    NdTupleGet { var: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
+    NdFnRef { var: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
+    NdFnRefDnr { n: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_parallel_violations(e, vars, c, encl, out_v, out_k);
+  }
+}
+
+// `Parser::parse_parallel` (`@F33`, `@FR-C-Arms`): each arm an expression, a null arm dropped, the
+// block `Parallel(arms)` typed void.  An arm runs in an isolated worker: reading an enclosing
+// non-parameter local is legal; capturing a parameter or mutating an enclosing variable (directly
+// or via a writing callee) is a compile error.
+pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_ex_base::Ex {
+  encl: vector<boolean> = [for vi in 0..len(vars.vars) { vars.defined[vi] ?? false }];
   arms: vector<ir::Node> = [];
   for it in items {
     a = el_ex_assign::expression(e, vars, it).code;
@@ -29,18 +187,28 @@ pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> 
     }
   }
   if !e.first_pass {
+    viol_v: vector<integer> = [];
+    viol_k: vector<integer> = [];
     for a in arms {
-      for vi in 0..len(vars.vars) {
-        if vars.vars[vi].argument && el_ir::reads_var(a, vi) {
-          el::refuse(e, "a parallel arm naming a parameter");
-          return el_ex_base::ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      collect_parallel_violations(e, vars, a, encl, viol_v, viol_k);
+    }
+    reported: vector<integer> = [];
+    for vv in viol_v {
+      if reported.contains(vv) {
+        continue;
+      }
+      reported += [vv];
+      is_param = false;
+      for vv2 in viol_v {
+        if vv2 == vv && viol_k[vv2#index]! == 1 {
+          is_param = true;
         }
       }
-      for vi in outer {
-        if el_ir::sets_var(a, vi) {
-          el::refuse(e, "a parallel arm writing an enclosing local");
-          return el_ex_base::ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
+      nm = el_vars::written_name_of(vars, vv);
+      if is_param {
+        el::diag_error(e, e.at, "cannot capture function parameter '{nm}' inside a parallel arm — a parallel arm runs in an isolated worker with no safe access to the parent frame; copy '{nm}' into a local before the block, or pass it to a function-call arm");
+      } else {
+        el::diag_error(e, e.at, "cannot write or mutate enclosing-scope variable '{nm}' inside a parallel arm — an arm runs in an isolated worker, so the write does not propagate (and heap mutation crashes); a parallel arm may only READ enclosing state, not write it");
       }
     }
   }

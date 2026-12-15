@@ -380,15 +380,17 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
 // expression as it reads.
 pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
   outer_eh = vars.enum_hint;
-  vars.enum_hint = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) {
-    match el_types::peel_link(el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid) {
-      TyEnum { n: aen } => aen,
-      TyReference { n: arn } => if arn >= 0 && el::def(e, arn).def_type == el::DT_ENUM { arn } else { -1 },
-      _ => -1
-    }
-  } else { -1 };
+  outer_wlo = vars.wide_lit_ok;
+  param_tp = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+  vars.enum_hint = match el_types::peel_link(param_tp) {
+    TyEnum { n: aen } => aen,
+    TyReference { n: arn } => if arn >= 0 && el::def(e, arn).def_type == el::DT_ENUM { arn } else { -1 },
+    _ => -1
+  };
+  vars.wide_lit_ok = el_types::is_wide_expect(param_tp);
   res = hinted_argument_inner(e, vars, node, elem, d, i, sofar);
   vars.enum_hint = outer_eh;
+  vars.wide_lit_ok = outer_wlo;
   res
 }
 
@@ -606,6 +608,12 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // `free_call_hint`, asked per argument with the types read so far: its parameter's
         // `fn(…)` types a short lambda argument.  A qualified call asks the library alone.
         hd = if source >= 0 { el_ex_method::look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
+        if hd < 0 && source < 0 && el_dispatch::own_set(e, name) < 0 {
+          vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+          if len(vis_dflts) == 1 {
+            hd = vis_dflts[0]!;
+          }
+        }
         // A named argument of a function the name alone selects, at or after the position
         // reached: the parameters it skips take their constant defaults, and it is read as the
         // argument of its own position.  Any other (an overload set, a parameter already
@@ -717,17 +725,17 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // `parse_map` / `parse_filter` / `parse_reduce` in the call spelling (`map(v, f)`): built in
   // place as the method spelling is, where the program declares none of its own.
-  if source < 0 && len(types) > 0 && el_types::base(first) is TyVector && !(first is TyOptional) && !el_ex_method::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+  if source < 0 && len(types) > 0 && el_ex_loop::combinator_source_elem(e, first) != null && !el_ex_method::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
     if name == "map" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::map_call(e, vars, at, list, types);
     }
     if name == "filter" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::filter_call(e, vars, at, list, types);
     }
-    if (name == "any" || name == "all" || name == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
+    if el_types::base(first) is TyVector && !(first is TyOptional) && (name == "any" || name == "all" || name == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::predicate_call(e, vars, at, name, list, types);
     }
-    if name == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
+    if el_types::base(first) is TyVector && !(first is TyOptional) && name == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
       return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
   }
@@ -756,6 +764,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
   // select; any other name, the definition `find_fn` resolves.
+  if source < 0 && !e.first_pass {
+    el::check_ambiguous_import(e, name, at);
+  }
   set = if source < 0 { el_dispatch::own_set(e, name) } else { el_dispatch::source_set(e, source, name) };
   has_dflt = len(types) > 0 && !(el_types::type_var(e, el_types::base(first)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(first))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
