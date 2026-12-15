@@ -40,6 +40,10 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
+`LOFT_LIL_STAGES=<dir>` hands the three stage binaries `--build-tool runner` writes under its
+`stages/` (`lil_elab/lil_elab`, `lil_middle/lil_middle`, `lil_vm/lil_vm`): each program is then
+elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
+override turns the verdict cache off: it keys a record by the tools it built itself.
 """
 import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile
 import scratch  # noqa: E402
@@ -1602,12 +1606,19 @@ def main():
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
-        if pre_runner:
+        pre_stages = os.environ.get("LOFT_LIL_STAGES")
+        if pre_runner or pre_stages:
             os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+        given = None
+        if pre_stages and not pre_runner:
+            given = tuple(os.path.join(pre_stages, n, n) for n in ("lil_elab", "lil_middle", "lil_vm"))
+            missing = [g for g in given if not os.access(g, os.X_OK)]
+            if missing:
+                sys.exit(f"LOFT_LIL_STAGES: no executable {missing[0]}")
         with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
-            fs = None if pre_runner else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
+            fs = None if (pre_runner or given) else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
             fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
-            stages = None if pre_runner else fs.result()
+            stages = None if pre_runner else (given or fs.result())
             runner = pre_runner or ""
             cgen = pre_cgen or fc.result()
         std = os.path.join(tmp, "std.store")
