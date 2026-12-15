@@ -1,10 +1,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
-// LEGAL: a plain parameter walks.
+// LEGAL: a plain parameter walks, through a local of its own (`(F-ParamNoAssign)`).
 // EXPECT: 100 0,10,20,30,40,.
 struct L { v: integer, next: L? }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
-fn total(cur: L?) -> integer { k = 0; while cur != null { k += cur.v; cur = cur.next; } k }
+fn total(head: L?) -> integer {
+  k = 0;
+  cur = head;
+  #ends "cur reaches the end of the list"
+  while cur != null { k += cur.v; cur = cur.next; }
+  k
+}
 fn main() { l = mk(); println("{total(l.next)} {show(l)}"); }
