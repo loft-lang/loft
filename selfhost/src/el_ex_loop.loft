@@ -670,7 +670,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
     }
   }
   vars.active_loops += [lv];
-  vars.active_values += [ir::NdNull];
+  vars.active_values += [x.code];
   el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
   cnt = el_vars::pop_loop(vars);

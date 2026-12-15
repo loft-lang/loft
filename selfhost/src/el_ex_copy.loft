@@ -1239,6 +1239,9 @@ pub fn views_an_argument(vars: el_vars::Vars, v: integer) -> boolean {
   if v < 0 || v >= len(vars.vars) || vars.vars[v].argument {
     return false;
   }
+  if vars.viewed_argument.contains(v) {
+    return true;
+  }
   for d in el_types::deps(el_vars::tp(vars, v)) {
     if d >= 0 && d < len(vars.vars) && vars.vars[d].argument {
       return true;

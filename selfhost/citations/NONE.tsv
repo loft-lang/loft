@@ -58,7 +58,6 @@ src/doc_construct.rs	host
 src/doc_render.rs	host
 src/doc_site.rs	host
 src/documentation.rs	host
-src/effect_confined.rs	not ported
 src/engine_host.rs	host
 src/enum_place.rs	not ported
 src/esp_app.rs	host
@@ -150,10 +149,8 @@ src/parser/closure_flow.rs	not ported
 src/parser/condition_facts.rs	not ported
 src/parser/exposed_write.rs	not ported
 src/parser/fit.rs	not ported
-src/parser/forward_links.rs	not ported
 src/parser/generic_writes.rs	not ported
 src/parser/h5_changed_source_tests.rs	host
-src/parser/head_cells.rs	not ported
 src/parser/hints.rs	not ported
 src/parser/match_expr.rs	not ported
 src/parser/match_repetition.rs	not ported
@@ -201,7 +198,6 @@ src/runtime_error.rs	runtime
 src/scopes/by_index.rs	not ported
 src/scopes/leak_check.rs	not ported
 src/scopes/text_return_check.rs	not ported
-src/scopes/view_walk/write_back.rs	not ported
 src/self_update.rs	host
 src/serve.rs	host
 src/ship_tier.rs	host

@@ -33,6 +33,7 @@ use el_ex_loop;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
+use el_head_cells;
 use el_diag;
 use el_ex_deliver;
 use el_ex_bind;
@@ -3762,7 +3763,16 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   }
   _ = el_ex_assign::refuse_bind_of_binder(e, vars, rhs);
   x = el_ex_vector::unary(e, vars, "&", rhs);
-  if !(e.p.nodes[rhs] is SName) && !vars.amp_places.contains(v) {
+  if e.first_pass {
+    el_head_cells::note_amp_bind_pass1(e, vars, v, rhs, x.code, x.tp);
+  } else {
+    el_head_cells::note_dense_head_link(e, vars, v, rhs);
+  }
+  rhs_is_head = !e.first_pass && match e.p.nodes[rhs] {
+    SName { name: rsn, member: rsm } => rsm == "" && el_vars::var(vars, rsn) >= 0 && el_head_cells::var_head_cell(vars, el_vars::var(vars, rsn)) > 0,
+    _ => false
+  };
+  if (!(e.p.nodes[rhs] is SName) || rhs_is_head) && !vars.amp_places.contains(v) {
     vars.amp_places += [v];
     el_vars::set_amp_link(vars, v);
   }
@@ -3906,6 +3916,23 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     ended_split = v != ended;
   }
   el_vars::record_binding(vars, v);
+  if e.first_pass && !vars.vars[v].argument {
+    if el_head_cells::names_undeclared_type(e, declared!) {
+      atn = match e.p.nodes[tn!] {
+        STy { name: tnm } => tnm,
+        _ => ""
+      };
+      if atn != "" {
+        el_head_cells::note_forward_bind(e, name, el_head_cells::FK_ANNOT, atn, declared! is TyOptional);
+      }
+    }
+    match e.p.nodes[rhs!] {
+      SName { name: rcn, member: rcm } => if rcm == "" && rcn != name {
+        el_head_cells::note_copied_local(e, rcn);
+      },
+      _ => {}
+    }
+  }
   // (A declared local a closure writes is its cell on the second pass: written as the cell.)
   if !e.first_pass {
     dcell = el_cell::declared_assign(e, vars, v, rhs!);
@@ -3914,6 +3941,17 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
         vars.annotated += [v];
       }
       return dcell!;
+    }
+    if el_head_cells::var_head_cell(vars, v) > 0 {
+      if value_const {
+        el_vars::set_value_const(vars, v, "parse_assign_inner");
+      }
+      hpay = el_head_cells::var_head_payload(vars, v);
+      hpkt = el::def(e, hpay).known_type;
+      hfslot = el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: hpkt }]);
+      hw = el_ex_into::out_of_line_set(e, vars, hfslot, hpkt, hpay, rhs!);
+      vars.present = [for hpx in vars.present if hpx != v { hpx }];
+      return ex(hw ?? ir::NdNull, ir::TyVoid);
     }
   }
   if !el_vars::change_var_type(e, vars, v, declared!) {

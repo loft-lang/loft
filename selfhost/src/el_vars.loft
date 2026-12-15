@@ -371,6 +371,7 @@ pub struct Vars {
   // `child_allocs` on the first pass's code, which keeps every loop body: per record made
   // through a local's field (one per appended literal), that local
   pub allocs: vector<integer>,
+  pub viewed_argument: vector<integer> = [],
   // `Function::mark_inline_ref`: the `__ref_p2_N` a projection out of a call result is bound
   // in, each set to null just before the statement that fills it
   pub inline_refs: vector<integer>,
@@ -574,6 +575,14 @@ pub struct Vars {
   pub enum_hint: integer = -1,
   pub iterable_context: boolean = false,
   pub wide_lit_ok: boolean = false,
+  pub head_vars: vector<integer> = [],
+  pub head_cells: vector<integer> = [],
+  pub head_payloads: vector<integer> = [],
+  pub head_enums: vector<boolean> = [],
+  pub head_denses: vector<boolean> = [],
+  pub unnarrow_head: integer = -1,
+  pub break_check_flags: vector<integer> = [],
+  pub break_check_levels: vector<integer> = [],
   // H7's loop buffer partners, `buf * 65536 + partner` (`rotate_loop_retbufs`).
   pub rot_partners: vector<integer> = [],
   // Compiler temporaries the port reads through a syntax name of its own making
@@ -1171,8 +1180,20 @@ pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
 // caller refuses by name.
 // `change_var`, recording what it refused (the local, its type, the new type) for the refusal
 // that names it.
+pub fn note_viewed_argument_deps(v: Vars, nr: integer, t: ir::TypeT) {
+  if nr < 0 || nr >= len(v.vars) {
+    return;
+  }
+  for d in el_types::deps(t) {
+    if d >= 0 && d < len(v.vars) && v.vars[d].argument && !v.viewed_argument.contains(nr) {
+      v.viewed_argument += [nr];
+    }
+  }
+}
+
 pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
   was = tp(v, nr);
+  note_viewed_argument_deps(v, nr, t);
   if nr >= 0 && nr < len(v.vars) && (t is TyOptional) {
     note_nullable_line(v, nr, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }).line);
   }
@@ -1483,6 +1504,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.adopted = [];
   v.mid_params = [];
   v.allocs = [];
+  v.viewed_argument = [];
   // `append` keeps the inline marks: a work-ref the first pass marked stays marked.
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
@@ -1969,6 +1991,9 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
 
 // `Function::depend(nr, on)`: the variable borrows `on`, its earlier borrows replaced.
 pub fn depend(v: Vars, nr: integer, on: integer) {
+  if nr >= 0 && nr < len(v.vars) && on >= 0 && on < len(v.vars) && v.vars[on].argument && !v.viewed_argument.contains(nr) {
+    v.viewed_argument += [nr];
+  }
   set_type(v, nr, el_types::with_deps(tp(v, nr), [on]));
 }
 

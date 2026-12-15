@@ -28,6 +28,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_method;
 use el_ex_call;
+use el_head_cells;
 use el_ex_null;
 use el_ex_match;
 use el_ex_pattern;
@@ -370,6 +371,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       written: vector<text> = [];
       raw_caps = if e.context < 0 { [] } else { captured_names(e, vars, body!, own) };
       for c in raw_caps {
+        if e.first_pass {
+          el_head_cells::note_captured_local(e, c);
+        }
         cv = el_vars::program_var(vars, c);
         oc: el::Capture? = if cv < 0 { outer_capture(e, c) } else { null };
         ct = if cv >= 0 { el_vars::tp(vars, cv) } else if oc != null { oc!.tp } else { ir::TyUnknown { n: 0 } };

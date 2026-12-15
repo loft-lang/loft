@@ -2412,12 +2412,12 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
       // (loft#2286, loft#1616: on the second pass a pooled `__work_N` is promoted only where the
       // first pass promoted it — its number follows the pool, not the role — and another
       // compiler temp only where the first pass published no hidden text buffer.)
-      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && ((pa.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa }]) > 0) {
+      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && match pa.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti } => el_types::base(pti) is TyText, _ => false } { pa }]) > 0) {
         continue;
       }
       // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
       // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
-      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && ((pa2.typedef[0] ?? ir::TyVoid) is TyRefVar) { pa2 }]) > 0 {
+      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && match pa2.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti2 } => el_types::base(pti2) is TyText, _ => false } { pa2 }]) > 0 {
         continue;
       }
       na = el::attribute(nm, stack);
@@ -2438,7 +2438,7 @@ pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = 
   if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
     held = false;
     for ha in el::def(e, d).attributes {
-      if ha.hidden && (ha.typedef[0]) is TyRefVar && own::attr_label(ha) != "__work_ret" {
+      if ha.hidden && (match ha.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) && own::attr_label(ha) != "__work_ret" {
         held = true;
       }
     }
@@ -3987,6 +3987,15 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
           ops += [op];
         }
         bl.operators = ops;
+      }
+      if !e.first_pass && len(vars.head_vars) > 0 {
+        hpre: vector<ir::Node> = [];
+        for hv in vars.head_vars {
+          hcell = vars.head_cells[hv#index]!;
+          hkt = el::def(e, hcell).known_type;
+          hpre += [el_ir::v_set(hv, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: hv }, ir::NdInt { n: hkt }])];
+        }
+        bl.operators = hpre + bl.operators;
       }
       // Each promoted text parameter's shadow is seeded from the parameter, ahead of the work
       // texts (`finish_body`'s `promoted_text_args`).

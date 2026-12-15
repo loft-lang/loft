@@ -28,6 +28,7 @@ use el_ex_null;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
+use el_head_cells;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
@@ -334,7 +335,15 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // and the argument takes `convert`'s general road: a work ref of its type holding it.
     slot_d = binds::slot_link_def(e.b, pt);
     slot_field = match place { NdCall { def_nr: sfd, args: sfa } => if el::def(e, sfd).name == "OpRefFromChildRec" && len(sfa) > 0 { el_ir::unspan(sfa[0]!) } else { ir::NdNull }, _ => ir::NdNull };
-    slot_kt = match slot_field { NdCall { def_nr: gfd, args: gfa } => if el::def(e, gfd).name == "OpGetField" && len(gfa) == 3 { match el_ir::unspan(gfa[2]!) { NdInt { n } => n, _ => 0 } } else { 0 }, _ => 0 };
+    slot_kt = match slot_field {
+      NdCall { def_nr: gfd, args: gfa } => if el::def(e, gfd).name == "OpGetField" && len(gfa) == 3 {
+        match el_ir::unspan(gfa[2]!) { NdInt { n } => n, _ => 0 }
+      } else if gfd >= 0 && el::def(e, gfd).returned_ref && slot_d != null {
+        el::def(e, slot_d!).known_type
+      } else { 0 },
+      NdCallRef => if slot_d != null { el::def(e, slot_d!).known_type } else { 0 },
+      _ => 0
+    };
     if slot_d != null && slot_kt != 0 {
       if e.first_pass {
         fwv = el_vars::work_ref(vars, at);
@@ -462,7 +471,11 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
   // answer held while the link is read again after it — not carried: refused by name.
   // The first pass records that the link is handed on, so the second keeps its field in a slot
   // (`el_ex_assign`'s slot-link bind); a link the bind gave no slot keeps the general road.
-  if binds::slot_link_def(e.b, pt) != null && vars.amp_places.contains(v) && !vars.vars[v].argument && !(el_vars::tp(vars, v) is TyRefVar) {
+  if e.first_pass && !vars.vars[v].argument {
+    el_head_cells::note_handed_local(e, vars, v, -2, "", 0);
+    el_head_cells::note_slot_passed(e, el_vars::name_of(vars, v));
+  }
+  if binds::slot_link_def(e.b, pt) != null && (vars.amp_places.contains(v) || vars.slot_of.contains(v)) && !vars.vars[v].argument && !(el_vars::tp(vars, v) is TyRefVar) {
     lkey = e.context * 65536 + v;
     if e.first_pass && !e.slot_links.contains(lkey) {
       e.slot_links += [lkey];

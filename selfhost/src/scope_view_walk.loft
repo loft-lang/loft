@@ -47,6 +47,7 @@ use scope_value_struct;
 use ir_same_read;
 use scope_index_proof;
 use scope_link_reaim;
+use scope_write_back;
 use opt_vr_leaves;
 use vp_census;
 
@@ -159,6 +160,7 @@ struct VW {
   proven: scope_index_proof::Proven,
   // `@C191` — the re-aim mode (`link_reaim.rs`).
   reaim: scope_link_reaim::Reaim,
+  wb: scope_write_back::WBState,
   rem_keys: vector<RemKey>
 }
 
@@ -218,6 +220,7 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
   n = scope_fn::count(f);
   w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
   walk_block(w, b, [code]);
+  record_condemned_backs(w, scope_write_back::end_backs(w.wb));
   res: vector<integer> = [for _ in 0..n { -1 }];
   for o in w.out {
     v = o#index;
@@ -242,6 +245,7 @@ pub fn vp_census_table(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vec
   }
   w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
   walk_block(w, b, [code]);
+  record_condemned_backs(w, scope_write_back::end_backs(w.wb));
   nd = len(b.data.definitions);
   wt = written_through_locals(b, code, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }]);
   causes = ["Reshaped", "Grown", "Reassigned", "Overwritten", "Written", "WrittenThrough", "Released"];
@@ -278,6 +282,7 @@ pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<op
   w.defs = defs;
   w.line = line;
   walk_block(w, b, [code]);
+  record_condemned_backs(w, scope_write_back::end_backs(w.wb));
   res: vector<ViewEnd> = [];
   for o in w.out {
     if o >= 0 {
@@ -403,8 +408,34 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     defs: own::new_defs(),
     proven: scope_index_proof::of(b, code, f),
     reaim: scope_link_reaim::empty_reaim(),
+    wb: scope_write_back::empty_wb(),
     rem_keys: []
   }
+}
+
+fn record_condemned_backs(w: VW, list: vector<scope_write_back::CondemnedBack>) {
+  for cb in list {
+    record(w, w.out, w.out_c, cb.view, copy_dist(w, WRITTEN_THROUGH, cb.container));
+  }
+}
+
+fn run_step_backs(w: VW, b: ir::Bundle, stmt: ir::Node) {
+  if w.wb.leading > 0 || (len(w.wb.pending) == 0 && len(w.wb.written_back) == 0) {
+    w.wb.backs_here = [];
+    return;
+  }
+  croots: vector<integer> = [];
+  collect_stmt_call_roots(w, b, stmt, croots);
+  env = scope_write_back::WBEnv {
+    f: w.f,
+    nframes: len_open(w),
+    loop_level: w.loop_level,
+    open_v: [for e in w.open { e.view }],
+    open_c: [for e in w.open { e.c }],
+    view_depth: w.view_depth,
+    call_roots: croots
+  };
+  record_condemned_backs(w, scope_write_back::step_backs(w.wb, b, env, stmt));
 }
 
 fn in_range(w: VW, v: integer) -> boolean {
@@ -527,6 +558,7 @@ fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
 }
 
 fn walk_block_ids(w: VW, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
+  outer_tail = w.wb.in_set_tail;
   for s in stmts {
     match scope_fn::unspan(s) {
       NdLine { n } => {
@@ -535,15 +567,18 @@ fn walk_block_ids(w: VW, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<sc
       },
       _ => {}
     }
+    w.wb.in_set_tail = outer_tail && s#index + 1 == len(stmts);
     kid = if s#index < len(kids) { kids[s#index]! } else { scope_link_reaim::empty_id_tree() };
     walk_stmt_id(w, b, s, kid);
   }
+  w.wb.in_set_tail = outer_tail;
 }
 
 // port: view_walk.rs fn scoped — a nested block in its own frame.
 fn scoped_ids(w: VW, b: ir::Bundle, stmts: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
   w.nframes += 1;
   walk_block_ids(w, b, stmts, kids);
+  record_condemned_backs(w, scope_write_back::close_backs(w.wb, len_open(w)));
   w.nframes -= 1;
   top = w.nframes;
   w.open = [for e in w.open if e.frame < top { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
@@ -558,7 +593,7 @@ fn walk_stmt_id(w: VW, b: ir::Bundle, stmt: ir::Node, idt: scope_link_reaim::IdT
     NdBlock { block } => scoped_ids(w, b, block[0].operators, uid.kids),
     NdLoop { block } => walk_loop_ids(w, b, u, block[0].operators, uid.kids),
     NdIf { cond, t, f } => walk_if_ids(w, b, cond, t, f, uid),
-    NdSet { inner } => {
+    NdSet { var: target, inner } => {
       ru = scope_fn::unspan(inner);
       if carries_statements(ru) {
         scope_link_reaim::at_statement(w.reaim, u);
@@ -572,8 +607,13 @@ fn walk_stmt_id(w: VW, b: ir::Bundle, stmt: ir::Node, idt: scope_link_reaim::IdT
             w.bound_at[p] = len_open(w);
           }
         }
+        has_tail = scope_write_back::note_tail_binds(w.wb, b, target, inner);
+        outer_tail = w.wb.in_set_tail;
+        w.wb.in_set_tail = has_tail;
         ru_id = if len(uid.kids) > 0 { uid.kids[0]! } else { scope_link_reaim::empty_id_tree() };
         walk_stmt_id(w, b, inner, ru_id);
+        w.wb.in_set_tail = outer_tail;
+        run_step_backs(w, b, ir::NdSet { var: target, inner: ir::NdNull });
         disturb_id(w, b, u, uid.id);
         record_target(w, b, u);
         reaim_after(w, b, u, uid.id);
@@ -617,7 +657,9 @@ fn walk_leading_values_id(w: VW, b: ir::Bundle, v: ir::Node, vid: scope_link_rea
   vu = scope_fn::unspan(v);
   uid = scope_link_reaim::unwrap_id(v, vid);
   if carries_statements(vu) {
+    w.wb.leading += 1;
     walk_stmt_id(w, b, v, vid);
+    w.wb.leading -= 1;
     return true;
   }
   match vu {
@@ -764,7 +806,10 @@ fn arm_returns(branch: ir::Node) -> boolean {
 
 // port: view_walk.rs fn walk_if — each arm from the state before the `if`.
 fn walk_if_ids(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, uid: scope_link_reaim::IdTree) {
+  outer_tail = w.wb.in_set_tail;
+  w.wb.in_set_tail = false;
   leaf_id(w, b, cond, -1);
+  w.wb.in_set_tail = outer_tail;
   before = snap(w);
   binds_before = if w.reaim.on { scope_link_reaim::clone_binds(w.reaim.binds) } else { [] };
   t_binds: vector<scope_link_reaim::BindEntry> = [];
@@ -837,6 +882,7 @@ fn absent_member_fill(b: ir::Bundle, cond: ir::Node, t: ir::Node) -> boolean {
 // port: view_walk.rs fn leaf — the statement's disturbances, then its uses, then its binding.
 fn leaf_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   scope_link_reaim::at_statement(w.reaim, stmt);
+  run_step_backs(w, b, stmt);
   note_binding_depth(w, stmt);
   early = callee_argument_uses(w, b, stmt);
   if len(early) > 0 {
@@ -853,6 +899,7 @@ fn leaf_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
     note_uses(w, b, stmt, []);
   }
   record_target(w, b, stmt);
+  w.wb.backs_here = [];
   reaim_after(w, b, stmt, stmt_id);
 }
 
@@ -2258,7 +2305,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if deepest >= 0 {
     w.view_depth[var] = if deepest > MAXD { MAXD } else { deepest };
   }
-  note_plain_bind(w, var, rhs);
+  note_plain_bind(w, b, var, rhs);
 }
 
 // A place a value views: the root variable, the field (`ANY` the whole variable), the depth.
@@ -2344,6 +2391,26 @@ pub fn view_source_place_depth(b: ir::Bundle, value: ir::Node) -> VPlace? {
   view_source_place_depth_at(b, value, 0)
 }
 
+fn place_ref_inner_vw(bl: ir::Block) -> ir::Node {
+  if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
+    return ir::NdNull;
+  }
+  k = len(bl.operators) - 2;
+  while k >= 0 {
+    match scope_fn::unspan(bl.operators[k]!) {
+      NdSet { inner: c } => {
+        cu = scope_fn::unspan(c);
+        if (cu is NdCall) || (cu is NdCallRef) {
+          return cu;
+        }
+      },
+      _ => {}
+    }
+    k -= 1;
+  }
+  ir::NdNull
+}
+
 fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: integer) -> VPlace? {
   if call_depth > 8 {
     return null;
@@ -2352,11 +2419,29 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
   field = ANY;
   elems = 0;
   in_run = false;
+  slot_vars: vector<integer> = [];
+  slot_reads: vector<ir::Node> = [];
   for _ in 0..100000 {
     u = scope_fn::unspan(cur);
     match u {
       NdBlock { block } => {
         bl = block[0]!;
+        if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
+          match scope_fn::unspan(bl.operators[0]!) {
+            NdSet { var: stmp, inner: sread } => {
+              slot_vars += [stmp];
+              slot_reads += [sread];
+              cur = bl.operators[1]!;
+              continue;
+            },
+            _ => {}
+          }
+        }
+        prc = place_ref_inner_vw(bl);
+        if !(prc is NdNull) {
+          cur = prc;
+          continue;
+        }
         if bl.name == "ncr" && len(bl.operators) > 0 {
           match scope_fn::unspan(bl.operators[0]!) {
             NdSet { var: tmp, inner: rhs } => {
@@ -2384,6 +2469,18 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
       },
       NdCall { def_nr, args } => {
         name = scope_args::def_name(b, def_nr);
+        if name == "OpWalkVec" {
+          if len(args) == 0 {
+            return null;
+          }
+          wfirst = args[0]!;
+          wdv = discharged_variable(wfirst);
+          wnext = if wdv is NdNull { scope_fn::unspan(wfirst) } else { wdv };
+          match wnext {
+            NdVar { n: wc } => return if elems > 0 || field != ANY { VPlace { v: wc, f: field, depth: elems } } else { null },
+            _ => { cur = wnext; continue; }
+          }
+        }
         if name == "OpRefFromChildRec" && len(args) > 0 {
           match scope_fn::unspan(args[0]!) {
             NdCall { def_nr: cd } => if cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref {
@@ -2393,7 +2490,7 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
             _ => {}
           }
         }
-        if name == "OpSlotTag" && len(args) > 0 {
+        if name == "OpSlotTag" && len(args) > 0 && !own::holds_no_store(b, args[0]!) {
           is_ret_ref = match scope_fn::unspan(args[0]!) {
             NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref,
             _ => false
@@ -2428,7 +2525,20 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
         dv = discharged_variable(first);
         next = if dv is NdNull { scope_fn::unspan(first) } else { dv };
         match next {
-          NdVar { n } => return VPlace { v: n, f: field, depth: elems },
+          NdVar { n } => {
+            rebound = ir::NdNull;
+            for sv2 in slot_vars {
+              if sv2 == n {
+                rebound = slot_reads[sv2#index]!;
+                break;
+              }
+            }
+            if !(rebound is NdNull) {
+              cur = rebound;
+              continue;
+            }
+            return VPlace { v: n, f: field, depth: elems };
+          },
           _ => { cur = next; },
         }
       },
@@ -3039,11 +3149,12 @@ pub fn is_plain_bind(f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
   true
 }
 
-fn note_plain_bind(w: VW, v: integer, rhs: ir::Node) {
+fn note_plain_bind(w: VW, b: ir::Bundle, v: integer, rhs: ir::Node) {
   if !in_range(w, v) {
     return;
   }
   w.plain_binds[v] = false;
+  record_condemned_backs(w, scope_write_back::rebind_back(w.wb, v));
   if !w.copy_rule_on || !is_plain_bind(w.f, v, rhs) {
     return;
   }
@@ -3053,7 +3164,7 @@ fn note_plain_bind(w: VW, v: integer, rhs: ir::Node) {
   }
   container = w.open[k]!.c;
   w.plain_binds[v] = true;
-  if w.copy_rule[v]! {
+  if w.copy_rule[v]! && !scope_write_back::start_write_back(w.wb, b, v, container, rhs, len_open(w), w.loop_level) {
     record(w, w.out, w.out_c, v, copy_dist(w, WRITTEN_THROUGH, container));
   }
 }
@@ -3430,29 +3541,57 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
+      ri_w: ElemIdx? = null;
+      self_copy = false;
       // The bytes the write covers (`place_writes`): a field set one, a whole record its size.
       span = 1;
       if nm == "OpCopyRecord" && len(args) == 3 {
         raw = int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           p = arg_place(b, args, 1);
+          ri_w = root_elem_idx(b, args[1]!);
           span = type_size(b, raw!);
+          src_k = match scope_fn::unspan(args[0]!) { NdVar { n: sk } => sk, _ => -1 };
+          if p.v >= 0 && in_range(w, src_k) && w.shaken[src_k]! < 0 {
+            rc0 = resolve(w, p.v, p.f);
+            ri0 = if rc0.has_outer_idx {
+              if rc0.outer_idx_has { ElemIdx { run: rc0.outer_idx_run, idx: rc0.outer_idx_val } } else { null }
+            } else {
+              ri_w
+            };
+            wd0 = p.depth + rc0.depth;
+            vd0 = if (w.view_depth[src_k] ?? -1) < 0 { 0 } else { w.view_depth[src_k]! };
+            names_it = false;
+            for en in w.open {
+              if en.view == src_k && en.c == rc0.c && en.f == rc0.f {
+                names_it = true;
+              }
+            }
+            same_el = wd0 == 0 || w.wb.backs_here.contains(src_k) || (ri0 != null && (w.idx_has[src_k] ?? false) && w.idx_run[src_k]! == ri0!.run && w.idx_val[src_k]! == ri0!.idx);
+            if names_it && vd0 == wd0 && same_el {
+              self_copy = true;
+            }
+          }
         }
       } else if nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" || nm == "OpChildRecInPlace" || nm == "OpNewRecord" || nm == "OpHashRemove" {
         p = arg_place(b, args, 0);
+        ri_w = root_elem_idx(b, args[0]!);
         if nm.starts_with("OpSet") && nm != "OpSetChildRec" && len(args) >= 2 && p.depth == 0 {
           off = int_arg(args, 1);
           if off != null {
             p = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::add_offset(p.f, off!), depth: 0 };
           }
         }
-      } else if nm == "OpRemove" {
+      } else if nm == "OpRemove" && len(args) >= 2 {
         p = arg_place(b, args, 1);
+        ri_w = root_elem_idx(b, args[1]!);
       }
-      if p.v >= 0 {
+      if p.v >= 0 && !self_copy {
         r = resolve(w, p.v, p.f);
+        wdepth = p.depth + r.depth;
         for e in w.open {
-          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && write_overlaps(w, b, e, r.f, p.depth, span) {
+          distinct = ri_w != null && (w.idx_has[e.view] ?? false) && (w.idx_run[e.view]! != ri_w!.run || w.idx_val[e.view]! != ri_w!.idx);
+          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && !distinct && write_overlaps(w, b, e, r.f, wdepth, span) {
             record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, r.c));
           }
         }

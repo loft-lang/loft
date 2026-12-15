@@ -10,3 +10,4 @@ port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_walk.loft
 port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
+port	selfhost/src/el_head_cells.loft

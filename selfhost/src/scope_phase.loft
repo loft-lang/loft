@@ -312,7 +312,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` parameter is re-pointed to lives for the whole
   // function.
   slot_cells: vector<integer> = [];
-  collect_slot_cells(s, orig_code, function, slot_cells);
+  collect_slot_cells(s, b, orig_code, function, slot_cells);
   for c in slot_cells {
     scope_scan::set_scope_of(s, c, 0);
     s.var_order += [c];
@@ -1228,11 +1228,11 @@ fn has_block(n: ir::Node, nm: text) -> boolean {
   false
 }
 
-// `Set(p, OpCreateStack(Var(c)))` with `p` a parameter and `c` a compiler cell.
-fn collect_slot_cells(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, out: vector<integer>) {
+// `Set(p, OpCreateStack(Var(c)))` with `p` a parameter or local slot link and `c` a compiler cell.
+fn collect_slot_cells(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<integer>) {
   match n {
     NdSet { var: p, inner } => {
-      if scope_fn::is_argument(f, p) {
+      if scope_fn::is_argument(f, p) || binds::slot_link_def(b, scope_fn::tp(f, p)) != null {
         match scope_fn::unspan(inner) {
           NdCall { def_nr, args } => if def_nr == s.ops.create_stack && len(args) == 1 {
             match args[0]! {
@@ -1249,7 +1249,7 @@ fn collect_slot_cells(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, out: 
     _ => {}
   }
   for c in scope_fn::children(n) {
-    collect_slot_cells(s, c, f, out);
+    collect_slot_cells(s, b, c, f, out);
   }
 }
 

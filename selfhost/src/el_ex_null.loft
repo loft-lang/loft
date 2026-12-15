@@ -26,6 +26,7 @@ use el_ex_into;
 use el_ex_iter_attr;
 use el_ex_link;
 use el_ex_if;
+use el_head_cells;
 
 pub fn peel_coalesce_link(e: el::El, x: Ex) -> Ex {
   opt = x.tp is TyOptional;
@@ -777,18 +778,11 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     while k >= 0 && vars.active_loops[k] != lv {
       k -= 1;
     }
-    // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps (`cursor_break`'s
-    // `loop_of_cursor`).
+    // `@FR-I-Break` — `c#break` names a loop by the CURSOR it steps (`cursor_break`).
     if attr == "break" && k < 0 && el_ex_iter_attr::named_cursor(e, vars, var) >= 0 {
       cv = el_ex_iter_attr::named_cursor(e, vars, var);
-      k = len(vars.active_values) - 1;
-      #decreases k
-      while k >= 0 && !(el_ir::unspan(vars.active_values[k]!) == ir::NdVar { n: cv }) {
-        k -= 1;
-      }
-      if k >= 0 {
-        lv = vars.active_loops[k] ?? -1;
-      }
+      cb = el_head_cells::cursor_break(e, vars, var, cv, at);
+      return ex(cb, if (cb is NdBreak) || (cb is NdInsert) { ir::TyNever } else { ir::TyVoid });
     }
     if lv >= 0 && k >= 0 {
       // (Every `while` opened inside the target loop is a level out too: `Function::loops_out`.)
@@ -911,6 +905,13 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       el::diag_error(e, at, "`#next` steps a cursor — a generator, or a type with `operator next` — and `{el_convert::source_type_name(e, el_types::base(x.tp))}` is neither");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if op == "#break" {
+    _ = el_ex_assign::expression(e, vars, pe!);
+    if !e.first_pass {
+      el::diag_error(e, at, "`#break` ends the loop walking a cursor VARIABLE, and a cursor kept in a field or an element cannot be broken — hand the cursor itself to the function as a parameter, or end the loop where it is walked");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
   }
   if op == "?" {
     x = el_ex_assign::expression(e, vars, pe!);

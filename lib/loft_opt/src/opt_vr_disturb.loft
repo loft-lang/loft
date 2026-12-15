@@ -71,19 +71,263 @@ fn no_place() -> Place {
   Place { v: -1, f: ANY, depth: 0 }
 }
 
+fn holds_no_store(b: ir::Bundle, value: ir::Node) -> boolean {
+  match loop_shape::unspan(value) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && def_name(b, def_nr) == "OpNullRefSentinel",
+    _ => false,
+  }
+}
+
+fn place_ref_call_inner(value: ir::Node) -> ir::Node {
+  match loop_shape::unspan(value) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
+        return ir::NdNull;
+      }
+      k = len(bl.operators) - 2;
+      while k >= 0 {
+        match loop_shape::unspan(bl.operators[k]!) {
+          NdSet { var: _, inner: c } => {
+            cu = loop_shape::unspan(c);
+            if (cu is NdCall) || (cu is NdCallRef) {
+              return cu;
+            }
+          },
+          _ => {},
+        }
+        k -= 1;
+      }
+      ir::NdNull
+    },
+    _ => ir::NdNull,
+  }
+}
+
+fn is_returned_ref_call(b: ir::Bundle, n: ir::Node) -> boolean {
+  match loop_shape::unspan(n) {
+    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
+    _ => false,
+  }
+}
+
+fn unwrap_block_place(b: ir::Bundle, bl: ir::Block, slot_vars: vector<integer>, slot_reads: vector<ir::Node>) -> ir::Node {
+  if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
+    match loop_shape::unspan(bl.operators[0]!) {
+      NdSet { var: tmp, inner: read } => {
+        slot_vars += [tmp];
+        slot_reads += [read];
+        return bl.operators[1]!;
+      },
+      _ => {},
+    }
+  }
+  prc = place_ref_call_inner(ir::NdBlock { block: [bl] });
+  if !(prc is NdNull) {
+    return prc;
+  }
+  if bl.name == "ncr" && len(bl.operators) > 0 {
+    match loop_shape::unspan(bl.operators[0]!) {
+      NdSet { var: tmp, inner: rhs } => {
+        tail_ok = match loop_shape::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+        if tail_ok {
+          pr = place_ref_call_inner(rhs);
+          inner_rhs = if pr is NdNull { rhs } else { pr };
+          if is_returned_ref_call(b, inner_rhs) {
+            return inner_rhs;
+          }
+        }
+      },
+      _ => {},
+    }
+  }
+  ir::NdNull
+}
+
+struct WalkAcc {
+  field: integer,
+  elems: integer,
+  in_run: boolean,
+  nullable: boolean,
+  call_depth: integer,
+}
+
+fn place_return_place(b: ir::Bundle, fn_nr: integer, args: vector<ir::Node>, acc: WalkAcc) -> Place {
+  if acc.call_depth > 8 {
+    return no_place();
+  }
+  cdef = b.data.definitions[fn_nr]!;
+  rdeps = own::depend_of(cdef.returned[0] ?? ir::TyVoid);
+  p = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+  if p < 0 || p >= len(args) {
+    return no_place();
+  }
+  arg = peel_stack_ref(b, args[p]!);
+  cplaces: vector<Place> = [];
+  if len(cdef.code) > 0 {
+    collect_callee_places(b, cdef.code[0]!, p, acc.call_depth + 1, cplaces);
+  }
+  cal_field = ANY;
+  cal_elems = 0;
+  if len(cplaces) > 0 {
+    first_f = cplaces[0]!.f;
+    same_f = true;
+    for cp in cplaces {
+      if cp.f != first_f {
+        same_f = false;
+      }
+      if cp.depth > cal_elems {
+        cal_elems = cp.depth;
+      }
+    }
+    cal_field = if same_f { first_f } else { ANY };
+  }
+  comb_elems = if cal_elems + acc.elems < 255 { cal_elems + acc.elems } else { 255 };
+  comb_field = if cal_elems > 0 {
+    cal_field
+  } else if cal_field == ANY {
+    acc.field
+  } else if acc.field == ANY {
+    cal_field
+  } else if acc.in_run {
+    cal_field + acc.field
+  } else {
+    cal_field
+  };
+  dv = discharged_variable(arg);
+  arg_u = if dv is NdNull { arg } else { dv };
+  match arg_u {
+    NdVar { n: c } => return Place { v: c, f: comb_field, depth: comb_elems },
+    _ => {},
+  }
+  bp = projection_walk(b, arg_u, acc.nullable, acc.call_depth + 1);
+  if bp.v < 0 {
+    return no_place();
+  }
+  final_elems = if bp.depth + comb_elems < 255 { bp.depth + comb_elems } else { 255 };
+  final_field = if bp.depth > 0 {
+    bp.f
+  } else if bp.f == ANY {
+    comb_field
+  } else if comb_field == ANY {
+    bp.f
+  } else {
+    bp.f + comb_field
+  };
+  Place { v: bp.v, f: final_field, depth: final_elems }
+}
+
+fn collect_callee_places(b: ir::Bundle, code: ir::Node, param_var: integer, call_depth: integer, out: vector<Place>) {
+  if call_depth > 8 {
+    return;
+  }
+  vars: vector<integer> = [];
+  vals: vector<ir::Node> = [];
+  match loop_shape::unspan(code) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        match loop_shape::unspan(op) {
+          NdSet { var: sv, inner: rhs } => { vars += [sv]; vals += [rhs]; },
+          _ => {},
+        }
+      }
+      k = len(ops) - 1;
+      #decreases k
+      while k >= 0 && (loop_shape::unspan(ops[k]!) is NdLine) {
+        k -= 1;
+      }
+      if k >= 0 && !(loop_shape::unspan(ops[k]!) is NdReturn) {
+        collect_leaf_place(b, ops[k]!, param_var, vars, vals, call_depth, out);
+      }
+    },
+    _ => {},
+  }
+  walk_return_places(b, code, param_var, vars, vals, call_depth, out);
+}
+
+fn walk_return_places(b: ir::Bundle, n: ir::Node, param_var: integer, vars: vector<integer>, vals: vector<ir::Node>, call_depth: integer, out: vector<Place>) {
+  u = loop_shape::unspan(n);
+  match u {
+    NdReturn { inner } => collect_leaf_place(b, inner, param_var, vars, vals, call_depth, out),
+    _ => {},
+  }
+  for c in el_kids(u) {
+    walk_return_places(b, c, param_var, vars, vals, call_depth, out);
+  }
+}
+
+fn collect_leaf_place(b: ir::Bundle, val: ir::Node, param_var: integer, vars: vector<integer>, vals: vector<ir::Node>, call_depth: integer, out: vector<Place>) {
+  cur = val;
+  for _ in 0..12 {
+    u = loop_shape::unspan(cur);
+    match u {
+      NdNull => return,
+      NdIf { cond: _, t, f } => {
+        collect_leaf_place(b, t, param_var, vars, vals, call_depth, out);
+        collect_leaf_place(b, f, param_var, vars, vals, call_depth, out);
+        return;
+      },
+      NdVar { n: v } => {
+        if v == param_var {
+          out += [Place { v: param_var, f: ANY, depth: 0 }];
+          return;
+        }
+        k = len(vars) - 1;
+        found = false;
+        #decreases k
+        while k >= 0 {
+          if vars[k]! == v {
+            cur = vals[k]!;
+            found = true;
+            break;
+          }
+          k -= 1;
+        }
+        if !found {
+          return;
+        }
+      },
+      _ => {
+        p = projection_walk(b, u, true, call_depth);
+        if p.v == param_var {
+          out += [p];
+        }
+        return;
+      },
+    }
+  }
+}
+
 // `projection_walk` (no nullable reads): the place a projection chain names.
 fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
+  projection_walk(b, value, false, 0)
+}
+
+fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth: integer) -> Place {
+  if call_depth > 8 {
+    return no_place();
+  }
   cur = value;
-  field = ANY;
-  elems = 0;
-  in_run = false;
+  acc = WalkAcc { field: ANY, elems: 0, in_run: false, nullable: nullable, call_depth: call_depth };
+  slot_vars: vector<integer> = [];
+  slot_reads: vector<ir::Node> = [];
   for _ in 0..10000 {
     u = loop_shape::unspan(cur);
     match u {
+      NdBlock { block } => {
+        unwrapped = unwrap_block_place(b, block[0]!, slot_vars, slot_reads);
+        if unwrapped is NdNull {
+          return no_place();
+        }
+        cur = unwrapped;
+        continue;
+      },
       NdIf { cond, t, f } => {
         sv = own::variant_check_subject(b, t, f);
         if sv != null {
-          return Place { v: sv!, f: field, depth: elems };
+          return Place { v: sv!, f: acc.field, depth: acc.elems };
         }
         if binds::tag_read_payload(b, cond, t, f) {
           cur = t;
@@ -92,32 +336,71 @@ fn projection_place(b: ir::Bundle, value: ir::Node) -> Place {
         return no_place();
       },
       NdCall { def_nr, args } => {
-        if !own::is_projection_op(b, def_nr) {
+        nm = def_name(b, def_nr);
+        if nm == "OpWalkVec" {
+          if len(args) == 0 {
+            return no_place();
+          }
+          wfirst = args[0]!;
+          wdv = discharged_variable(wfirst);
+          wnext = if wdv is NdNull { loop_shape::unspan(wfirst) } else { wdv };
+          match wnext {
+            NdVar { n: c } => return if acc.elems > 0 || acc.field != ANY { Place { v: c, f: acc.field, depth: acc.elems } } else { no_place() },
+            _ => { cur = wnext; continue; },
+          }
+        }
+        if nm == "OpRefFromChildRec" && len(args) > 0 && is_returned_ref_call(b, args[0]!) {
+          cur = args[0]!;
+          continue;
+        }
+        if nm == "OpSlotTag" && len(args) > 0 && !holds_no_store(b, args[0]!) {
+          if !is_returned_ref_call(b, args[0]!) {
+            acc.elems = if acc.elems < 255 { acc.elems + 1 } else { 255 };
+            acc.in_run = false;
+          }
+          cur = args[0]!;
+          continue;
+        }
+        if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
+          return place_return_place(b, def_nr, args, acc);
+        }
+        projects = own::is_projection_op(b, def_nr) || (nullable && (nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"));
+        if !projects || len(args) == 0 {
           return no_place();
         }
-        if def_name(b, def_nr) == "OpGetField" {
+        if nm == "OpGetField" {
           off = if len(args) > 1 { int_of(args[1]!) } else { null };
           if off != null {
-            field = if in_run && field != ANY { field + off } else { off };
+            acc.field = if acc.in_run && acc.field != ANY { acc.field + off } else { off };
           }
-          in_run = true;
+          acc.in_run = true;
         } else {
-          elems = if elems < 255 { elems + 1 } else { 255 };
-          in_run = false;
-        }
-        if len(args) == 0 {
-          return no_place();
+          acc.elems = if acc.elems < 255 { acc.elems + 1 } else { 255 };
+          acc.in_run = false;
         }
         first = args[0]!;
         dv = discharged_variable(first);
         next = if dv is NdNull { loop_shape::unspan(first) } else { dv };
         match next {
-          NdVar { n } => return Place { v: n, f: field, depth: elems },
+          NdVar { n } => {
+            rebound = ir::NdNull;
+            for sv in slot_vars {
+              if sv == n {
+                rebound = slot_reads[sv#index]!;
+                break;
+              }
+            }
+            if !(rebound is NdNull) {
+              cur = rebound;
+              continue;
+            }
+            return Place { v: n, f: acc.field, depth: acc.elems };
+          },
           _ => { cur = next; },
         }
       },
       // `@FR-B-Copy` — a tuple local's member is a place inside the tuple (loft#2880).
-      NdTupleGet { var: t } => return if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { Place { v: t, f: field, depth: elems } } else { no_place() },
+      NdTupleGet { var: t } => return if env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null { Place { v: t, f: acc.field, depth: acc.elems } } else { no_place() },
       _ => return no_place(),
     }
   }
@@ -164,7 +447,31 @@ pub fn call_arg_place(b: ir::Bundle, arg: ir::Node) -> Place {
       }
       found
     },
-    _ => named_place(b, peel_stack_ref(b, arg)),
+    _ => {
+      v = peel_stack_ref(b, arg);
+      match v {
+        NdBlock { block } => {
+          bl = block[0]!;
+          if bl.name == "ncr" && len(bl.operators) == 3 {
+            ok_test = match loop_shape::unspan(bl.operators[1]!) { NdIf { cond: _, t: _, f } => loop_shape::unspan(f) is NdNull, _ => false };
+            match loop_shape::unspan(bl.operators[0]!) {
+              NdSet { var: tmp, inner: rhs } => {
+                ok_tail = match loop_shape::unspan(bl.operators[2]!) { NdVar { n: tv } => tv == tmp, _ => false };
+                if ok_test && ok_tail {
+                  vp = projection_walk(b, rhs, true, 0);
+                  if vp.v >= 0 {
+                    return vp;
+                  }
+                }
+              },
+              _ => {},
+            }
+          }
+        },
+        _ => {},
+      }
+      named_place(b, v)
+    },
   }
 }
 
@@ -183,7 +490,7 @@ pub fn cause_name(c: integer) -> text {
 
 // `compose_param_at`'s place and depth.
 pub fn compose(base: Place, inner_f: integer, inner_depth: integer) -> Place {
-  field = if inner_depth == 0 || base.f == ANY || inner_f == ANY { add_offset(base.f, inner_f) } else { ANY };
+  field = if base.depth == 0 { add_offset(base.f, inner_f) } else { base.f };
   d = base.depth + inner_depth;
   Place { v: base.v, f: field, depth: if d > 255 { 255 } else { d } }
 }

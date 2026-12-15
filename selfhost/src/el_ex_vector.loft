@@ -28,6 +28,7 @@ use el_ex_call;
 use el_ex_format;
 use el_ex_null;
 use el_ex_pattern;
+use el_head_cells;
 use el_ex_literal;
 use el_ex_for;
 use el_ex_stmt;
@@ -1883,7 +1884,26 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: vars.fit_var }])]), ir::TyBoolean);
   }
   if op == "&" {
+    amp_cur = n!;
+    for _ in 0..8 {
+      match e.p.nodes[amp_cur] {
+        SParen { e: ape } => if ape != null { amp_cur = ape!; } else { break; },
+        _ => { break; }
+      }
+    }
+    amp_hv = match e.p.nodes[amp_cur] {
+      SName { name: asn, member: asm } => if asm == "" { el_vars::var(vars, asn) } else { -1 },
+      _ => -1
+    };
+    if e.first_pass && amp_hv >= 0 {
+      el_head_cells::note_linked_local(e, vars, amp_hv);
+    }
+    prev_un = vars.unnarrow_head;
+    if !e.first_pass && amp_hv >= 0 && el_head_cells::var_head_cell(vars, amp_hv) > 0 {
+      vars.unnarrow_head = amp_hv;
+    }
     a = el_ex_assign::expression(e, vars, n!);
+    vars.unnarrow_head = prev_un;
     match el_ir::unspan(a.code) {
       NdBlock { block: prb } => {
         if prb[0].name == "place_ref_call" && len(prb[0].operators) >= 2 {
@@ -1970,15 +1990,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // a link to the record borrowing that local alone.  A link to a link is not carried.
     // A text local is linked the same way, as the variable-kind text link (`formal/binding.md`
     // `(B-Ref)`'s text link kinds).
-    if a.code is NdVar && !(a.tp is TyOptional) && !(a.tp is TyRefVar) && (struct_ref(e, el_types::base(a.tp)) >= 0 || el_convert::struct_enum(el_types::base(a.tp)) || a.tp is TyText) {
+    // A link to a record local or parameter (`g = &e`, dense or `S?` / `E?`) is its slot
+    // (`OpCreateStack`), typed as a link to the record borrowing that local alone.  A link to a
+    // link is not carried.  A text local (dense or `text?`) and a pass-1 local of a type declared
+    // below (`@FR-F-Order`) link the same way.
+    if a.code is NdVar && !(a.tp is TyRefVar) && (struct_ref(e, el_types::base(a.tp)) >= 0 || el_convert::struct_enum(el_types::base(a.tp)) || el_types::base(a.tp) is TyText || (e.first_pass && el_head_cells::names_undeclared_type(e, a.tp))) {
       lv = match a.code { NdVar { n: x } => x, _ => -1 };
-      return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: el_types::with_deps(el_types::without_deps(el_types::base(a.tp)), [lv]) });
-    }
-    // (A NULLABLE text local links the same way, the link as nullable as the local:
-    // `pc: &text["c"]? = OpCreateStack(c)`, loft#1372.)
-    if a.code is NdVar && a.tp is TyOptional && el_types::base(a.tp) is TyText {
-      lv = match a.code { NdVar { n: x } => x, _ => -1 };
-      return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: ir::TyOptional { inner: ir::TyText { dep: [lv] } } });
+      inner_dep = el_types::with_deps(el_types::without_deps(el_types::base(a.tp)), [lv]);
+      return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: if a.tp is TyOptional { ir::TyOptional { inner: inner_dep } } else { inner_dep } });
     }
     // A link to a text in a store — a record's field, a vector's element — is that place
     // (`OpGetField(r, pos)`, `OpGetVector(v, 4, i)`), typed as a text link borrowing the place's
@@ -2008,9 +2027,9 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     if !(a.code is NdVar) && (struct_ref(e, rb) >= 0 || el_convert::struct_enum(rb)) && place_root(e, a.code) >= 0 {
       return a;
     }
-    // A link to an out-of-line child (`l = &t.next`) is the child's view the same way, absent
-    // where the field holds none.
-    if calls(e, el_ir::unspan(a.code), "OpRefFromChildRec") && place_root(e, a.code) >= 0 {
+    // A link to an out-of-line child (`l = &t.next`, `l = &nx(t)`) is the child's view the same way,
+    // absent where the field holds none.
+    if calls(e, el_ir::unspan(a.code), "OpRefFromChildRec") {
       return a;
     }
     // A link to a vector is the vector's view itself — a local or a field or element of one,

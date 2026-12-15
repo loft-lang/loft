@@ -33,6 +33,7 @@ use el_ex_if;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_link;
+use el_head_cells;
 use el_ex_format;
 use el_diag;
 use el_ex_literal;
@@ -2776,24 +2777,32 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
   outer_posts = vars.arg_posts;
   vars.arg_pres = [];
   vars.arg_posts = [];
+  break_mark = len(vars.break_check_flags);
   r = call_args_at(e, vars, d, given, types);
   pres = vars.arg_pres;
   posts = vars.arg_posts;
   vars.arg_pres = outer_pres;
   vars.arg_posts = outer_posts;
-  if r == null || (len(pres) == 0 && len(posts) == 0) {
-    return r;
+  if r == null {
+    if len(vars.break_check_flags) > break_mark {
+      vars.break_check_flags = vars.break_check_flags[..break_mark];
+      vars.break_check_levels = vars.break_check_levels[..break_mark];
+    }
+    return null;
   }
   rx = r!;
-  if len(posts) == 0 {
-    return ex(el_ir::v_block(pres + [rx.code], rx.tp, "amp arg setup"), rx.tp);
-  }
-  if el_types::base(rx.tp) is TyVoid {
-    return ex(el_ir::v_block(pres + [rx.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid);
-  }
-  ar = el_vars::create_unique(vars, "amp_ret", rx.tp);
-  el_vars::set_defined(vars, ar);
-  ex(el_ir::v_block(pres + [el_ir::v_set(ar, rx.code)] + posts + [ir::NdVar { n: ar }], rx.tp, "amp slot write-back"), rx.tp)
+  out_ex = if len(pres) == 0 && len(posts) == 0 {
+    rx
+  } else if len(posts) == 0 {
+    ex(el_ir::v_block(pres + [rx.code], rx.tp, "amp arg setup"), rx.tp)
+  } else if el_types::base(rx.tp) is TyVoid {
+    ex(el_ir::v_block(pres + [rx.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid)
+  } else {
+    ar = el_vars::create_unique(vars, "amp_ret", rx.tp);
+    el_vars::set_defined(vars, ar);
+    ex(el_ir::v_block(pres + [el_ir::v_set(ar, rx.code)] + posts + [ir::NdVar { n: ar }], rx.tp, "amp slot write-back"), rx.tp)
+  };
+  ex(el_head_cells::wrap_break_checks(e, vars, out_ex.code, out_ex.tp, break_mark), out_ex.tp)
 }
 
 #long "inherited"
@@ -2837,6 +2846,17 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     return call_args(e, vars, inst, given, types);
   }
   n = len(def.attributes);
+  if e.first_pass && len(given) > 0 {
+    el_head_cells::note_cursor_hand_on(e, vars, def.name, given);
+    for gi in 0..len(given) {
+      if gi < n && !def.attributes[gi]!.hidden {
+        glv = match el_ir::unspan(given[gi]!) { NdVar { n: gvn } => gvn, _ => -1 };
+        if glv >= 0 && glv < len(vars.vars) && !vars.vars[glv].argument {
+          el_head_cells::note_handed_local(e, vars, glv, d, "", gi);
+        }
+      }
+    }
+  }
   // The hidden return buffer, whatever local it was renamed after (`RetPromotion::Rename`).
   // A hidden vector buffer (`add_defaults`' vector arm): a fresh `__ref_N` the result is
   // delivered into.  A pooled work buffer (`work_buffer`) is not carried.
@@ -2844,14 +2864,22 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // `add_defaults` hands a fresh work ref to a left-out record, struct-enum or vector parameter
   // with no default that is hidden or compiler-named (`__…`, a dispatcher's forwarded buffer).
   promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(own::attr_label(def.attributes[-1]!), "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
-  retbuf = n == len(given) + 1 && promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[-1].work_buffer)));
+  has_retbuf_attr = promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[-1].work_buffer)));
+  retbuf = n == len(given) + 1 && has_retbuf_attr;
 
-  // `add_defaults`' `&text` arm: each trailing hidden text buffer is a fresh `__work_cN` of
-  // the caller's, set empty and handed as a stack reference ("default ref").
-  bufs = !retbuf && n > len(given);
+  // `add_defaults`' `&text` and `__brk_<param>` (`@FR-I-Break`) arm: each trailing hidden text
+  // buffer is a fresh `__work_cN` of the caller's, set empty and handed as a stack reference
+  // ("default ref"), and each `__brk_<param>` is a `&boolean` break flag.
+  fill_end = if !retbuf && has_retbuf_attr && n > len(given) + 1 { n - 1 } else { n };
+  bufs = !retbuf && fill_end > len(given);
   for a in def.attributes {
-    if a#index >= len(given) && !(a.hidden && (a.typedef[0]) == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
-      bufs = false;
+    if a#index >= len(given) && a#index < fill_end {
+      albl = own::attr_label(a);
+      is_tbuf = a.hidden && (a.typedef[0] ?? ir::TyVoid) == ir::TyRefVar { inner: ir::TyText { dep: [] } };
+      is_brk = a.hidden && starts_with(albl, "__brk_");
+      if !is_tbuf && !is_brk {
+        bufs = false;
+      }
     }
   }
   if bufs {
@@ -2868,10 +2896,25 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
     }
     for a in def.attributes {
-      if a#index >= len(given) {
-        // Minted on both passes, as `add_defaults` mints it, so the buffers number alike.
-        g2 += [el_expressions::default_text_ref(e, vars)];
-        t2 += [a.typedef[0]];
+      if a#index >= len(given) && a#index < fill_end {
+        albl2 = own::attr_label(a);
+        if starts_with(albl2, "__brk_") {
+          bpnm = albl2[6..albl2.size()];
+          bpidx = -1;
+          for pa in def.attributes {
+            if !pa.hidden && pa.name == bpnm {
+              bpidx = pa#index;
+            }
+          }
+          has_ba = bpidx >= 0 && bpidx < len(g2);
+          ba_node = if has_ba { g2[bpidx]! } else { ir::NdNull };
+          g2 += [el_head_cells::break_flag_arg(e, vars, has_ba, ba_node, el_dispatch::original_name(def.name), bpnm, call_site_tok)];
+          t2 += [ir::TyRefVar { inner: ir::TyBoolean }];
+        } else {
+          // Minted on both passes, as `add_defaults` mints it, so the buffers number alike.
+          g2 += [el_expressions::default_text_ref(e, vars)];
+          t2 += [a.typedef[0]];
+        }
       }
     }
     // One re-entry with every default filled in: an ordinary call on purpose, never deep.
@@ -3125,7 +3168,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && plain_kind(at) && plain_kind(pt) {
+    } else if !e.first_pass && ((plain_kind(at) && plain_kind(pt)) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  (Any other pair stays refused:
