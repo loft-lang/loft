@@ -1086,8 +1086,15 @@ fn hoist_built_block(s: scope_scan::Scopes, block: ir::Node, absorb: integer, pr
 // loft#1105, the type to bind an argument the
 // store-lock bracket (@P290) cannot NAME to (a construction is hoisted instead: a work-ref still
 // null at bracket-emit time would read as covered while protecting nothing, loft#981): the callee's parameter shape carrying the deps borrowed.
-fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition?, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
-  if !borrows {
+fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee: ir::Definition?, outer_call: integer, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
+  // loft#2918, `@FR-O-Proxy` — asked as the source-free asks it, proxy OR oracle
+  // (`binds::may_return_a_borrow`), for an answer that holds a store: a recursive join reads
+  // `Join(base=?)` while its deps name only its buffer.  The oracle is asked last, once the
+  // argument has passed every cheaper filter.  `LOFT_NO_ORACLE_BORROW_LIFT` asks the proxy alone.
+  if !borrows && (callee == null || !binds::is_loft_defined(callee!)
+      || scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction
+      || env_variable("LOFT_NO_ORACLE_BORROW_LIFT") != null
+      || !scope_fn::is_dbref(scope_fn::base(callee!.returned[0] ?? ir::TyVoid))) {
     return null;
   }
   if scope_fn::unspan(arg) is NdVar {
@@ -1108,6 +1115,9 @@ fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition
   }
   deps = lift_view_deps(b, arg);
   if deps == null {
+    return null;
+  }
+  if !borrows && !binds::may_return_a_borrow(b, ops, outer_call) {
     return null;
   }
   scope_inline_returns::with_deps(tp, deps!)
@@ -2310,7 +2320,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         }
         // loft#1105 — an argument the bracket cannot name, bound to a temp that borrows what
         // the value borrows.
-        ut = unnameable_borrow_source(b, scanned, callee, arg_idx, borrows);
+        ut = unnameable_borrow_source(b, s.own_ops, scanned, callee, outer_call, arg_idx, borrows);
         if ut != null {
           tmp = scope_scan::new_lift_var(s, f, ut!);
           preamble += [scope_fn::v_set(tmp, scanned)];
