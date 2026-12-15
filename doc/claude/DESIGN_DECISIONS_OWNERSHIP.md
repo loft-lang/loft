@@ -916,7 +916,7 @@ function value `disturbance::through_fn_values` (`src/scopes/disturbance.rs`), a
 the twin tag `Assumption::ByIndex`; switch `LOFT_NO_BY_INDEX=1`, reasons
 `LOFT_BY_INDEX=report`; `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guards:
 the `loft-suite` cells
-`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth`,
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal`,
 `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused` and
 `…/a-callee-that-hands-its-container-to-a-function-value-it-cannot-see-into-is-refused`; the
 @PLN236 probes `p3-field-links/element-link/c2a`–`c2h`, `c11c`, `s5`, `s7`, `x7`.

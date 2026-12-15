@@ -550,7 +550,7 @@ is refused again; it is the first bisect step for a write through an element tha
 wrong element, or is lost, after a call that grows its container.  **`LOFT_BY_INDEX=report`**
 prints one line per hazard call, `by-index<TAB>caller<TAB>callee<TAB>taken` or the reason it
 was declined, and `withdrawn` for a form whose body stays refused.  Guards
-`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft`
 and `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft`.
 
 **A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both

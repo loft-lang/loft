@@ -317,7 +317,7 @@ The refusals one port clears together, largest first.  The site is the port's re
 - a `X` argument that is not a local (11) — `selfhost/src/el_ex_link.loft:419`
   - `loft-suite/rules/binding/B-Ref-Lvalue/1602-a-ref-text-parameter-links-a-text-field-or-element.loft`
   - `loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.loft`
-  - `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
+  - `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft`
   - `loft-suite/rules/binding/B-Ref-Uniform/a-list-cursor-handed-on-through-any-caller-fills-the-place-it-names.loft`
   - `loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft` (interpreter half only)
   - `loft-suite/rules/binding/B-RefType-Return/place-return-const-refused.loft`
