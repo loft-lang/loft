@@ -6,7 +6,6 @@
 //! below all three.
 
 use crate::data::{Data, DefType, Value};
-use crate::fxhash::FxHashMap as HashMap;
 use crate::use_analysis::writes_slot_here;
 
 /// @PLN239 P4 S1, the reuse summary — does every exit of `d` answer the store its caller handed
