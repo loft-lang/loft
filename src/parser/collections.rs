@@ -1766,14 +1766,25 @@ impl Parser {
     /// offers is kept, a fresh record minted only where it offers none, as a record literal
     /// built in the buffer does (`@PLN157 § V-d`), and `p` is copied into it.  Where the caller
     /// offered `p`'s own record the copy is onto itself (`@FR-H-CopySelf`).
+    ///
+    /// `@FR-N-Store` — a parameter typed non-null can hold no record, and its copy is then null,
+    /// as the ordinary bind's run-time test makes it (`OpBindOrCopy`): `r` is reset to null
+    /// without a release, the record the caller offered staying the caller's.
     fn copy_param_into_buffer(&mut self, v: u16, p: u16, td: u32, f_type: &Type) -> Value {
         let kt = i32::from(self.data.def(td).known_type());
         let alloc = self.cl("OpDatabase", &[Value::Var(v), Value::Int(kt)]);
         let is_null = self.cl("OpRefIsNull", &[Value::Var(v)]);
         let has_rec = self.cl("OpConvBoolFromRef", &[Value::Var(v)]);
         let offered = v_if(is_null, Value::Boolean(false), has_rec);
+        let src_null = self.cl("OpRefIsNull", &[Value::Var(p)]);
+        let src_rec = self.cl("OpConvBoolFromRef", &[Value::Var(p)]);
+        let present = v_if(src_null, Value::Boolean(false), src_rec);
+        let empty = self.cl("OpInitRefSentinel", &[Value::Var(v)]);
         let copy = self.copy_ref(&Value::Var(v), &Value::Var(p), f_type.base());
-        Value::Insert(vec![v_if(offered, Value::Null, alloc), copy])
+        Value::Insert(vec![
+            v_if(present.clone(), v_if(offered, Value::Null, alloc), empty),
+            v_if(present, copy, Value::Null),
+        ])
     }
 
     /// `if p == null { p = <a fresh empty record> }` for a `&R?` parameter `p` written whole

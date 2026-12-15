@@ -2795,8 +2795,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     if ctd >= 0 && ctd == vtd {
       kt = el::def(e, ctd).known_type;
       offered = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }]));
-      mint = el_ir::v_if(offered, ir::NdNull, el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kt }]));
-      copy = el::cl(e, "OpCopyRecord", [ir::NdVar { n: cp }, ir::NdVar { n: v }, ir::NdInt { n: kt }]);
+      // `@FR-N-Store`: a parameter typed non-null may hold no record; its copy is then null.
+      present = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: cp }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: cp }]));
+      mint = el_ir::v_if(present, el_ir::v_if(offered, ir::NdNull, el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kt }])), el::cl(e, "OpInitRefSentinel", [ir::NdVar { n: v }]));
+      copy = el_ir::v_if(present, el::cl(e, "OpCopyRecord", [ir::NdVar { n: cp }, ir::NdVar { n: v }, ir::NdInt { n: kt }]), ir::NdNull);
       return ex(ir::NdInsert { items: [mint, copy] }, ir::TyVoid);
     }
   }
