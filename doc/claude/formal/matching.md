@@ -182,7 +182,9 @@ index `i` into a source `src`, with `elem(src,i)` / `len(src)` **null past the e
              binding is a POINT pattern over one value (today's M-Unit/M-Variant/M-Wild lifted into
              ⇓).  A struct / variant FIELD may itself be a pattern (nested) — the recursion this
              extension adds — whether the field holds its record inline or points at it
-             (`reference<T>`): the pattern asks the record either way.
+             (`reference<T>`): the pattern asks the record either way.  A library's struct is
+             named as anywhere else (F-Surface): `lib::S { f… }` after a bare `use lib;`, or `S`
+             once the name is imported; a bare `S` the file does not import names nothing.
   (P-Range)  a RANGE pattern over a SCALAR value v (a non-enum subject — integer / character):
              `a..=b` (inclusive) matches iff a ≤ v ≤ b; `a..b` (half-open) matches iff a ≤ v < b —
              the upper bound is EXCLUSIVE.  A POINT pattern (one value, no extra cursor advance);

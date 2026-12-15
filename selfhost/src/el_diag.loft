@@ -1411,7 +1411,7 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
 
 // `Data::bare_use_provider`: the qualifier of a library this file `use`s bare (no `*`, no names)
 // that passes `name` on, or "".
-fn bare_use_provider(e: el::El, name: text) -> text {
+pub fn bare_use_provider(e: el::El, name: text) -> text {
   for pi in e.applied_imports {
     if pi.for_source == e.source && !pi.star && len(pi.names) == 0 && pi.lib_source >= 0 {
       for x in el::exported_names(e, pi.lib_source) {

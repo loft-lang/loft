@@ -557,6 +557,7 @@ impl Parser {
 
             // accept `Library::Variant` or `EnumName::Variant` qualified patterns.
             // The `::` resolves the right-hand identifier in the named scope.
+            let qualified = self.lexer.peek_token("::");
             let Some(pattern_name) = self.pattern_path_tail(&first_ident) else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
@@ -673,14 +674,58 @@ impl Parser {
             // for plain struct match, the pattern name must match the struct type.
             // There is no discriminant — the arm always matches.
             if is_plain_struct {
-                if variant_def_nr != e_nr && !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "'{}' does not match struct type {}",
-                        pattern_name,
-                        self.data.def(e_nr).name()
-                    );
+                // `@FR-P-Point` × `@FR-F-Surface` — `lib::S { … }` names the struct the
+                // qualifier's library declares, as `lib::S { … }` does when it builds one; a bare
+                // `S` that only a bare `use lib;` provides is refused with that cure, as a written
+                // type is.
+                let named = if qualified {
+                    let source = self.data.get_source(&first_ident);
+                    if source == u16::MAX && !self.first_pass {
+                        diagnostic!(self.lexer, Level::Error, "Unknown library '{first_ident}'");
+                    }
+                    if source != u16::MAX
+                        && source != self.data.source
+                        && !self.first_pass
+                        && let Some(msg) = self.data.qualified_refusal(
+                            source,
+                            &first_ident,
+                            &pattern_name,
+                            &self.lexer.pos().file,
+                        )
+                    {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    }
+                    if source == u16::MAX {
+                        e_nr
+                    } else {
+                        self.data.source_nr(source, &pattern_name)
+                    }
+                } else {
+                    variant_def_nr
+                };
+                if named != e_nr && !self.first_pass {
+                    let cure = if named == u32::MAX && !qualified {
+                        self.data
+                            .import_cure("Undefined type", &pattern_name, self.data.source)
+                    } else {
+                        None
+                    };
+                    if let Some(msg) = cure {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    } else {
+                        let written = if qualified {
+                            format!("{first_ident}::{pattern_name}")
+                        } else {
+                            pattern_name.clone()
+                        };
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{}' does not match struct type {}",
+                            written,
+                            self.data.def(e_nr).name()
+                        );
+                    }
                 }
                 let (struct_arms, exhaustive) = self.parse_match_struct_arm(
                     e_nr,
