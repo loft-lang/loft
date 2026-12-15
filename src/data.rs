@@ -8879,6 +8879,47 @@ impl Data {
         ) || name.starts_with("to_")
     }
 
+    /// `@FR-Op-Const` (@C205) — does an `operator <form>` hold its parameter `name` of type `tp`
+    /// read-only?  An operand of a form that answers a value whose write would reach the
+    /// caller's value (`@FR-F-ParamHeap`: a struct that is not a value struct, a vector, a
+    /// keyed collection).  A value struct, a scalar and a text are the operator's own values
+    /// already, and a hidden parameter is no operand.  The one predicate both times of asking
+    /// read: a definition's header, and [`Self::mark_const_operands`] once every type is known.
+    #[must_use]
+    pub fn holds_operand_const(&self, form: &str, name: &str, tp: &Type) -> bool {
+        if !Self::operator_form_answers_value(form)
+            || name.starts_with("__")
+            || crate::keys::const_operands_off()
+        {
+            return false;
+        }
+        let tp = tp.base();
+        holds_dbref(tp) && !matches!(tp, Type::Reference(td, _) if self.is_value_struct(*td))
+    }
+
+    /// `@FR-Op-Const` (@C205) — mark every operator operand [`Self::holds_operand_const`]
+    /// holds as `const` in its definition's signature, the fact a call's hand-off reads
+    /// (`value_const`, C124).  Run between the passes: a header names an operand type declared
+    /// further down as an unresolved stub, so the header alone cannot answer, and a call parsed
+    /// before the definition's second-pass header must already read the signature right.
+    pub fn mark_const_operands(&mut self) {
+        for d in 0..self.definitions.len() {
+            let def = &self.definitions[d];
+            if !def.operator_form() {
+                continue;
+            }
+            let Some(form) = def.name().rsplit_once('#').map(|(_, f)| f.to_string()) else {
+                continue;
+            };
+            for a in 0..def.attributes.len() {
+                let attr = &self.definitions[d].attributes[a];
+                if !attr.value_const && self.holds_operand_const(&form, &attr.name, &attr.typedef) {
+                    self.definitions[d].attributes[a].value_const = true;
+                }
+            }
+        }
+    }
+
     /// `@FR-Op-Hook` (C23-R1) — the three hooks the compiler calls on its own, `operator drop`,
     /// `operator copy` and `operator lit` / `hole_<kind>`, keyed by their form as every
     /// operator is ([`Self::op_key`]): `t_<n><Type>_#drop`, never a name a program calls.

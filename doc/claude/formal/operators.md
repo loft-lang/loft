@@ -59,7 +59,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                on a number.  A heap operand is one (F-ParamHeap) shares with the caller (a struct
                that is not a value struct, a vector, a keyed collection); a value struct, a
                scalar and a text are the operator's own values already, and a write to one is
-               admitted and stays inside the body.  The forms that change their receiver by
+               admitted and stays inside the body.  Such an operand IS a `const` parameter, in
+               the definition's signature too, whatever order the operand's type is declared in:
+               it goes on to another operator's operand or a `const` parameter, a caller may
+               hand the operator a `const` value, and a hand-off to a plain record parameter is
+               refused as any `const` value's is (C124) — the helper declares the parameter
+               `const` when it only reads it.  The forms that change their receiver by
                design are not bound by it: `next` takes an item from its source, `lit` and
                `hole_<kind>` append to a format target, and the `copy` and `drop` hooks adjust
                the record they are called on.  @C205.

@@ -1099,6 +1099,9 @@ impl Parser {
 
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
+        // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
+        // operands are `const` in its signature before any call to it is checked.
+        self.data.mark_const_operands();
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();

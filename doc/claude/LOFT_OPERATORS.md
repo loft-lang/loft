@@ -135,8 +135,9 @@ operator plus(self: Path, p: Point) -> Path { r = self; r.pts += [p]; r }
 operator plus(self: Path, p: Point) -> Path { Path { pts: self.pts + [p], n: self.n + 1 } }
 ```
 
-A value struct, a number and a text are the operator's own values already, and may be written
-inside it.  `next`, `lit`, `hole_<kind>`, `copy` and `drop` change what they are called on, and
+A helper the operator hands an operand to declares that parameter `const` when it only reads
+it (`fn size(t: const Tree?) -> integer`), as for any `const` value.  A value struct, a number
+and a text are the operator's own values already, and may be written inside it.  `next`, `lit`, `hole_<kind>`, `copy` and `drop` change what they are called on, and
 are not held.
 
 Each form is one call of the LEFT operand's method, operands in the order they are written.

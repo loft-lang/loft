@@ -282,8 +282,19 @@ gives the previous answers.  Cells: `rules/operators/Op-Const/`.
 The scan the rule rested on had missed four forms: compiled across the 461 files of this tree
 and the suite that define an operator, the rule as ruled refused 34, every one an `operator
 lit`, a `hole_<kind>`, or a `copy` or `drop` hook — forms that, like `next`, change their
-receiver by design.  They are excepted for `next`'s reason; with them excepted the same sweep
-refuses none, and no library or consumer operator writes an operand.
+receiver by design.  They are excepted for `next`'s reason.
+
+The second measurement compares every diagnostic with the rule on and off, not one wording,
+over the same files and this batch.  An operand IS a `const` parameter, so C124 applies to it:
+handed to a helper's plain record parameter it is refused, naming the `const` the helper
+declares when it only reads.  That reaches five suite cells and fourteen plan probes, each an
+operator passing an operand to a read-only helper (`size(t)`, `ev(x)`, `vp_size(s)`); they
+declare the helper `const`.  One helper writes: `R-WalkPlain`'s `c + c` removed an element
+from its operand through `drop_one`, which the rule refuses, so that cell no longer has an
+operator case (nor `241/p1a/c3e`).  The operand is `const` in the signature as well, decided
+between the passes, because a header names a type declared further down as a stub and a call
+can be checked before that header is read again (`cell an-operand-declared-below-its-operator-is-read-only-in-every-order`).
+No library or consumer operator writes an operand or hands one to a plain parameter.
 
 **Recommended, and ruled (P5-R3): A**, after C17's form is widened.  B gives an answer that
 depends on the other operand once C24-R1 is built.  C gives the answers A gives
@@ -796,6 +807,19 @@ Not filed; each is for the builder stream.
 Also measured and right, with no finding: a character operand is taken as its number
 (`a + 'x'`), a chained comparison is refused, an absent operand is warned about and
 flows as null (`(Op-Result)`).
+
+**Found while building P5-R3, both on `main` as well, both answering wrong silently** —
+next to fix, each with its own commit:
+
+- **A value struct declared below its operator**: `operator plus(self: N, o: N) -> N { self.v
+  += o.v; self }` above `value struct N` lets the write reach the caller's `a` (`8 16 16` for
+  `8 5 10`); declared first it answers right.  P5-R1's parameter half decides on a type the
+  first pass has not resolved.
+- **An interface's `const` does not hold its implementations**: a member declared `fn
+  sc(self: const Self, …)` is met by a `fn sc(self: K, …)` that writes `self`, so a `const`
+  value handed through the bound is written (`k.k` 5 → 6).  Until it holds, the stdlib's
+  `Scalable.scale` and `Walkable.children` keep a plain `self`, and an operator cannot hand its
+  operand to them (`resolve/r01`).
 
 ## P5-R1's build: the parameter half
 
