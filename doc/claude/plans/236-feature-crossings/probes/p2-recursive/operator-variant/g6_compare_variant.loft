@@ -3,7 +3,7 @@
 // @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
 // EXPECT: true
 enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
-fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+fn ev(x: const Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
 operator plus(self: Expr, o: Expr) -> Expr { Add { l: self, r: o } }
 operator negate(self: Expr) -> Expr { Neg { e: self } }
 operator compare(self: Expr, o: Expr) -> Ordering { ev(self) <=> ev(o) }

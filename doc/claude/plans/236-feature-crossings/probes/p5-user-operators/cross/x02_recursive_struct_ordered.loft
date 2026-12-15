@@ -4,7 +4,7 @@
 // an order on a recursive record, by its size: the order forms and `sort`.
 // EXPECT: false true 3 1 2 2
 struct Tree { key: integer, left: Tree?, right: Tree? }
-fn size(t: Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }
+fn size(t: const Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }
 operator compare(self: Tree, o: Tree) -> Ordering { size(self) <=> size(o) }
 fn main() {
   a = Tree { key: 1, left: Tree { key: 2, left: null, right: null }, right: null };

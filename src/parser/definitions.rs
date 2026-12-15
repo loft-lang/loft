@@ -3331,16 +3331,7 @@ impl Parser {
     /// operator's own values already, so a write to one changes nothing the caller holds and
     /// stays admitted.
     fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
-        if !is_operator
-            || !crate::data::Data::operator_form_answers_value(written)
-            || a.label().starts_with("__")
-            || crate::keys::const_operands_off()
-        {
-            return false;
-        }
-        let tp = a.typedef.base();
-        crate::data::holds_dbref(tp)
-            && !matches!(tp, Type::Reference(td, _) if self.data.is_value_struct(*td))
+        is_operator && self.data.holds_operand_const(written, &a.name, &a.typedef)
     }
 
     // @F16 — functions & declarations (pub, parameters, return)
@@ -3429,6 +3420,7 @@ impl Parser {
         let wide_binding = self.default && self.data.width32() && self.body_less_ahead();
         self.machine_types = wide_binding;
         let mut arguments = Vec::new();
+        let mut implicit_const: Vec<u16> = Vec::new();
         if self.lexer.token("(") {
             // register the type variable as a struct so parse_type
             // resolves it to Reference(d, []).  The definition is never
@@ -3465,6 +3457,16 @@ impl Parser {
                 return true;
             }
             self.lexer.token(")");
+            // `@FR-Op-Const` (@C205) — an operand the operator holds read-only IS a `const`
+            // parameter: the body's writes and every hand-off of it read that one flag, so the
+            // operand may go on to another operator's operand or a `const` parameter, and a
+            // caller may hand the operator a `const` value.
+            for (a_nr, a) in arguments.iter_mut().enumerate() {
+                if !a.constant && self.const_operand(is_operator, &as_written, a) {
+                    a.constant = true;
+                    implicit_const.push(a_nr as u16);
+                }
+            }
         }
         // The entry point takes nothing, or the invocation arguments as one `vector<text>`.
         //
@@ -3989,7 +3991,7 @@ impl Parser {
                         // a text arg's read-only-borrow auto-promotion (parse_assign_op)
                         // is decided on the FIRST pass, so the flag must exist by then to
                         // suppress promotion and let the write reach the const guard.
-                        if a.constant || self.const_operand(is_operator, &as_written, a) {
+                        if a.constant {
                             self.vars.set_value_const(v_nr);
                         }
                     }
@@ -4008,10 +4010,10 @@ impl Parser {
                         self.vars.set_type(a_nr as u16, a.typedef.clone());
                     }
                     self.change_var_type(a_nr as u16, &a.typedef);
-                    if a.constant || self.const_operand(is_operator, &as_written, a) {
+                    if a.constant {
                         self.vars.set_value_const(a_nr as u16);
                     }
-                    if !a.constant && self.const_operand(is_operator, &as_written, a) {
+                    if implicit_const.contains(&(a_nr as u16)) {
                         self.const_operands.insert((self.context, a_nr as u16));
                     }
                 }

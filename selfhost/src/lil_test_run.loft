@@ -243,8 +243,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
+  el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);

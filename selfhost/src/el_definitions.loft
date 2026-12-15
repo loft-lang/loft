@@ -2651,20 +2651,55 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
 #long "inherited"
-// `Parser::const_operand` (`@FR-Op-Const`, @C205): an operand an `operator` that answers a value
-// holds read-only — one whose write would reach the caller's value (`@FR-F-ParamHeap`), not a
-// value struct, a scalar or a text, which are the operator's own values already.
-fn const_operand(e: el::El, is_op: boolean, written: text, a: Argument) -> boolean {
-  if !is_op || !el::operator_form_answers_value(written) || a.name.starts_with("__") || env_variable("LOFT_NO_CONST_OPERANDS") != null {
+// `Data::holds_operand_const` (`@FR-Op-Const`, @C205): does an `operator <form>` hold its parameter
+// `name` of type `tp` read-only — an operand of a form that answers a value whose write would
+// reach the caller's value (`@FR-F-ParamHeap`)?  A value struct, a scalar and a text are the
+// operator's own values already, and a hidden parameter is no operand.  The one predicate a
+// header (`parse_function`) and `mark_const_operands` both read.
+pub fn holds_operand_const(e: el::El, form: text, name: text, tp: ir::TypeT) -> boolean {
+  if !el::operator_form_answers_value(form) || name.starts_with("__") || env_variable("LOFT_NO_CONST_OPERANDS") != null {
     return false;
   }
-  tp = match a.typedef { TyOptional { inner } => inner, _ => a.typedef };
-  if !scope_fn::holds_dbref(tp) {
+  bt = match tp { TyOptional { inner } => inner, _ => tp };
+  if !scope_fn::holds_dbref(bt) {
     return false;
   }
-  match tp {
+  match bt {
     TyReference { n } => !e.value_structs.contains(n),
     _ => true
+  }
+}
+
+// A parameter type the first pass met before its declaration is the stub `TyUnknown { n }`, whose
+// definition answers the declared type once the declaration is read (the name lookup in
+// `el_types` reads it so); between the passes that is the type to judge.
+fn stub_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyUnknown { n } => if n > 0 && len(el::def(e, n).returned) > 0 && !(el::def(e, n).returned[0]! is TyUnknown) { el::def(e, n).returned[0]! } else { t },
+    TyOptional { inner } => ir::TyOptional { inner: stub_type(e, inner) },
+    _ => t
+  }
+}
+
+// `Data::mark_const_operands` (`@FR-Op-Const`, @C205): between the passes, every operand type is
+// known — a header named one declared further down as a stub — so each operator operand
+// `holds_operand_const` holds is `const` in its signature before any call to it is checked.
+pub fn mark_const_operands(e: el::El) {
+  for d in 0..len(e.b.data.definitions) {
+    df = e.b.data.definitions[d]!;
+    if !df.operator_form {
+      continue;
+    }
+    hash = df.name.find("#");
+    if hash == null {
+      continue;
+    }
+    form = df.name[hash! + 1..];
+    for a in df.attributes {
+      if !a.value_const && holds_operand_const(e, form, a.name, stub_type(e, a.typedef[0] ?? ir::TyVoid)) {
+        e.b.data.definitions[d].attributes[a#index].value_const = true;
+      }
+    }
   }
 }
 
@@ -2878,6 +2913,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   local_pps = e.pending_param_stubs;
   e.pending_param_stubs = saved_pps;
+  // `@FR-Op-Const` (@C205) — an operand the operator holds read-only IS a `const` parameter: the
+  // body's writes and every hand-off of it read that one flag (`Parser::parse_function`).
+  implicit_const: vector<integer> = [];
+  for ai in 0..len(arguments) {
+    if is_op && !arguments[ai].constant && holds_operand_const(e, name_in, arguments[ai].name, arguments[ai].typedef) {
+      arguments[ai].constant = true;
+      implicit_const += [ai];
+    }
+  }
   // A standard-library operator (`OpAddInt`) is registered under its own name (`Data::add_op`),
   // not keyed as a function: the operator table (`possible`) finds it by that name.
   // `@FR-Op-Std` (C23-R6) — a program's `fn Op…` is refused for its capitals, told what to write.
@@ -3141,7 +3185,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         }
         // A `p: const T` parameter is value-const from the first pass on, a read-only borrow
         // that a rebind may still re-point (@PLN40 const-model.md).
-        if a.constant || const_operand(e, is_op, name_in, a) {
+        if a.constant {
           el_vars::set_value_const(vars, v, lam_site);
         }
       } else {
@@ -3151,10 +3195,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if a#index < len(vars.vars) && el_types::type_has_unresolved(el_vars::tp(vars, a#index)) && !el_types::type_has_unresolved(a.typedef) {
           vars.vars[a#index].type_def = [a.typedef];
         }
-        if a.constant || const_operand(e, is_op, name_in, a) {
+        if a.constant {
           el_vars::set_value_const(vars, a#index, lam_site);
         }
-        if !a.constant && const_operand(e, is_op, name_in, a) && !vars.const_operands.contains(a#index) {
+        if implicit_const.contains(a#index) && !vars.const_operands.contains(a#index) {
           vars.const_operands += [a#index];
         }
         match a.typedef {
@@ -4280,6 +4324,16 @@ fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt
 }
 
 // `Type::takes_ret_buffer`: a struct record, a struct-enum or a vector.
+// `Parser::between_passes`: what the first pass leaves settled before the second reads any
+// body — the adopted stubs resolved, the late return buffers reserved, and each operator's
+// read-only operands marked `const` (`mark_const_operands`, `@FR-Op-Const`).  Every driver
+// calls this one routine between its two `elab_file` passes.
+pub fn between_passes(e: el::El) {
+  resolve_adopted_stubs(e);
+  reserve_late_return_buffers(e);
+  mark_const_operands(e);
+}
+
 // `reserve_late_return_buffers` (between the passes): a function — a lambda above all —
 // answering a record, a struct enum or a vector that has no buffer yet takes its hidden
 // `__retbuf` now, typed as its result came out of the first
