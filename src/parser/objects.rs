@@ -697,6 +697,16 @@ impl Parser {
         )) != u16::MAX
     }
 
+    /// `@FR-B-Scope`, loft#2913 — the per-loop twin of [`Self::rebind_split_unforced`]: a
+    /// body local bound again in ANOTHER loop, at a known type, after the binding it ended
+    /// was left untyped by pass 1.  Pass 1 splits it; pass 2 needs no answer of its own,
+    /// because `start_loop` re-points the spelling at the binding pass 1 gave each loop
+    /// (loft#1145), so the name already resolves to the split.  The caller asks it only of a
+    /// known value type.
+    pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
+        self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+    }
+
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended
     /// starts a NEW binding, and where it has another type it gets a variable of its own, as
     /// a `for` loop's and a pattern's do; the spelling names it until the enclosing block

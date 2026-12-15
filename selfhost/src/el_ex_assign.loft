@@ -3797,10 +3797,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
 // `tok` ends at), or `old`.  The plain bind and the declared one both ask (Rust's two sites).
 pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::TypeT, tok: integer, plain: boolean, amp: boolean = false) -> integer {
   // `body_local_binding` (loft#1145): a body local another loop bound, bound again in this loop
-  // where the retype would be refused or differs only in absence, takes this loop's own binding.
+  // where the retype would be refused or differs only in absence, or where the first pass has no
+  // type for the ended binding yet (`loop_split_unforced`, loft#2913), takes this loop's own binding.
   if old == vars.loop_split_old {
     vars.loop_split_old = -1;
-    if !el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t)) {
+    if !el_types::is_unknown(t) && (el_ex_closure::retype_refused(e, vars, old, t) || el_ex_closure::differs_in_absence(e, vars, old, t) || loop_split_unforced(e, vars, old)) {
       return loop_rebind(e, vars, old, t);
     }
     return old;
@@ -3810,6 +3811,13 @@ pub fn split_ended_bind(e: el::El, vars: el_vars::Vars, old: integer, t: ir::Typ
     return el_ex_closure::rebind_after_block(e, vars, old, t, tok);
   }
   old
+}
+
+// `Parser::loop_split_unforced` (`@FR-B-Scope`, loft#2913): the first pass splits a body local
+// bound again in another loop when the ended binding has no type yet; the second pass needs no
+// answer, since `start_loop` hands each loop the binding the first pass gave it.
+fn loop_split_unforced(e: el::El, vars: el_vars::Vars, old: integer) -> boolean {
+  e.first_pass && !vars.vars[old].argument && !vars.annotated.contains(old) && el_types::is_unknown(el_vars::tp(vars, old))
 }
 
 // `Function::body_local_binding`: this loop's binding of `old`'s spelling — the one pass 1 made
