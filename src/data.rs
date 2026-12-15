@@ -6460,6 +6460,12 @@ pub struct Data {
     pub parsed_facts_elsewhere: HashMap<(u32, &'static str), Option<String>>,
     /// The scope pass has started: a carried fact is read as the final body answers it.
     pub scoped: bool,
+    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
+    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
+    /// met before its callee's body still knows them.  A variant-typed place handed to such a
+    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).  In
+    /// `Data` because a header carries it (@PLN249 B10).
+    pub compound_place_params: HashMap<(u32, usize), String>,
     /// @PLN249 B6 — the generic templates placed from a header with their body: final from
     /// the start, so an instance made from one is never rebuilt from a later pass's body.
     pub final_templates: HashSet<u32>,
@@ -7602,6 +7608,7 @@ impl Data {
             facts_elsewhere: HashMap::new(),
             parsed_facts_elsewhere: HashMap::new(),
             scoped: false,
+            compound_place_params: HashMap::new(),
             final_templates: HashSet::new(),
             parse_facts: HashMap::new(),
             parse_facts_taken: false,

@@ -647,6 +647,96 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
     }
 }
 
+/// @PLN249 B10 — a caller answers alike whether its callees are parsed or placed from their
+/// header: the same refusals, and where it compiles, the same unit.  Each case under
+/// `probes/placed/` is a program split in two (`probes/placed_refusals.py` makes them from
+/// language-suite cells): `lib/m.loft` and a root using it.  `m`'s header is written by a build
+/// of `empty.loft`; then `main.loft` is built whole (writing headers, so names are by key as in
+/// the placed build) and with `m` placed.  The rule each guards is named in its `main.loft`.
+/// @falsified-at: 8da8c8b71c — with the binary before the carried facts (loft-pf) every case
+/// differs: the placed build accepts `par-view`, `kept-closure` and `monomorph-fields`, refuses
+/// `integer-method`, and reports the others' refusals more or less often.
+#[cfg(feature = "mmap")]
+#[test]
+fn a_placed_callee_answers_its_callers_as_its_body_does() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cases = root.join("doc/claude/plans/249-per-file-compile/probes/placed");
+    let mut names: Vec<String> = fa::read_dir(&cases)
+        .expect("the cases")
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    assert!(names.len() >= 9, "cases: {names:?}");
+    let work = std::env::temp_dir().join(format!("loft-placed-{}", std::process::id()));
+    for name in &names {
+        let dir = cases.join(name);
+        let (hdr, whole) = (work.join(name).join("hdr"), work.join(name).join("whole"));
+        fa::create_dir_all(&hdr).expect("header dir");
+        fa::create_dir_all(&whole).expect("header dir");
+        let run = |program: &str, out: &str, switch: (&str, &std::path::Path)| {
+            let c = work.join(name).join(out);
+            let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+            cmd.current_dir(&dir)
+                .args(["--lib", "lib", "--native-emit"])
+                .arg(&c)
+                .arg(program)
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_C_UNITS", "1")
+                .env(switch.0, switch.1);
+            let o = cmd.output().expect("run loft");
+            let text = fa::read_to_string(&c).unwrap_or_default();
+            (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned(), text)
+        };
+        let (code, err, _) = run("empty.loft", "empty.c", ("LOFT_WRITE_HEADERS", &hdr));
+        assert_eq!(code, Some(0), "{name}: the library does not compile:\n{err}");
+        assert!(hdr.join("m.hdr").exists(), "{name}: no header written");
+        let (wc, we, wt) = run("main.loft", "whole.c", ("LOFT_WRITE_HEADERS", &whole));
+        let (pc, pe, pt) = run("main.loft", "placed.c", ("LOFT_HEADERS", &hdr));
+        assert!(
+            pe.lines().all(|l| !l.contains("written by another build")),
+            "{name}: the header was not placed:\n{pe}"
+        );
+        assert_eq!(wc, pc, "{name}: exit\nwhole:\n{we}\nplaced:\n{pe}");
+        assert_eq!(
+            placed_diagnostics(&we),
+            placed_diagnostics(&pe),
+            "{name}: diagnostics\nwhole:\n{we}\nplaced:\n{pe}"
+        );
+        if wc == Some(0) {
+            assert_eq!(root_unit(&wt), root_unit(&pt), "{name}: the root's unit");
+        }
+    }
+    let _ = fa::remove_dir_all(&work);
+}
+
+/// The diagnostics of a build, each without its file and line, sorted.
+#[cfg(feature = "mmap")]
+fn placed_diagnostics(stderr: &str) -> Vec<String> {
+    let mut out: Vec<String> = stderr
+        .lines()
+        .map(str::trim_start)
+        .filter(|l| ["error", "warning", "advice"].iter().any(|k| l.starts_with(k)))
+        .map(|l| match l.rfind(" at ") {
+            Some(i) if l[i + 4..].contains(':') && !l[i + 4..].contains(' ') => l[..i].to_string(),
+            _ => l.to_string(),
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The split C's unit of the root file (`main.loft`).
+#[cfg(feature = "mmap")]
+fn root_unit(c: &str) -> String {
+    c.split("/*@LOFT_UNIT ")
+        .find(|part| {
+            let head = &part[..part.find("*/").unwrap_or(0)];
+            head.starts_with("file ") && head.trim_end().ends_with("main.loft")
+        })
+        .unwrap_or("")
+        .to_string()
+}
+
 // The header is an image, written and opened through the `mmap` store.
 #[cfg(feature = "mmap")]
 #[test]

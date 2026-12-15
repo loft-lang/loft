@@ -4368,11 +4368,7 @@ fn place_return_walk(
         return None;
     }
     let def = data.def(fn_nr);
-    let p = if def.returned_ref_param == u16::MAX {
-        def.returned().depend().first().copied().unwrap_or(0)
-    } else {
-        def.returned_ref_param
-    };
+    let p = returned_param(def);
     let mut arg = args.get(p as usize)?.unspan();
     if let Value::Call(cs, cargs) = arg
         && data.def(*cs).name() == "OpCreateStack"
@@ -4383,8 +4379,7 @@ fn place_return_walk(
     // Collect the callee's return projections rooted at parameter `p`.  Inside a `-> &T` body, a
     // `!`-discharged index read (`self.rows[r]!`) lowers to an `ncr` block over
     // `OpGetVectorNullable`, which is guaranteed non-null on the returning path.
-    let mut callee_places: Vec<(u32, u8, Option<(u32, i32)>, u32)> = Vec::new();
-    collect_callee_param_projections(data, def.code(), p, true, depth, &mut callee_places);
+    let callee_places = callee_return_places(data, fn_nr, true, depth);
     let (cal_field, cal_elems, cal_idx, cal_nearest) = if callee_places.is_empty() {
         // Whole parameter returned (`fn id(e: &Enemy) -> &Enemy { e }`), or body not yet parsed.
         (ANY_FIELD, 0u8, None, ANY_FIELD)
@@ -4473,6 +4468,87 @@ fn place_return_walk(
         })
     };
     Some((base_c, final_field, final_elems, final_idx, final_nearest))
+}
+
+/// The parameter a place-returning function's answer lies in.
+pub(crate) fn returned_param(def: &crate::data::Definition) -> u16 {
+    if def.returned_ref_param == u16::MAX {
+        def.returned().depend().first().copied().unwrap_or(0)
+    } else {
+        def.returned_ref_param
+    }
+}
+
+/// [`collect_callee_param_projections`] for place-returning function `d`'s own answer, read from
+/// its header where `d` is placed from one (@PLN249 B10).
+pub(crate) fn callee_return_places(
+    data: &Data,
+    d: u32,
+    nullable_reads: bool,
+    depth: u8,
+) -> Vec<(u32, u8, Option<(u32, i32)>, u32)> {
+    if let Some(fact) = crate::scopes::placed_fact(data, d, crate::scopes::FACT_RETURN_PLACES) {
+        return decode_return_places(fact.unwrap_or("/"), nullable_reads);
+    }
+    let def = data.def(d);
+    let mut out = Vec::new();
+    collect_callee_param_projections(
+        data,
+        def.code(),
+        returned_param(def),
+        nullable_reads,
+        depth,
+        &mut out,
+    );
+    out
+}
+
+/// @PLN249 B10 — [`collect_callee_param_projections`]'s answer for place-returning loft function
+/// `d`, which a caller composes with its own projection (`first(s).hp`): the leaves without and
+/// with the nullable reads, `/`-separated, each `field,elems,idx,nearest`.  Taken at call depth
+/// 1, the depth a caller's own projection asks at; the depth only caps a chain of nine.
+pub(crate) fn return_places_fact(data: &Data, d: u32) -> Option<String> {
+    let def = data.def(d);
+    if !def.returned_ref || !data.has_loft_body(d) {
+        return None;
+    }
+    let p = returned_param(def);
+    let side = |nullable: bool| {
+        let mut v = Vec::new();
+        collect_callee_param_projections(data, def.code(), p, nullable, 1, &mut v);
+        v.iter()
+            .map(|(f, e, i, n)| {
+                let i = i.map_or_else(|| "-".to_string(), |(a, b)| format!("{a}:{b}"));
+                format!("{f},{e},{i},{n}")
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    Some(format!("{}/{}", side(false), side(true)))
+}
+
+/// [`return_places_fact`] read back: the leaves for `nullable_reads`.
+fn decode_return_places(
+    fact: &str,
+    nullable_reads: bool,
+) -> Vec<(u32, u8, Option<(u32, i32)>, u32)> {
+    let (dense, nullable) = fact.split_once('/').unwrap_or((fact, ""));
+    let side = if nullable_reads { nullable } else { dense };
+    side.split(' ')
+        .filter_map(|e| {
+            let mut it = e.split(',');
+            let f = it.next()?.parse().ok()?;
+            let el = it.next()?.parse().ok()?;
+            let i = it.next()?;
+            let i = if i == "-" {
+                None
+            } else {
+                let (a, b) = i.split_once(':')?;
+                Some((a.parse().ok()?, b.parse().ok()?))
+            };
+            Some((f, el, i, it.next()?.parse().ok()?))
+        })
+        .collect()
 }
 
 /// `@FR-B-RefType-Return` — collect `(field, elems, root_idx, nearest)` for every non-null return

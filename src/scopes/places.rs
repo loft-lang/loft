@@ -217,25 +217,12 @@ fn view_place_in<'a>(
         Value::Call(d_nr, args)
             if (*d_nr as usize) < data.definitions.len() && data.def(*d_nr).returned_ref =>
         {
-            let def = data.def(*d_nr);
-            let p = if def.returned_ref_param == u16::MAX {
-                def.returned().depend().first().copied().unwrap_or(0)
-            } else {
-                def.returned_ref_param
-            };
+            let p = crate::use_analysis::returned_param(data.def(*d_nr));
             if let Some(arg) = args.get(p as usize)
                 && let Some((base_place, base_at)) = call_arg_at(arg, data)
                 && !function.is_compiler_generated(base_place.0)
             {
-                let mut callee_places = Vec::new();
-                crate::use_analysis::collect_callee_param_projections(
-                    data,
-                    def.code(),
-                    p,
-                    true,
-                    0,
-                    &mut callee_places,
-                );
+                let callee_places = crate::use_analysis::callee_return_places(data, *d_nr, true, 0);
                 if callee_places.is_empty() {
                     let d_el = base_at.depth.max(1);
                     match out.iter_mut().find(|(pl, _)| *pl == base_place) {

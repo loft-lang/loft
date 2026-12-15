@@ -7663,6 +7663,30 @@ impl Function {
         }
     }
 
+    /// The signature's share of this table: the first `n` arguments, which lead it, under their
+    /// numbers and names — what a caller reads of a function whose body another file holds
+    /// (`headers::declaration`, @PLN249 B10).
+    #[must_use]
+    pub fn leading_arguments(&self, n: usize) -> Function {
+        let n = self
+            .variables
+            .iter()
+            .take_while(|v| v.argument)
+            .count()
+            .min(n);
+        let mut f = Function::new(&self.name, &self.file);
+        f.variables = self.variables[..n].to_vec();
+        let keep = |m: &HashMap<String, u16>| -> HashMap<String, u16> {
+            m.iter()
+                .filter(|&(_, &v)| usize::from(v) < n)
+                .map(|(k, &v)| (k.clone(), v))
+                .collect()
+        };
+        f.names = keep(&self.names);
+        f.made_names = keep(&self.made_names);
+        f
+    }
+
     /// Every variable's type, to renumber what the types name (`headers::map_definition`).
     pub fn for_each_type_mut(&mut self, mut f: impl FnMut(&mut Type)) {
         for v in &mut self.variables {

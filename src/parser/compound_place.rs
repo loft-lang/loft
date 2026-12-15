@@ -128,7 +128,8 @@ impl Parser {
             .iter()
             .position(|a| !a.hidden && self.vars.var(a.var_name()) == v);
         if let Some(at) = at {
-            self.compound_place_params
+            self.data
+                .compound_place_params
                 .entry((self.context, at))
                 .or_insert_with(|| op.to_string());
         }
@@ -163,7 +164,22 @@ impl Parser {
         {
             return;
         }
-        let Some(op) = self.compound_place_params.get(&(callee, param)).cloned() else {
+        let op = match crate::scopes::placed_fact(&self.data, callee, crate::scopes::FACT_COMPOUND)
+        {
+            // @PLN249 B10 — a callee placed from its header: `<attribute>:<operator>` entries.
+            Some(fact) => fact.and_then(|f| {
+                f.split(' ').find_map(|e| {
+                    let (at, op) = e.split_once(':')?;
+                    (at.parse::<usize>().ok()? == param).then(|| op.to_string())
+                })
+            }),
+            None => self
+                .data
+                .compound_place_params
+                .get(&(callee, param))
+                .cloned(),
+        };
+        let Some(op) = op else {
             return;
         };
         let place = match arg.unspan() {

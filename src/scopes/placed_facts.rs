@@ -44,6 +44,12 @@ pub(crate) const FACT_DISTURBS: &str = "disturbs";
 /// The parameters already dead where a call disturbs a place, per place
 /// (`reshape_refusals::dead_at_facts`).
 pub(crate) const FACT_DEAD_AT: &str = "dead_at";
+/// The parameters a body writes with a compound operator, `<attribute>:<operator>`
+/// (`Data::compound_place_params`).
+pub(crate) const FACT_COMPOUND: &str = "compound";
+/// Where inside its parameter a place-returning function's answer lies
+/// (`use_analysis::return_places_fact`).
+pub(crate) const FACT_RETURN_PLACES: &str = "return_places";
 /// The references a call stores from one parameter into another
 /// (`stored_refs::ParamPair`, closed over calls).
 pub(crate) const FACT_STORED_PAIRS: &str = "stored_pairs";
@@ -160,6 +166,25 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_DISTURBS,
         compute: Compute::All(|cx| super::disturbance::disturbs_facts(cx.data, cx.stores)),
+    },
+    Fact {
+        name: FACT_RETURN_PLACES,
+        compute: Compute::One(|cx, d| crate::use_analysis::return_places_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_COMPOUND,
+        compute: Compute::One(|cx, d| {
+            let mut es: Vec<(usize, &String)> = cx
+                .data
+                .compound_place_params
+                .iter()
+                .filter(|((f, _), _)| *f == d)
+                .map(|((_, at), op)| (*at, op))
+                .collect();
+            es.sort_unstable();
+            let es: Vec<String> = es.iter().map(|(at, op)| format!("{at}:{op}")).collect();
+            (!es.is_empty()).then(|| es.join(" "))
+        }),
     },
     Fact {
         name: FACT_DEAD_AT,

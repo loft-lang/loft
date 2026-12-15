@@ -306,7 +306,15 @@ pub fn declaration(def: &Definition) -> Definition {
     if d.def_type != crate::data::DefType::Constant {
         d.code = Value::Null;
     }
-    d.variables = crate::variables::Function::new(&def.name, "");
+    // The parameters' variables are the signature's: a caller reads its callee's parameter
+    // slots.  Up to the trailing work buffers, whose order follows the build ([`comparable`]).
+    let kept = def
+        .attributes
+        .iter()
+        .rposition(|a| !a.work_buffer)
+        .map_or(0, |i| i + 1);
+    d.variables = def.variables.leading_arguments(kept);
+    let vars = usize::from(d.variables.count());
     for (i, a) in d.attributes.iter_mut().enumerate() {
         if a.hidden && a.name.starts_with("__ref_") {
             d.attr_names.remove(&a.name);
@@ -314,6 +322,11 @@ pub fn declaration(def: &Definition) -> Definition {
             // name, which says a caller's buffer (`use_analysis::is_synth_buffer`).
             a.name = format!("__ref_at_{i}");
             d.attr_names.insert(a.name.clone(), i);
+            if i < vars {
+                let name =
+                    crate::variables::VarName::new(&a.name, crate::variables::NameKind::Made);
+                d.variables.rename_binding(i as u16, name);
+            }
         }
     }
     d
