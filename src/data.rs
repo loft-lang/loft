@@ -6433,6 +6433,10 @@ pub struct Data {
     /// @PLN249 — the parameters each of [`Self::bodied_elsewhere`]'s functions writes through,
     /// from its header (`headers::Header::writes`); absent is none.
     pub written_elsewhere: HashMap<u32, HashSet<u16>>,
+    /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
+    /// return class (`use_analysis::return_ownership`), from its header
+    /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
+    pub returns_elsewhere: HashMap<u32, (u8, u16)>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -7555,6 +7559,7 @@ impl Data {
             per_file: false,
             bodied_elsewhere: HashSet::new(),
             written_elsewhere: HashMap::new(),
+            returns_elsewhere: HashMap::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),

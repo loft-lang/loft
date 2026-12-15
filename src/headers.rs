@@ -572,6 +572,10 @@ pub struct Header {
     /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
     /// copied when the callee may write it, and a declaration has no body to ask.
     pub writes: Vec<(u32, Vec<u16>)>,
+    /// What each of those functions answers, its body's return class
+    /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
+    /// lowering of the call reads it, and a declaration has no body to ask.
+    pub returns: Vec<(u32, u8, u16)>,
     /// One of the file's own bodies calls a store loader (`parser::STORE_LOADS`): a program
     /// that places the file makes the upgrade drain that call is wrapped in, and the fill
     /// functions the drain calls (`Parser::synth_upgrade_drain`).
@@ -691,6 +695,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         api: api_stamp(data, &keys, source),
         bodied: bodied_of(data, &own),
         writes: written_params(data, &own),
+        returns: return_classes(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
         guard_free: guard_free_of(data, &own),
@@ -752,6 +757,9 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for (i, w) in &header.writes {
         data.written_elsewhere
             .insert(placed[*i as usize], w.iter().copied().collect());
+    }
+    for &(i, k, b) in &header.returns {
+        data.returns_elsewhere.insert(placed[i as usize], (k, b));
     }
     data.guard_free_elsewhere
         .extend(header.guard_free.iter().map(|&i| placed[i as usize]));
@@ -822,6 +830,20 @@ fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
         .enumerate()
         .filter(|&(_, &d)| data.has_loft_body(d) && verdicts.is_guard_free(data, d))
         .map(|(i, _)| i as u32)
+        .collect()
+}
+
+/// [`Header::returns`]: by place among the file's declarations, each loft function's return
+/// class.
+fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16)> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.has_loft_body(d))
+        .map(|(i, &d)| {
+            let (k, b) =
+                crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
+            (i as u32, k, b)
+        })
         .collect()
 }
 
@@ -903,7 +925,9 @@ pub fn api_stamp(data: &Data, keys: &Keys, source: u16) -> u64 {
                 .into_iter()
                 .collect();
                 w.sort_unstable();
-                format!(" bodied {w:?}")
+                let r =
+                    crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
+                format!(" bodied {w:?} returns {r:?}")
             } else {
                 String::new()
             };
@@ -1213,6 +1237,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
+    for (i, k, b) in &header.returns {
+        let _ = writeln!(keys, "@returns {i} {k} {b}");
+    }
     for (i, bits) in &header.buffers {
         let _ = writeln!(keys, "@buffer {i} {bits}");
     }
@@ -1269,6 +1296,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         api: 0,
         bodied: Vec::new(),
         writes: Vec::new(),
+        returns: Vec::new(),
         loads: false,
         shared: Vec::new(),
         guard_free: Vec::new(),
@@ -1323,6 +1351,15 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             }
         } else if let Some(list) = line.strip_prefix("@guard_free ") {
             header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(r) = line.strip_prefix("@returns ") {
+            let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+            if let [i, k, b] = n[..] {
+                header.returns.push((
+                    i,
+                    u8::try_from(k).unwrap_or(3),
+                    u16::try_from(b).unwrap_or(u16::MAX),
+                ));
+            }
         } else if let Some(list) = line.strip_prefix("@writes ") {
             let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());
             if let Some(i) = n.next() {

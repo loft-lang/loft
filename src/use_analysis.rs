@@ -2487,6 +2487,13 @@ impl<'a> Ownership<'a> {
             span_put_return_class(self.data, d_nr, c);
             return c;
         }
+        // @PLN249 B10 — a function placed from its header answers what its body answered
+        // where it was compiled: a caller's lowering is the whole build's.
+        if let Some(&(kind, base)) = self.data.returns_elsewhere.get(&d_nr) {
+            let c = own_of_code(kind, base);
+            self.ret_memo.insert(d_nr, (c, usize::MAX));
+            return c;
+        }
         let tail = fn_body_tail(&def.code);
         // No loft body (native op / `#rust` stdlib): no intraprocedural join to
         // recover — the flattened canonical fact is exact. Its base is the first
@@ -3366,6 +3373,29 @@ pub(crate) fn structural_arg_base<'a>(
 
 /// Public, test-facing entry: the ownership class of function `d_nr`'s return.
 #[must_use]
+/// `own` as a header carries it (`headers::Header::returns`): a kind and a base, a parameter
+/// number of the function itself, the same in every program.
+#[must_use]
+pub fn own_code(own: Own) -> (u8, u16) {
+    match own {
+        Own::Owned => (0, 0),
+        Own::Borrowed { base } => (1, base),
+        Own::Join { base } => (2, base),
+        Own::Unknown => (3, 0),
+    }
+}
+
+/// The [`Own`] [`own_code`] encoded.
+#[must_use]
+pub fn own_of_code(kind: u8, base: u16) -> Own {
+    match kind {
+        0 => Own::Owned,
+        1 => Own::Borrowed { base },
+        2 => Own::Join { base },
+        _ => Own::Unknown,
+    }
+}
+
 pub fn return_ownership(data: &Data, d_nr: u32) -> Own {
     Ownership::new(data).return_ownership(d_nr)
 }
