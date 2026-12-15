@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// a value struct with a scope-end hook and no `operator copy`, handed to a plain parameter: the parameter is a copy
+// (F-ParamValue), and a copy of a droppable without a copy hook is refused (H-Copy-Refuse), `const` included.
+// EXPECT: error[copy-of-droppable]
+value struct H { id: integer }
+operator drop(self: H) { print("d{self.id} "); }
+fn f(p: H) -> integer { p.id += 10; p.id }
+fn work() { a = H { id: 1 }; r = f(a); print("{r} {a.id} "); }
+fn main() { work(); println("end"); }

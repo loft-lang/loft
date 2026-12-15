@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// a value-struct parameter only read, over elements and a field: the answer is the sum, and nothing is copied (the trace says so).
+// EXPECT: 10 3
+value struct V { x: integer, y: integer }
+struct Hold { h: V }
+fn total(p: V) -> integer { p.x + p.y }
+fn main() { v = [V { x: 1, y: 2 }, V { x: 3, y: 4 }]; t = 0; for i in 0..2 { t += total(v[i]); } s = Hold { h: V { x: 1, y: 2 } }; println("{t} {total(s.h)}"); }
