@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): whether a callee answers the buffer its caller handed it
 //! The reuse summary: does every exit of a function answer the store its caller handed it as
 //! its hidden buffer, whenever that store is live at the call?  The scope pass, the program unit
 //! built from headers and the call-buffer guards (`opt::buffer_guards`) all ask it, so it sits
