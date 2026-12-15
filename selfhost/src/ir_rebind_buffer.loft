@@ -104,9 +104,11 @@ fn takes_buffer(cx: Cx, v: integer, value: ir::Node) -> boolean {
     return false;
   }
   rb = binds::re_bind_of(cx.b, cx.own_ops, cx.defs, cx.d, v, value);
-  // A nullable local stashed for its null alone: the value reads neither it nor a view of it,
-  // may not name its store, and no witness or interior record is involved.
+  // A nullable local stashed for its null alone: the value reads neither it nor a view of it
+  // (`re_bind`'s own view test, @FR-H-FreeTwice — a `??` temp views it), may not name its store,
+  // and no witness or interior record is involved.
   null_only_stash = rb.free == "stash" && binds::nullable_local(f, v) && !rb.reads_v && !rb.alias_v
+    && !binds::rhs_reads_a_view_of(f, value, v)
     && !rb.witnessed && !rb.new_record && env_variable("LOFT_NO_REBIND_NULLABLE_AS_BUFFER") == null;
   if (rb.free != "pre" && !null_only_stash) || (rb.buffer_w ?? -1) != w {
     return false;

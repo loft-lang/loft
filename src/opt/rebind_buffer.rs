@@ -115,10 +115,13 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
         let rb = crate::bind_lowering::re_bind(data, d_nr, function, *v, value);
         // A nullable local is stashed for its null alone where nothing else asks for the stash:
         // the value reads neither it nor a view of it, may not name its store, and no witness
-        // or interior record is involved.  The handed bind's clear is guarded by the null.
+        // or interior record is involved.  The handed bind's clear is guarded by the null.  A
+        // view read is `re_bind`'s own test (@FR-H-FreeTwice): `x = f(x ?? d, …)` reads `x`
+        // only through the hoisted `??` temp, and clearing `x` in place clears what it reads.
         let null_only_stash = rb.free == DisplacedFree::Stash
             && rb.nullable_local
             && !rb.rhs_reads_v
+            && !crate::bind_lowering::rhs_reads_a_view_of(data, d_nr, function, value, *v)
             && !rb.rhs_may_alias_v
             && !rb.witnessed
             && !rb.rhs_is_new_record
