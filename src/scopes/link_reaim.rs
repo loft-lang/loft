@@ -21,10 +21,13 @@
 //! ([`super::view_walk::ViewWalk::followable_removal_links`]): the link's position becomes a
 //! local written beside the bind, moved one down where the removal lay before it, and where the
 //! removal takes the link's own element the link names a kept copy the frame owns (C14, G2) —
-//! see [`removal_fixups`].  The bind ends at the removal.
+//! see [`removal_fixups`].  An insert by position follows the same way (C13 step 1): the
+//! position moves one up where the insert lay at or before it ([`insert_fixup`]).  The bind
+//! ends at the move.
 //!
-//! Any other event — an insert, a reorder, a new value, a callee's disturbance — still ends
-//! the link, and the refusal reads the rewritten body as it read the old one.
+//! Any other event — a reorder, a new value, a callee's disturbance a by-index form cannot
+//! follow — still ends the link, and the refusal reads the rewritten body as it read the old
+//! one.
 
 use crate::data::{Data, Type, Value, v_block, v_if, v_set};
 use crate::variables::Function;
@@ -48,13 +51,17 @@ pub(super) struct Rebind {
     pub bind: Bind,
 }
 
-/// A removal a link follows (@PLN236 C13 step 5): beside the removal `stmt`, the link's
-/// position goes one down where the removal lay before it, and the link names a kept copy of
-/// its element where the removal took that element (C14).  The bind ends at the removal.
+/// A removal or an insert a link follows (@PLN236 C13 steps 1 and 5): beside a removal
+/// `stmt`, the link's position goes one down where the removal lay before it, and the link
+/// names a kept copy of its element where the removal took that element (C14); beside an
+/// insert, the position goes one up where the insert lay at or before it.  The bind ends at
+/// the move.
 pub(super) struct RemovalFollow {
     pub stmt: *const Value,
     pub link: u16,
     pub bind: Bind,
+    /// The move is an insert (`v.insert(j, x)`), not a removal.
+    pub insert: bool,
 }
 
 /// The re-aim mode's state inside one walk.
@@ -80,6 +87,18 @@ pub(super) struct Reaim {
     /// Each claim of a keyed add, `_elm = OpNewRecord(c, …)` → the add it begins
     /// ([`KeyedAdd`]).
     pub keyed_adds: HashMap<*const Value, KeyedAdd>,
+    /// @PLN236 C13 step 1 — each claim of an insert, `_ins = OpInsertVector(…)` → the
+    /// `#insert` block it opens ([`InsertAt`]).  The walk meets the claim as a statement of
+    /// that block, one below the bind's.
+    pub inserts: HashMap<*const Value, InsertAt>,
+}
+
+/// An insert by position: the `#insert` block (the claim, then the element's writes) and the
+/// locals any of it reads.
+#[derive(Clone)]
+pub(super) struct InsertAt {
+    pub block: *const Value,
+    pub reads: HashSet<u16>,
 }
 
 /// `@FR-B-Ref-Reshape`, @C191 — an add to a keyed collection spelled as its claim, the field
@@ -203,7 +222,19 @@ impl Reaim {
         let mut placeable = HashSet::new();
         let mut block_of = HashMap::new();
         let mut keyed_adds = HashMap::new();
+        let mut inserts = HashMap::new();
         code.walk(&mut |n| {
+            if let Value::Block(b) = n
+                && insert_call(n, data).is_some()
+                && let Some(claim) = b.operators.first()
+            {
+                let at = InsertAt {
+                    block: std::ptr::from_ref(n),
+                    reads: locals_of(n).into_iter().collect(),
+                };
+                inserts.insert(std::ptr::from_ref(claim), at.clone());
+                inserts.insert(std::ptr::from_ref(claim.unspan()), at);
+            }
             let ops = match n {
                 Value::Block(b) | Value::Loop(b) => &b.operators,
                 _ => return,
@@ -220,24 +251,28 @@ impl Reaim {
             block_of,
             placeable,
             keyed_adds,
+            inserts,
             ..Reaim::default()
         }
     }
 
-    /// Do the bind and `stmt` sit in one block, so the removal runs once for each bind?
-    pub fn same_block(&self, bind: &Bind, stmt: &Value) -> bool {
+    /// Do the bind and the statement at `stmt` sit in one block, so the move runs once for
+    /// each bind?
+    pub fn same_block_at(&self, bind: &Bind, stmt: *const Value) -> bool {
         let block = |s: *const Value| self.block_of.get(&s).copied();
-        block(bind.at).is_some_and(|b| block(std::ptr::from_ref(stmt)) == Some(b))
+        block(bind.at).is_some_and(|b| block(stmt) == Some(b))
     }
 
-    /// @PLN236 C13 step 5 — `link` follows the removal `stmt`: its bind ends here.
-    pub fn follow_removal(&mut self, stmt: &Value, link: u16) {
+    /// @PLN236 C13 steps 1 and 5 — `link` follows the removal or the insert `stmt`: its bind
+    /// ends here.
+    pub fn follow_removal(&mut self, stmt: *const Value, link: u16, insert: bool) {
         if let Some(bind) = self.binds.remove(&link) {
             self.pending.remove(&link);
             self.removals.push(RemovalFollow {
-                stmt: std::ptr::from_ref(stmt),
+                stmt,
                 link,
                 bind,
+                insert,
             });
         }
     }
@@ -497,6 +532,35 @@ pub(super) fn removal_container<'a>(stmt: &'a Value, data: &Data) -> Option<&'a 
         .flatten()
 }
 
+/// @PLN236 C13 step 1 — the vector the claim of an insert, `_ins = OpInsertVector(c, size, j,
+/// tp)`, inserts into.
+pub(super) fn insert_claim_container<'a>(stmt: &'a Value, data: &Data) -> Option<&'a Value> {
+    let Value::Set(_, claim) = stmt.unspan() else {
+        return None;
+    };
+    let Value::Call(d, args) = claim.unspan() else {
+        return None;
+    };
+    (data.def(*d).name() == "OpInsertVector" && args.len() == 4).then(|| &args[0])
+}
+
+/// The arguments of the claim that opens the `#insert` block `stmt`.
+fn insert_call<'a>(stmt: &'a Value, data: &Data) -> Option<&'a [Value]> {
+    let Value::Block(b) = stmt.unspan() else {
+        return None;
+    };
+    if b.name != "insert" {
+        return None;
+    }
+    let Value::Set(_, claim) = b.operators.first()?.unspan() else {
+        return None;
+    };
+    let Value::Call(d, args) = claim.unspan() else {
+        return None;
+    };
+    (data.def(*d).name() == "OpInsertVector" && args.len() == 4).then_some(args.as_slice())
+}
+
 /// A whole-element read, in either spelling: `OpGetVector(c, size, k)` for a record stored in
 /// line, `OpVectorRef(c, k)` for a LINKED one (a type a keyed collection holds, stored in a
 /// vector by pointer).  Which one a type takes depends on declarations far from the line, so
@@ -698,6 +762,10 @@ fn removal_fixups(
     }
     let mut keeps = Vec::new();
     for (stmt, links) in by_stmt {
+        if links.iter().any(|r| r.insert) {
+            insert_fixup(data, d, stmt, &links, plan);
+            continue;
+        }
         let Some((container, tp, j)) = removal_args(data, d, stmt) else {
             continue;
         };
@@ -740,6 +808,108 @@ fn removal_fixups(
             .insert(stmt, v_block(ops, Type::Void, "link follow remove"));
     }
     keeps
+}
+
+/// @PLN236 C13 step 1 — the fix-up beside a followed insert, in its place:
+///
+/// ```text
+/// at = j;  if at < 0 { at = at + len(c) }
+/// n0 = len(c)
+/// { _ins = OpInsertVector(c, size, at, tp); the element's writes }
+/// if n0 < len(c) { if at <= ix_e { ix_e = ix_e + 1 } }
+/// e = c[ix_e]
+/// ```
+///
+/// with `ix_e = k` written after the link's bind `e = c[k]`.  An index outside `0..=len`
+/// inserts nothing (`n0 == len(c)`), and the link keeps its position.  An insert removes no
+/// element, so nothing is kept.
+fn insert_fixup(
+    data: &mut Data,
+    d: u32,
+    stmt: *const Value,
+    links: &[RemovalFollow],
+    plan: &mut Plan,
+) {
+    let Some(mut block) = find_stmt(data, d, stmt) else {
+        return;
+    };
+    let Some(args) = insert_call(&block, data) else {
+        return;
+    };
+    let (container, j) = (args[0].clone(), args[2].clone());
+    let vars = &mut data.definitions[d as usize].variables;
+    let n = vars.count();
+    let at = vars.add_temp_var(&format!("__link_ins_{n}"), &crate::data::I32);
+    let n0 = vars.add_temp_var(&format!("__link_len_{n}"), &crate::data::I32);
+    if let Value::Block(b) = block.unspan_mut()
+        && let Some(Value::Set(_, claim)) = b.operators.first_mut().map(Value::unspan_mut)
+        && let Value::Call(_, args) = claim.unspan_mut()
+    {
+        args[2] = Value::Var(at);
+    }
+    let len = call(data, "OpLengthVector", vec![container.clone()]);
+    let mut ops = vec![
+        v_set(at, j),
+        v_if(
+            call(data, "OpLtInt", vec![Value::Var(at), Value::Int(0)]),
+            v_set(
+                at,
+                call(data, "OpAddInt", vec![Value::Var(at), len.clone()]),
+            ),
+            Value::Null,
+        ),
+        v_set(n0, len.clone()),
+        block,
+    ];
+    for r in links {
+        let Some(read) = element_read(&r.bind.rhs, data) else {
+            continue;
+        };
+        let (size, k) = (read.size.cloned(), read.index.clone());
+        let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
+        let vars = &mut data.definitions[d as usize].variables;
+        let n = vars.count();
+        let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
+        plan.after.entry(r.bind.at).or_default().push((ix, k));
+        let element = element_read_at(
+            data,
+            &ElementRead {
+                container: &container,
+                size: size.as_ref(),
+                index: &Value::Null,
+            },
+            Value::Var(ix),
+        );
+        let grown = call(data, "OpLtInt", vec![Value::Var(n0), len.clone()]);
+        let at_or_before = call(data, "OpLeInt", vec![Value::Var(at), Value::Var(ix)]);
+        let up = v_set(
+            ix,
+            call(data, "OpAddInt", vec![Value::Var(ix), Value::Int(1)]),
+        );
+        ops.push(v_if(
+            grown,
+            v_if(at_or_before, up, Value::Null),
+            Value::Null,
+        ));
+        ops.push(v_set(
+            r.link,
+            v_block(vec![element], link_tp, "link follow element"),
+        ));
+    }
+    plan.replace
+        .insert(stmt, v_block(ops, Type::Void, "link follow insert"));
+}
+
+/// The statement `stmt` points at in `d`'s body, cloned: `stmt` points into the body
+/// `link_reaims` walked, which is unchanged until `insert_rebinds` writes the plan.
+fn find_stmt(data: &Data, d: u32, stmt: *const Value) -> Option<Value> {
+    let mut found = None;
+    data.definitions[d as usize].code.walk(&mut |n| {
+        if found.is_none() && (std::ptr::eq(n, stmt) || std::ptr::eq(n.unspan(), stmt)) {
+            found = Some(n.unspan().clone());
+        }
+    });
+    found
 }
 
 /// One followed removal: the vector, the element's known type, and the locals holding the

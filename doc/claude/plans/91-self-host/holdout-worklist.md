@@ -104,7 +104,7 @@ Silent first: each is a port that answers differently from Rust.  Matrix first, 
 **2.4 binding/B-Ref-Reshape** — 3 programs
 
 - `loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-follows-its-element-across-an-add-under-another-key.loft` — fault FAIL test_a_hash_add_under_another_key — assertion failed: the write landed in two: got
-- `loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-in-its-block.loft` — fault FAIL test_a_removal_before_the_element — assertion failed: the write lands in the elemen
+- `loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft` — fault FAIL test_a_removal_before_the_element — assertion failed: the write lands in the elemen
 - `loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft` — fault FAIL test_an_element_of_a_local — assertion failed: the write lands: got one:1 two:2 thr
 
 **2.5 binding/B-OutOfLine** — 2 programs

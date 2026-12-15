@@ -417,8 +417,11 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   names a whole element of, is honoured too: the compiler moves the
                   link's position beside it, and where it takes the link's own element
                   the link names a copy of that element the frame owns, which can be
-                  read and changed while its changes land nowhere (C14).  The link's
-                  bind ends there.  A link bound by a LITERAL KEY follows an add to
+                  read and changed while its changes land nowhere (C14).  An INSERT by
+                  position made the same way is honoured likewise: the compiler moves
+                  the link's position one up where the insert lay at or before it, and
+                  an insert outside the vector, which inserts nothing, moves nothing.
+                  The link's bind ends at the removal or the insert.  A link bound by a LITERAL KEY follows an add to
                   its keyed collection likewise, bound again once the add is filed,
                   where the add writes a key literal other than the link's; an add
                   under the link's own key replaces its element and stays refused.
@@ -426,9 +429,11 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   everything it calls, only appends: a call handed an element and its
                   container calls the callee's by-index form, which takes the
                   element's indices and binds the link in its own frame, and a link
-                  open across such a call is bound again after it (@C193).  An insert
-                  or a removal a callee makes, a container it gives a new value, and an
-                  index the compiler does not evaluate again stay refused (@C191).
+                  open across such a call is bound again after it (@C193); an insert by
+                  position the callee makes as a statement of its own block is followed
+                  in that form, as in a frame.  A removal a callee makes, an insert it
+                  makes anywhere else, a container it gives a new value, and an index
+                  the compiler does not evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule

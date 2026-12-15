@@ -24,7 +24,7 @@ loft-suite/rules/binding/B-Ref-Lvalue/a-tuple-member-is-a-place-a-link-names.lof
 loft-suite/rules/binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused.loft	refused a link re-pointed at a place of another type: TyOptional	refused (refused a link re-pointed at a place of another type: TyOptional)
 loft-suite/rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/a-link-by-key-follows-its-element-across-an-add-under-another-key.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-in-its-block.loft	fault exit 1	refused (exit 1)
+loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	refused a call that is not of a function by its bare name: a local of type TyUnknown	refused (refused a call that is not of a function by its bare name: a local of type TyUnknown)
 loft-suite/rules/binding/B-Ref-Uniform/1673-a-tuple-link-is-read-and-written-whole-like-a-tuple.loft	refused an argument converted to its parameter: TyRefVar to TyTuple	refused (refused an argument converted to its parameter: TyRefVar to TyTuple)

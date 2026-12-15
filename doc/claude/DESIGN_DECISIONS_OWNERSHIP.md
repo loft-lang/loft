@@ -796,10 +796,14 @@ compiler takes at the bind (`k = 1; e = &v[k]; k = 2; v += [x]` names `v[1]`).  
 appends are each followed in the body, so a use at the top of the next turn reads the element
 too; the body is walked a second time whenever a link it shakes is still shaken at its end,
 so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
-under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
-after it), a new value, an index the compiler does not evaluate again (a call, a
-field of a record), and a growth inside a callee; a refusal names the event that ended the
-link, not an append before it that was followed.  A REMOVAL by position is followed where it
+under a live link stays refused, as `(B-Ref-Reshape)` says: a new value, an index the
+compiler does not evaluate again (a call, a field of a record), and a growth inside a callee
+its by-index form cannot follow; a refusal names the event that ended the link, not an append
+before it that was followed.  An INSERT by position is followed where it is a statement of its
+own in the bind's block, into the vector the link names a whole element of, and reads nothing
+of the link (C13 step 1): the position moves one up where the insert lay at or before it, an
+insert outside the vector moves nothing, and the link is bound again after the new element is
+written; in a callee's by-index form the same insert is followed, so the call runs (C193).  A REMOVAL by position is followed where it
 is a statement of its own in the bind's block, from the vector the link names a whole element
 of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
 down where the removal lay before it, and where the removal takes the link's own element that
@@ -825,10 +829,12 @@ to an out-of-line child is not a projection the compiler evaluates again, and st
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
 `Parser::check_reshape_under_reference` before the refusal; the removal's fix-up
-`removal_fixups`) and `ViewWalk::link_reaims` / `followable_links` /
-`followable_removal_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
-`(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
-`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`, by key
+`removal_fixups`, the insert's `insert_fixup`) and `ViewWalk::link_reaims` /
+`followable_links` / `followable_removal_links` / `followable_insert_links`
+(`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
+`(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cells
+`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame` and
+`…/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block`, by key
 `…/a-link-by-key-follows-its-element-across-an-add-under-another-key` and its refusal twin
 (`keyed_follow`); the @PLN236 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`, `c10c`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
@@ -883,8 +889,10 @@ facts, a closure's captures included, so its growth is followed too; a value tha
 is taken to grow or remove from every heap value it is handed, and the refusal names that
 hand-over.  A call is rewritten only where the refusal reads it as a hazard,
 so a form exists only where a call names it; a form whose own body would still be refused is
-withdrawn and the call keeps its refusal.  Refused as before: an insert, a removal, a container
-the callee gives a new value, a keyed add under a key no literal states, a lambda with
+withdrawn and the call keeps its refusal.  An insert by position the callee makes as a
+statement of its own block is followed in the form as in any frame (@C191), so its call runs.
+Refused as before: an insert in a nested block or made by a function the callee calls, a
+removal, a container the callee gives a new value, a keyed add under a key no literal states, a lambda with
 captures, and a link the caller bound itself and hands on.  **Why.** @PLN236 C13 step 2 (the
 owner's direction P3-R2, *a link follows its element*): the use case — an entity that spawns
 another and then updates itself (`element-link/c2a`) — was refused in every round, and growth
