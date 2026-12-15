@@ -350,12 +350,17 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     // A nullable plain integer, float or boolean is named the same way (`vector<integer?>`):
     // stored as the scalar it is, null its sentinel.
     TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyReference { n: rn, dep: rdp } => if !rdp.contains(MARKER) && el::def(e, rn).def_type == el::DT_STRUCT && !starts_with(el::def(e, rn).name, "__") { "{el::def(e, rn).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 || uint4(ons) { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TySingle => "single?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
-    // A vector of vectors: its element is named as the inner vector's own type.
-    TyVector { inner } => if elem_name(e, inner) == "" { "" } else { "vector<{elem_name(e, inner)}>" },
+    // A vector of vectors: its element is named as the inner vector's own type.  (The inner name
+    // is read once: twice made a literal nested 300 deep, `@C149`'s limit, cost 2^300 reads.)
+    TyVector { inner } => vector_elem_name(elem_name(e, inner)),
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
     TyFunction { args: _ } => key_name(e, t),
     _ => ""
   }
+}
+
+fn vector_elem_name(inner: text) -> text {
+  if inner == "" { "" } else { "vector<{inner}>" }
 }
 
 // The struct an embedded `S?` field holds (`synth_nullable_target`: a plain struct of the

@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-N-Present` — the postfix `e!` is written against its operand; a `!` after a space or a
+// line break starts the next expression's negation.  A block-like statement (`match`, `if`)
+// with no `;` is followed by `!x` on the next line: that is a statement of its own, the
+// function's tail.  Hand-computed: g(false) = true, f(true) = false, f(false) = true,
+// h(3) = true (flag false), h(null) = false (flag true); the glued `n!` is still the halt form.
+
+fn g(x: boolean) -> boolean {
+  match 1 { _ => 5 }
+  !x
+}
+
+fn f(b: boolean) -> boolean {
+  if b { println("then"); }
+  !b
+}
+
+fn h(n: integer?) -> boolean {
+  flag = n == null;
+  if n != null { println("n {n}"); } else { println("none"); }
+  !flag
+}
+
+fn main() {
+  n: integer? = 4;
+  r = "{g(false)} {f(true)} {f(false)} {h(3)} {h(null)} {n! + 1}";
+  println(r);
+  assert(r == "true false true true false 5", r);
+}

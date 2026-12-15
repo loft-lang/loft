@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#1961, `@C149` — an expression nested deeper than the limit (300 levels; each
+// bracket, call argument, block, branch, element, chained operator and postfix step is one) is
+// refused by name, never a stack overflow of the compiler.  301 parentheses: one past it.
+// The twin at the limit, `w02-expression-nesting-at-the-limit.loft`, compiles and runs.
+//
+// @EXPECT_ERROR: expression nesting too deep: more than 300 levels
+
+fn main() {
+  x = (((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((7)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))));
+  println("x={x}");
+}

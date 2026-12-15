@@ -151,7 +151,17 @@ pub struct Syntax {
   pub col: vector<integer>,
   pub eline: vector<integer>,
   pub ecol: vector<integer>,
-  pub head: boolean
+  pub head: boolean,
+  // loft#1961, loft#1962, @C149 — the expression nesting depth (`Parser::parse_depth`), the
+  // limit it may reach (`Limits::count`), and the token where it first went past it (-1: never;
+  // the parse then fails and `emit_parse_failure` names the limit).
+  pub depth: integer = 0,
+  pub limit: integer = 300,
+  pub deep_at: integer = -1,
+  // `@FR-M-Sep` — the token a rule required at `want_at` and did not find: the parse error's
+  // `Expect token …` when the parse stopped there.
+  pub want: text = "",
+  pub want_at: integer = -1
 }
 
 // ── the cursor ───────────────────────────────────────────────────────────────────────────────
@@ -161,6 +171,14 @@ pub struct Syntax {
 // closes, `has_closing_angle`).
 pub fn prepare(t: Toks) -> Syntax {
   p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], line: [], col: [], eline: [], ecol: [], head: false };
+  // `Limits::from_env`: `LOFT_LIMIT` lowers the limit, never raises it (@C149).
+  lt = env_variable("LOFT_LIMIT") ?? "";
+  if lt != "" {
+    lv = lt as integer ?? 300;
+    if lv < p.limit {
+      p.limit = lv;
+    }
+  }
   for i in 0..len(t.src) {
     k = t.src[i];
     ln = t.line[i];
@@ -488,7 +506,7 @@ fn quest(p: Syntax) -> integer? {
 // File <- FileDirective* UseDecl* TopItem* End                               mod.rs parse_file
 pub fn parse_file(p: Syntax) -> integer? {
   at = p.pos;
-  match p {
+  r = match p {
     [(ds: directive)*, (us: use_decl)*, (ts: top_item)*, End] => {
       items = ds;
       items += us;
@@ -496,6 +514,45 @@ pub fn parse_file(p: Syntax) -> integer? {
       add(p, SFile { at: at, items: items })
     },
     _ => null
+  };
+  // loft#1961: a nesting past the limit stops the parse, whatever alternative read past it.
+  if p.deep_at >= 0 { null } else { r }
+}
+
+// loft#1961, loft#1962, @C149 — `Parser::enter_depth`: one more level of expression nesting,
+// `false` once it goes past the limit (a statement's own expression is level 1, so 300 nested
+// brackets are 301 deep).  The first trip is recorded and every later entry fails at once, so
+// the alternatives above unwind without descending again; the caller that entered undoes it
+// with `leave_depth`.
+fn enter_depth(p: Syntax) -> boolean {
+  if p.deep_at >= 0 {
+    return false;
+  }
+  p.depth += 1;
+  if p.depth > p.limit + 1 {
+    p.depth -= 1;
+    p.deep_at = p.pos;
+    return false;
+  }
+  true
+}
+
+fn leave_depth(p: Syntax) {
+  p.depth -= 1;
+}
+
+// `@FR-N-Present` — zero-width: the token here starts where the one before it ends, written with
+// no space or line break between them (`Lexer::peek_glued`).
+fn glued(p: Syntax) -> integer? {
+  i = p.pos;
+  if i > 0 && (p.eline[i - 1] ?? -1) == (p.line[i] ?? -2) && (p.ecol[i - 1] ?? -1) == (p.col[i] ?? -2) { i } else { null }
+}
+
+// `@FR-M-Sep` — the rule wanted `tok` here: the parse error's `Expect token …` if it stops here.
+fn want(p: Syntax, tok: text) {
+  if p.pos >= p.farthest {
+    p.want = tok;
+    p.want_at = p.pos;
   }
 }
 
@@ -1124,7 +1181,19 @@ pub fn block(p: Syntax) -> integer? {
 // a binary operator after it starts the next statement (the Rust parser: a void left operand).
 // So does a `[`: a bare `if c { … }` is not indexed by the vector literal on the line below it
 // (loft#910).  An expression without `;` is the block's value, the last statement.
+// Each statement is one level of nesting, as each is an `expression` to the Rust parser
+// (loft#1961): a block-like statement reaches no `expr`, so a nested `if`/`for`/`while`/block
+// statement counts here, and a plain one reads its expression at this level.
 fn stmt(p: Syntax) -> integer? {
+  if !enter_depth(p) {
+    return null;
+  }
+  r = stmt_level(p);
+  leave_depth(p);
+  r
+}
+
+fn stmt_level(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [Semi] => add(p, SStmt { at: at, e: null, semi: true, orelse: null }),
@@ -1138,7 +1207,7 @@ fn stmt(p: Syntax) -> integer? {
     [e: void_match, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
     [e: void_if, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
     [e: if_no_else, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
-    [e: expr, (o: store_else)?, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: o }),
+    [e: expr_level, (o: store_else)?, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: o }),
     _ => null
   }
 }
@@ -1405,7 +1474,17 @@ fn no_else(p: Syntax) -> integer? {
 //       / 'parallel' … / 'yield' 'from'? Expr / 'const'? Assign      expressions.rs expression_inner
 // `debug_assert` is a reserved word read as an intrinsic call, so a statement starting with it
 // is refused by name where it stands, not reported as a missing `;` before it (loft#1167).
+// Each `expr` is one level of nesting (`Parser::expression`, loft#1961).
 pub fn expr(p: Syntax) -> integer? {
+  if !enter_depth(p) {
+    return null;
+  }
+  r = expr_level(p);
+  leave_depth(p);
+  r
+}
+
+fn expr_level(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [e: for_expr] => e,
@@ -1430,18 +1509,18 @@ pub fn expr(p: Syntax) -> integer? {
 fn assignment(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [LParen, first: op_expr, (rest: more_op_expr)+, RParen, Assign, e: expr] => {
+    [_d: destructure_ahead, LParen, first: op_expr, (rest: more_op_expr)+, RParen, Assign, e: expr] => {
       places = [first];
       places += rest;
       add(p, SDestructure { at: at, places: places, e: e })
     },
-    [(c: const_mark)?, Ident { name }, Colon, Amp, "const", t: ty, _a: assign_sign, e: expr] =>
+    [(c: const_mark)?, Ident { name }, Colon, Amp, "const", t: ty, _a: assign_sign, e: expr_level] =>
       add(p, SLet { at: at, fixed: c != null, name: name, amp: true, tfixed: true, tp: t, e: e }),
-    [(c: const_mark)?, Ident { name }, Colon, Amp, t: ty, _a: assign_sign, e: expr] =>
+    [(c: const_mark)?, Ident { name }, Colon, Amp, t: ty, _a: assign_sign, e: expr_level] =>
       add(p, SLet { at: at, fixed: c != null, name: name, amp: true, tfixed: false, tp: t, e: e }),
-    [(c: const_mark)?, Ident { name }, Colon, "const", t: ty, _a: assign_sign, e: expr] =>
+    [(c: const_mark)?, Ident { name }, Colon, "const", t: ty, _a: assign_sign, e: expr_level] =>
       add(p, SLet { at: at, fixed: c != null, name: name, amp: false, tfixed: true, tp: t, e: e }),
-    [(c: const_mark)?, Ident { name }, Colon, t: ty, _a: assign_sign, e: expr] =>
+    [(c: const_mark)?, Ident { name }, Colon, t: ty, _a: assign_sign, e: expr_level] =>
       add(p, SLet { at: at, fixed: c != null, name: name, amp: false, tfixed: false, tp: t, e: e }),
     [(c: const_mark)?, l: op_expr, (t: assign_tail)?] => {
       if t == null {
@@ -1454,6 +1533,30 @@ fn assignment(p: Syntax) -> integer? {
     },
     _ => null
   }
+}
+
+// Zero-width: the `(` here closes on a `)` followed by `=` — the only shape a destructuring
+// assignment can have.  Read off the tokens, so a parenthesised operand is not parsed twice at
+// every level of its nesting (300 nested brackets, `@C149`'s limit, parse in linear time).
+fn destructure_ahead(p: Syntax) -> integer? {
+  if !(p.src[p.pos] is LParen) {
+    return null;
+  }
+  depth = 0;
+  i = p.pos;
+  #decreases len(p.src) - i
+  while i < len(p.src) {
+    if p.src[i] is LParen {
+      depth += 1;
+    } else if p.src[i] is RParen {
+      depth -= 1;
+      if depth == 0 {
+        return if i + 1 < len(p.src) && p.src[i + 1] is Assign { p.pos } else { null };
+      }
+    }
+    i += 1;
+  }
+  null
 }
 
 fn assign_tail(p: Syntax) -> integer? {
@@ -1973,7 +2076,9 @@ fn member_step(p: Syntax) -> integer? {
     [Dot, Ident { name }, a: call_args] => add(p, SMember { at: at, e: null, name: name, args: items(p, a), call: true }),
     [Dot, Ident { name }] => add(p, SMember { at: at, e: null, name: name, args: [], call: false }),
     [Quest] => add(p, SPostfix { at: at, op: "?", e: null }),
-    [Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
+    // `@FR-N-Present` — `e!` is written against its operand: a `!` after a space or a line
+    // break starts the next expression's negation (`Lexer::peek_glued`, `Parser::parse_part_inner`).
+    [_g: glued, Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
     // `h.g#next`, `v[i]#next` (`@FR-I-Cursor`, C23-R9): the step of a cursor kept in a place.
     [Hash, "next"] => add(p, SPostfix { at: at, op: "#next", e: null }),
     _ => null
@@ -2183,7 +2288,27 @@ fn literal(p: Syntax) -> integer? {
 
 // StructLit <- Path '{' ('..' Expr ','? / Field (',' (Field / '..' Expr ','?))* ','?)? '}'
 //                                                               objects.rs parse_object_inner
+// A struct or variant literal is one level of nesting (`Parser::parse_object`, loft#1961): its
+// field values are `OpExpr`s, which reach no `expr`, so a literal nested in a field counts here.
+// Entered only where a `{` follows the path, so a name that is no literal costs no level.
 fn struct_lit(p: Syntax) -> integer? {
+  i = p.pos;
+  #decreases len(p.src) - i
+  while i < len(p.src) && (p.src[i] is Ident || p.src[i] is Scope) {
+    i += 1;
+  }
+  if i == p.pos || i >= len(p.src) || !(p.src[i] is LBrace) {
+    return null;
+  }
+  if !enter_depth(p) {
+    return null;
+  }
+  r = struct_lit_level(p);
+  leave_depth(p);
+  r
+}
+
+fn struct_lit_level(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [n: path, LBrace, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, [], b),
@@ -2253,7 +2378,21 @@ fn anon_struct(p: Syntax) -> integer? {
 // '[' VecBody ']'   VecBody <- 'for' ForBind 'in' IterSrc ('if' Expr)? Block
 //                            / (Item (',' Item)* ','?)?    Item <- OpExpr (';' OpExpr)?
 //                                                               vectors.rs parse_vector_inner
+// A vector literal is one level of nesting of its own (`parse_vector`, loft#1962): its items are
+// `OpExpr`s, which reach no `expr`, so a literal nested in a literal counts here.
 fn vector_lit(p: Syntax) -> integer? {
+  if !(p.src[p.pos] is LBracket) {
+    return null;
+  }
+  if !enter_depth(p) {
+    return null;
+  }
+  r = vector_lit_level(p);
+  leave_depth(p);
+  r
+}
+
+fn vector_lit_level(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [LBracket, KwFor, bs: for_bind, KwIn, s: iter_source, (f: for_filter)?, b: block, RBracket] =>
@@ -2267,8 +2406,16 @@ fn vector_lit(p: Syntax) -> integer? {
 fn vec_item(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [e: op_expr, Semi, n: op_expr] => add(p, SRepeat { at: at, e: e, n: n }),
-    [e: op_expr] => e,
+    // (The item is read once, its `; count` after it: two alternatives that both start with
+    // the item read a nested literal twice at every level.)
+    [e: op_expr, (n: repeat_count)?] => if n == null { e } else { add(p, SRepeat { at: at, e: e, n: n ?? 0 }) },
+    _ => null
+  }
+}
+
+fn repeat_count(p: Syntax) -> integer? {
+  match p {
+    [Semi, n: op_expr] => n,
     _ => null
   }
 }
@@ -2394,17 +2541,38 @@ fn match_expr(p: Syntax) -> integer? {
   }
 }
 
-// Arm <- TopPat (('|' / ',') TopPat)* ('if' Expr)? '=>' (Block / Expr) ','?
+// Arm <- TopPat (('|' / ',') TopPat)* ('if' Expr)? '=>' (Block ','? / Expr (',' / &'}'))
+// `@FR-M-Sep` — the comma after an arm may be left out before the closing `}` and after a
+// block body, never between an expression body and the next arm (`match_arm_separator`).
 fn match_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: arm_body, (_s: trailing_comma)?] => {
+    [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: block, (_s: trailing_comma)?] => {
+      pats = [first];
+      pats += more;
+      add(p, SArm { at: at, pats: pats, guard: g, body: b })
+    },
+    [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: expr, _s: arm_comma] => {
       pats = [first];
       pats += more;
       add(p, SArm { at: at, pats: pats, guard: g, body: b })
     },
     _ => null
   }
+}
+
+// After an expression body: its `,`, or nothing before the `}` that closes the arms.
+fn arm_comma(p: Syntax) -> integer? {
+  at = p.pos;
+  if p.src[at] is Comma {
+    p.pos = at + 1;
+    return at;
+  }
+  if p.src[at] is RBrace {
+    return at;
+  }
+  want(p, ",");
+  null
 }
 
 fn more_top_pat(p: Syntax) -> integer? {
@@ -2418,14 +2586,6 @@ fn more_top_pat(p: Syntax) -> integer? {
 fn guard(p: Syntax) -> integer? {
   match p {
     [KwIf, e: expr] => e,
-    _ => null
-  }
-}
-
-fn arm_body(p: Syntax) -> integer? {
-  match p {
-    [b: block] => b,
-    [e: expr] => e,
     _ => null
   }
 }

@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Sep` — match arms are separated by `,`; the comma may be left out only before the
+// closing `}` and after an arm whose body is a block.  An EXPRESSION body followed by the next
+// arm with no comma is refused at that arm.
+//
+// @EXPECT_ERROR: Expect token ,
+
+fn main() {
+  x = 2;
+  s = match x { 1 => "a" 2 => "b", _ => "c" };
+  println("s={s}");
+}
