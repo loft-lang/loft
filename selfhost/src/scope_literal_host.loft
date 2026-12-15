@@ -133,6 +133,22 @@ fn mentions(n: ir::Node, w: integer) -> integer {
   k
 }
 
+// The `Set`s of `w` anywhere in `n`: how often the literal's host is bound.
+fn binds_of(n: ir::Node, w: integer) -> integer {
+  if n is NdSpan {
+    return binds_of(scope_fn::unspan(n), w);
+  }
+  k = 0;
+  match n {
+    NdSet { var } => if var == w { k = 1; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    k += binds_of(c, w);
+  }
+  k
+}
+
 // A place rooted at the literal.
 fn rooted_at(n: ir::Node, cur: integer, o: Ops) -> boolean {
   match scope_fn::unspan(n) {
@@ -325,6 +341,21 @@ fn count_frees(n: ir::Node, w: integer, o: Ops) -> integer {
 fn check(b: ir::Bundle, f: ir::Function, code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops, ref_named: vector<integer>) -> text {
   if scope_fn::has(ref_named, p.cur) || scope_fn::has(ref_named, p.src) || scope_fn::has(ref_named, p.owner) {
     return "a stored reference is homed in the literal's or the vector's store";
+  }
+  // `@FR-H-DropOnce` — the record is claimed in the store `src` holds at the mint, and the
+  // owner is the buffer of the bind parsed last: one store only where every bind of `src`
+  // stands in the function's own list before the mint.
+  if env_variable("LOFT_NO_LITERAL_HOST_BINDS") == null {
+    before = 0;
+    for i in 0..p.mint {
+      match scope_fn::unspan(list[i]!) {
+        NdSet { var } => if var == p.src { before += 1; },
+        _ => {}
+      }
+    }
+    if binds_of(code, p.src) != before {
+      return "the vector is bound after the mint or off the function's own list";
+    }
   }
   views = views_of(f, [p.src, p.owner]);
   for i in p.mv + 1..len(list) {

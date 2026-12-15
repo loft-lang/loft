@@ -8,8 +8,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 Which switch gives back the previous meaning of a write to a name that stands for a place —
 a parameter, a `&` parameter, a loop variable, a capture — and what checks it.  Each is the
 first bisect step for the change @PLN236 made there ([value-or-place-build.md](plans/236-feature-crossings/value-or-place-build.md)).
-The change is made at parse time, so both backends run the same IR, and agreement between them
-proves nothing: hand-computed cell values and the switch A/B are the evidence.  The other
+The same holds for the order a write reduces its place against its right side — `(E-Asgn)`,
+`(E-Asgn-Compound)` — when the right side writes the place
+([p15-evaluation-order.md](plans/236-feature-crossings/p15-evaluation-order.md)).  Each change
+is made at parse time or in the scope pass, so both backends run the same IR, and agreement
+between them proves nothing: hand-computed cell values and the switch A/B are the evidence.  The other
 lowering rewrites are in [BOTH_BACKEND_SWITCHES.md](BOTH_BACKEND_SWITCHES.md).
 
 **`LOFT_NO_AMP_CONCAT_VALUE=1`** (`@FR-Col-Concat`, `@FR-B-Ref-Write`, parse time) refuses a
@@ -32,3 +35,47 @@ name stands for, key fields kept (`compound_into_place`, `copy_keeping_keys`).  
 bisect step for a compound write through a shared name that the caller does not see, a keyed
 element filed under its old key, or a leaked answer.  `own_sweep.py --cell` reads CAUGHT on
 the cells that carry `@catches: LOFT_NO_VP_COMPOUND_PLACE`.
+
+**`LOFT_NO_AMP_BLOCK_VALUE=1`** (`@FR-B-Ref-Write`, parse time) takes a block that writes a
+`&vector` parameter for a build into it again: `v = { v = [9]; [4] }` and `v += { v = [9]; [4] }`
+become a plain rebind that points the link into the block's store, freed when the function
+returns.  With it off, a block counts as built into the parameter only when its value is the
+parameter (`assign_refvar_vector`).  The first bisect step for a freed store or lost contents
+behind a `&vector` written from a block.
+
+**`LOFT_NO_REBOUND_PLACE_LIFT=1`** (`@FR-E-Asgn`, scope pass) leaves a write's place where it
+stands when its right side rebinds the place's root (`v[0] = { v = [9, 9]; 5 }`): the element
+reference is taken first and the write lands in the store `v` named before the right side ran
+(`args::lift_rebound_place`).
+
+**`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text or vector
+append read its place after a right side that writes it: `s += { s = "X"; "y" }` answers `Xy`,
+`v += { v = [9]; [4] }` answers `[9]`.  With it off the place's value is taken first — a text
+into a temp, a vector into a store of its own — and the place written after the right side
+(`args::read_compound_place_first`).  The first bisect step for a lost old value or a kept
+write out of such an append.
+
+## An operand read before a later operand writes it
+
+`(E-Left)`: an operand's value is its contents when it is reduced, so an earlier operand reads
+the place as it was before a later operand of the same call writes it.  These switches give back
+the reads that came too late ([p15-evaluation-order.md](plans/236-feature-crossings/p15-evaluation-order.md)).
+The first is made by each backend on its own, so there the two backends disagreed: a cell's
+hand-computed value is the evidence, on both.
+
+**`LOFT_NO_OPERAND_LINK_WRITE=1`** (`@FR-E-Left`, scope pass and C backend) decides by an
+operand's own name alone whether a later operand writes it, so an operand read through a `&`
+link is read after the write: on the interpreter a text (`r = &s; see(r, wt(s))` answers
+`NEW/1`), on the C backend a scalar (`r = &x; r + wi(x)` answers `108`).  With it off a link
+counts the place it reads: the scope pass's `names_of_text` counts a `&text` operand's
+dependencies and, for a `&text` parameter, every `&` parameter; the C writer's `may_write_var`
+holds a `&` local in a temp as it holds a parameter.
+
+**`LOFT_NO_OPERAND_HEAP_COPY=1`** (`@FR-E-Left`, `@FR-F-ParamHeap`, scope pass) reads a struct
+or vector operand where it stands.  An operator's operand then answers what a later operand
+wrote into it (`v == step(v)` answers `false`, `q + wpp(q)` adds the written record), and a
+struct argument a later argument rebinds is handed over as the new record
+(`seep(p, { p = P { … }; 1 })`, since a struct rebind re-mints the variable's store in place).
+With it off `args::copy_heap_operand` copies the operand into a store of its own first: for an
+operator wherever a later operand writes it, for a call only where it is rebound.  A call's
+argument written THROUGH its name stays shared (`@FR-F-ParamHeap`).

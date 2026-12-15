@@ -1429,6 +1429,12 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       if method == "OpEq" && want_arity == 2 {
         continue;
       }
+      // `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C204` — a plain enum meets `Ordered` by its
+      // declaration.
+      plain_enum = match el_types::base(concrete_type) { TyEnum { is_ref } => !is_ref, _ => false };
+      if c.operator_form && (method == "#compare" || method == "compare") && want_arity == 2 && plain_enum && env_variable("LOFT_NO_ENUM_DECLARED_ORDER") == null {
+        continue;
+      }
       // The key finds only an `operator to_text` (`@FR-Op-Name`); a plain `fn to_text` is asked by
       // its name and fails the bound (`@FR-Op-Iface`) rather than passing as printable.
       if c.operator_form && method == "#to_text" && want_arity == 1 {

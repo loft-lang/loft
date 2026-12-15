@@ -745,6 +745,14 @@ fn try_replace_one(
     let (Some(vdb), Some(_)) = (vdb, rhs_set) else {
         return false;
     };
+    // `@FR-H-DropOnce` — the wrapper is `base`'s ONLY build: every build of `base` in the block
+    // is retargeted onto the field, so a second bind (`if c { v = [9, 9] }`, one per loop pass)
+    // appends to what the first built.
+    if crate::keys::move_one_build_enabled()
+        && b.operators.iter().filter(|op| binds_var(op, base)).count() != 1
+    {
+        return false;
+    }
     if a == base || a == vdb {
         return false; // paranoia: the destination container must be independent of the source
     }

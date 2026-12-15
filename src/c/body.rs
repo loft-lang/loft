@@ -9138,10 +9138,12 @@ impl FnWriter<'_> {
     /// May evaluating `v` write variable `x`?  `@FR-E-Left` asks it of each variable operand:
     /// a later operand that never names `x` — a `??` block binding its own temporaries, a call
     /// `x` is not handed to — cannot write a local of this frame, which no other name reaches.
-    /// A parameter may share what it names with another reference, a borrowed text views
-    /// bytes another name may rewrite (unless it only ever holds a literal), and a call
-    /// through a function value may reach a captured `x`; each keeps `may_write`'s answer.
-    /// `LOFT_NO_OPERAND_VAR_WRITE=1` asks `may_write` for every operand.
+    /// A parameter may share what it names with another reference, a `&` local (`r = &x`)
+    /// reads the place another name writes (@PLN236 P15-D5: `r + wi(x)` read `r` after the
+    /// call), a borrowed text views bytes another name may rewrite (unless it only ever holds
+    /// a literal), and a call through a function value may reach a captured `x`; each keeps
+    /// `may_write`'s answer.  `LOFT_NO_OPERAND_VAR_WRITE=1` asks `may_write` for every operand;
+    /// `LOFT_NO_OPERAND_LINK_WRITE=1` reads a `&` local in place again.
     fn may_write_var(&self, v: &Value, x: u16) -> bool {
         if !self.may_write(v) {
             return false;
@@ -9149,6 +9151,8 @@ impl FnWriter<'_> {
         // A borrowed text is a view of bytes another name may rewrite — unless every bind of
         // it is a literal.
         if self.vars.is_argument(x)
+            || (matches!(self.vars.tp(x).base(), crate::data::Type::RefVar(_))
+                && crate::keys::operand_link_write_enabled())
             || (self.borrowed.get(x as usize).copied().unwrap_or(false)
                 && !self.literal_views.contains(&x))
             || std::env::var("LOFT_NO_OPERAND_VAR_WRITE").is_ok_and(|s| s != "0")

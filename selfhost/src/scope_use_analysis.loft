@@ -506,8 +506,11 @@ fn move_elidable_source(u: Uses, f: ir::Function, src: integer, end: integer) ->
     return -1;
   }
   vdb = u.def_vdb[src];
+  // `@FR-H-DropOnce` — and the buffer is the vector's ONLY build: the rewrites retarget every
+  // build of `src` onto the destination, so a second bind would append to the first build.
   if vdb >= 0 {
-    return if scope_fn::is_compiler_generated(f, vdb) { src } else { -1 };
+    once = env_variable("LOFT_NO_MOVE_ONE_BUILD") != null || u.def_count[src] == 1;
+    return if once && scope_fn::is_compiler_generated(f, vdb) { src } else { -1 };
   }
   if u.database_vars[src] { src } else { -1 }
 }

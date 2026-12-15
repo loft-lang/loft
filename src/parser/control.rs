@@ -656,10 +656,14 @@ pub(super) fn mark_forward_call(code: &mut Value) {
     let stand_in = v_block(vec![Value::Null], Type::Unknown(0), FORWARD_CALL);
     match code {
         Value::Block(bl) if bl.name != FORWARD_CALL => {
-            if let Some(last) = bl.operators.last_mut()
-                && matches!(last.unspan(), Value::Null)
-            {
-                *last = stand_in;
+            // The null [`arm_body_is_null`] finds: the block's last operator, or the tail of a
+            // block that is its last operator.
+            if let Some(last) = bl.operators.last_mut() {
+                if matches!(last.unspan(), Value::Null) {
+                    *last = stand_in;
+                } else if matches!(last, Value::Block(_)) {
+                    mark_forward_call(last);
+                }
             }
         }
         Value::Null => *code = stand_in,
@@ -5377,6 +5381,137 @@ impl Parser {
         }
     }
 
+    /// `@FR-R-Rebind` (U4, the extending literal) — a vector field written as the SAME field of
+    /// a by-value parameter extended, `S { f: p.f + [e], … }`, is written as that field copied
+    /// (`OpReplaceVector(buf.f, p.f)`) and then appended to (`OpAppendVector(buf.f, [e])` per
+    /// part).  On a fresh buffer that is the concatenation it was, without the temporary
+    /// vector; at a rebind site, where the buffer IS `p`'s record, the replace is the self-view
+    /// replace (`@FR-H-CopySelf`) and the parts are appended in place, so `path += p` grows
+    /// the path instead of copying it.  A part that reads the parameter is appended after the
+    /// field is written, which the scope pass reads as a write that consults the parameter and
+    /// declines at a rebind; on a fresh buffer the parameter is not written, so the part reads
+    /// what it read before.  `LOFT_NO_PARAM_COPY_BUFFER=1` keeps the concatenation.
+    fn split_extended_param_field(
+        &self,
+        bl: &mut crate::data::Block,
+        buf_var: u16,
+        params: &[u16],
+        replace: u32,
+        append: u32,
+        get_field: u32,
+    ) {
+        if crate::keys::param_copy_buffer_off() {
+            return;
+        }
+        let field_of = |v: &Value, var: u16| -> Option<(i32, Value)> {
+            match v.unspan() {
+                Value::Call(d, a)
+                    if *d == get_field
+                        && a.len() == 3
+                        && matches!(a[0].unspan(), Value::Var(x) if *x == var) =>
+                {
+                    match a[1].unspan() {
+                        Value::Int(off) => Some((*off, a[2].clone())),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        };
+        let mut out: Vec<Value> = Vec::with_capacity(bl.operators.len());
+        for op in std::mem::take(&mut bl.operators) {
+            let split = match op.unspan() {
+                Value::Call(d, args) if *d == replace && args.len() == 3 => {
+                    field_of(&args[0], buf_var).and_then(|(off, _)| {
+                        let Value::Block(cat) = args[1].unspan() else {
+                            return None;
+                        };
+                        let parts = Self::concat_parts(cat, append)?;
+                        let (first, rest) = parts.split_first()?;
+                        params
+                            .iter()
+                            .find(|&&p| field_of(first, p).is_some_and(|(o, _)| o == off))?;
+                        let mut ops = vec![Value::Call(
+                            replace,
+                            vec![args[0].clone(), first.clone(), args[2].clone()],
+                        )];
+                        for part in rest {
+                            // `[e, …]` of plain values is pushed onto the field, as `p.f += [e]`
+                            // is: no store of its own to mint and free.
+                            if let Some(pushes) = self.pushes_onto(part, &args[0]) {
+                                ops.extend(pushes);
+                                continue;
+                            }
+                            ops.push(Value::Call(
+                                append,
+                                vec![args[0].clone(), part.clone(), Value::Int(0)],
+                            ));
+                        }
+                        Some(ops)
+                    })
+                }
+                _ => None,
+            };
+            match split {
+                Some(ops) => out.extend(ops),
+                None => out.push(op),
+            }
+        }
+        bl.operators = out;
+    }
+
+    /// The pushes of a vector literal of plain values (`fresh_pure_vector`), each made onto
+    /// `dest` instead of the literal's own vector; `None` for any other value.
+    fn pushes_onto(&self, part: &Value, dest: &Value) -> Option<Vec<Value>> {
+        if !self.fresh_pure_vector(part) {
+            return None;
+        }
+        let Value::Block(bl) = part.unspan() else {
+            return None;
+        };
+        let mut out = Vec::new();
+        for op in &bl.operators {
+            if let Value::Call(d, a) = op.unspan()
+                && self.data.def(*d).name().starts_with("OpPush")
+                && !a.is_empty()
+            {
+                let mut a = a.clone();
+                a[0] = dest.clone();
+                out.push(Value::Call(*d, a));
+            }
+        }
+        Some(out)
+    }
+
+    /// The parts of a concatenation block, `{ OpDatabase(w); c = w.0; OpSetInt4(w, 0, 0);
+    /// OpAppendVector(c, part, 0)…; c }`, in order; `None` for any other block.
+    fn concat_parts(cat: &crate::data::Block, append: u32) -> Option<Vec<Value>> {
+        if cat.name != "Append Vector" {
+            return None;
+        }
+        let ops = &cat.operators;
+        let Some(Value::Var(c)) = ops.last().map(Value::unspan) else {
+            return None;
+        };
+        let mut parts = Vec::new();
+        for op in &ops[..ops.len() - 1] {
+            match op.unspan() {
+                Value::Call(d, a)
+                    if *d == append
+                        && a.len() == 3
+                        && matches!(a[0].unspan(), Value::Var(x) if x == c)
+                        && matches!(a[2].unspan(), Value::Int(0)) =>
+                {
+                    parts.push(a[1].clone());
+                }
+                Value::Set(x, _) if x == c => {}
+                Value::Call(..) if parts.is_empty() => {}
+                _ => return None,
+            }
+        }
+        (parts.len() >= 2).then_some(parts)
+    }
+
     /// `@FR-E-Record` — may the values of a literal built into a buffer be staged?  The rule
     /// reduces the base first, then each value in the order written; staging moves a value
     /// ahead of the base copy and of the values written before it.  Nothing can tell when
@@ -5395,11 +5530,43 @@ impl Parser {
             Value::Set(_, e) | Value::Return(e) => {
                 crate::same_read::pure_or_declared(&self.data, e)
             }
-            Value::Call(_, args) => args
-                .iter()
-                .all(|a| crate::same_read::pure_or_declared(&self.data, a)),
+            Value::Call(_, args) => args.iter().all(|a| {
+                crate::same_read::pure_or_declared(&self.data, a) || self.fresh_pure_vector(a)
+            }),
             v => is_guarded_mint(v),
         })
+    }
+
+    /// A vector literal of plain values, `[e, …]`: a store of its own, minted and filled by
+    /// pushes of plain computations.  Moved past a read it cannot be seen by it, nor see it,
+    /// so a literal holding one still stages (`literal_values_are_pure`).  Asked here and not
+    /// in `same_read`, whose callers also merge two equal reads into one: two literals are two
+    /// stores.
+    fn fresh_pure_vector(&self, v: &Value) -> bool {
+        let Value::Block(bl) = v.unspan() else {
+            return false;
+        };
+        if bl.name != "Vector" {
+            return false;
+        }
+        let Some((last, ops)) = bl.operators.split_last() else {
+            return false;
+        };
+        matches!(last.unspan(), Value::Var(_))
+            && ops.iter().all(|op| match op.unspan() {
+                Value::Set(_, e) => crate::same_read::pure_or_declared(&self.data, e),
+                Value::Call(d, args) => {
+                    let name = self.data.def(*d).name();
+                    (name == "OpDatabase"
+                        || name == "OpSetInt4"
+                        || name == "OpPreAllocVector"
+                        || name.starts_with("OpPush"))
+                        && args
+                            .iter()
+                            .all(|a| crate::same_read::pure_or_declared(&self.data, a))
+                }
+                _ => false,
+            })
     }
 
     /// `@FR-R-Rebind` — make an exit literal built into an OFFERED buffer correct when that
@@ -5481,6 +5648,7 @@ impl Parser {
                 replaced.insert(off);
             }
         }
+        self.split_extended_param_field(bl, buf_var, &params, replace, append, get_field);
         bl.operators.retain(|op| {
             !matches!(op.unspan(), Value::Call(d, args) if *d == set_int4
                 && args.len() == 3
@@ -10819,6 +10987,67 @@ impl Parser {
                 .any(|&d| d < self.vars.count() && self.vars.is_argument(d))
     }
 
+    /// `@FR-R-Rebind` (U4, the bind form) with `@FR-B-Copy` — the by-value record parameter
+    /// whose whole copy is local `v`'s one bind, `r = p`, when no statement after that bind reads
+    /// `p` and the body has no `return`.  Such a local may BE the return buffer: the bind lowers
+    /// as a copy into it ([`Self::copy_param_into_buffer`]), made once per call where it was
+    /// made twice (into the local, then into the buffer), and at `x = f(x)`, where the caller
+    /// hands `x`'s record as the buffer and as `p`, it is a copy onto itself
+    /// (`@FR-H-CopySelf`), so the writes after it land in place.  Nothing reads `p` after the
+    /// bind, so no read can see those writes.  `None` answers every other shape: a second
+    /// bind, a bind inside a branch or a loop, a source that is not a whole by-value parameter
+    /// of `v`'s own type, a later read of the parameter, an early exit.
+    /// `LOFT_NO_PARAM_COPY_BUFFER=1` answers `None`.
+    fn param_copy_bind(&self, v: u16, body: &[Value]) -> Option<u16> {
+        // Asked on the first pass, which decides the rename: on the second the renamed local is
+        // the buffer argument, and a local the first pass kept is not renamed late.
+        if crate::keys::param_copy_buffer_off()
+            || !self.first_pass
+            || v >= self.vars.count()
+            || self.vars.is_argument(v)
+        {
+            return None;
+        }
+        let Type::Reference(td, _) = self.vars.tp(v) else {
+            return None;
+        };
+        let td = *td;
+        let mut at: Option<(usize, u16)> = None;
+        for (i, s) in body.iter().enumerate() {
+            match s.unspan() {
+                Value::Set(x, val) if *x == v => {
+                    let Value::Var(p) = val.unspan() else {
+                        return None;
+                    };
+                    if at.is_some() {
+                        return None;
+                    }
+                    at = Some((i, *p));
+                }
+                other => {
+                    if other.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == v)) {
+                        return None;
+                    }
+                }
+            }
+        }
+        let (i, p) = at?;
+        if p >= self.vars.count() || !self.vars.is_argument(p) || self.is_hidden_param(p) {
+            return None;
+        }
+        if !matches!(self.vars.tp(p), Type::Reference(d, _) if *d == td) {
+            return None;
+        }
+        if body[i + 1..].iter().any(|s| s.reads_var(p))
+            || body
+                .iter()
+                .any(|s| s.any_node(&mut |n| matches!(n, Value::Return(_))))
+        {
+            return None;
+        }
+        Some(p)
+    }
+
     fn var_views_local(&self, v: u16) -> bool {
         let mut work: Vec<u16> = vec![v];
         let mut seen: std::collections::HashSet<u16> = work.iter().copied().collect();
@@ -13703,7 +13932,7 @@ impl Parser {
     /// name (the attr↔var coupling is by name), so the var is looked up
     /// through the attr's CURRENT name.  Returns None when the context
     /// has no hidden heap attr or its var is not in this fn's table.
-    fn return_buffer(&self) -> Option<(u16, u16)> {
+    pub(crate) fn return_buffer(&self) -> Option<(u16, u16)> {
         let def = self.data.def(self.context);
         let a_idx = def.hidden_return_buffer_attr()?;
         let a = &def.attributes()[a_idx];
@@ -14060,7 +14289,10 @@ impl Parser {
         // buffer alone: the returned store leaks (#355 fallout, the 93-vsort
         // suite leak).  `child_allocs` counts appends, so that vector carve-out
         // is the same false positive #677 hit on the attribute path above.
-        let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2;
+        // A local whose one bind copies a by-value parameter (`param_copy_bind`) is bound once
+        // by proof, so its child allocations are appends to its fields, not rebinds.
+        let copy_bind = ctx.site == RetSite::BlockTail && self.param_copy_bind(v, body).is_some();
+        let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
         if reassigned
             && !(!is_work_ref
                 && ctx.is_plain_fn
@@ -14177,9 +14409,12 @@ impl Parser {
         // conditional rebind to a fresh call (`code = if c { body } else { … }; if d { code = fresh(code) }`) types
         // the local with no dep while the path that skips it still answers the argument
         // (`Function::has_viewed_argument`).
+        // A local whose one bind COPIES a by-value parameter (`r = self`, `@FR-B-Copy`) views
+        // nothing once that copy is made in the buffer (`param_copy_bind`).
         let views_argument = (self.var_views_an_argument(v)
             || (self.vars.has_viewed_argument(v) && !self.vars.is_argument(v)))
-            && !self.vars.is_marked_vector_borrow(v);
+            && !self.vars.is_marked_vector_borrow(v)
+            && !copy_bind;
         // loft#1493 — a candidate may BE the return buffer only if it has the return's own
         // SHAPE.  `ls` is a BORROW list: it names the locals the tail's value is reached
         // THROUGH, and for a projection arm (`b.items`) that is the CONTAINER — a record.

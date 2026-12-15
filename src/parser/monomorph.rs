@@ -1257,6 +1257,30 @@ impl Parser {
                         vec![read, Value::Int(data.ordering_discriminant("Less"))],
                     );
                 }
+                // `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C204` — at a plain enum, `Ordered`'s `<` and
+                // `compare` are the order of its declaration: the variant numbers compared, as a
+                // `<` written on the enum itself is (`OpLtInt` over `OpConvIntFromEnum`).
+                if new_args.len() == 2
+                    && names_tv(d)
+                    && matches!(concrete.base(), Type::Enum(_, false, _))
+                    && crate::keys::enum_declared_order_enabled()
+                {
+                    let lt = Data::is_bound_stub_for(data.def(d).name(), "OpLt", 2);
+                    let cmp =
+                        Data::is_bound_stub_for(data.def(d).name(), &Data::op_key("compare"), 2);
+                    let int_cmp = data.find_op_method(u16::MAX, "compare", &crate::data::I32);
+                    let to_int = data.def_nr("OpConvIntFromEnum");
+                    if (lt || (cmp && int_cmp != u32::MAX)) && to_int != u32::MAX {
+                        let ords = new_args
+                            .into_iter()
+                            .map(|a| Value::Call(to_int, vec![a]))
+                            .collect();
+                        return Value::Call(
+                            if lt { data.def_nr("OpLtInt") } else { int_cmp },
+                            ords,
+                        );
+                    }
+                }
                 // Re-resolve call target if it references the type variable.
                 let new_d = Self::re_resolve_call(d, tv_nr, concrete, data);
                 // `(G-Sat-Eq)`, @C91 — a bound `==` over a type with no `OpEq` of its own is its

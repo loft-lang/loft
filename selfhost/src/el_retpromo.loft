@@ -477,7 +477,11 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   if !(el_types::base(ctx.ret) is TyVector) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null && vars.cap_names.contains(n) && buf_attr >= 0 {
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
   }
-  reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2;
+  // A local whose one bind copies a by-value parameter (`syn_param_copy_bind`) is bound once by
+  // proof: its child allocations are appends to its fields, and it views nothing once the copy
+  // is made in the buffer.
+  copy_bind = ctx.site == BLOCK_TAIL && syn_param_copy_bind(e, vars, ctx.body, v, n);
+  reassigned = el_ex_copy::child_allocs(e, vars, code, v) >= 2 && !copy_bind;
   if reassigned && !(!is_work_ref && ctx.is_plain_fn && ctx.site == BLOCK_TAIL && el_types::base(ctx.ret) is TyVector) {
     return says("SkipReassigned", -1);
   }
@@ -504,7 +508,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     bound_to_branch(code, v) || call_rebound_nested(e, vars, code, v, false) || bound_from_fresh_call(e, vars, code, v) || rebound_reading_itself(e, code, v)
   }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
-  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v);
+  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v) && !copy_bind;
   literal_backing = starts_with(ln, "__vdb_");
   vt = el_types::base(el_vars::tp(vars, v));
   // A candidate of another type than the return's is no buffer for it: a vector renamed onto a
@@ -878,6 +882,92 @@ fn assigns(e: el::El, n: integer, name: text, ops: vector<text>) -> integer {
     SLet { name: ln, e: lv } => if ln == name && lv != null && ops.contains("=") { lv! } else { -1 },
     _ => -1
   }
+}
+
+// `Parser::param_copy_bind` (`@FR-R-Rebind`, U4, the bind form, with `@FR-B-Copy`) over the first
+// pass's syntax: `name`'s one bind is `name = p`, the whole copy of a by-value parameter of its own
+// record type, no statement after it names `p`, and the body has no `return`.  Such a local may be
+// the return buffer, the bind a copy into it.  Asked on the first pass, which decides the rename.
+fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer, name: text) -> boolean {
+  if env_variable("LOFT_NO_PARAM_COPY_BUFFER") != null || !e.first_pass || body < 0 || v < 0 || vars.vars[v].argument {
+    return false;
+  }
+  td = match el_vars::tp(vars, v) { TyReference { n: d } => d, _ => -1 };
+  if td < 0 {
+    return false;
+  }
+  stmts: vector<integer> = match e.p.nodes[body] { SBlock { stmts: bs } => bs, _ => [] };
+  at = -1;
+  pn = "";
+  for st in stmts {
+    x = stmt_expr(e, st);
+    if x < 0 {
+      continue;
+    }
+    av = assigns(e, x, name, ["="]);
+    if av >= 0 {
+      if at >= 0 {
+        return false;
+      }
+      match e.p.nodes[av] {
+        SName { name: an, member } => { if member != "" { return false; } pn = an; },
+        _ => { return false; }
+      }
+      at = st#index;
+    } else if syn_assigns_name(e, x, name) {
+      return false;
+    }
+  }
+  if at < 0 || starts_with(pn, "__") {
+    return false;
+  }
+  p = el_vars::var(vars, pn);
+  if p < 0 || !vars.vars[p].argument {
+    return false;
+  }
+  same = match el_vars::tp(vars, p) { TyReference { n: d } => d == td, _ => false };
+  if !same {
+    return false;
+  }
+  for st in stmts {
+    if (st#index > at && el_ex_closure::mentions_name(e, st, pn)) || syn_has_return(e, st) {
+      return false;
+    }
+  }
+  true
+}
+
+// Does the syntax at `n` assign `name` (by any operator) anywhere?
+fn syn_assigns_name(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SAssign { target } => { if e.p.nodes[target] is SName && root_target(e, target) == name { return true; } },
+    SLet { name: ln } => { if ln == name { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if syn_assigns_name(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+fn root_target(e: el::El, t: integer) -> text {
+  match e.p.nodes[t] { SName { name: tn, member } => if member == "" { tn } else { "" }, _ => "" }
+}
+
+// Does the syntax at `n` hold a `return` anywhere?
+fn syn_has_return(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SJump { kind } => { if kind == "return" { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if syn_has_return(e, c) {
+      return true;
+    }
+  }
+  false
 }
 
 fn stmt_expr(e: el::El, n: integer) -> integer {

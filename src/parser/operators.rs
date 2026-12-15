@@ -2097,15 +2097,59 @@ impl Parser {
         let member = self.operator_compare(&[left_tp.clone(), right_tp.clone()], "<=>");
         let refused = member == Some(u32::MAX);
         let cmp = member.unwrap_or_else(|| self.data.find_op_method(u16::MAX, "compare", &left_tp));
+        // `@FR-Op-EnumNum`, `@FR-Op-Order`, `@C204` — a plain enum's order is its declaration:
+        // `a <=> b` is the comparison of the two variant numbers.
+        if cmp == u32::MAX
+            && !refused
+            && crate::keys::enum_declared_order_enabled()
+            && let (Type::Enum(l, false, _), Type::Enum(r, false, _)) =
+                (left_tp.base(), right_tp.base())
+            && l == r
+        {
+            let to_int = self.data.def_nr("OpConvIntFromEnum");
+            let int_cmp = self
+                .data
+                .find_op_method(u16::MAX, "compare", &crate::data::I32);
+            if to_int != u32::MAX && int_cmp != u32::MAX {
+                let int = self.data.def(int_cmp).attributes[0].typedef.clone();
+                let left = Value::Call(to_int, vec![code.clone()]);
+                let right = Value::Call(to_int, vec![right]);
+                let mut call = Value::Null;
+                let tp = self.call_nr(
+                    &mut call,
+                    int_cmp,
+                    &[left, right],
+                    &[int.clone(), int],
+                    true,
+                    &[],
+                    None,
+                );
+                *code = call;
+                return if tp.is_unknown() { answer } else { tp };
+            }
+        }
         if cmp == u32::MAX {
             if !self.first_pass && !refused {
                 let t = left_tp.base().source_name(&self.data);
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "`<=>` compares by `operator compare`, and `{t}` has none: declare \
-                     `operator compare(self: {t}, other: {t}) -> Ordering`"
-                );
+                if matches!(left_tp.base(), Type::Enum(_, false, _))
+                    && crate::keys::enum_declared_order_enabled()
+                {
+                    // `@FR-Op-EnumNum` — a plain enum's order is its own declaration's.
+                    let u = right_tp.base().source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`<=>` orders `{t}` by its declaration, against another `{t}`; the right \
+                         side is `{u}`"
+                    );
+                } else {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`<=>` compares by `operator compare`, and `{t}` has none: declare \
+                         `operator compare(self: {t}, other: {t}) -> Ordering`"
+                    );
+                }
             }
             *code = Value::Null;
             return answer;

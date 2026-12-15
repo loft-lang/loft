@@ -180,3 +180,7 @@ registered	tests/scripts	Cited on a `LOFT_*` switch's function, which the port d
 registered	tests/scripts/06-function.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/scripts/06-structs.loft	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	tests/use_analysis.rs	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-H-DropOnce	the port reads LOFT_NO_LITERAL_HOST_BINDS and LOFT_NO_MOVE_ONE_BUILD where the rule is enforced, not in a switch table	selfhost/src/scope_literal_host.loft
+registered	@FR-E-Asgn	the port reads LOFT_NO_REBOUND_PLACE_LIFT where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
+registered	@FR-E-Left	the port reads LOFT_NO_OPERAND_LINK_WRITE and LOFT_NO_OPERAND_HEAP_COPY where the rule is enforced, not in a switch table	selfhost/src/scope_args.loft
+registered	@FR-Op-EnumNum	the port reads LOFT_NO_ENUM_DECLARED_ORDER where the rule is enforced, not in a switch table	selfhost/src/el_ex_base.loft

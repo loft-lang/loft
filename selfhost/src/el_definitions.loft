@@ -2963,12 +2963,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // is delivered through a last, hidden `__retbuf` parameter of the result's base type.
     // A template whose result depends on its variable takes no buffer: its instances decide
     // their own delivery (`generic_return_promotable`).
-    // A lambda's is reserved between the passes (`reserve_late_return_buffers`).
-    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base` peels the `?` for the buffer,
-    // loft#938; `buffered_payload`); a nullable vector's delivery is not carried: refused by name.
+    // A lambda's is reserved between the passes (`reserve_late_return_buffers`), and so is a
+    // hoisted default's: Rust's `default_value_fn` registers it with `add_made_fn`, which
+    // reserves none.
+    // A `τ?` result is delivered as `τ`'s is (`ret_promo_base`, `buffered_payload`); a nullable
+    // vector's delivery is not carried: refused by name.
     rp = match rt { TyOptional { inner } => inner, _ => rt };
-    dflt_boxed_tuple = (made && starts_with(name, "__dflt_")) && match el_types::base(rp) { TyReference { n: drn } => starts_with(el::def(e, drn).name, "__tuple<"), _ => false };
-    if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && starts_with(name, "__lambda_")) && !dflt_boxed_tuple {
+    if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && (starts_with(name, "__lambda_") || starts_with(name, "__dflt_"))) {
       d = e.context;
       a = el::attribute("__retbuf", el_types::without_deps(rp));
       a.hidden = true;

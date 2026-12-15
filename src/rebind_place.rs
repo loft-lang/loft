@@ -604,6 +604,9 @@ fn callee_safe(
     let Value::Block(body) = callee.code().unspan() else {
         return Err("the callee's body is not a block");
     };
+    if let Some((at, q)) = param_copy(data, f, buf_var) {
+        param_copy_ok(vars, body, buf_var, p_var, at, q)?;
+    }
     let cx = Cx {
         data,
         database,
@@ -659,6 +662,49 @@ fn callee_safe(
     Ok(())
 }
 
+/// The bind form's own half of `callee_safe`: a buffer whose one bind copies parameter `q`
+/// into it (`param_copy`, at statement `at`) is the parameter's record at a rebind site, so
+/// the copy must be of the parameter that receives the local, nothing before it may name the
+/// buffer (its entry alias aside), and nothing after it may read the parameter or a view of
+/// it: such a read would see the writes the body makes to the buffer.
+fn param_copy_ok(
+    vars: &Function,
+    body: &Block,
+    buf: u16,
+    p: u16,
+    at: usize,
+    q: u16,
+) -> Result<(), &'static str> {
+    if p == u16::MAX || q != p {
+        return Err("the buffer's bind copies another parameter than the one receiving the local");
+    }
+    let alias = |s: &Value| {
+        matches!(s.unspan(), Value::Set(w, val) if vars.is_compiler_generated(*w)
+            && matches!(val.unspan(), Value::Call(_, a)
+                if matches!(a.first().map(Value::unspan), Some(Value::Var(b)) if *b == buf)))
+    };
+    if body.operators[..at - 1]
+        .iter()
+        .any(|s| s.reads_var(buf) && !alias(s))
+    {
+        return Err("the buffer is named before its bind copies the parameter into it");
+    }
+    let mut read_after = false;
+    for s in &body.operators[at + 1..] {
+        s.walk(&mut |n| {
+            if let Some(w) = n.var_named_here()
+                && (w == p || (w < vars.count() && views_var(vars, w, p)))
+            {
+                read_after = true;
+            }
+        });
+    }
+    if read_after {
+        return Err("the parameter is read after its copy into the buffer");
+    }
+    Ok(())
+}
+
 /// How many chain callees deep `callee_safe` follows before it declines.
 const MAX_CHAIN_DEPTH: u8 = 4;
 
@@ -668,7 +714,17 @@ const MAX_CHAIN_DEPTH: u8 = 4;
 /// are not exits.
 fn buffer_var(data: &Data, f: u32) -> Option<u16> {
     let def = data.def(f);
-    let name = def.attributes()[def.hidden_return_buffer_attr()?].label();
+    let attr = &def.attributes()[def.hidden_return_buffer_attr()?];
+    let name = attr.label();
+    if !name.starts_with("__") {
+        // A named local the buffer was promoted onto: admitted where its one bind copies a
+        // parameter into it (`param_copy`); `callee_safe` judges the rest.
+        let v = def.variables().var(attr.var_name());
+        return (v != u16::MAX
+            && def.variables().is_argument(v)
+            && param_copy(data, f, v).is_some())
+        .then_some(v);
+    }
     if name != "__retbuf" && (!name.starts_with("__ref_") || name.starts_with("__ref_p2_")) {
         return None;
     }
@@ -676,6 +732,67 @@ fn buffer_var(data: &Data, f: u32) -> Option<u16> {
     let v = vars.var(VarName::made(name));
     (v != u16::MAX && vars.is_argument(v) && (name == "__retbuf" || vars.is_compiler_generated(v)))
         .then_some(v)
+}
+
+/// `@FR-R-Rebind` (U4, the bind form) — where `f`'s buffer `buf` is a named local whose one bind
+/// copies a parameter into it (`r = p`, built in the buffer by the parser's `param_copy_bind`):
+/// the index of that copy among the body's statements and the parameter copied.  The copy
+/// follows the buffer's guarded mint, so at a rebind site, where the buffer is the
+/// parameter's record, neither does anything (`@FR-H-CopySelf`).
+fn param_copy(data: &Data, f: u32, buf: u16) -> Option<(usize, u16)> {
+    let Value::Block(body) = data.def(f).code().unspan() else {
+        return None;
+    };
+    let ops = &body.operators;
+    (1..ops.len()).find_map(|i| {
+        if !is_guarded_mint(data, &ops[i - 1], buf) {
+            return None;
+        }
+        let Value::Call(d, args) = ops[i].unspan() else {
+            return None;
+        };
+        if data.def(*d).name() != "OpCopyRecord"
+            || !matches!(args.get(1).map(Value::unspan), Some(Value::Var(b)) if *b == buf)
+        {
+            return None;
+        }
+        match args.first().map(Value::unspan) {
+            Some(Value::Var(q)) => Some((i, *q)),
+            _ => None,
+        }
+    })
+}
+
+/// `if <present> { null } else { OpDatabase(buf, …) }` (either arm order): the buffer's mint
+/// where no record was handed in.
+fn is_guarded_mint(data: &Data, v: &Value, buf: u16) -> bool {
+    let Value::If(_, then_arm, else_arm) = v.unspan() else {
+        return false;
+    };
+    let is_mint = |v: &Value| {
+        matches!(v.unspan(), Value::Call(d, args)
+            if data.def(*d).name() == "OpDatabase"
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == buf))
+    };
+    (is_mint(else_arm) && matches!(then_arm.unspan(), Value::Null))
+        || (is_mint(then_arm) && matches!(else_arm.unspan(), Value::Null))
+}
+
+/// Does `w` view `p`, through any number of deps?
+fn views_var(func: &Function, w: u16, p: u16) -> bool {
+    let mut seen: HashSet<u16> = HashSet::new();
+    let mut stack = vec![w];
+    while let Some(v) = stack.pop() {
+        for d in func.tp(v).depend() {
+            if d == p {
+                return true;
+            }
+            if d < func.count() && seen.insert(d) {
+                stack.push(d);
+            }
+        }
+    }
+    false
 }
 
 /// A loft-bodied function, not a lambda.
@@ -1212,16 +1329,7 @@ impl Cx<'_> {
     /// arm order): it mints only where no record was handed in, so at a rebind site, where the
     /// buffer IS the parameter's record, it does nothing.
     fn guarded_mint(&self, v: &Value) -> bool {
-        let Value::If(_, then_arm, else_arm) = v.unspan() else {
-            return false;
-        };
-        let is_mint = |v: &Value| {
-            matches!(v.unspan(), Value::Call(d, args)
-                if self.data.def(*d).name() == "OpDatabase"
-                && matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == self.buf_var))
-        };
-        (is_mint(else_arm) && matches!(then_arm.unspan(), Value::Null))
-            || (is_mint(then_arm) && matches!(else_arm.unspan(), Value::Null))
+        is_guarded_mint(self.data, v, self.buf_var)
     }
 
     /// A write that replaces the buffer's whole record where the buffer may be the parameter's:

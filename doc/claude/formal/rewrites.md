@@ -180,7 +180,7 @@ below is one of those events ruled out over the binding's live range.
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
 | `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
-| `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST` |
+| `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST`; `LOFT_NO_LITERAL_HOST_BINDS` and `LOFT_NO_MOVE_ONE_BUILD` admit a local bound more than once (`@FR-H-DropOnce`) |
 | `(R-Place)` | the copy of a call's result into its one owning destination | the result has one owning destination on every path that keeps it, so it is built in that destination's store | `LOFT_NO_PLACE_RESULT` |
 | `(R-InPlaceLiteral)` | the temporary a record literal is built in before it is copied into an existing place | every field is evaluated before the first write, and the old value's heap is released before its slot is reused | `LOFT_NO_ELEMENT_IN_PLACE`, `LOFT_NO_CHILD_LITERAL`, `LOFT_NO_KEYED_IN_PLACE` |
 | `(R-MoveChild)` | the copy of a surviving subtree into a fresh record (`h.f = h.f.g`) | the subtree lay inside the record the write replaces, which nothing reads afterwards | `LOFT_NO_MOVE_CHILD` |
@@ -5937,7 +5937,19 @@ answered here rather than decided in the code.
                  R-MoveLast delivers it — a relocation where the stores are one, the
                  deep copy where they are not — after the old field's owned heap is
                  released (H-ClearRelease); an exit `return d` answers the buffer
-                 itself and moves nothing.  A branch exit is judged arm by arm, each arm
+                 itself and moves nothing.  A local whose one bind, at the body's top
+                 level, is the whole copy of d (`r = d; r.log += [e]; r`, B-Copy) and
+                 that the body answers is built in the buffer at every call: the copy is
+                 made once, and at a rebind it is the record copied onto itself
+                 (H-CopySelf), so the writes to r are writes to x's record.  It is
+                 admitted where nothing after that bind reads d or a view of d, which
+                 would read those writes, and where d is the parameter that receives x.
+                 A literal's vector field written as the same field of d extended,
+                 `f: d.f + [e] + …`, is written as d.f copied into the field and each
+                 part appended (a vector literal of plain values pushed): at a rebind the
+                 copy is the field onto itself and the parts land in place.  A part that
+                 reads d is a write that consults it, and declines.
+                 A branch exit is judged arm by arm, each arm
                  one of these exits, however it is spelled: a tail `if c { d } else
                  { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c
                  { return d; }` before a tail literal (F-Ret: the literal arm builds

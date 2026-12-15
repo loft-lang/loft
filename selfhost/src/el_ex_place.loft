@@ -3148,14 +3148,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (`a += a` appends the vector to itself — `OpAppendVector(a, a, <row>)`, which reads its
-    // length first.  A concatenation is a value built apart (`@FR-E-Asgn-Compound`,
-    // `@FR-Col-Concat`): `a += a + [7]` reads `a` whole before the append.  Any other value
-    // reading it is not carried.)
-    fresh_concat = match el_ir::unspan(x.code) { NdBlock { block: xb } => xb[0].name == "Append Vector", _ => false };
-    if el_ir::reads_var(x.code, v) && el_ir::unspan(x.code) != ir::NdVar { n: v } && !el_ex_call::buffered_loft_call(e, x.code) && !fresh_concat {
-      el::refuse(e, "a vector appended a value that reads it");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
+    // length first.  A value that reads or writes `a` is appended as it stands: where it writes
+    // `a`, the scope pass reads the old contents first (`@FR-E-Asgn-Compound`,
+    // `scope_args::read_compound_place_first`).)
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }

@@ -982,13 +982,41 @@ pub fn forward_field_type(e: el::El, ft: ir::TypeT) -> ir::TypeT {
 // one (`shared`), whose spelling then names it — and each sub-pattern a `field_sub` test.  The
 // names it binds keep what they named before, for the arm's end.
 #long "inherited"
+// `parse_match`'s plain-struct check (`@FR-P-Point` × `@FR-F-Surface`): does the pattern's name —
+// `name`, or `name::member`, a library's qualifier and its struct — reach the subject's struct
+// `pd`?  A pattern that does not is reported on the second pass as Rust reports it: an unknown
+// qualifier (once, the arm then read as `pd`'s), a bare name only a bare `use` provides with the
+// import cure, else the mismatch naming the pattern as written.
+fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text) -> boolean {
+  if member != "" && !el::use_exists(e, name) {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "Unknown library '{name}'");
+    }
+    return true;
+  }
+  named = el::qualified_def(e, name, member);
+  if named == pd {
+    return true;
+  }
+  if !e.first_pass {
+    q = if named < 0 && member == "" { el_diag::bare_use_provider(e, name) } else { "" };
+    if q != "" {
+      el::diag_error(e, e.at, "Undefined type {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
+    } else {
+      written = if member == "" { name } else { "{name}::{member}" };
+      el::diag_error(e, e.at, "'{written}' does not match struct type {el::def(e, pd).name}");
+    }
+  }
+  false
+}
+
 pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn: integer, shared: vector<el_vars::VarName>) -> el_ex_match::SAlt? {
   r = el_ex_match::SAlt { binds: [], conds: [], names: [] };
   if e.first_pass && pd > 0 && el::def(e, pd).def_type == el::DT_UNKNOWN {
     match e.p.nodes[pn] {
       PWild => { return r; },
       PName { name, member, fields: _ } => {
-        if member != "" || name != el::def(e, pd).name {
+        if (if member == "" { name } else { member }) != el::def(e, pd).name {
           el::refuse(e, "a struct pattern of another type than the subject");
           return null;
         }
@@ -1003,8 +1031,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   match e.p.nodes[pn] {
     PWild => {},
     PName { name, member, fields } => {
-      if member != "" || name != el::def(e, pd).name {
-        el::refuse(e, "a struct pattern of another type than the subject");
+      if !struct_pattern_names(e, pd, name, member) {
         return null;
       }
       for f in fields {

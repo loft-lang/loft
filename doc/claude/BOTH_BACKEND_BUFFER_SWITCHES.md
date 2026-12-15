@@ -343,3 +343,16 @@ caller 150 more per call, which the scope pass pays for.  The pool is disjoint f
 that hold data across a call.  The bisect step between the rewrite and the pool: a wrong
 value that goes away here and not under `LOFT_NO_WORK_BUFFER` is two buffers of one frame
 sharing a store they must not.
+
+**`LOFT_NO_PARAM_COPY_BUFFER=1`** (`@FR-R-Rebind`, `@FR-B-Copy`, default-ON, parse time, BOTH
+backends) gives a returned local whose one bind copies a by-value parameter
+(`r = self; r.tags += [t]; r`) a store of its own again, copied into the return buffer at the
+exit.  By default that local IS the return buffer: the bind keeps the record the caller offers
+(minting one where it offers none) and copies the parameter into it, so a plain call copies
+the record once instead of twice, and at `x = f(x)` the copy is onto itself and the writes land
+in `x`'s record (`LOFT_TRACE_REBIND=1` names the admission, or the decline: the parameter or a
+view of it read after the copy, a copy of another parameter than the one receiving `x`).  The
+first bisect step for a wrong field or a leak out of such a callee.  The same switch keeps a
+literal's vector field written as a parameter's same field extended (`S { f: p.f + [e], … }`)
+as the concatenation it was; by default it is written as `p.f` copied in and each part appended,
+the parts of plain values pushed, which a rebind admits as an append in place.

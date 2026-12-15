@@ -201,6 +201,36 @@ const PLACE_PROJECTIONS: &[&str] = &[
     "OpGetField",
 ];
 
+/// The variable a place's projection chain starts at (`v` in `OpGetVector(OpGetField(v, …), …)`),
+/// `None` for a place rooted anywhere else (a call's result, a block).
+fn place_root(place: &Value, data: &Data) -> Option<u16> {
+    match place.unspan() {
+        Value::Var(v) => Some(*v),
+        Value::Call(d, args)
+            if (*d as usize) < data.definitions.len()
+                && PLACE_PROJECTIONS.contains(&data.def(*d).name()) =>
+        {
+            place_root(args.first()?, data)
+        }
+        _ => None,
+    }
+}
+
+/// A literal operand: its value is the same wherever it is evaluated.
+fn is_literal(v: &Value) -> bool {
+    matches!(
+        v.unspan(),
+        Value::Null
+            | Value::Int(_)
+            | Value::Long(_)
+            | Value::Float(_)
+            | Value::Single(_)
+            | Value::Boolean(_)
+            | Value::Enum(..)
+            | Value::Text(_)
+    )
+}
+
 /// `@FR-E-Asgn` — is argument `arg_idx` of `outer_call` the PLACE of a write?  The
 /// place reduces to a location in the live store, so an element copy taken for `@FR-E-Left`
 /// (`copy_written_vector_operands`, which reads an operand's CONTENTS) must not stand in for
@@ -867,10 +897,29 @@ impl Scopes<'_> {
         if !preamble.is_empty() && ls.len() == args.len() {
             hoisted_from.resize(args.len(), 0);
             hoisted_from.push(preamble.len());
-            self.keep_operand_order(&mut preamble, &hoisted_from, &mut ls, function, data);
+            self.keep_operand_order(
+                outer_call,
+                &mut preamble,
+                &hoisted_from,
+                &mut ls,
+                function,
+                data,
+            );
         }
         if outer_call != u32::MAX && ls.len() == args.len() {
             self.copy_written_text_operands(outer_call, &mut preamble, &mut ls, function, data);
+            for j in 0..ls.len().saturating_sub(1) {
+                let (head, later) = ls.split_at_mut(j + 1);
+                self.copy_heap_operand(
+                    outer_call,
+                    j,
+                    &mut head[j],
+                    later,
+                    &mut preamble,
+                    function,
+                    data,
+                );
+            }
             if !is_place {
                 self.copy_written_vector_operands(
                     outer_call,
@@ -880,6 +929,15 @@ impl Scopes<'_> {
                     data,
                 );
             }
+            self.lift_rebound_place(outer_call, &mut preamble, &mut ls, function, data);
+            self.read_compound_place_first(
+                outer_call,
+                &mut preamble,
+                &mut ls,
+                &mut postamble,
+                function,
+                data,
+            );
         }
         // loft#2319 — a lift whose store this call consumes (the `0x8000` move frees it inside
         // the op) names a freed store once the call returns.  Read back as null after the call,
@@ -958,6 +1016,7 @@ impl Scopes<'_> {
     /// expression is never written a second time.
     fn keep_operand_order(
         &mut self,
+        callee: u32,
         preamble: &mut Vec<Value>,
         hoisted_from: &[usize],
         ls: &mut [Value],
@@ -977,7 +1036,17 @@ impl Scopes<'_> {
             let ops = &hoisted[hoisted_from[i]..hoisted_from[i + 1]];
             if evaluates(ops) {
                 for j in 0..i {
-                    if kept[j] || Self::reads_no_state(&ls[j], ops, function, data) {
+                    if kept[j] {
+                        continue;
+                    }
+                    // A struct or vector operand a hoisted writer changes: `reads_no_state`
+                    // answers yes for every heap operand, which no value temp can hold.
+                    if self.copy_heap_operand(callee, j, &mut ls[j], ops, preamble, function, data)
+                    {
+                        kept[j] = true;
+                        continue;
+                    }
+                    if Self::reads_no_state(&ls[j], ops, function, data) {
                         continue;
                     }
                     kept[j] = true;
@@ -988,32 +1057,222 @@ impl Scopes<'_> {
                         // can hold, but its INDEX is a value: evaluated into a temp here, the
                         // place keeps its turn ahead of the hoisted operations
                         // (`vi[at(c, 2)] = box(c, h).n` ran the right side's lifted call first).
-                        self.lift_place_indices(&mut ls[j], preamble, function, data);
+                        self.lift_place_indices(&mut ls[j], preamble, function, data, false);
                         continue;
                     };
-                    self.lift_counter += 1;
-                    let name = format!("__lift_{}", self.lift_counter);
-                    let tmp = function.add_temp_var(&name, &tp);
-                    self.var_scope.insert(tmp, self.scope);
-                    self.var_order.push(tmp);
-                    // The temp is bound where the operand stood — inside an `&&`'s right side,
-                    // an `if` arm — but released at its scope's end on every path, so its slot
-                    // is initialised in the prologue as the other lifts' are: a text to "", a
-                    // reference to null (loft#2600: a text lift in a short-circuited operand
-                    // freed whatever an earlier frame left in its slot).
-                    match tp.base() {
-                        Type::Text(_) => self.lift_texts.push(tmp),
-                        Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _) => {
-                            self.lift_decl_depth.insert(tmp, self.loops.len());
-                            self.lift_vars.push(tmp);
-                        }
-                        _ => {}
-                    }
+                    let tmp = self.new_value_lift(function, &tp);
                     let operand = std::mem::replace(&mut ls[j], Value::Var(tmp));
                     preamble.push(v_set(tmp, operand));
                 }
             }
             preamble.extend(ops.iter().cloned());
+        }
+    }
+
+    /// `@FR-E-Left` for a struct or vector operand read by value (its parameter is no `&`): is
+    /// operand `j` of `callee` taken into a copy of its own before `writers`, the operands
+    /// evaluated after it, run?  For an OPERATOR — a content comparison (`OpEqContent`,
+    /// `OpNeContent`) or a written `operator` — an operand is a value (C24-R1): it is copied
+    /// where a writer changes it (`writes_vector`, or a re-mint of its store), so
+    /// `v == step(v)` compares the vector as it was (@PLN236 P15 `alias/b05`, `b14`).  For a
+    /// CALL the parameter shares the caller's store (`@FR-F-ParamHeap`), and a write through it
+    /// is seen; only a REBIND of a struct is not a write to that store — a plain name rebinds
+    /// (P4-R1) — and a struct rebind re-mints the variable's store in place, so the operand is
+    /// copied where a writer rebinds it: `seep(p, { p = P { … }; 1 })` hands over the old
+    /// record (@PLN236 P15-D6).  The copy is a fresh store freed at scope exit as every lift
+    /// is; a vector the program never minted a `main_vector<T>` for stays in place.
+    /// `LOFT_NO_OPERAND_HEAP_COPY=1` copies none.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_heap_operand(
+        &mut self,
+        callee: u32,
+        j: usize,
+        operand: &mut Value,
+        writers: &[Value],
+        preamble: &mut Vec<Value>,
+        function: &mut Function,
+        data: &Data,
+    ) -> bool {
+        if callee == u32::MAX
+            || (callee as usize) >= data.definitions.len()
+            || writers.is_empty()
+            || !crate::keys::operand_heap_copy_enabled()
+        {
+            return false;
+        }
+        let def = data.def(callee);
+        let operator = matches!(def.name(), "OpEqContent" | "OpNeContent") || def.operator_form();
+        if !operator && def.name().starts_with("Op") {
+            return false;
+        }
+        if def
+            .attributes
+            .get(j)
+            .is_none_or(|p| matches!(p.typedef.base(), Type::RefVar(_)))
+        {
+            return false;
+        }
+        let Some(root) = place_root(operand, data) else {
+            return false;
+        };
+        let remints = |w: &Value| {
+            w.any_node(&mut |n| {
+                matches!(n, Value::Call(d, a) if data.def(*d).name() == "OpDatabase"
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(y)) if *y == root))
+            })
+        };
+        let rebinds = |w: &Value| {
+            w.any_node(&mut |n| matches!(n, Value::Set(y, v) if *y == root && !matches!(v.unspan(), Value::Null)))
+        };
+        let Some(tp) = Self::operand_raw_type(operand, function, data) else {
+            return false;
+        };
+        match tp.peel_link() {
+            Type::Vector(elem, _) if operator => {
+                if !writers
+                    .iter()
+                    .any(|w| writes_vector(w, root, data) || remints(w))
+                {
+                    return false;
+                }
+                let elem = elem.as_ref().clone();
+                let elem_def = data.type_def_nr(&elem);
+                if elem_def == u32::MAX {
+                    return false;
+                }
+                let kt = Value::Int(i32::from(data.def(elem_def).known_type()));
+                match self.copy_vector_into_lift(
+                    operand.clone(),
+                    &elem,
+                    kt,
+                    preamble,
+                    function,
+                    data,
+                ) {
+                    Some(field) => {
+                        *operand = field;
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Type::Reference(d, _) => {
+                let written = |w: &Value| {
+                    remints(w) || rebinds(w) || (operator && writes_vector(w, root, data))
+                };
+                if !writers.iter().any(written) {
+                    return false;
+                }
+                let d = *d;
+                let kt = Value::Int(i32::from(data.def(d).known_type()));
+                let tmp = self.new_lift_var(function, &Type::Reference(d, Deps::none()));
+                preamble.push(Value::Call(
+                    data.def_nr("OpDatabase"),
+                    vec![Value::Var(tmp), kt.clone()],
+                ));
+                preamble.push(Value::Call(
+                    data.def_nr("OpCopyRecord"),
+                    vec![operand.clone(), Value::Var(tmp), kt],
+                ));
+                *operand = Value::Var(tmp);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The variables whose write changes what text operand `x` reads: `x`, and for a `&text`
+    /// link the place it reads — a local link's dependencies (`r = &s` reads `s`), and for a
+    /// `&text` PARAMETER every `&` parameter of the function, the names through which the
+    /// caller's place is reachable here (`f(s, s)` hands one place in as two).  A read through
+    /// a link by value is a read of that place, so `see(r, wt(s))` copies `r` first
+    /// (`@FR-E-Left`, @PLN236 P15-D4).  `LOFT_NO_OPERAND_LINK_WRITE=1` answers `x` alone.
+    fn names_of_text(x: u16, function: &Function) -> Vec<u16> {
+        let mut names = vec![x];
+        if !crate::keys::operand_link_write_enabled()
+            || !matches!(function.tp(x).base(), Type::RefVar(_))
+        {
+            return names;
+        }
+        names.extend(function.tp(x).depend());
+        if function.is_argument(x) {
+            names.extend((0..function.count()).filter(|&p| {
+                p != x
+                    && function.is_argument(p)
+                    && matches!(function.tp(p).base(), Type::RefVar(_))
+            }));
+        }
+        names
+    }
+
+    /// A temp that holds an operand's value where it was evaluated ahead of its call.  The temp
+    /// is bound where the operand stood — inside an `&&`'s right side, an `if` arm — but
+    /// released at its scope's end on every path, so its slot is initialised in the prologue as
+    /// the other lifts' are: a text to "", a reference to null (loft#2600: a text lift in a
+    /// short-circuited operand freed whatever an earlier frame left in its slot).
+    fn new_value_lift(&mut self, function: &mut Function, tp: &Type) -> u16 {
+        self.lift_counter += 1;
+        let name = format!("__lift_{}", self.lift_counter);
+        let tmp = function.add_temp_var(&name, tp);
+        self.var_scope.insert(tmp, self.scope);
+        self.var_order.push(tmp);
+        match tp.base() {
+            Type::Text(_) => self.lift_texts.push(tmp),
+            Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _) => {
+                self.lift_decl_depth.insert(tmp, self.loops.len());
+                self.lift_vars.push(tmp);
+            }
+            _ => {}
+        }
+        tmp
+    }
+
+    /// `@FR-E-Asgn` — a write reduces its place's ADDRESSING first (each index), then its right
+    /// side, and stores into what the place's root names at the write.  The element call that
+    /// is the write's place (`OpGetVector(v, size, i)`, through further projections to the root
+    /// `v`) is a reference taken where it stands, so a right side that BINDS the root — a plain
+    /// `v = [9, 9]` gives the vector a store of its own — left the write in the store `v` held
+    /// before: `v[0] = { v = [9, 9]; 5 }` answered `[9,9]` (@PLN236 P15-D2).  Where a later
+    /// operand binds the root, each index that is no literal and then each later operand are
+    /// evaluated into temps, in source order, and the place is reduced at the write.  A root
+    /// written in place instead (a struct, a `&` parameter, an append) pays only the temps.  A
+    /// later operand no temp can hold (a record, passed by reference) stays where it is: it is
+    /// copied in by its own op, which reads the place after it.
+    /// `LOFT_NO_REBOUND_PLACE_LIFT=1` leaves the place where it stands.
+    fn lift_rebound_place(
+        &mut self,
+        callee: u32,
+        preamble: &mut Vec<Value>,
+        ls: &mut [Value],
+        function: &mut Function,
+        data: &Data,
+    ) {
+        if ls.len() < 2
+            || (callee as usize) >= data.definitions.len()
+            || !data.def(callee).name().starts_with("OpSet")
+            || !crate::keys::rebound_place_lift_enabled()
+        {
+            return;
+        }
+        let Some(root) = place_root(&ls[0], data) else {
+            return;
+        };
+        let binds_root =
+            |v: &Value| v.any_node(&mut |n| matches!(n, Value::Set(w, _) if *w == root));
+        if !ls[1..].iter().any(binds_root) {
+            return;
+        }
+        self.lift_place_indices(&mut ls[0], preamble, function, data, true);
+        for operand in ls.iter_mut().skip(1) {
+            if is_literal(operand) {
+                continue;
+            }
+            let Some(tp) = Self::operand_value_type(operand, function, data) else {
+                continue;
+            };
+            let tmp = self.new_value_lift(function, &tp);
+            let value = std::mem::replace(operand, Value::Var(tmp));
+            preamble.push(v_set(tmp, value));
         }
     }
 
@@ -1068,9 +1327,13 @@ impl Scopes<'_> {
                 .iter()
                 .enumerate()
                 .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
+            let names = Self::names_of_text(x, function);
             if !by_value
                 || !text_var
-                || !(linked_before || ls[j + 1..].iter().any(|later| writes_var(later, x, data)))
+                || !(linked_before
+                    || ls[j + 1..]
+                        .iter()
+                        .any(|later| names.iter().any(|&n| writes_var(later, n, data))))
             {
                 continue;
             }
@@ -1120,11 +1383,37 @@ impl Scopes<'_> {
         if !ls[1..].iter().any(|later| writes_vector(later, x, data)) {
             return;
         }
-        let wrapper = data.def_nr(&data.vector_wrapper_name(&elem));
-        let vec_def = data.def_nr(&Type::Vector(Box::new(elem.clone()), Deps::none()).name(data));
         let elem_def = data.type_def_nr(&elem);
-        if [wrapper, vec_def, elem_def].contains(&u32::MAX) {
+        if elem_def == u32::MAX {
             return;
+        }
+        let tp = Value::Int(i32::from(data.def(elem_def).known_type()));
+        if let Some(field) =
+            self.copy_vector_into_lift(Value::Var(x), &elem, tp, preamble, function, data)
+        {
+            ls[0] = field;
+        }
+    }
+
+    /// A vector's CONTENTS taken into a store of its own: a `__lift_N` minted as the element
+    /// type's `main_vector<T>` record (freed at scope exit as every lift is) and `src` copied
+    /// in (`OpAppendVector`, as `u = v` copies), pushed on `preamble`.  Answers the vector field
+    /// of the copy, `None` when the program has no `main_vector<T>` for the element type (no
+    /// vector of it was ever minted) — the caller then leaves its operand as it was.  `tp` is
+    /// the element's record type as the append ops take it.
+    fn copy_vector_into_lift(
+        &mut self,
+        src: Value,
+        elem: &Type,
+        tp: Value,
+        preamble: &mut Vec<Value>,
+        function: &mut Function,
+        data: &Data,
+    ) -> Option<Value> {
+        let wrapper = data.def_nr(&data.vector_wrapper_name(elem));
+        let vec_def = data.def_nr(&Type::Vector(Box::new(elem.clone()), Deps::none()).name(data));
+        if [wrapper, vec_def].contains(&u32::MAX) {
+            return None;
         }
         let known = |d: u32| Value::Int(i32::from(data.def(d).known_type()));
         let tmp = self.new_lift_var(function, &Type::Reference(wrapper, Deps::none()));
@@ -1142,9 +1431,102 @@ impl Scopes<'_> {
         ));
         preamble.push(Value::Call(
             data.def_nr("OpAppendVector"),
-            vec![field.clone(), Value::Var(x), known(elem_def)],
+            vec![field.clone(), src, tp],
         ));
-        ls[0] = field;
+        Some(field)
+    }
+
+    /// `@FR-E-Asgn-Compound` for a text or vector append: `place += e` reads the place's value,
+    /// then reduces `e`, then writes the place.  The append ops read their place when they run,
+    /// after `e`, so a right side that WRITES the place's root — rebinds it, appends to it,
+    /// hands it to a `&` — had its write kept and the old value lost: `s += { s = "X"; "y" }`
+    /// answered `Xy`, `v += { v = [9]; [4] }` answered `[9,4]` (@PLN236 P15-D3).  A text
+    /// variable takes its value into a temp first, then the right side into another, and is
+    /// set back to its value before the append.  A vector place has its indices lifted, its
+    /// contents copied into a store of its own ([`Self::copy_vector_into_lift`]), the right
+    /// side appended to the copy, and after the call the place — reduced at the write, as
+    /// `(E-Asgn)` reduces it — cleared and given the copy.  A right side that only reads the
+    /// place (`v += v`, `s += len(s)`) pays nothing.  A text field or element is a temp already
+    /// (`assign_var_nr`).  `LOFT_NO_COMPOUND_OLD_VALUE=1` leaves every append as it is.
+    fn read_compound_place_first(
+        &mut self,
+        callee: u32,
+        preamble: &mut Vec<Value>,
+        ls: &mut [Value],
+        postamble: &mut Vec<Value>,
+        function: &mut Function,
+        data: &Data,
+    ) {
+        if ls.len() < 2
+            || (callee as usize) >= data.definitions.len()
+            || !crate::keys::compound_old_value_enabled()
+        {
+            return;
+        }
+        match data.def(callee).name() {
+            "OpAppendText" | "OpAppendStackText" => {
+                let Value::Var(x) = ls[0].unspan() else {
+                    return;
+                };
+                let x = *x;
+                let text_var = match function.tp(x).base() {
+                    Type::Text(_) => true,
+                    Type::RefVar(inner) => matches!(inner.base(), Type::Text(_)),
+                    _ => false,
+                };
+                if !text_var || !writes_var(&ls[1], x, data) {
+                    return;
+                }
+                let text = Type::Text(Deps::none());
+                let old = self.new_value_lift(function, &text);
+                preamble.push(v_set(old, Value::Var(x)));
+                let rhs = self.new_value_lift(function, &text);
+                let value = std::mem::replace(&mut ls[1], Value::Var(rhs));
+                preamble.push(v_set(rhs, value));
+                preamble.push(v_set(x, Value::Var(old)));
+            }
+            "OpAppendVector" if ls.len() == 3 => {
+                let Some(root) = place_root(&ls[0], data) else {
+                    return;
+                };
+                if !writes_vector(&ls[1], root, data) {
+                    return;
+                }
+                let elem =
+                    [&ls[1], &ls[0]].into_iter().find_map(|o| {
+                        match Self::operand_raw_type(o, function, data)?.peel_link() {
+                            Type::Vector(elem, _) => Some(elem.as_ref().clone()),
+                            _ => None,
+                        }
+                    });
+                let Some(elem) = elem else {
+                    return;
+                };
+                self.lift_place_indices(&mut ls[0], preamble, function, data, true);
+                let place = ls[0].clone();
+                let tp = ls[2].clone();
+                let Some(copy) = self.copy_vector_into_lift(
+                    place.clone(),
+                    &elem,
+                    tp.clone(),
+                    preamble,
+                    function,
+                    data,
+                ) else {
+                    return;
+                };
+                ls[0] = copy.clone();
+                postamble.push(Value::Call(
+                    data.def_nr("OpClearVector"),
+                    vec![place.clone()],
+                ));
+                postamble.push(Value::Call(
+                    data.def_nr("OpAppendVector"),
+                    vec![place, copy, tp],
+                ));
+            }
+            _ => {}
+        }
     }
 
     /// Does `operand` answer the same whenever it is evaluated relative to `hoisted`: a
@@ -1214,13 +1596,16 @@ impl Scopes<'_> {
     /// `@FR-E-Left` for a PLACE operand: every index of a projection chain (`OpGetVector(v, size,
     /// i)`, through further projections to the root) that runs a call is evaluated into a temp
     /// pushed on `preamble`, in source order, and the place reads the temp.  The chain itself
-    /// stays in the operand, so the place is still the one the write addresses.
+    /// stays in the operand, so the place is still the one the write addresses.  With `every`,
+    /// each index that is no literal is lifted, as a right side that binds the root needs
+    /// ([`Self::lift_rebound_place`]).
     fn lift_place_indices(
         &mut self,
         place: &mut Value,
         preamble: &mut Vec<Value>,
         function: &mut Function,
         data: &Data,
+        every: bool,
     ) {
         let target = match place {
             Value::Span(b) => &mut b.1,
@@ -1233,14 +1618,14 @@ impl Scopes<'_> {
             return;
         }
         if let Some(base) = args.first_mut() {
-            self.lift_place_indices(base, preamble, function, data);
+            self.lift_place_indices(base, preamble, function, data, every);
         }
         for arg in args.iter_mut().skip(1) {
             let runs_a_call = arg.any_node(&mut |n| {
                 matches!(n, Value::Call(c, _) if !data.def(*c).name().starts_with("Op"))
                     || matches!(n, Value::CallRef(..))
             });
-            if !runs_a_call {
+            if !(runs_a_call || every && !is_literal(arg)) {
                 continue;
             }
             let Some(tp) = Self::operand_value_type(arg, function, data) else {

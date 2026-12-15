@@ -1762,6 +1762,20 @@ impl Parser {
         Value::Insert(vec![install, copy])
     }
 
+    /// `r = p` into the return buffer `r` (`@FR-R-Rebind`, `@FR-B-Copy`): the buffer the caller
+    /// offers is kept, a fresh record minted only where it offers none, as a record literal
+    /// built in the buffer does (`@PLN157 § V-d`), and `p` is copied into it.  Where the caller
+    /// offered `p`'s own record the copy is onto itself (`@FR-H-CopySelf`).
+    fn copy_param_into_buffer(&mut self, v: u16, p: u16, td: u32, f_type: &Type) -> Value {
+        let kt = i32::from(self.data.def(td).known_type());
+        let alloc = self.cl("OpDatabase", &[Value::Var(v), Value::Int(kt)]);
+        let is_null = self.cl("OpRefIsNull", &[Value::Var(v)]);
+        let has_rec = self.cl("OpConvBoolFromRef", &[Value::Var(v)]);
+        let offered = v_if(is_null, Value::Boolean(false), has_rec);
+        let copy = self.copy_ref(&Value::Var(v), &Value::Var(p), f_type.base());
+        Value::Insert(vec![v_if(offered, Value::Null, alloc), copy])
+    }
+
     /// `if p == null { p = <a fresh empty record> }` for a `&R?` parameter `p` written whole
     /// (@C185): the place then holds a record the write copies into.  The fresh record goes to
     /// the place, which releases it as it releases every record it holds; the work ref that
@@ -2329,6 +2343,23 @@ impl Parser {
             }
             setup.push(write);
             return Value::Insert(setup);
+        }
+        // `@FR-R-Rebind` (U4, the bind form) — `r = p` where `r` was made the return buffer
+        // because this copy of a by-value parameter is its one bind (`param_copy_bind`).
+        if op == "="
+            && !self.first_pass
+            && let Value::Var(v) = to.unspan()
+            && let Value::Var(p) = val.unspan()
+            && self.return_buffer().is_some_and(|(_, b)| b == *v)
+            && self.is_hidden_param(*v)
+            && self.vars.is_argument(*p)
+            && !self.is_hidden_param(*p)
+            && let Type::Reference(td, _) = self.vars.tp(*p)
+            && f_type.base().heap_def_nr() == Some(*td)
+            && !crate::keys::param_copy_buffer_off()
+        {
+            let (v, p, td) = (*v, *p, *td);
+            return self.copy_param_into_buffer(v, p, td, f_type);
         }
         // C18 step 4, @C185, `@FR-F-ParamRef`, `@FR-B-Ref-Write` — a whole write through a `&Rec`
         // PARAMETER is written INTO the record its link names, as a local link's is below: the

@@ -1935,6 +1935,17 @@ pub fn rebind_place_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_PLACE"))
 }
 
+/// `LOFT_NO_PARAM_COPY_BUFFER=1` (parse time) — a returned local whose one bind is the whole
+/// copy of a by-value record parameter (`r = self; r.pts += [p]; r`) keeps a store of its own,
+/// copied into the return buffer at the exit, instead of being built in that buffer
+/// (`@FR-R-Rebind`, `@FR-B-Copy`).  The copy is made either way; built in the buffer it is made
+/// once per call, and at `x = f(x)` it is the buffer copied onto itself, so the writes land in
+/// place.  The before-half of the A/B on one binary.
+pub fn param_copy_buffer_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_PARAM_COPY_BUFFER"))
+}
+
 /// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
 /// callee that answers a view of a parameter again, so the inner result, filled in the
 /// caller's buffer, is freed against the caller's copy of the answer: the defect the decline
@@ -2258,6 +2269,63 @@ pub fn literal_host_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST"))
 }
 
+/// `LOFT_NO_ENUM_DECLARED_ORDER=1` — `@FR-Op-EnumNum` (P5-R2): a plain enum is not `Ordered`,
+/// has no `<=>`, and admits an `operator compare` of its own beside the order of its declaration.
+pub fn enum_declared_order_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ENUM_DECLARED_ORDER"))
+}
+
+/// `LOFT_NO_OPERAND_HEAP_COPY=1` — `@FR-E-Left`, C24-R1: a struct or vector operand of an
+/// operator is read where it stands even when a later operand writes it (`v == step(v)`
+/// compares the vector as `step` left it), and a struct argument a later argument rebinds is
+/// handed over as the new record (`seep(p, { p = P { … }; 1 })`).
+pub fn operand_heap_copy_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_OPERAND_HEAP_COPY"))
+}
+
+/// `LOFT_NO_OPERAND_LINK_WRITE=1` — `@FR-E-Left`: an operand read through a `&` link (`r = &x`)
+/// is read where it stands even when a later operand writes the place by its own name, so the
+/// operand answers the new value (`r + wi(x)` on the C backend, `see(r, wt(s))` on the
+/// interpreter).
+pub fn operand_link_write_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_OPERAND_LINK_WRITE"))
+}
+
+/// `LOFT_NO_COMPOUND_OLD_VALUE=1` — `@FR-E-Asgn-Compound`: a text or vector `+=` whose right
+/// side writes the place reads the place after it, keeping the right side's write and losing
+/// the old value (`s += { s = "X"; "y" }` answers `Xy`).
+pub fn compound_old_value_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COMPOUND_OLD_VALUE"))
+}
+
+/// `LOFT_NO_AMP_BLOCK_VALUE=1` — `@FR-B-Ref-Write`: a `&vector` written from a block that writes
+/// it in a statement and answers a vector of its own is taken as built into it, and becomes a
+/// plain `Set` that points the link into the block's store (`v = { v = [9]; [4] }`).
+pub fn amp_block_value_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_AMP_BLOCK_VALUE"))
+}
+
+/// `LOFT_NO_REBOUND_PLACE_LIFT=1` — `@FR-E-Asgn`: a write whose right side binds its place's
+/// root variable keeps the place where it stands, so the write lands in the store the root
+/// held before and is lost (`v[0] = { v = [9, 9]; 5 }` answers `[9,9]`).
+pub fn rebound_place_lift_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_REBOUND_PLACE_LIFT"))
+}
+
+/// `LOFT_NO_LITERAL_HOST_BINDS=1` — `@FR-H-DropOnce`: the host clause admits a vector local
+/// bound after the literal's mint or off the function's own list, so the record is claimed in
+/// a store its owner's free does not release, and that store is freed twice.
+pub fn literal_host_binds_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_HOST_BINDS"))
+}
+
 /// `LOFT_NO_ZERO_COUNT=1` (closed program, BOTH backends): `len(t) > 0` and the other
 /// comparisons of a text's character count against the zero boundary keep counting
 /// characters, instead of reading the byte count — `@FR-R-ZeroCount`'s A/B, and the first
@@ -2460,6 +2528,15 @@ pub fn trace_copy() -> bool {
 pub fn move_elide_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_ELIDE"))
+}
+
+/// `LOFT_NO_MOVE_ONE_BUILD=1` — `@FR-H-DropOnce`: a vector local bound more than once is
+/// moved into its destination as if its last buffer were its only build, so a second bind
+/// appends to the field the first filled, or the field keeps the first build.
+#[must_use]
+pub fn move_one_build_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_MOVE_ONE_BUILD"))
 }
 
 /// `LOFT_MOVE_ELIDE=1` — the MOVE-PLAN detection DUMP (a diagnostic). Opt-IN and independent of the

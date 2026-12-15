@@ -594,6 +594,19 @@ impl Parser {
         if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
             return true;
         }
+        // `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C204` — a plain enum meets `Ordered` by its
+        // declaration: a generic body's `<` is the enum's own, and its `<=>` the variant numbers'.
+        if method_suffix.trim_start_matches('#') == "compare"
+            && want == 2
+            && self.data.def(child_nr).operator_form()
+            && matches!(
+                self.data.def(concrete_nr).returned().base(),
+                Type::Enum(_, false, _)
+            )
+            && crate::keys::enum_declared_order_enabled()
+        {
+            return true;
+        }
         if method_suffix != Data::TO_TEXT_KEY
             || want != 1
             || !self.data.def(child_nr).operator_form()

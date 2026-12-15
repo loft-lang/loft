@@ -661,6 +661,33 @@ pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
   if cmp < 0 {
     cmp = find_op_method(e, "compare", el_types::unrewritten(a.tp));
   }
+  // `@FR-Op-EnumNum`, `@FR-Op-Order`, `@C204` — a plain enum's order is its declaration:
+  // `a <=> b` compares the two variant numbers.
+  if cmp < 0 && env_variable("LOFT_NO_ENUM_DECLARED_ORDER") == null {
+    pa = el_types::base(el_types::unrewritten(a.tp));
+    pb = el_types::base(el_types::unrewritten(b.tp));
+    la = match pa { TyEnum { n, is_ref } => if is_ref { -1 } else { n }, _ => -1 };
+    lb = match pb { TyEnum { n, is_ref } => if is_ref { -1 } else { n }, _ => -1 };
+    if la >= 0 {
+      if la == lb {
+        int_cmp = el::def_nr(e, "t_7integer_{el::op_key("compare")}");
+        if int_cmp >= 0 {
+          it = el::def(e, int_cmp).attributes[0].typedef[0] ?? ir::TyVoid;
+          ia = el::cl(e, "OpConvIntFromEnum", [a.code]);
+          ib = el::cl(e, "OpConvIntFromEnum", [b.code]);
+          r = el_ex_call::call_args(e, vars, int_cmp, [ia, ib], [it, it]);
+          if r != null {
+            return if el_types::is_unknown(r!.tp) { ex(r!.code, answer) } else { r! };
+          }
+        }
+      } else if !e.first_pass {
+        t = el::def(e, la).name;
+        u = el_dispatch::source_type_name(e, pb);
+        el::diag_error(e, -1, "`<=>` orders `{t}` by its declaration, against another `{t}`; the right side is `{u}`");
+        return ex(ir::NdNull, answer);
+      }
+    }
+  }
   if cmp < 0 {
     if !e.first_pass {
       // `operator_member_as` / `@FR-Op-Mark`: a program's type on the left is told which

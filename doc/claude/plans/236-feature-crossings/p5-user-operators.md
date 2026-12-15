@@ -25,7 +25,7 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [What exists](#what-exists) — the census and the cost
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
 - [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — ruled A (P5-R3): `const`, after C17's second form
-- [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order**
+- [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order** — built (`@C204`)
 - [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — ruled C25-B (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow)
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
@@ -292,11 +292,19 @@ every form, `Ordered` met) are not so on this build; `b02`, `b04`, `b05`, `b06`,
 (the declared `<`, another order by a key and by a wrapper, ties by a key, the other
 operators) are.
 
-**Owed with the build** (the builder stream's): F4 itself; the refusal and its cure,
-naming `sort_by` with a key or a wrapper type; the sentence in `(Op-Back)` and
-`(Op-EnumNum)`, `Ordered` in `(Op-Bound)`, and the `@C` id; the suite cell that puts
-`operator compare` on a plain enum; @F124 and LOFT_OPERATORS.md, which say a type's
-`compare` gives its order without excepting the plain enum.
+**Built** (`@C204`): F4 itself, both backends and the lil port; the refusal and its cure,
+naming `sort_by` with a key or a struct that holds the enum; `<=>` against another enum
+refused; the sentences in `(Op-Back)`, `(Op-EnumNum)` and `(Op-Bound)`; @F124 and
+LOFT_OPERATORS.md; `LOFT_NO_ENUM_DECLARED_ORDER=1` gives back the previous answers.  The
+cells: `rules/operators/Op-EnumNum/a-plain-enum-is-ordered-by-its-declaration.loft` and the
+two refusals beside it.  `design/b01`, `b03`, `b07`, `b09` now answer as ruled.  The crossings
+this table deferred to the build answer as hand-computed on both backends: `Ordered` at a
+nullable enum (`sm(null, Low)`, a `vector<Rank?>` sorted null first), an enum of another source
+(`sort`, `max_of`, `<=>`), `<=>` on enum fields inside a struct's `compare` chained with
+`then`, two bounded type variables at an enum and an integer, `min_of` and `max_of` of an empty
+vector, `<=>` with a null on either side, and a `sorted` and an `index` keyed by the enum
+walked over a key range (`[Low..High]`, `[Low..=High]`, `rev(…[..High])`, `[High..]`).  An `operator compare` on `Ordering` is refused
+by `(Op-Home)` first.
 
 The question as it was put follows.
 
@@ -484,6 +492,61 @@ Both end the parameter at the result when the caller's left operand ends at the 
 which a compound form `a ⊕= b` guarantees by its definition (`(Op-Compound)`:
 `a = a.m(b)`).  No decision: the answers are the same, so the code is the fast one.
 The wording of U4 wants those two shapes added; that is the builder stream's.
+
+**The bind shape, measured before the build** (`Path { big: vector<integer>, n }`, 2000
+integers, 8000 steps of `c += i`; probes in the session scratchpad `acc/`).  An operator
+already reaches the rebind: the update body `Path { n: self.n + 1, ..self }` takes 0 ms (6
+with `LOFT_NO_REBIND_PLACE`), as the same body in a named function does.  The bind body
+`r = self; r.big += [x]; r.n += 1; r` takes 20 ms interpreted and 12 native with the rebind
+on or off: the rebind declines (*"an exit answers neither the parameter nor the buffer"*),
+and each step copies the record twice — `r = self` is a `BindOrCopy` of the parameter, the
+exit a `materialized_view_return` of `r` into `__retbuf`.  The body that writes its operand
+(`self.big += [x]; …; self`) takes 0 ms: it is the target P5-R3 refuses.  Neither literal
+spelling of the bind is a working form: `r = Path { ..self }` collapses to `r = self` with
+`r` made the buffer parameter, and `r = Path { n: …, ..self }` builds apart and copies in;
+both take 130–190 ms.
+
+The build, as designed:
+
+1. **The callee.**  A returned local `r` whose one bind is the whole of a by-value record
+   parameter `p` of its type, answered on every exit, not captured and not bound in a loop,
+   is built in the return buffer: the bind lowers as the update literal's base copy (the
+   guarded mint of `__retbuf`, `OpCopyRecord(p, __retbuf)`) and `r` is renamed onto
+   `__retbuf`.  `r = self` stays a copy (`(B-Copy)`); only where the copy lives moves.  An
+   ordinary call then copies once where it copied twice.
+2. **The rebind.**  At `x = f(x)` the buffer is `x`'s record and so is `p`: the copy is onto
+   itself (`@FR-H-CopySelf`) and the writes land in place.  Admitted only where `p` is not
+   mentioned after the bind — a read of `p` after a write to `r` would read the write — and
+   the existing judgement of each write holds; every doubt declines, as `(R-Rebind)` does.
+
+Failure paths the build must decline: a second bind of `r`; `r` captured, or handed to a
+`&` parameter beside `p`; `p` nullable, or of another type than `r`; `r` bound in a loop; an
+exit that answers something other than `r`; `p` read after the bind (at a rebind only).
+
+**Built (the bind form)** on `tuxedo-loft2`, both runners and loft-in-loft, switch
+`LOFT_NO_PARAM_COPY_BUFFER`; the rule text is `(R-Rebind)`'s new sentence.  Three sites: the
+ladder renames such an `r` onto the buffer (`Parser::param_copy_bind`, pass 1; its appends
+no longer read as rebinds), the bind lowers as the guarded mint and a copy into the buffer
+(`copy_param_into_buffer`), and the rebind admits a buffer named after it (`param_copy`,
+`param_copy_ok`).  Measured on the same probe: an ordinary step copies once (11 ms
+interpreted, 6 native, from 20 and 12), and `c += i` takes 1 ms and 0 (in place).  A struct
+with text, child, vector and keyed fields is admitted; a view of `p` read after the copy, a
+copy of the other parameter and `x` handed twice decline.  Cell:
+`rules/rewrites/R-Rebind/a-rebind-whose-callee-copies-its-parameter-and-writes-the-copy-writes-in-place`.
+
+**Built (the extending literal, `a08`)**, same switch: a literal's vector field written as the
+receiving parameter's same field extended, `Path { pts: self.pts + [p], n: self.n + 1 }`, is
+written as the field copied in and each part appended (`split_extended_param_field`; a vector
+literal of plain values is pushed, and counts as pure for the staging), so the rebind admits it
+and appends in place: 32,000 steps take 10 ms interpreted against 168 with the switch.  A part
+that reads the parameter, a doubled field, another field's source and parts that do not stage
+decline.  Cell: `rules/rewrites/R-Rebind/a-rebind-whose-callee-extends-its-parameters-vector-field-appends-in-place`.
+
+Left: a **value struct** operand (`(F-ParamValue)`) keeps its two copies, because its
+parameter's shadow is the bind's source and pass 1 renames another local; and the **literal
+holding the parameter whole** (`Add { l: self, r: o }`, `t03`) is not built: the caller's
+operand would have to be moved into the callee's field across the call, which is
+`(R-MoveLast)` through a call boundary and wants its own design.
 
 ## The crossing batch
 
@@ -762,7 +825,7 @@ builds on it can be run:
 | Ruling | Stated by | Cannot be probed until it is built |
 |---|---|---|
 | P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | a value-struct parameter, `self` and capture against the other families: a link to one inside the callee, a record update of one, a bounded generic's `T` met by one, a hook type, a library's function given this source's value struct, a coroutine that holds one; the copy left out where nothing writes, and whether `(R-ValueLocal)` drops its gate; every `&`-to-element crossing, behind P5-D2 |
-| P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | the order met by `Ordered` against a nullable enum, a keyed collection's range, a library's generic, an enum of another source; the refusal's text and the cure it names |
+| P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | built (`@C204`); crossed: a nullable enum, a keyed collection's range, a library's generic, an enum of another source, the refusal's text |
 | C20 — an operator's operands are `const` | — (ruled A, P5-R3; built after C17's second form) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
 | P4-R1, C17 — the whole write to a view; the update in place | `probes/p4-record-update/view/view_matrix.py` (60 of 84 as ruled) | [p4-record-update.md](p4-record-update.md) |
 

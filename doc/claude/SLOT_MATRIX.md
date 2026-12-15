@@ -114,7 +114,12 @@ background and ends FILE with a line `scripts/wait_for.sh` waits for.
 
 `tests/slot_matrix.rs` is seven tests, one a slot family, each `slot_matrix.py gate --family
 F`, and an eighth for the sequence axis, `slot_matrix.py seq gate`, against
-`scripts/slot_sequence.baseline`.  A failing test says first which of three things it is:
+`scripts/slot_sequence.baseline`.  The tests take one lock, so each test's 300 s budget
+includes its wait for the others: on a loaded machine they all end in `TIMEOUT` without one
+cell failing.  Then run the gate per family on the binary the tests spawn —
+`LOFT=target/debug/loft python3 scripts/slot_matrix.py gate --family F`, and `seq gate --part
+0/2` and `1/2` — which gives the verdict without the budget.  A failing test says first which
+of three things it is:
 
 - **`BROKEN`** — a cell fails that is not in `scripts/slot_matrix.baseline`.  The failing
   cells are folded toward causes, each with its statement; on GitHub each fold is an

@@ -463,6 +463,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
     }
     out += [x];
   }
+  out = split_extended(e, out, buf, params);
   kept: vector<ir::Node> = [];
   for op in out {
     drop = false;
@@ -528,7 +529,7 @@ fn literal_values_are_pure(e: el::El, ops: vector<ir::Node>) -> boolean {
       NdVar { n: _ } => true,
       NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
       NdReturn { inner } => ir_same_read::pure(e.b, inner),
-      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure(e.b, a) { 1 }]) == 0,
+      NdCall { def_nr: _, args } => len([for a in args if !ir_same_read::pure(e.b, a) && !fresh_pure_vector(e, a) { 1 }]) == 0,
       NdIf { cond: _, t, f } => el_ir::unspan(t) is NdNull || el_ir::unspan(f) is NdNull,
       _ => false
     };
@@ -537,6 +538,136 @@ fn literal_values_are_pure(e: el::El, ops: vector<ir::Node>) -> boolean {
     }
   }
   true
+}
+
+// `Parser::fresh_pure_vector`: a vector literal of plain values, `[e, …]` — a store of its own,
+// minted and filled by pushes of pure reads.  Moved past a read it cannot be seen by it, nor see it.
+fn fresh_pure_vector(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "Vector" || len(bl.operators) == 0 || !(el_ir::unspan(bl.operators[-1]) is NdVar) {
+        return false;
+      }
+      for op in bl.operators[..-1] {
+        ok = match el_ir::unspan(op) {
+          NdSet { var: _, inner } => ir_same_read::pure(e.b, inner),
+          NdCall { def_nr, args } => {
+            name = el::def(e, def_nr).name;
+            (name == "OpDatabase" || name == "OpSetInt4" || name == "OpPreAllocVector" || starts_with(name, "OpPush")) && len([for a in args if !ir_same_read::pure(e.b, a) { 1 }]) == 0
+          },
+          _ => false
+        };
+        if !ok {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// `Parser::split_extended_param_field` (`@FR-R-Rebind`, U4, the extending literal): a vector field
+// written as the same field of a by-value parameter extended, `S { f: p.f + [e], … }`, is written
+// as that field copied (`OpReplaceVector(buf.f, p.f)`) and then appended to — a part that is a vector
+// literal of plain values pushed onto the field.  At a rebind the replace is the self-view replace.
+fn split_extended(e: el::El, ops: vector<ir::Node>, buf: integer, params: vector<integer>) -> vector<ir::Node> {
+  if env_variable("LOFT_NO_PARAM_COPY_BUFFER") != null {
+    return ops;
+  }
+  out: vector<ir::Node> = [];
+  for op in ops {
+    split: vector<ir::Node> = [];
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        if el::def(e, def_nr).name == "OpReplaceVector" && len(args) == 3 {
+          off = buffer_field(e, args[0], buf);
+          parts = concat_parts(e, args[1]);
+          if off != null && len(parts) >= 2 {
+            from_param = false;
+            for p in params {
+              if buffer_field(e, parts[0], p) == off {
+                from_param = true;
+              }
+            }
+            if from_param {
+              split += [ir::NdCall { def_nr: def_nr, args: [args[0], parts[0], args[2]] }];
+              for part in parts[1..] {
+                if fresh_pure_vector(e, part) {
+                  split += pushes_onto(e, part, args[0]);
+                } else {
+                  split += [ir::NdCall { def_nr: el::def_nr(e, "OpAppendVector"), args: [args[0], part, ir::NdInt { n: 0 }] }];
+                }
+              }
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+    if len(split) > 0 {
+      out += split;
+    } else {
+      out += [op];
+    }
+  }
+  out
+}
+
+// `Parser::concat_parts`: the parts of a concatenation block, `{ OpDatabase(w); c = w.0;
+// OpSetInt4(w, 0, 0); OpAppendVector(c, part, 0)…; c }`, in order; `[]` for any other block or
+// fewer than two parts.
+fn concat_parts(e: el::El, n: ir::Node) -> vector<ir::Node> {
+  bl = match el_ir::unspan(n) { NdBlock { block } => block[0]!, _ => return [] };
+  if bl.name != "Append Vector" || len(bl.operators) == 0 {
+    return [];
+  }
+  c = match el_ir::unspan(bl.operators[-1]) { NdVar { n: cv } => cv, _ => -1 };
+  if c < 0 {
+    return [];
+  }
+  parts: vector<ir::Node> = [];
+  for op in bl.operators[..-1] {
+    ok = false;
+    match el_ir::unspan(op) {
+      NdCall { def_nr, args } => {
+        if el::def(e, def_nr).name == "OpAppendVector" && len(args) == 3 && el_ir::unspan(args[0]) == ir::NdVar { n: c } && el_ir::unspan(args[2]) == ir::NdInt { n: 0 } {
+          parts += [args[1]];
+          ok = true;
+        } else {
+          ok = len(parts) == 0;
+        }
+      },
+      NdSet { var: sv } => { ok = sv == c; },
+      _ => {}
+    }
+    if !ok {
+      return [];
+    }
+  }
+  if len(parts) >= 2 { parts } else { [] }
+}
+
+// `Parser::pushes_onto`: the pushes of a vector literal of plain values, each made onto `dest`.
+fn pushes_onto(e: el::El, n: ir::Node, dest: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        match el_ir::unspan(op) {
+          NdCall { def_nr, args } => {
+            if starts_with(el::def(e, def_nr).name, "OpPush") && len(args) > 0 {
+              out += [ir::NdCall { def_nr: def_nr, args: [dest] + args[1..] }];
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  out
 }
 
 // The offset of `OpGetField(buf, off, _)`, or null.

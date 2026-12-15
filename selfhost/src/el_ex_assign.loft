@@ -456,7 +456,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         }
         vars.bound_before = [];
         settle_loop_write(e, vars, se!);
-        if el_trace::on() {
+        // (A hoisted default's synthetic statement, at token 0, is no statement in Rust: its
+        // `default_value_fn` reads the value with `expression`, so no statement point is traced.)
+        if el_trace::on() && at > 0 {
           el_trace::state(e, vars, "stmt", at, se!);
         }
         tail_mark = e.unsettled_calls;
@@ -510,7 +512,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
             _ => {}
           }
         }
-        if el_trace::on() {
+        if el_trace::on() && at > 0 {
           // Rust's first pass answers a struct literal as its record marked built in place
           // (`Rewritten`: `parse_object` with no fresh record yet).  This port answers the record
           // and keeps that fact out of the type, so no reader has to look through it; the trace
@@ -1088,6 +1090,12 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SBool { b } => ex(ir::NdBoolean { b: b }, ir::TyBoolean),
     SNull => ex(ir::NdNull, ir::TyNull),
     SName { name, member, via, made } => tuple_field_copy(e, vars, n, el_ex_name::name_expression(e, vars, name, member, n == vars.read_into, copy_into: if n == vars.copy_into { vars.assign_target } else { -1 }, via: via, made: made)),
+    // port: expressions.rs fn refuse_chained_assignment — `@FR-E-Asgn`: an assignment answers
+    // no value, so a second assignment operator is refused at it; the assignment is still read.
+    SChained { at, op, next, e: first } => {
+      el::diag_error(e, at, "An assignment answers no value, so `{op}` cannot be followed by `{next}`: write each assignment as its own statement");
+      expression_node(e, vars, first)
+    },
     SAssign { at, fixed, op, target, e: rhs } => {
       // `parts = [] as vector<text>` where it first binds the local: the empty literal
       // declared at that type (a store of its own), as `parts: vector<text> = []` is.
@@ -2690,6 +2698,23 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(el::cl(e, "OpSetTextReplace", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }, x.code]), ir::TyVoid);
     }
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
+  }
+  // `@FR-R-Rebind` (U4, the bind form) — `r = p` where `r` was made the return buffer because this
+  // copy of a by-value parameter is its one bind (`syn_param_copy_bind`): the buffer the caller
+  // offers is kept, a record minted only where it offers none (`@PLN157`), and `p` copied into it,
+  // onto itself where the caller offered `p`'s own record (`@FR-H-CopySelf`,
+  // `Parser::copy_param_into_buffer`).
+  if op == "=" && !e.first_pass && env_variable("LOFT_NO_PARAM_COPY_BUFFER") == null && v == el_ex_return::return_buffer(e, vars) && el_ex_base::hidden_param(e, vars, v) {
+    cp = match e.p.nodes[rhs!] { SName { name: pn, member } => if member == "" { el_vars::var(vars, pn) } else { -1 }, _ => -1 };
+    ctd = if cp >= 0 && vars.vars[cp].argument && !el_ex_base::hidden_param(e, vars, cp) { match el_vars::tp(vars, cp) { TyReference { n: d } => d, _ => -1 } } else { -1 };
+    vtd = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: d } => d, _ => -2 };
+    if ctd >= 0 && ctd == vtd {
+      kt = el::def(e, ctd).known_type;
+      offered = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }]));
+      mint = el_ir::v_if(offered, ir::NdNull, el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kt }]));
+      copy = el::cl(e, "OpCopyRecord", [ir::NdVar { n: cp }, ir::NdVar { n: v }, ir::NdInt { n: kt }]);
+      return ex(ir::NdInsert { items: [mint, copy] }, ir::TyVoid);
+    }
   }
   // A `&` parameter is written through below: a scalar link writes the place it names.
   link = match el_vars::tp(vars, v) {

@@ -32,6 +32,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                                                                    operator to_text(self: τ) -> text,
                                                                    operator to_text(self: τ, spec: text) -> text
 
+               A plain enum is no such τ for `compare`: its order forms are its declaration's
+               ((Op-EnumNum)), and an `operator compare` on it is refused where it is written.
+               Every other form above is open to it.
+
   (Op-Def)     an `operator` definition is checked where it is written, and refused there
                unless its name is a form in (Op-Back) — a form of the table not built yet is
                refused by name, saying what it will back — its first parameter is `self` of a
@@ -145,12 +149,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                is e's variant number — declaration order, from 1 — and `i as E` is the variant
                numbered i when 1 ≤ i ≤ n (E's n variants), `null` otherwise (0, a negative,
                past the last, a null integer).  Both backends; the order the order forms and a
-               walk over E use ((I-Enum)).
+               walk over E use ((I-Enum)).  That order is E's only one (`@C204`): `a <=> b` is
+               `(a as integer) <=> (b as integer)`, E meets `Ordered` with no definition
+               ((Op-Bound)), and an `operator compare(self: E, …)` is refused, naming `sort_by`
+               with a key and a struct holding an E as the two ways to sort otherwise.  `<=>`
+               against another type is refused.
 
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met
                only by an `operator` definition; a member written `fn` by a plain method.
 
   (Op-Bound)   `Ordered`'s `op <` is met by `operator compare(self: C, other: C) -> Ordering`,
+               and by every plain enum, through its declaration ((Op-EnumNum)),
                `Addable`'s `op +` by `operator plus(self: C, other: C) -> C`, `Subtractable`'s
                binary `op -` by `operator minus(…) -> C`, and `Numeric`'s `op *` by `operator
                times(…) -> C`; a monomorph's operator at such a `C` is that one call (`<` read

@@ -64,8 +64,10 @@ ordering its elements do not have. Different arities are not comparable.
 See [TUPLES.md § Comparison](TUPLES.md).
 
 Unary operators: `!` (logical not), `-` (negation / sign), `~` (bitwise NOT). A unary prefix
-binds **tighter than every binary operator** — the `-` is the **sign of its operand**, part of
-the primary expression. So `-2 ** 2` is `(-2) ** 2 == 4` (read `-2` as the number
+binds **tighter than every binary operator and than `as`**, and **looser than every postfix**:
+its operand is a primary with the calls, fields, indexes and `?` that follow it, so `-5.abs()`
+is `-(5.abs()) == -5` and `!b as text` is `(!b) as text`
+([grammar.md `(G-Prefix)`](formal/grammar.md)). So `-2 ** 2` is `(-2) ** 2 == 4` (read `-2` as the number
 *negative two*), *not* `-(2 ** 2) == -4` as in Python/maths (which treat `-` as a weaker
 operator). For a **literal** base this matches the "`-2` is a number" intuition and is silent;
 for a **non-literal** base (`-x ** y`, `-f() ** y`) loft emits a **warning** nudging you to
@@ -127,7 +129,14 @@ refused saying so; a function NAMED for an operator (`fn OpLt`, `fn OpAdd`) is o
 An `operator` definition is reached only through its form: `a.plus(b)` is refused saying `a +
 b`, so the name stays free for a program's own `fn plus`.  `a <=> b` is the comparison itself,
 the `Ordering` of the left operand's `operator compare` — the stdlib's on every built-in ordered
-type — so a field-by-field order is `(self.a <=> o.a).then(self.b <=> o.b)`.  The rules:
+type — so a field-by-field order is `(self.a <=> o.a).then(self.b <=> o.b)`.
+
+A plain enum (no variant carries fields) is the one type of yours that takes no `operator
+compare`: its order is its declaration, which `<`, `<=>`, `sort`, `min_of`, `max_of`, a sorted
+key and a walk all use, with nothing to define (@C204).  An `operator compare` on one is refused;
+sort by another order with `sort_by` and a key (`v.sort_by(fn(r: Rank) -> integer { 0 - (r as
+integer) })`), or give that order to a struct that holds the enum.  An enum whose variants carry
+fields takes `operator compare` as a struct does.  The rules:
 [formal/operators.md](formal/operators.md).
 
 ## The `??` operator (null-coalescing)
