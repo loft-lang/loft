@@ -40,8 +40,8 @@
 //! `&` pass, a call through a function value — so a writer it does not know keeps the guard.
 //! `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them; `LOFT_PARAM_REBIND=report` lists them too.
 
-use super::buffer_guards::answers_live_buffer;
 use crate::data::{Data, DefType, Type, Value};
+use crate::live_buffer::answers_live_buffer;
 use crate::use_analysis::writes_slot_here;
 
 struct Ops {

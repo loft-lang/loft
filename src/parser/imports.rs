@@ -885,9 +885,8 @@ impl Parser {
             .iter()
             .map(|n| n.uses.iter().map(|&u| u as u32).collect())
             .collect();
-        let groups = crate::opt::frame_calls::sccs_of_all(nodes.len() as u32, &|n| {
-            graph[n as usize].clone()
-        });
+        let groups =
+            crate::frame_calls::sccs_of_all(nodes.len() as u32, &|n| graph[n as usize].clone());
         let mut failed: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
         for group in groups {
             let group: Vec<usize> = group.into_iter().map(|m| m as usize).collect();

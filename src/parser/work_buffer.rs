@@ -714,7 +714,7 @@ pub(super) fn static_calls(data: &Data) -> CallGraph {
 /// of the call graph (a single definition that does not call itself is a group of one), and
 /// every definition a group calls outside itself is in an earlier group.
 pub(super) fn callee_first_groups(calls: &CallGraph, n: u32) -> Vec<Vec<u32>> {
-    crate::opt::frame_calls::sccs_of_all(n, &|d| calls.of(d).to_vec())
+    crate::frame_calls::sccs_of_all(n, &|d| calls.of(d).to_vec())
 }
 
 /// The calls [`reaches`] follows from `from` to `to`, both ends included; empty when it does

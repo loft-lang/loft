@@ -5180,7 +5180,7 @@ impl FnWriter<'_> {
                 v.unspan(),
                 Value::Block(_) | Value::Insert(_) | Value::Span(_)
             )
-            && crate::opt::frame_calls::calls_a_frame(self.cx.data, v)
+            && crate::frame_calls::calls_a_frame(self.cx.data, v)
         {
             self.line(ind, &format!("loft_frame_site(cx, {});", self.cur_line));
         }

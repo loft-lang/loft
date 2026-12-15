@@ -989,7 +989,7 @@ impl CopyOps {
     /// caller's buffer and mints one per call (`w = null; OpDatabase(w)`); with S6b's copy
     /// on, the literal's guarded mint (`if present null else OpDatabase(w)`) reuses a buffer the
     /// caller made live, so the caller's identity guard has one answer
-    /// (`opt::buffer_guards::answers_live_buffer`).  A live buffer arrives cleared
+    /// (`live_buffer::answers_live_buffer`).  A live buffer arrives cleared
     /// (`@FR-H-ClearRelease`), as a literal written into it expects.
     fn mint(&self, w: u16, kt: &Value) -> Vec<Value> {
         let db = Value::Call(self.db, vec![Value::Var(w), kt.clone()]);

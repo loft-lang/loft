@@ -757,7 +757,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
 }
 
 /// [`Header::buffers`]: the function answers the live store its caller hands as its hidden
-/// buffer on every exit (`opt::buffer_guards::answers_live_buffer`).
+/// buffer on every exit (`live_buffer::answers_live_buffer`).
 pub const BUFFER_LIVE: u8 = 1;
 /// [`Header::buffers`]: the function answers its live buffer or null on every exit.
 pub const BUFFER_LIVE_OR_NULL: u8 = 2;
@@ -772,10 +772,10 @@ fn buffers_of(data: &Data, own: &[u32]) -> Vec<(u32, u8)> {
         })
         .filter_map(|(i, &d)| {
             let mut bits = 0;
-            if crate::opt::buffer_guards::answers_live_buffer(data, d, &mut Vec::new()) {
+            if crate::live_buffer::answers_live_buffer(data, d, &mut Vec::new()) {
                 bits |= BUFFER_LIVE;
             }
-            if crate::opt::buffer_guards::answers_live_buffer_or_null(data, d) {
+            if crate::live_buffer::answers_live_buffer_or_null(data, d) {
                 bits |= BUFFER_LIVE_OR_NULL;
             }
             (bits != 0).then_some((i as u32, bits))
@@ -809,7 +809,7 @@ fn bodied_of(data: &Data, own: &[u32]) -> Vec<u32> {
 /// [`Header::guard_free`]: by place among the file's declarations, each loft function from
 /// which no registration of a function value's buffer is reachable.
 fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
-    let mut verdicts = crate::opt::frame_calls::GuardFree::default();
+    let mut verdicts = crate::frame_calls::GuardFree::default();
     own.iter()
         .enumerate()
         .filter(|&(_, &d)| data.has_loft_body(d) && verdicts.is_guard_free(data, d))

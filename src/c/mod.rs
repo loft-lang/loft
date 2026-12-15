@@ -425,7 +425,7 @@ pub(crate) struct Cx<'a> {
     /// write (`Cx::value_records`).
     vr: std::cell::OnceCell<std::rc::Rc<crate::opt::value_records::layout::ValueRecords>>,
     /// `@FR-R-GuardFree`'s verdicts: which frames need the fn-ref buffer mark (`framed`).
-    pub(crate) guard_free: std::cell::RefCell<crate::opt::frame_calls::GuardFree>,
+    pub(crate) guard_free: std::cell::RefCell<crate::frame_calls::GuardFree>,
     /// `vr_ptr_params`'s answers, per function.
     vr_ptr: std::cell::RefCell<std::collections::HashMap<u32, std::rc::Rc<Vec<usize>>>>,
     apr: std::cell::OnceCell<std::rc::Rc<crate::lower::apart_records::RecPlan>>,
@@ -5975,7 +5975,7 @@ fn always_inline_body(storage: &str) -> String {
 
 /// Whether `d`'s calls reach `d` again — directly, or through other functions with a body.
 /// Answered for every function the question reaches at once, by the call graph's strongly
-/// connected components (`opt::frame_calls::call_sccs`): a function is on a cycle when its
+/// connected components (`frame_calls::call_sccs`): a function is on a cycle when its
 /// component holds another function, or it calls itself.  Walked function by function over
 /// the closure, a call chain re-walked everything below each function (@PLN229 A3).
 fn on_call_cycle(cx: &Cx, d: u32) -> bool {
@@ -5984,9 +5984,7 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     }
     let sccs = {
         let known = cx.on_cycle.borrow();
-        crate::opt::frame_calls::call_sccs(d, &|f| direct_callees(cx, f), &|f| {
-            known.contains_key(&f)
-        })
+        crate::frame_calls::call_sccs(d, &|f| direct_callees(cx, f), &|f| known.contains_key(&f))
     };
     let mut memo = cx.on_cycle.borrow_mut();
     for scc in sccs {

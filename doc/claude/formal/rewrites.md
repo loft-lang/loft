@@ -4657,7 +4657,7 @@ the LEAK channel — cells `tests/scripts/158-guard-free.loft` g1–g9 under
 `LOFT_NATIVE_LEAK_CHECK=1` / `LOFT_STRICT_STORES=1` (falsified by answering `true` for every
 frame: g5's three delivered buffers leak), pins `tests/guard_free.rs`.  The C registers only in its dispatch arms (`loft_fnref_buf`,
 `loft_fnref_mint`), a subset of native's registrants, so the one verdict serves both writers.
-Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the guard line in
+Sites: `frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the guard line in
 `Output::output_function`'s prelude, and the C's `framed`.
 
 ### A fast path inlines; its cold half is outlined

@@ -4812,7 +4812,7 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
 /// Does `fn_nr` answer its hidden return buffer on every exit?  Then a caller that hands a
 /// local as that buffer (the S1 shape, `nrvo_collapse_tail_set`) gets back the store the local
 /// held, re-initialised in place, or the one minted into it when it was null — never another
-/// store.  This is the reuse summary `opt::buffer_guards::answers_live_buffer`, one home for
+/// store.  This is the reuse summary `live_buffer::answers_live_buffer`, one home for
 /// the fact: it finds the buffer by the attribute's name (so a result local renamed onto it
 /// counts), follows an exit through a local or a chain call, and admits a mint without the null
 /// guard only where no generator frame holds the store (`@FR-G-Arg-Rebind`) (@PLN239 P3 S5).
@@ -4823,7 +4823,7 @@ pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
     if crate::keys::env_set("LOFT_NO_S1_STASH") {
         return false;
     }
-    let verdict = crate::opt::buffer_guards::live_buffer_reason(data, fn_nr);
+    let verdict = crate::live_buffer::live_buffer_reason(data, fn_nr);
     if let Err(why) = verdict
         && crate::keys::env_set("LOFT_TRACE_ANSWERS")
     {
