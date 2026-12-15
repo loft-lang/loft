@@ -424,14 +424,6 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
   false
 }
 
-// Does an argument or a join base of type `t` reach a store through a `reference<T>` field
-// (`@FR-H-RefHome`)?  A borrow of it may answer a record in that store, which no compare with
-// its own store names: it witnesses no borrow.  `LOFT_NO_LINKED_ARG_UNCOVERED` reads it as a
-// witness.
-pub fn holds_a_link(b: ir::Bundle, t: ir::TypeT) -> boolean {
-  type_holds_stored_ref(b, t) && env_variable("LOFT_NO_LINKED_ARG_UNCOVERED") == null
-}
-
 pub fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
   x = f.variables[v];
   if x == null {
@@ -2164,21 +2156,9 @@ pub fn ownership_of(b: ir::Bundle, ops: Ops, d_nr: integer, value: ir::Node) -> 
 }
 
 // `ownership_of`, over definitions already collected.
-// A join whose base reaches a store through a `reference<T>` field (`holds_a_link`) is a join
-// with no witness: the borrowing arm may answer a record in that store.
 pub fn ownership_of_with(b: ir::Bundle, ops: Ops, d_nr: integer, value: ir::Node, defs: Defs) -> Own {
   def = b.data.definitions[d_nr]!;
-  o = classify(b, new_state(ops), value, def.variables, defs);
-  match o {
-    Join { base } => {
-      x = def.variables.variables[base];
-      if base != MAX && x != null && holds_a_link(b, x.type_def[0]!) {
-        return Join { base: MAX };
-      }
-    },
-    _ => {}
-  }
-  o
+  classify(b, new_state(ops), value, def.variables, defs)
 }
 
 // The name a verdict shows for its base: `?` for `u16::MAX`, the base no variable is.

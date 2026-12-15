@@ -3482,9 +3482,6 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
             if crate::data::tuple_heap_leaves(carried) > 0
                 && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_ARG_COVER").is_some())
             {
-                if holds_a_link(data, carried) {
-                    covers_all = false;
-                }
                 match tuple_member_roots(data, arg, carried) {
                     Some(roots) => protectable.extend(roots),
                     None => covers_all = false,
@@ -3516,9 +3513,6 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
             && !crate::env_once!(std::env::var_os("LOFT_NO_SCALAR_VECTOR_EXEMPT").is_some())
         {
             continue;
-        }
-        if holds_a_link(data, carried) {
-            covers_all = false;
         }
         // What a `&` parameter links to; a `τ?` is no link.
         let link_target: Option<&Type> = match tp {
@@ -3597,18 +3591,6 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
     protectable.sort_unstable();
     protectable.dedup();
     (protectable, covers_all)
-}
-
-/// Does an argument of type `tp` reach a store of its own through a `reference<T>` field
-/// (`@FR-B-Ref-StoredRef`)?  A callee may hand back a view into that store (`fn def_of(g: G) -> D
-/// { g.b.defs[d]! }`), a record whose home is in the caller (`@FR-H-RefHome`), and no compare
-/// with the argument's own store names it: the witness set is incomplete and the copy keeps its
-/// source, as for any argument the bracket cannot name.  Read as covered, the copy gave the
-/// linked store up and the holder's owner freed it again.  `LOFT_NO_LINKED_ARG_UNCOVERED=1`
-/// reads such an argument as covered.
-fn holds_a_link(data: &Data, tp: &Type) -> bool {
-    crate::data::type_holds_stored_ref(data, tp)
-        && !crate::env_once!(std::env::var_os("LOFT_NO_LINKED_ARG_UNCOVERED").is_some())
 }
 
 /// The slots naming every heap member of a tuple-literal argument of type `tp`, or `None` when
@@ -6557,12 +6539,6 @@ pub(crate) fn ownership_of_with(data: &Data, d_nr: u32, value: &Value, defs: &De
             if base != u16::MAX
                 && join_witness_members(&def.variables, base).is_some_and(|m| m.is_empty()) =>
         {
-            Own::Join { base: u16::MAX }
-        }
-        // A base reaching a store through a `reference<T>` field (`holds_a_link`) cannot witness
-        // a join either: the arm that borrows may answer a record in that store, which no
-        // compare with the base's own names (`@FR-H-RefHome`), and the join adopted it.
-        Own::Join { base } if base != u16::MAX && holds_a_link(data, def.variables.tp(base)) => {
             Own::Join { base: u16::MAX }
         }
         own => own,
