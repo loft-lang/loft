@@ -305,7 +305,14 @@ impl Run<'_> {
                 }
                 // `@FR-H-RefHome` — `k = h`, or `k = id(h)` with a callee answering its argument,
                 // holds the references `h` does (loft#2907).
-                let carried_from: Vec<u16> = match val.unspan() {
+                // A block bound whole (`m = { w = …; made(w) }`) answers its value statement
+                // (`seq`), so that is what the local holds the references of.
+                let bound = if super::helper_links() {
+                    self.block_value(val)
+                } else {
+                    val.unspan()
+                };
+                let carried_from: Vec<u16> = match bound {
                     Value::Var(src) => vec![*src],
                     // An answer that is the argument's store on some paths — the buffer a
                     // callee fills (`fn cp(h: H) -> H { k = h; k }`) among them — holds what
@@ -655,6 +662,7 @@ impl Run<'_> {
                 {
                     self.fn_yield_stores(&s, &mut value, &handed);
                 }
+                self.yields_params(&value);
                 Self::hand_on(&mut s, &value);
                 self.shapes_forget(&mut s, &handed);
                 for w in handed {
@@ -1108,6 +1116,27 @@ impl Run<'_> {
                 // record this function was handed (a cascade's `__held_fn`) is that record's
                 // to release, not a store of this frame's.
                 FirstArm::FnRef if value.pts.iter().any(|p| matches!(p, Pt::Store(_))) => value,
+                // …and a copy of a fn PARAMETER (`q = p`) names the closure record the caller
+                // built, as `p` does: a yield of `q` hands it over (`Carries::yields`,
+                // loft#2909).  Only the copy itself: a value merely answering what a parameter
+                // names (an advance of a generator handed one) binds nothing, as before.  `LOFT_RECORDS_NO_FN_PARAM_COPY=1` binds it to nothing.
+                FirstArm::FnRef
+                    if matches!(val.unspan(), Value::Var(p) if function.is_argument(*p))
+                        && value.pts.iter().any(|p| matches!(p, Pt::Param(_)))
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_RECORDS_NO_FN_PARAM_COPY").is_some()
+                        ) =>
+                {
+                    Val {
+                        pts: value
+                            .pts
+                            .iter()
+                            .copied()
+                            .filter(|p| matches!(p, Pt::Param(_) | Pt::Null))
+                            .collect(),
+                        corr: BTreeSet::new(),
+                    }
+                }
                 FirstArm::FnRef => Val::null(),
                 FirstArm::Text
                 | FirstArm::RefVar
@@ -2010,6 +2039,23 @@ impl Run<'_> {
         Some(cur)
     }
 
+    /// The statement a value answers through its blocks: a block's last statement that is
+    /// not a void call or a release (`seq`, which runs the scope's frees while the value
+    /// waits).  A block whose statements all answer nothing is its own value.
+    pub(super) fn block_value<'v>(&self, val: &'v Value) -> &'v Value {
+        let mut v = val.unspan();
+        while let Value::Block(b) = v
+            && let Some(op) = b
+                .operators
+                .iter()
+                .rev()
+                .find(|op| !(self.is_void_call(op) || self.is_void_release(op)))
+        {
+            v = op.unspan();
+        }
+        v
+    }
+
     /// A statement that answers no value: a bind, a void call, a release, an inserted
     /// statement, or a test whose arms are such statements.  The graphs keep the block's
     /// value across it (`shapes.rs`, the value register).
@@ -2042,6 +2088,18 @@ impl Run<'_> {
                 })
                 .collect();
             let _ = write!(o, " {}={{{}}}", self.var_name(*v), pts.join(","));
+        }
+        // The stored references each holder names (`@FR-H-RefHome`): stores, and parameters
+        // whose own record it names.
+        if !st.points.is_empty() || !st.linked.is_empty() {
+            o.push_str("\n    points:");
+            for (h, p) in &st.points {
+                let ks: Vec<String> = Self::stores_of(p).iter().map(key).collect();
+                let _ = write!(o, " {}->{{{}}}", self.var_name(*h), ks.join(","));
+            }
+            for (h, p) in &st.linked {
+                let _ = write!(o, " {}->params{:?}", self.var_name(*h), names(p));
+            }
         }
         o.push_str("\n    stores:");
         for (k, i) in &st.stores {
@@ -2372,7 +2430,9 @@ impl Run<'_> {
                 // does.  `LOFT_RECORDS_NO_TAIL_USE=1` counts the bare spelling only.
                 self.use_var(&s2, x, "a call");
             }
-            if let Some(h) = Self::tail_var(a) {
+            if !self.releasing
+                && let Some(h) = Self::tail_var(a)
+            {
                 self.use_points(&s2, h);
             }
             vals.push(value);
@@ -2469,6 +2529,9 @@ impl Run<'_> {
         if let Some(c) = s.carried.get(&src).cloned() {
             s.carried.entry(dst).or_default().extend(c);
         }
+        if let Some(c) = s.linked.get(&src).cloned() {
+            s.linked.entry(dst).or_default().extend(c);
+        }
     }
 
     /// `@FR-H-RefHome` — each element temporary bound in `body` (`_elm_1 = OpNewRecord(v, …)`)
@@ -2524,6 +2587,13 @@ impl Run<'_> {
                 ) && !crate::env_once!(
                     std::env::var_os("LOFT_RECORDS_NO_ELEMENT_HOLDER").is_some()
                 ) =>
+            {
+                self.holder_root(args.first())
+            }
+            // A `&` argument (`attach(OpCreateStack(m), w)`) names the variable it links, the
+            // same place under the callee's name (`@FR-B-Ref-Uniform`).
+            Value::Call(op, args)
+                if super::helper_links() && self.data.def(*op).name() == "OpCreateStack" =>
             {
                 self.holder_root(args.first())
             }
@@ -2583,6 +2653,29 @@ impl Run<'_> {
         for k in drop {
             value.pts.remove(&Pt::Store(k));
             value.corr.remove(&k);
+        }
+    }
+
+    /// `(G-Own)` — a yielded fn value naming what a parameter brought in (`yield p`) hands the
+    /// consumer the closure record the CALLER built: each advance answers it, and the consumer
+    /// releases it.  The positions go into this generator's carries (`Carries::yields`), which
+    /// the caller's advance reads (loft#2909).  Only a generator of fn values: a yielded record
+    /// is copied for the consumer.  `LOFT_RECORDS_NO_PARAM_YIELD=1` records none.
+    fn yields_params(&mut self, value: &Val) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PARAM_YIELD").is_some())
+            || !matches!(self.data.def(self.d_nr).returned().base(),
+                crate::data::Type::Iterator(inner, ..)
+                    if matches!(inner.base(), crate::data::Type::Function(..)))
+        {
+            return;
+        }
+        for pt in &value.pts {
+            if let Pt::Param(p) = pt
+                && let Some(at) = self.params.iter().position(|x| x == p)
+                && let Ok(at) = u16::try_from(at)
+            {
+                self.yields_out.insert(at);
+            }
         }
     }
 

@@ -1144,55 +1144,72 @@ impl Run<'_> {
                 self.data.def(d).name(),
                 "OpDropFnRef" | "OpFreeRef" | "OpFnRefClosure"
             );
-        let (mut s, vals) = if own_record_op {
-            let mut s = st;
-            let mut vals = Vec::with_capacity(args.len());
-            for a in args {
-                let (s2, value) = self.eval(a, s)?;
-                if let Value::Var(x) = a.unspan() {
-                    self.use_var_except_borrowed(&s2, *x, "a call");
-                }
-                vals.push(value);
-                s = s2;
-            }
-            (s, vals)
-        } else if self.summaries.contains_key(&d) {
-            self.user_call_args(args, st)?
-        } else if matches!(
-            self.data.def(d).name(),
-            "OpEqRef" | "OpNeRef" | "OpStoreLive" | "OpRefIsNull" | "OpConvBoolFromRef"
-        ) || (d == self.ops.distinct && identity_test_no_use())
-        {
-            // A reference COMPARISON reads the two references, never the stores they name:
-            // comparing a freed store's reference with another is no use of it — the store
-            // identity test (`OpDistinctStore`, `a.store_nr != b.store_nr`) too.  So are the
-            // tests of a reference itself — null, naming a record — and the liveness test
-            // (`@FR-L-CapOwn`'s guard), which exists to be asked of a store that may be freed.
-            // A walk's snapshot release is NOT one of these: it reads the store the snapshot
-            // lives in, so the scope sweep releases it before the collection it walks
-            // (`get_free_vars`, `LOFT_NO_SCRATCH_FIRST`), and a release after that is a use
-            // after the store's end.
-            let mut s = st;
-            let mut vals = Vec::with_capacity(args.len());
-            for a in args {
-                let (s2, value) = self.eval(a, s)?;
-                vals.push(value);
-                s = s2;
-            }
-            self.stale_identity(&s, d, args);
-            (s, vals)
-        } else if d == self.ops.set_dbref && args.len() == 3 && !set_dbref_value_use() {
-            // A reference WRITTEN into a slot is handed over, not read: the record (written)
-            // and the offset are uses, the value's store is not touched.
-            let (s, mut vals) = self.args(&args[..2], st)?;
-            let (mut s, value) = self.eval(&args[2], s)?;
-            // The graphs still follow what the value names into the slot (`Run::operand`).
-            self.shapes_arg(&mut s, &args[2]);
-            vals.push(value);
-            (s, vals)
-        } else {
-            self.args(args, st)?
+        // A holder's own release — the bare free, a cascade with no `drop` hook of its type —
+        // reads none of the records its stored references name (`@FR-H-RefHome`: a reference
+        // owns nothing, `use_points`); a `drop` hook may, and is a read.
+        // `LOFT_RECORDS_RELEASE_READS_POINTS=1` counts every argument as a read.
+        let releasing = {
+            let name = self.data.def(d).name();
+            (name.starts_with("OpFree") || name.ends_with("_OpDropAll"))
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_RELEASE_READS_POINTS").is_some()
+                )
         };
+        let outer_releasing = std::mem::replace(&mut self.releasing, releasing);
+        let mut evaluate = || -> Option<(State, Vec<Val>)> {
+            Some(if own_record_op {
+                let mut s = st;
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    let (s2, value) = self.eval(a, s)?;
+                    if let Value::Var(x) = a.unspan() {
+                        self.use_var_except_borrowed(&s2, *x, "a call");
+                    }
+                    vals.push(value);
+                    s = s2;
+                }
+                (s, vals)
+            } else if self.summaries.contains_key(&d) {
+                self.user_call_args(args, st)?
+            } else if matches!(
+                self.data.def(d).name(),
+                "OpEqRef" | "OpNeRef" | "OpStoreLive" | "OpRefIsNull" | "OpConvBoolFromRef"
+            ) || (d == self.ops.distinct && identity_test_no_use())
+            {
+                // A reference COMPARISON reads the two references, never the stores they name:
+                // comparing a freed store's reference with another is no use of it — the store
+                // identity test (`OpDistinctStore`, `a.store_nr != b.store_nr`) too.  So are the
+                // tests of a reference itself — null, naming a record — and the liveness test
+                // (`@FR-L-CapOwn`'s guard), which exists to be asked of a store that may be freed.
+                // A walk's snapshot release is NOT one of these: it reads the store the snapshot
+                // lives in, so the scope sweep releases it before the collection it walks
+                // (`get_free_vars`, `LOFT_NO_SCRATCH_FIRST`), and a release after that is a use
+                // after the store's end.
+                let mut s = st;
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    let (s2, value) = self.eval(a, s)?;
+                    vals.push(value);
+                    s = s2;
+                }
+                self.stale_identity(&s, d, args);
+                (s, vals)
+            } else if d == self.ops.set_dbref && args.len() == 3 && !set_dbref_value_use() {
+                // A reference WRITTEN into a slot is handed over, not read: the record (written)
+                // and the offset are uses, the value's store is not touched.
+                let (s, mut vals) = self.args(&args[..2], st)?;
+                let (mut s, value) = self.eval(&args[2], s)?;
+                // The graphs still follow what the value names into the slot (`Run::operand`).
+                self.shapes_arg(&mut s, &args[2]);
+                vals.push(value);
+                (s, vals)
+            } else {
+                self.args(args, st)?
+            })
+        };
+        let evaluated = evaluate();
+        self.releasing = outer_releasing;
+        let (mut s, vals) = evaluated?;
         // A copy that frees its source store (`COPY_FREE_SOURCE`, `OpSets::freed_source`):
         // the source's stores end here, except one the destination names, one a trailing
         // or one a trailing operand holds (the keyed replace's guarded arguments, compared
@@ -1463,7 +1480,7 @@ impl Run<'_> {
         }
         // …and a callee's copy between two of its arguments (`fn put(o: Bag, v: vector<H>) {
         // o.items = v }`), from the callee's own records (`Run::carries`).
-        if let Some(pairs) = self.carries.get(&d) {
+        if let Some(pairs) = self.carries.pairs.get(&d) {
             for &(from, to) in pairs {
                 if let (Some(src), Some(dst)) = (
                     self.holder_root(args.get(from as usize)),
@@ -1471,6 +1488,39 @@ impl Run<'_> {
                 ) && src != dst
                 {
                     Self::carry_points(&mut s, src, dst);
+                }
+            }
+        }
+        // …and a callee's link of one argument's own record into another (`fn made(w: Win) ->
+        // Mesh { w.mesh(9) }` links `w` into the buffer it answers): the holder argument
+        // names the store the linked argument holds, which the caller still releases
+        // (`Carries::links`, `@FR-H-RefHome`, loft#2859).
+        if super::helper_links()
+            && let Some(links) = self.carries.links.get(&d)
+        {
+            for &(from, to) in links {
+                if let (Some(value), Some(dst)) = (
+                    vals.get(from as usize),
+                    self.holder_root(args.get(to as usize)),
+                ) {
+                    let stores: Pts = Self::stores_of(&value.pts)
+                        .into_iter()
+                        .map(Pt::Store)
+                        .collect();
+                    let params: Vec<u16> = value
+                        .pts
+                        .iter()
+                        .filter_map(|p| match p {
+                            Pt::Param(q) if *q != dst => Some(*q),
+                            _ => None,
+                        })
+                        .collect();
+                    if !stores.is_empty() {
+                        s.points.entry(dst).or_default().extend(stores);
+                    }
+                    if !params.is_empty() {
+                        s.linked.entry(dst).or_default().extend(params);
+                    }
                 }
             }
         }
@@ -1664,6 +1714,21 @@ impl Run<'_> {
                     if let Some(h) = self.holder_root(args.first()) {
                         uncover_all(&mut s, &pointed);
                         s.points.entry(h).or_default().extend(pointed);
+                        // A parameter's own record written into the holder: the caller's
+                        // argument store is what the holder names (`State::linked`).
+                        if super::helper_links() {
+                            let params: Vec<u16> = value
+                                .pts
+                                .iter()
+                                .filter_map(|p| match p {
+                                    Pt::Param(q) if *q != h => Some(*q),
+                                    _ => None,
+                                })
+                                .collect();
+                            if !params.is_empty() {
+                                s.linked.entry(h).or_default().extend(params);
+                            }
+                        }
                     }
                 }
             }
@@ -1730,6 +1795,32 @@ impl Run<'_> {
         // cursor is exhausted: whatever takes it releases it, and an inline read nothing takes
         // leaks it.  The op declares no answer, so it read as no store at all and
         // an unowned advance was invisible.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it so.
+        // `(G-Own)` — an advance of a generator that yields what an argument brought in (`yield
+        // p`) answers that argument's store: the closure record the caller built, which the
+        // consumer then releases while the caller still holds it (loft#2909).  Null once the
+        // cursor is exhausted.
+        if def.name() == "OpCoroutineNext"
+            && let Some(c) = Self::first_var(args, 0)
+        {
+            let handed: Pts = Self::stores_of(&Self::pts(&s, c))
+                .into_iter()
+                .flat_map(|k| self.sites[k.site as usize].yields.iter().copied())
+                .collect();
+            if !handed.is_empty() {
+                for k in Self::stores_of(&handed) {
+                    self.yield_shared.insert(k.site);
+                }
+                let mut pts = handed;
+                pts.insert(Pt::Null);
+                return Some((
+                    s,
+                    Val {
+                        pts,
+                        corr: BTreeSet::new(),
+                    },
+                ));
+            }
+        }
         if def.name() == "OpCoroutineNext"
             && self.advances_a_record(args)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
@@ -1754,6 +1845,17 @@ impl Run<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_GENERATOR_FRAME").is_some())
         {
             let site = self.site(node, Origin::Call(d));
+            // `(G-Own)` — what the arguments its yields hand over name (`Carries::yields`).
+            let yields: Pts = self
+                .carries
+                .yields
+                .get(&d)
+                .into_iter()
+                .flatten()
+                .filter_map(|&i| vals.get(i as usize))
+                .flat_map(|v| v.pts.iter().copied())
+                .collect();
+            self.sites[site as usize].yields = yields;
             let k = Self::fresh(&mut s, site);
             return Some((
                 s,

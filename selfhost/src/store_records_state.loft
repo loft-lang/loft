@@ -12,6 +12,12 @@ use store_records_types::*;
 
 // ── Environment switches ──
 
+// `LOFT_RECORDS_NO_HELPER_LINK=1` (`store_records::helper_links`): a callee that links an
+// argument's own record into another argument carries no link to its caller (loft#2859).
+pub fn helper_links() -> boolean {
+  !env_on("LOFT_RECORDS_NO_HELPER_LINK")
+}
+
 pub fn env_on(name: text) -> boolean {
   len(env_variable(name)) > 0
 }
@@ -892,7 +898,8 @@ pub fn add_site(r: Run, nid: integer, origin_kind: integer, origin_nr: integer) 
     ends: [],
     has_advances: false,
     advances: 0,
-    closure_tp: -1
+    closure_tp: -1,
+    yields: []
   }];
   if nid >= 0 && nid < len(r.site_of) {
     r.site_of[nid] = s;
@@ -900,7 +907,28 @@ pub fn add_site(r: Run, nid: integer, origin_kind: integer, origin_nr: integer) 
   s
 }
 
+// Is `d` a generator: a loft function with a body answering a handle?  Its call answers a frame
+// of its own (`@FR-G-Hold`, `Run::is_generator`).
+pub fn is_generator(r: Run, d: integer) -> boolean {
+  if d < 0 || d >= len(r.b.data.definitions) {
+    return false;
+  }
+  def = r.b.data.definitions[d]!;
+  binds::is_loft_defined(def)
+    && !(binds::unspan_node(def.code[0] ?? ir::NdNull) is NdNull)
+    && binds::base(def.returned[0] ?? ir::TyVoid) is TyIterator
+}
+
 pub fn add_finding(r: Run, kind: text, site: integer, detail: text) {
+  // A generator's frame is followed to its releases, but not through a hand-on into a field, an
+  // element, a tuple or another generator, whose cascade releases it: a frame still live at an
+  // exit is no leak the records can judge (`Run::find`).
+  if kind == "leak" && site >= 0 && site < len(r.sites) {
+    sr = r.sites[site]!;
+    if sr.origin_kind == OR_CALL && is_generator(r, sr.origin_nr) {
+      return;
+    }
+  }
   for f in r.findings {
     if f.kind == kind && f.site == site && f.detail == detail {
       return;
@@ -1328,6 +1356,7 @@ pub fn clone_state(s: State) -> State {
   fc: vector<VarPts> = [for e in s.field_captures { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
   flags: vector<FlagEntry> = [for fl in s.flags { FlagEntry { v: fl.v, val: fl.val } }];
   points: vector<VarPts> = [for e in s.points { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
+  linked: vector<VarPts> = [for e in s.linked { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
   mints: vector<MintEntry> = [for m in s.mints { MintEntry { site: m.site, count: m.count } }];
   lc: vector<LeaseEntry> = [for le in s.lease_copied { LeaseEntry { sk: le.sk, copy_var: le.copy_var } }];
   rel: vector<PairEntry> = [];
@@ -1344,6 +1373,7 @@ pub fn clone_state(s: State) -> State {
     stale_records: [for x in s.stale_records { x }],
     flags: flags,
     points: points,
+    linked: linked,
     nonnull: [for x in s.nonnull { x }],
     mints: mints,
     copies: [for x in s.copies { x }],

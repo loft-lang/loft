@@ -988,6 +988,8 @@ fn run_fn(
   summaries: vector<Summary>,
   has_summary: vector<boolean>,
   holds: vector<boolean>,
+  yields: vector<vector<integer>>,
+  links: vector<vector<integer>>,
   d_nr: integer,
   facts_enabled: boolean,
   shapes_enabled: boolean
@@ -1041,6 +1043,10 @@ fn run_fn(
     summaries: summaries,
     has_summary: has_summary,
     holds: holds,
+    yields: yields,
+    yields_out: [],
+    links: links,
+    links_out: [],
     d_nr: d_nr,
     sub_size: sub_size,
     site_of: [for _ in 0..total_nodes { -1 }],
@@ -1065,6 +1071,7 @@ fn run_fn(
     first_sets: [for _ in 0..total_nodes { false }],
     moved_away: [],
     copy_shared: [],
+    yield_shared: [],
     points_found: [],
     has_tuple_target: false,
     tuple_target: 0,
@@ -1532,6 +1539,8 @@ struct AnalyseBundleOut {
   summaries: vector<Summary>,
   has_summary: vector<boolean>,
   holds: vector<boolean>,
+  yields: vector<vector<integer>>,
+  links: vector<vector<integer>>,
   results: vector<FnAnalysis>,
 }
 
@@ -1548,6 +1557,8 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
   summaries: vector<Summary> = [for _ in 0..n_defs { sum_bottom() }];
   has_summary: vector<boolean> = [for _ in 0..n_defs { false }];
   holds: vector<boolean> = [for _ in 0..n_defs { false }];
+  yields: vector<vector<integer>> = [for _ in 0..n_defs { [] }];
+  links: vector<vector<integer>> = [for _ in 0..n_defs { [] }];
   for d in fns {
     has_summary[d] = true;
   }
@@ -1561,7 +1572,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
         tgt = is_target[d]!;
         sh_on = tgt && (shapes_gl || want_facts);
         fc_on = tgt && want_facts;
-        r = run_fn(b, ops, summaries, has_summary, holds, d, fc_on, sh_on);
+        r = run_fn(b, ops, summaries, has_summary, holds, yields, links, d, fc_on, sh_on);
         if tgt {
           sh = shape_out_of(r);
           lines: vector<text> = [];
@@ -1572,7 +1583,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
               detail = terms_say(terms, f.detail, f.line);
               txt = "store-{f.kind} {site_label(r, f.site)}{detail}{line_note(f.line)}";
               subj = first_backtick_subject(f.detail);
-              vetoed = if iset_has(r.copy_shared, f.site) || points_found_has(r, f) {
+              vetoed = if iset_has(r.copy_shared, f.site) || iset_has(r.yield_shared, f.site) || points_found_has(r, f) {
                 false
               } else if f.kind == "leak" {
                 store_records_story::vetoes_leak(r, f.site)
@@ -1612,6 +1623,20 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
           holds[d] = true;
           changed = true;
         }
+        // A generator's yielded positions only grow: the ones any run found.
+        for y in r.yields_out {
+          if !iset_has(yields[d]!, y) {
+            yields[d] = iset_add(yields[d]!, y);
+            changed = true;
+          }
+        }
+        // …and a callee's links (`Carries::links`).
+        for lk in r.links_out {
+          if !iset_has(links[d]!, lk) {
+            links[d] = iset_add(links[d]!, lk);
+            changed = true;
+          }
+        }
       }
       if !changed {
         break;
@@ -1630,6 +1655,8 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
     summaries: summaries,
     has_summary: has_summary,
     holds: holds,
+    yields: yields,
+    links: links,
     results: results
   }
 }
@@ -2178,7 +2205,7 @@ pub fn observe(b: ir::Bundle, from: integer) {
         continue;
       }
       if shown {
-        r = run_fn(b, ab.ops, ab.summaries, ab.has_summary, ab.holds, d, false, false);
+        r = run_fn(b, ab.ops, ab.summaries, ab.has_summary, ab.holds, ab.yields, ab.links, d, false, false);
         print_records_table(r, nm, ab.summaries[d]!);
       }
       if check && !fa.imprecise {
