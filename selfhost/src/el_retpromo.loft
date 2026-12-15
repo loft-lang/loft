@@ -934,6 +934,10 @@ fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: integer
       return false;
     }
   }
+  key = e.context * 65536 + p;
+  if !e.param_copy_binds.contains(key) {
+    e.param_copy_binds += [key];
+  }
   true
 }
 

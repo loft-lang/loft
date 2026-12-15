@@ -2792,7 +2792,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     cp = match e.p.nodes[rhs!] { SName { name: pn, member } => if member == "" { el_vars::var(vars, pn) } else { -1 }, _ => -1 };
     ctd = if cp >= 0 && vars.vars[cp].argument && !el_ex_base::hidden_param(e, vars, cp) { match el_vars::tp(vars, cp) { TyReference { n: d } => d, _ => -1 } } else { -1 };
     vtd = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: d } => d, _ => -2 };
-    if ctd >= 0 && ctd == vtd {
+    if ctd >= 0 && ctd == vtd && e.param_copy_binds.contains(e.context * 65536 + cp) {
       kt = el::def(e, ctd).known_type;
       offered = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: v }]));
       // `@FR-N-Store`: a parameter typed non-null may hold no record; its copy is then null.

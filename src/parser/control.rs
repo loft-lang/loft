@@ -14300,7 +14300,15 @@ impl Parser {
         // is the same false positive #677 hit on the attribute path above.
         // A local whose one bind copies a by-value parameter (`param_copy_bind`) is bound once
         // by proof, so its child allocations are appends to its fields, not rebinds.
-        let copy_bind = ctx.site == RetSite::BlockTail && self.param_copy_bind(v, body).is_some();
+        let copied = if ctx.site == RetSite::BlockTail {
+            self.param_copy_bind(v, body)
+        } else {
+            None
+        };
+        if let Some(p) = copied {
+            self.param_copy_binds.borrow_mut().insert((self.context, p));
+        }
+        let copy_bind = copied.is_some();
         let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
         if reassigned
             && !(!is_work_ref

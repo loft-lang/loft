@@ -2365,6 +2365,7 @@ impl Parser {
             && self.is_hidden_param(*v)
             && self.vars.is_argument(*p)
             && !self.is_hidden_param(*p)
+            && self.param_copy_binds.borrow().contains(&(self.context, *p))
             && let Type::Reference(td, _) = self.vars.tp(*p)
             && f_type.base().heap_def_nr() == Some(*td)
             && !crate::keys::param_copy_buffer_off()

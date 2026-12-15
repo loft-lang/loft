@@ -285,6 +285,10 @@ pub struct El {
   // The functions whose return buffer the first pass renamed onto a `MaterializeView` work ref
   // (`view_tail`) rather than a call's own buffer: a mid-body literal there keeps its work ref.
   pub view_renamed: vector<integer>,
+  // `Parser::param_copy_binds` (`@FR-R-Rebind`, U4, the bind form): `context * 65536 + p` for each
+  // function whose returned local the first pass proved bound once, by a whole copy of parameter
+  // `p` (`syn_param_copy_bind`).  The second pass lowers `r = p` into the buffer only for these.
+  pub param_copy_binds: vector<integer>,
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
@@ -550,6 +554,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     owed_buffer: [],
     p1_untyped_tail: [],
     view_renamed: [],
+    param_copy_binds: [],
     lit_unbound: -1,
     lambda_roots: [],
     declared_lambdas: [],

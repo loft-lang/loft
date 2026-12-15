@@ -1159,6 +1159,11 @@ pub struct Parser {
     /// by `do_tret_bind`'s gate on the THIRD pass so the promotion is forward-ref-safe:
     /// the attr is decided before the pass, so every caller re-lowers with the buffer.
     force_tret: crate::fxhash::FxHashSet<u32>,
+    /// `@FR-R-Rebind` (U4, the bind form): the (function, parameter) pairs whose returned local
+    /// pass 1 proved bound once, by a whole copy of that parameter (`param_copy_bind`).  Pass 2
+    /// lowers `r = p` into the return buffer only for these: a buffer an earlier bind minted
+    /// into is not the caller's, and the copy's null arm would drop it.
+    param_copy_binds: std::cell::RefCell<crate::fxhash::FxHashSet<(u32, u16)>>,
     /// `@FR-R-WorkBuffer` — every definition given a work-buffer parameter, kept across
     /// `after_pass2` runs so a caller built later (a rebuilt specialisation) is patched too.
     pub(crate) work_buffer_promoted: crate::fxhash::FxHashSet<u32>,
@@ -2680,6 +2685,7 @@ impl Parser {
             limit_refused: false,
             ambiguity_reported: std::collections::HashSet::new(),
             force_tret: crate::fxhash::FxHashSet::default(),
+            param_copy_binds: std::cell::RefCell::default(),
             work_buffer_promoted: crate::fxhash::FxHashSet::default(),
             filling_work_buffers: false,
             work_buffer_pool: None,
