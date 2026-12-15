@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// a value struct with both hooks handed to a writing parameter: the copy takes its lease (H-Copy-Lease), the
+// callee's write stays in it, and each value is released once; a hook's own `self` is the value (Op-Hook).
+// EXPECT: c1.1 d11.1 11 1 0 d1.0 end
+value struct H { id: integer, gen: integer }
+operator copy(self: H) { self.gen += 1; print("c{self.id}.{self.gen} "); }
+operator drop(self: H) { print("d{self.id}.{self.gen} "); }
+fn f(p: H) -> integer { p.id += 10; p.id }
+fn work() { a = H { id: 1, gen: 0 }; r = f(a); print("{r} {a.id} {a.gen} "); }
+fn main() { work(); println("end"); }

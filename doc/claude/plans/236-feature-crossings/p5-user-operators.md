@@ -31,7 +31,8 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
 - [The second batch](#the-second-batch) — every form of expression as an operand (1,420 cells a configuration) and 31 cells; five defects, four of them silent; the tools; the cost's cause
-- [What waits on the build](#what-waits-on-the-build) — the next pass (P17) does not start before it
+- [The re-run on the builds](#the-re-run-on-the-builds) — every ruling built; 159 cells, right in five configurations and as ruled at 32 bits; the third column crossed; two defects fixed, one gap for the owner (P5-G6)
+- [What waits on the build](#what-waits-on-the-build) — nothing left: the next pass (P17) may start
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
 
@@ -783,6 +784,9 @@ Not filed; each is for the builder stream.
 
 | Id | Kind | What | Where |
 |---|---|---|---|
+| P5-G6 | Gap — **open, the owner's call**; probe `design/d03` pins today's refusal | a value struct with `operator drop` and no `operator copy` has no spelling for a function or method that only READS it: `p: Dv`, `p: const Dv`, `self: Dv` and `self: const Dv` are refused as a copy of a droppable (`(H-Copy-Refuse)` over `(F-ParamValue)`), and `p: &Dv` as a `&` never written.  A plain struct with the same hook is read in place.  The program can add `operator copy`, or read the fields where the value lives.  The question is whether a `const` value-struct parameter, which nothing can write, is the value itself rather than a copy | `design/d03`, `third/th04` |
+| P5-D11 | Defect (silent, crash, refusal) — **fixed** 2026-12-15, `a76437dcdb`; guard `Op-Hook/a-value-structs-hooks-act-on-the-value-itself`, both backends and both loft-in-loft halves | a hook's `self` on a value struct got `(F-ParamValue)`'s entry copy, though the hook acts on the value itself (`(Op-Hook)`): `operator drop` alone was refused as a copy of a droppable; `operator copy` copied its own `self`, which ran `operator copy`, until the call stack overflowed; `operator lit` and `hole_<kind>` filled the copy, so a format target read its zero values (`5 15` read `0 0`) | `third/th04b`; scratch |
+| P5-D10 | Defect (refusal) — **fixed** 2026-12-15, `d53a8b34a2`; guards `H-ConstRecord/a-constant-holds-four-byte-integers`, `a-32-bit-constant-holds-its-integers`, both backends and both loft-in-loft halves | a constant with a four-byte integer field or element was refused: an `i32` or `u32` field, a `vector<i32>`, and at `--width 32` every struct or vector constant of `integer` (`ORIGIN = V2 { x: 0, y: 0 }`).  The constant-store builder did not fold `OpSetInt4` / `OpSetInt4Raw` | `cross/x21` at `--width 32` |
 | P5-D7 | Defect (silent, corrupts) — **fixed** 2026-12-10, `40df611728`; guard `O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft` | a hole, `as text` or `println` over a type with its own `operator to_text`, whose subject is discharged (`!`, `?`, `??`) or lies inside a call's result, frees the store the subject lives in; later reads and writes of the owner reach whatever took the store | `hole/h02`, `h03`, `h04` |
 | P5-D9 | Defect (silent) — **fixed** 2026-12-10, `b7154e4dc5`; guard `E-Once/an-index-that-runs-code-is-reduced-once-in-every-form.loft` | `(E-Once)`: eight forms over enum-with-fields elements and `E?` slots run a place's index two or three times; an element written with a literal puts its fields and its tag in two elements | `once/c01`–`c07`, `c10` |
 | P5-D6 | Defect (silent) — **fixed** with P5-D9 | the same hole over an indexed place runs the index three times | `hole/h01`; 8 matrix cells |
@@ -836,9 +840,11 @@ next to fix, each with its own commit:
   its implementations share.  Guards: `G-Sat/a-const-member-is-met-only-by-a-const-implementation`,
   `…-takes-a-const-implementation-and-a-copied-scalar`,
   `Const-Value/a-const-struct-enum-reaches-a-method-every-variant-declares-const`.  The
-  stdlib's `Scalable.scale` and `Walkable.children` still declare a plain `self`: making them
-  `const` would now refuse every implementation written plain, a contract change of its own
-  (`resolve/r01` waits on it).
+  stdlib's `Scalable.scale` and `Walkable.children` keep a plain `self`: their documented
+  spelling (`fn children(self: T)`, `tests/docs/25-generics.loft`), four test programs and
+  four suite cells implement them plain, and a `const` member would refuse each.  So
+  `resolve/r01`'s refusal — an operator's read-only operand handed to a plain `self` — is
+  C124's answer, not a gap.
 
 ## P5-R1's build: the parameter half
 
@@ -867,6 +873,58 @@ reads is `lost-write`; `advice[slow-reference-parameter]` no longer names a valu
   the value-struct cells under `rules/closures/L-CapScalar`, `L-CapHeap`, `L-CapRef`.  The
   table below still holds the crossings of the third column.
 
+## The re-run on the builds
+
+Every ruling of this pass is built on `tuxedo-loft2` (P5-R1 `@C198`, P5-R2 `@C204`, P5-R3
+`@C205`, C25-B `@C206`, C26), so the batch ran again in its six configurations on
+2026-12-15 at `89b4adc3f1`: 159 cells, the first two batches' with the third column's 11
+and `design/d03` (P5-G6).
+
+| Configuration | Right, of 159 | Not right |
+|---|---|---|
+| the interpreter, store checks on | 159 | — |
+| `--native`, `--native --ship` | 159 | — |
+| the browser (`--html`) | 159 | — |
+| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 159 | — |
+| `--width 32` | 155 | `cost/t01`, `t06` (`float` is single there), `cost/t05` (its numbers pass 2³¹ and answer null, `types.md`, @C85), `cross/x18` (a 64-bit conversion, refused by C26 as ruled) |
+
+The browser column of the earlier batches measured nothing: node could not load the
+browser, and every cell's output was the loader's error.  This is its first reading;
+`one.sh` now compares the END of the page's joined output, which also holds a cost cell's
+timing line.  `cost/t01` finishes on the interpreter under the store checks, where it ran
+out of time before.
+
+Eight cells were restated to rulings made since they were written, each answer computed
+again by hand: `use/u08` (a hook is written `operator drop`), `value/v06` and
+`everywhere/e04` (@C194: no `=` on a parameter or a loop variable; `t += "new"` and a field
+write stay), `docs/k02` (`fn OpAdd` is refused, `(Op-Std)`), `use/u11` (`(Op-Compound)`:
+`e += d` writes the element, `11 12 23`), `cost/t05` (a plain enum takes no `operator
+compare`, @C204), `design/d02` (`(Col-Key)`'s refusal), `resolve/r01` (C124's answer,
+§ Found on the way).
+
+**The third column** — what P5-R1 held back until it was built — is the `third/` cells,
+each answer computed by hand.  Each answers so in every configuration; one defect, P5-D11,
+was fixed on the way:
+
+- a link to a part of a value-struct parameter writes the callee's copy (`th01`);
+- a record update built from the parameter, and the parameter written after it, are three
+  values apart (`th02`);
+- a bounded generic's `T` met by a value struct, in this source and in a library, copies
+  each argument (`th03`, `th05`);
+- a value struct with hooks: without `operator copy` a writing parameter is refused
+  (`th04`, `(H-Copy-Refuse)`), with one the copy takes its lease (`th04b`); a hook's own
+  `self` is the value itself (P5-D11);
+- a generator holds its own copy (`th06`), and a lambda that writes a captured parameter
+  writes the callee's (`th07`);
+- an element and a field handed to a plain parameter keep their values, handed to `&` are
+  written (`th08`); a chain of methods that write `self` each write their own copy (`th09`);
+- a parameter that is only read is not copied: `LOFT_TRACE_PARAM_VALUE_COPY` says `p views`
+  (`th10`);
+- whether `(R-ValueLocal)` drops its gate is P5-N1: diagnosed, and left until a workload
+  routine declines for it.
+
+What the crossing could not settle is P5-G6, a gap the rules leave open: the owner's call.
+
 ## What waits on the build
 
 The owner, 2026-12-07: *"I do not want to run ahead of the implementations too much. We
@@ -874,21 +932,21 @@ will miss cases in probes when we do that."*  The rule is in the plan
 ([README.md § In-plan policy](README.md#in-plan-policy)); this is what it holds back
 here, and why each item cannot be probed today.
 
-Twelve of the 98 cells state a ruling the build does not have.  Each was computed by hand
-under the rule and has never answered right, so it is a prediction, and nothing that
-builds on it can be run:
+Twelve of the 98 cells stated a ruling the build did not have.  Every ruling is built now
+and the twelve answer as ruled ([§ The re-run](#the-re-run-on-the-builds)); the table keeps
+what each held back:
 
 | Ruling | Stated by | Cannot be probed until it is built |
 |---|---|---|
-| P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | a value-struct parameter, `self` and capture against the other families: a link to one inside the callee, a record update of one, a bounded generic's `T` met by one, a hook type, a library's function given this source's value struct, a coroutine that holds one; the copy left out where nothing writes, and whether `(R-ValueLocal)` drops its gate; every `&`-to-element crossing, behind P5-D2 |
+| P5-R1 — a value struct is a value everywhere | `value/v01`–`v03`, `design/a02`, `everywhere/e02`, `e03`, `e05b`, `e09` | built (`@C198`) and crossed: [§ The re-run](#the-re-run-on-the-builds); `(R-ValueLocal)`'s gate is P5-N1 |
 | P5-R2 — the declaration is a plain enum's order | `design/b01`, `b03`, `b07`, `b09` | built (`@C204`); crossed: a nullable enum, a keyed collection's range, a library's generic, an enum of another source, the refusal's text |
-| C20 — an operator's operands are `const` | built (P5-R3, `@C205`, `(Op-Const)`) | whether the pure accumulator is the fast one; which working operators the refusal reaches |
+| C20 — an operator's operands are `const` | built (P5-R3, `@C205`, `(Op-Const)`) | crossed: `a07`, `a08` linear, and what the refusal reaches ([§ An operator's operands](#an-operators-operands-p5-q2)) |
 | P4-R1, C17 — the whole write to a view; the update in place | `probes/p4-record-update/view/view_matrix.py` (60 of 84 as ruled) | [p4-record-update.md](p4-record-update.md) |
 
-**When a build lands** on `main`: re-run this batch (`one.sh`, six configurations) — a
-cell that states the ruling turns right, and no cell that was right turns; then probe the
-third column as a second batch.  The next pass — P17, by the owner's order of
-2026-12-07 — starts after that, not before.
+**Done on the branch that built the rulings** ([§ The re-run](#the-re-run-on-the-builds)):
+each cell that states a ruling turned right, none that was right turned, and the third
+column is crossed.  When the builds reach `main` the batch runs once more there.  The next
+pass — P17, by the owner's order of 2026-12-07 — may start.
 
 ## Not crossed
 

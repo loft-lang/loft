@@ -3,8 +3,9 @@
 // @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
 // an operator whose RIGHT operand is a bounded generic: one definition serves every type that meets the bound.
 // Refused since @C205: `o` is read-only, and the bound's member `Scalable.scale` takes a plain `self`
-// (C124).  It answers again when the stdlib's `scale` takes `const Self` — waiting on an interface's
-// `const` holding its implementations (p5-user-operators.md § Found on the way).
+// (C124).  The stdlib's member stays plain (its implementations are written plain), so this is
+// the answer: a program that wants it declares its own bound with `fn scale(self: const Self, …)`,
+// whose implementations then declare `self` `const` too (interfaces.md (G-Sat)).
 // EXPECT: error[const-to-plain-parameter]: Cannot pass const parameter 'o' to parameter 1 `self` of `scale`
 // Before @C205 (LOFT_NO_CONST_OPERANDS=1): 30 21 | 8 3
 struct B { x: integer }

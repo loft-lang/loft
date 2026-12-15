@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// a link to a part of a value-struct parameter writes the callee's copy, not the caller's value (F-ParamValue, B-Ref-Source).
+// EXPECT: 1 6
+value struct In { k: integer }
+value struct V { i: In, y: integer }
+fn f(p: V) -> integer { q = &p.i; q.k += 5; p.i.k }
+fn main() { a = V { i: In { k: 1 }, y: 2 }; r = f(a); println("{a.i.k} {r}"); }

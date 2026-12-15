@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-G6, pins TODAY's answer to an open question (the owner's call).
+// a value struct with `operator drop` and no `operator copy` has no spelling for a function that only reads it:
+// `p: Dv`, `p: const Dv` and a `self` method are refused as a copy of a droppable (H-Copy-Refuse over F-ParamValue),
+// and `p: &Dv` as a `&` never written.  A plain struct with the same hook is read in place (`8 end d7`).
+// EXPECT: error[copy-of-droppable]
+value struct Dv { v: integer }
+operator drop(self: Dv) { println("d{self.v}"); }
+fn get(self: const Dv) -> integer { self.v + 1 }
+fn main() {
+  a = Dv { v: 7 };
+  println("{a.get()}");
+  println("end");
+}
