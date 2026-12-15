@@ -197,19 +197,20 @@ pub fn content_enum(e: el::El, t: ir::TypeT) -> integer {
 // in DECLARATION order, each field through its own `==` (a nested value struct recurses here),
 // folded `if acc cmp else false` — the first field alone, no field at all `true`; `!=` is one
 // `OpNot` around the fold.  An operand that runs a call is held once in a `___veq_N` (the fold
-// and the holds in a `value_eq` block); any other is read in place per field.  Null where a
+// and the holds in a `value_eq` block), with its operand's deps, so a view borrows; any other is
+// read in place per field.  Null where a
 // field's `==` does not resolve.
 pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a: Ex, b: Ex) -> Ex? {
   pre: vector<ir::Node> = [];
   ac = a.code;
   bc = b.code;
   if el_ex_into::any_user_call(e, [a.code]) {
-    ha = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: [] });
+    ha = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: el_types::deps(a.tp) });
     pre += [el_ir::v_set(ha, a.code)];
     ac = ir::NdVar { n: ha };
   }
   if el_ex_into::any_user_call(e, [b.code]) {
-    hb = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: [] });
+    hb = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: el_types::deps(b.tp) });
     pre += [el_ir::v_set(hb, b.code)];
     bc = ir::NdVar { n: hb };
   }
@@ -335,6 +336,12 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
 // `spelled`: the operator as written, which a refusal names (`+=` for a compound step, `>` for
 // the swapped `b < a` it resolves as, loft#1151).
 #long "inherited"
+// `Parser::inline_nullable_slot`: `t` is the tagged `__nullable<S>` an inline `S?` slot is
+// stored as.
+fn inline_slot(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false }
+}
+
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`, `@FR-Op-Result`).  The
@@ -344,6 +351,17 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
   if m >= 0 {
     r = el_ex_call::call_args(e, vars, m, [a.code, b.code], [a.tp, b.tp]);
     return r ?? ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // `@FR-E-Eq`, `@FR-L-Null-Tag` (`call_op_as`): an inline `S?` slot is compared as the `S?` it
+  // spells — its payload, or null when absent — by content; `null` on the other side keeps
+  // the slot's own presence test.
+  if (op == "==" || op == "!=") && !(a.tp is TyNull) && !(b.tp is TyNull) && (inline_slot(e, a.tp) || inline_slot(e, b.tp)) {
+    ra = if inline_slot(e, a.tp) { el_ex_into::read_through_tag(e, vars, a) } else { a };
+    rb = if inline_slot(e, b.tp) { el_ex_into::read_through_tag(e, vars, b) } else { b };
+    if ra == null || rb == null {
+      return ex(ir::NdNull, ir::TyBoolean);
+    }
+    return builtin_op(e, vars, op, ra!, rb!, spelled);
   }
   // A float compared with `null` is its null test (`null_test`): its truth, `!` of it for `==`.
   if (op == "==" || op == "!=") && (a.tp is TyNull || b.tp is TyNull) {

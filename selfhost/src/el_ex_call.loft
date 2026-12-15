@@ -1947,6 +1947,11 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 }
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
+// A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
+fn record_enum(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) { TyEnum { n: _, is_ref } => is_ref && !is_nullable_wrapper(e, t), _ => false }
+}
+
 pub fn plain_kind(t: ir::TypeT) -> boolean {
   match t {
     TyInteger { spec: _ } => true,
@@ -3642,11 +3647,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
-      // text is taken names the format string that renders it.  (Any other pair stays refused:
-      // there the port may lack a conversion Rust has.)
+      // text is taken names the format string that renders it.  An enum whose variants carry
+      // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
+      // (Any other pair stays refused: there the port may lack a conversion Rust has.)
       ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
       ab = el_types::base(at);
       if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {

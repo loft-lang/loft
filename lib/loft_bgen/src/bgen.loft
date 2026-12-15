@@ -3630,7 +3630,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
         if kind == 1 {
           _ = generate(g, dflt, false);
         } else if kind == 2 {
-          note_type(g, ret_t);
+          // `OpNullRefSentinel`, which notes no type: Rust's stub return records none here.
           push_sentinel(g);
         }
         add_return_at(g, g.fn_start, false);
