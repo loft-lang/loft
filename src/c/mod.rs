@@ -2694,6 +2694,12 @@ fn emit_unit_with(
         out.push_str(
             "static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return loft_ptypes; }\n",
         );
+    } else if split {
+        // The converter is in every split unit; it reaches the table only through an image
+        // sidecar's upgrade, which a program without one never writes.
+        out.push_str(
+            "static const loft_ptype *loft_up_ptypes(loft_cx *cx) { (void) cx; return 0; }\n",
+        );
     }
     if reflects {
         out.push_str(&cx.reflect_table());
@@ -3377,7 +3383,12 @@ fn unit_defines(
             def.name() == name && def.is_stdlib()
         })
     };
-    if reaches_std("n_file_map") {
+    // A split build (@PLN249 B8) links units written at different times, so the runtime every
+    // unit carries cannot depend on what the program's other files reach: each feature that
+    // only adds runtime code (and links nothing beyond the C library) is in, and threads are
+    // never left out.  The one-unit and the shipped build keep the smallest set.
+    let split = cx.split_units.get();
+    if split || reaches_std("n_file_map") {
         out.push_str("#define LOFT_FOREIGN 1\n");
     }
     // `@FR-Path-Case` — a unit that reaches the file library compares a name with the entries
@@ -3388,12 +3399,14 @@ fn unit_defines(
     // `Op…` (the walks', the cursors') is in every unit with a loop, and a type's own
     // `operator to_text` (`Release`'s) in every unit that formats a record (`@C177` reaches
     // every override), so counting either gave such units the table.
-    if reached.iter().any(|&d| {
-        let def = data.def(d);
-        def.position.file.ends_with("02_files.loft")
-            && !is_operator(data, d)
-            && !def.name().contains('#')
-    }) {
+    if split
+        || reached.iter().any(|&d| {
+            let def = data.def(d);
+            def.position.file.ends_with("02_files.loft")
+                && !is_operator(data, d)
+                && !def.name().contains('#')
+        })
+    {
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
     }
@@ -3417,7 +3430,8 @@ fn unit_defines(
         .iter()
         .chain(cx.parse_types.borrow().iter())
         .any(|&tp| type_nests(stores, tp));
-    if !cx.threads.get()
+    if !split
+        && !cx.threads.get()
         && !engine
         && !deep
         && !crate::env_once!(std::env::var("LOFT_NO_THREAD_FACT").is_ok_and(|v| v != "0"))
@@ -3432,16 +3446,21 @@ fn unit_defines(
     // The JSON reader (`loft_json.h`) is compiled in for a unit that reads JSON: the JsonValue
     // tree with its layout read from this program's type table for one that reaches a JSON
     // native, the typed walk (`loft_parse.h`) for one that parses a type.
-    let json_tree = reached.iter().any(|&d| {
-        let n = data.def(d).name();
-        n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue"
-    }) || cx.show_types.borrow().iter().any(|&t| {
-        stores
-            .types
-            .get(t as usize)
-            .is_some_and(|t| t.name == "JsonValue")
-    });
-    let parses = !cx.parse_types.borrow().is_empty()
+    let json_tree = split
+        || reached.iter().any(|&d| {
+            let n = data.def(d).name();
+            n.starts_with("n_json_")
+                || n.starts_with("t_9JsonValue_")
+                || n == "n_struct_from_jsonvalue"
+        })
+        || cx.show_types.borrow().iter().any(|&t| {
+            stores
+                .types
+                .get(t as usize)
+                .is_some_and(|t| t.name == "JsonValue")
+        });
+    let parses = split
+        || !cx.parse_types.borrow().is_empty()
         || reached
             .iter()
             .any(|&d| data.def(d).name() == "n_parse_errors_of");
@@ -3456,15 +3475,16 @@ fn unit_defines(
     }
     // A unit that converts a store of another layout on load (@PLN196) carries the converter;
     // it builds records through the parse writer, which `upgrade_of` made this unit hold.
-    if parses && !cx.upgrades.borrow().is_empty() {
+    if parses && (split || !cx.upgrades.borrow().is_empty()) {
         out.push_str("#define LOFT_UPGRADE 1\n");
     }
-    let reflects = reached.iter().any(|&d| {
-        matches!(
-            data.def(d).name(),
-            "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
-        )
-    });
+    let reflects = split
+        || reached.iter().any(|&d| {
+            matches!(
+                data.def(d).name(),
+                "n_reflect_type" | "n_type_named" | "n_reflect_field" | "n_reflect_field_path"
+            )
+        });
     if reflects {
         out.push_str("#define LOFT_REFLECT 1\n");
     }
@@ -3479,9 +3499,10 @@ fn unit_defines(
         .iter()
         .filter_map(|&d| in_binary_native(data.def(d).native()))
         .collect();
-    if runtimes
-        .iter()
-        .any(|r| matches!(*r, "loft_process_run" | "loft_git_query"))
+    if split
+        || runtimes
+            .iter()
+            .any(|r| matches!(*r, "loft_process_run" | "loft_git_query"))
     {
         out.push_str("#define LOFT_PROCESS 1\n");
     }

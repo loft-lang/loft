@@ -396,18 +396,18 @@ fn head_items(text: &str) -> Vec<Item> {
 /// the program's state, which carries every `LOFT_STATE` item whatever it names.  An item missed
 /// here is a compile error in the unit, never a different program: C declares nothing implicitly.
 ///
-/// The program's type table is the owning unit's alone: another unit that names it reads the
-/// runtime's copy of the same pair (`loft_T`, `loft_T_n`, which the owning unit binds before the
-/// program starts), so a type added or changed reaches the units that use that type, not every
-/// unit that makes a record.
+/// The program's type table is the owning unit's alone, with external linkage: another unit
+/// that names it declares it (`extern`, no length), so a type added or changed reaches the units
+/// that use that type, not every unit that makes a record.  Its address stays a constant, which
+/// a static table of another unit (an image's sidecar, a query plan) is initialised with.
 fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
-    const TABLE: [&str; 2] = ["loft_types", "loft_ntypes"];
     let mut want: HashSet<String> = names.iter().map(|n| (*n).to_string()).collect();
     let mut take = vec![false; items.len()];
+    let table = |item: &Item| item.defines.iter().any(|d| TABLE.contains(&d.as_str()));
     loop {
         let mut grew = false;
         for (k, item) in items.iter().enumerate() {
-            if !own && item.defines.iter().any(|d| TABLE.contains(&d.as_str())) {
+            if !own && table(item) {
                 continue;
             }
             let state = own && item.text.lines().any(|l| l.starts_with("LOFT_STATE "));
@@ -421,19 +421,53 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
             break;
         }
     }
-    let mut head: String = items
-        .iter()
-        .zip(&take)
-        .filter(|(_, t)| **t)
-        .map(|(i, _)| i.text.as_str())
-        .collect();
+    let mut head = String::new();
+    for (item, _) in items.iter().zip(&take).filter(|(_, t)| **t) {
+        if own && table(item) {
+            head.push_str(&table_linkage(&item.text, false));
+        } else {
+            head.push_str(&item.text);
+        }
+    }
     if !own && TABLE.iter().any(|t| want.contains(*t)) {
-        head.insert_str(
-            0,
-            "#define loft_types loft_T\n#define loft_ntypes loft_T_n\n",
-        );
+        let declared: String = items
+            .iter()
+            .filter(|i| table(i))
+            .map(|i| table_linkage(&i.text, true))
+            .collect();
+        head.insert_str(0, &declared);
     }
     head
+}
+
+/// The names of the program's type table (`Cx::type_table`), which one unit of a split build
+/// defines and every other declares.
+const TABLE: [&str; 2] = ["loft_types", "loft_ntypes"];
+
+/// A type-table item with external linkage: the definition without its `static`, or (`declare`)
+/// only its declaration, `extern` and without the array's length.
+fn table_linkage(text: &str, declare: bool) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let Some(rest) = line.strip_prefix("static const ") else {
+            if !declare {
+                out.push_str(line);
+            }
+            continue;
+        };
+        if !declare {
+            out.push_str("const ");
+            out.push_str(rest);
+            continue;
+        }
+        let decl = rest.split(" = ").next().unwrap_or(rest).trim_end();
+        let decl = match (decl.find('['), decl.rfind(']')) {
+            (Some(o), Some(c)) if o < c => format!("{}[]", &decl[..o]),
+            _ => decl.to_string(),
+        };
+        let _ = writeln!(out, "extern const {decl};");
+    }
+    out
 }
 
 /// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns and each file's

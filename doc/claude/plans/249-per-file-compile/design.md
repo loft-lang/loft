@@ -371,8 +371,7 @@ only thing written.
   units compiled at other times, so it names nothing the whole program numbers.  Each such
   number gets one name the link resolves, written by one site of the C writer, in a split
   build only:
-  - the type table: the owning unit's alone, another unit reads the runtime's pair
-    (`units::unit_head`, A6);
+  - the type table: the owning unit's alone, declared by the others (A6, below);
   - a type's number (A7, open: `probes/ids/p5`, `p7`, `p15` differ in it alone);
   - a function value's number: `loft_fnid_<name>`, a constant the shared unit defines
     (`Cx::fn_number`);
@@ -395,14 +394,22 @@ only thing written.
   - and no twin of a callee in another file: the work-buffer, transient-producer,
     append, destination, buffer-return and ranged-call twins are taken only of a callee whose
     body the unit sees (`Cx::body_seen`).
-- **Open: the flag set.**  The runtime defines every unit's head carries (`LOFT_JSON`,
-  `LOFT_PARSE`, `LOFT_UPGRADE`, `LOFT_PATH_FOLD`, `LOFT_NO_THREADS`, …, `c::unit_defines`) are
-  decided by what the whole program reaches and by what the C writer collects while it writes
-  the bodies (the types parsed and shown, a `par` loop).  A placed file contributes nothing, so
-  `probes/ids/p12` differs in them.  The flag set must be one across the units of a link, so a
-  header has to carry what its file's bodies add to it.
-- **Measured:** `probes/ids/p1`–`p4`, `p6`, `p9`, `p13`, `p14` and the toy program's unit equal
-  the cut; `p5`, `p7`, `p15` differ only in type numbers; `p12` in the flag set.
+- **The flag set is fixed in a split build.**  The runtime defines every unit carries
+  (`c::unit_defines`) were decided by what the whole program reaches and by what the C writer
+  collects while it writes the bodies, so a placed file changed them.  A split build turns on
+  every feature that only adds runtime code and links nothing beyond the C library (`LOFT_JSON`,
+  `LOFT_PARSE`, `LOFT_UPGRADE`, `LOFT_REFLECT`, `LOFT_FOREIGN`, `LOFT_PATH_FOLD`,
+  `LOFT_PROCESS`) and never leaves threads out; the shared unit writes the callbacks they
+  reach (`loft_parse_types`, `loft_up_ptypes`) whether the program parses or not.  The cost,
+  measured on `p1`'s unit: no change in its compile time, 27 % more object.  The one-unit and
+  the shipped build keep the smallest set.  Open: the features that link a library
+  (`LOFT_ENGINE`, the fetch and TLS defines, `LOFT_FFI`) still follow the program.
+- **The type table** is defined by the shared unit with external linkage and declared
+  (`extern`, no length) by every unit that names it (`units::unit_head`): its address stays a
+  constant, which another unit's static table (an image's sidecar, a query plan) is
+  initialised with.
+- **Measured:** `probes/ids/p1`–`p4`, `p6`, `p9`, `p12`–`p14` and the toy program's unit equal
+  the cut; `p5`, `p7`, `p15` differ only in type numbers.
 
 ### B9 — the link unit from headers (M) — README `P5`
 

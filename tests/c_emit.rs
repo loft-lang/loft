@@ -9322,6 +9322,55 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN249 B8 — a split build answers as the one-unit build where a unit carries a static table
+/// that names the type table (an image's sidecar), and where nothing parses JSON though every
+/// split unit carries the JSON reader: the type table is one unit's, declared by the others.
+/// @falsified-at b94b47e535 + the feature flags of this change: the split build of the image
+/// program failed to compile (`loft_types` read through a variable in `loft_sidecar104`'s
+/// initializer).
+#[test]
+fn a_split_build_answers_as_one_unit_with_a_sidecar_and_no_parse() {
+    if !have_cc() {
+        return;
+    }
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("split-answers");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scripts");
+    for prog in [
+        "1064-load-keys-text.loft",
+        "a-json-value-formats-as-its-json-on-every-backend.loft",
+    ] {
+        let run = |split: bool| {
+            let mut cmd = loft::platform::process::harness_command(loft);
+            cmd.current_dir(&dir)
+                .env("LOFT_NO_CACHE", "1")
+                .env_remove("LOFT_PERSIST_TEST_PATH")
+                .arg("--native-c")
+                .arg(root.join(prog));
+            if split {
+                cmd.env("LOFT_C_UNITS", "1");
+            } else {
+                cmd.env_remove("LOFT_C_UNITS");
+            }
+            let out = cmd.output().expect("run loft --native-c");
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).to_string(),
+                String::from_utf8_lossy(&out.stderr).to_string(),
+            )
+        };
+        let one = run(false);
+        let split = run(true);
+        assert!(one.0, "{prog} as one unit: {}", one.2);
+        assert!(split.0, "{prog} split: {}", split.2);
+        assert_eq!(
+            one.1, split.1,
+            "{prog}: the split build answers as one unit"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN229 B0 — a tuple struct is named from its members' shapes (`loft_tup_<code>`), never
 /// numbered by first use: a program that meets another tuple first still names `pair`'s
 /// `(integer, float)` the same, so the units that use it are unchanged.
