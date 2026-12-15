@@ -1,0 +1,15 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 0269121cc0..d23f04ee87 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -1643,9 +1643,7 @@ impl Parser {
+                     Self::operand_unlinked(&types[1]),
+                 );
+                 let d = self.data.builtin_left_operator(form, &l, &r);
+-                if d != u32::MAX {
+-                    return Some(d);
+-                }
++                let _ = d;
+             }
+             return None;
+         }
