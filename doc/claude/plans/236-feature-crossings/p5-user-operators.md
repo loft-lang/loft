@@ -811,10 +811,12 @@ flows as null (`(Op-Result)`).
 **Found while building P5-R3, both on `main` as well, both answering wrong silently** —
 next to fix, each with its own commit:
 
-- **A value struct declared below its operator**: `operator plus(self: N, o: N) -> N { self.v
-  += o.v; self }` above `value struct N` lets the write reach the caller's `a` (`8 16 16` for
-  `8 5 10`); declared first it answers right.  P5-R1's parameter half decides on a type the
-  first pass has not resolved.
+- **A value struct declared below its operator** — FIXED (`formal/calls-history.md`
+  D-call-35): `operator plus(self: N, o: N) -> N { self.v += o.v; self }` above `value struct
+  N` let the write reach the caller's `a` (`8 16 16` for `8 5 10`).  Not an operator defect:
+  every plain value-struct parameter missed its shadow, which pass 1 decides on a stub; the
+  shadow is now given between the passes.  A lambda's value-struct parameter is the caller's
+  value in either order — next, on its own.
 - **An interface's `const` does not hold its implementations**: a member declared `fn
   sc(self: const Self, …)` is met by a `fn sc(self: K, …)` that writes `self`, so a `const`
   value handed through the bound is written (`k.k` 5 → 6).  Until it holds, the stdlib's
