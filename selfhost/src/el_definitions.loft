@@ -2845,9 +2845,19 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // `@FR-Disp-Key`: a definition of a name that is (or now becomes) an overload set is keyed by
   // its full parameter spelling.
+  // `@FR-Op-Home` (@C206) — `Data::add_fn`: an operator on a built-in left operand and a type of this
+  // source is keyed by the pair, joins no set and takes no slot on the built-in type.
+  pair_rd = if !std_op && !made && is_op && len(arguments) > 0 && arguments[0].name == "self" { el_dispatch::builtin_left_operand(e, name_in, [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) } else { -1 };
+  builtin_left = pair_rd >= 0;
+  if builtin_left {
+    pair_key = el_dispatch::builtin_left_key(e, name_in, arguments[0]!.typedef, pair_rd);
+    if pair_key != "" {
+      key = pair_key;
+    }
+  }
   if !std_op {
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
-    if !made {
+    if !made && !builtin_left {
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }
   }
@@ -4374,7 +4384,9 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
   tn = -1;
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
   take_slot = -1;
-  if len(arguments) > 0 && arguments[0].name == "self" {
+  // (`@FR-Op-Home`, @C206: an operator keyed by its pair takes no slot on its built-in `self`.)
+  builtin_left = name.starts_with("#") && el_dispatch::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
+  if len(arguments) > 0 && arguments[0].name == "self" && !builtin_left {
     t = arguments[0].typedef;
     tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
     // (`method_family`: a method on a generic instance takes its member on the TEMPLATE —
@@ -4412,7 +4424,10 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           // definition per type; named as written, never by its key.  Reported, and the
           // definition takes no slot on the type, so the rest of it parses (`Data::add_fn`).
           if slot >= 0 && el::def(e, slot).source == el::STD_SOURCE && name.starts_with("#") {
-            el::diag_error(e, -1, "`{name[1..]}` is a stdlib operator on `{el::def(e, tn).name}` — the form it backs can't be two things; drop yours (the stdlib already provides it)");
+            // (`@FR-Op-Home`, @C206: a two-operand form on a built-in `self` names the pair it may take.)
+            fm = name[1..];
+            pair = if (fm == "compare" || fm == "plus" || fm == "minus" || fm == "times" || fm == "divided_by" || fm == "remainder") && !(el_types::base(t) is TyReference) && !(el_types::base(t) is TyEnum) { "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package (`operator {fm}(self: {el::def(e, tn).name}, other: MyType)`)" } else { "" };
+            el::diag_error(e, -1, "`{fm}` is a stdlib operator on `{el::def(e, tn).name}` — the form it backs can't be two things; drop yours (the stdlib already provides it){pair}");
             tn = -1;
             break;
           }

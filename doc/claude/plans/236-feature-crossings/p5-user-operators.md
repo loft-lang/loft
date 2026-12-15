@@ -26,7 +26,7 @@ first left out and leans on no unbuilt ruling: [§ The second batch](#the-second
 - [A value struct at a call](#a-value-struct-at-a-call--ruled-p5-r1) — **ruled (P5-R1): a value struct is a value everywhere**
 - [An operator's operands (P5-Q2)](#an-operators-operands-p5-q2) — ruled A (P5-R3): `const`, after C17's second form
 - [A plain enum's order](#a-plain-enums-order--ruled-p5-r2) — **ruled (P5-R2): the declaration is the order** — built (`@C204`)
-- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — ruled C25-B (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow)
+- [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — ruled C25-B (a built-in `self` where the other operand is a type of this source, as C#, Rust, C++ allow) — built (`@C206`)
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
@@ -431,6 +431,14 @@ reason (no two packages can claim one definition: only the source that owns the 
 operand's type may write it, and the stdlib names no program type), and it keeps
 `(Op-Left)` whole.  Nothing that runs today changes meaning: every form B admits is refused
 now.  Since no program asks for it, when to build it is the builder's pacing.
+
+**Built (`@C206`).**  The definition is keyed by its pair (`float#V2`) in the source of the right
+operand's type and takes no slot on the built-in, so it neither meets nor joins the stdlib's
+operators there; `a ⊕ b` with a built-in left asks that one key.  Measured on the way: a text's
+`+` already appends any value, so `operator plus(self: text, p: P)` was admitted and never
+called — the one pair the stdlib does answer; it is refused, saying so.  Guards:
+`loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`
+and its two refusals (another package's type, a text's `+`).
 
 Measured: `c01`–`c05` on both backends, the four languages run, the census of operator
 definitions.  Assumed: the four languages read and not run behave as their documentation

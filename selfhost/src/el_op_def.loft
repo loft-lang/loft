@@ -132,6 +132,13 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
     el::diag_error(e, at, "`operator {name}` takes `self` as the operand itself, not a `&` link to it: write `self: {plain}` — `operator {name}(self: {plain}, …)`");
     return;
   }
+  // `@FR-Op-Home` (@C206) — a built-in `self` where the other operand is a type of this source: only
+  // this source can write the pair, and nothing is commuted.
+  pair_right = el_dispatch::builtin_left_operand(e, name, [for va in visible { va.typedef }]);
+  if pair_right >= 0 {
+    check_operator_shape(e, at, name, symbol, len(visible), result, pair_right);
+    return;
+  }
   // (An instance of a generic struct is minted wherever it is spelled; its home is its
   // template's, `@FR-Op-Home`, P5-G1.)
   builtin_prim = match el_types::base(first) {
@@ -164,7 +171,9 @@ pub fn check_operator_definition(e: el::El, at: integer, name: text, arguments: 
   }
   if own < 0 {
     what = if name == "compare" { "order" } else { "arithmetic" };
-    el::diag_error(e, at, "`operator {name}` defines `{symbol}` for a type of its own package, and `{el_convert::source_type_name(e, first)}` is not one; a built-in type already has its {what}");
+    // (`@FR-Op-Home`, @C206: the one built-in `self` a definition may take, named.)
+    pair = if len(visible) == 2 && name != "negate" { if name == "plus" && el_types::base(first) is TyText { ", and a text's `+` appends any value" } else { "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package" } } else { "" };
+    el::diag_error(e, at, "`operator {name}` defines `{symbol}` for a type of its own package, and `{el_convert::source_type_name(e, first)}` is not one; a built-in type already has its {what}{pair}");
     return;
   }
   if el::def(e, own).source != el::def(e, e.context).source {

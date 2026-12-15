@@ -1631,6 +1631,22 @@ impl Parser {
             types[0].peel_link(),
             Type::Reference(_, _) | Type::Enum(_, _, _)
         ) {
+            // `@FR-Op-Home` (@C206), `@FR-Op-Left` — a built-in on the left reaches the one
+            // definition the source of the right operand's type wrote for the pair; the right
+            // operand's type only says where to look, and nothing is commuted.
+            if matches!(
+                types[1].peel_link(),
+                Type::Reference(_, _) | Type::Enum(_, _, _)
+            ) {
+                let (l, r) = (
+                    Self::operand_unlinked(&types[0]),
+                    Self::operand_unlinked(&types[1]),
+                );
+                let d = self.data.builtin_left_operator(form, &l, &r);
+                if d != u32::MAX {
+                    return Some(d);
+                }
+            }
             return None;
         }
         let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();

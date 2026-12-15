@@ -93,6 +93,17 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   // chosen among as `a.compare(b)` would choose (`@FR-Disp-Select`); none applying, or no set,
   // leaves the receiver's own key.  Two applying is no operator.
   lrec = match el_types::base(el_types::unlink(lt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+  // `@FR-Op-Home` (@C206), `@FR-Op-Left` — a built-in on the left reaches the one definition the
+  // source of the right operand's type wrote for the pair; nothing is commuted.
+  if !lrec && form != "" && !el_types::is_unknown(lt) {
+    rrec = match el_types::base(el_types::unlink(rt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+    if rrec {
+      pd = el_dispatch::builtin_left_operator(e, form, el_types::unlink(lt), el_types::unlink(rt));
+      if pd >= 0 {
+        return pd;
+      }
+    }
+  }
   opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unlink(lt)) };
   set = if key >= 0 { el::def_nr(e, opk) } else { -1 };

@@ -2569,17 +2569,39 @@ impl Parser {
             self.default
                 || !crate::file_access::is_stdlib_source(self.data.def(*d).position().file.as_str())
         });
+        // `@FR-Op-Home` (@C206) — a built-in `self` where the other operand is a type of this
+        // source: only this source can write the pair, and nothing is commuted.
+        if own.is_none()
+            && let Some(right) = self.data.builtin_left_operand(
+                fn_name,
+                &visible.iter().map(|a| &a.typedef).collect::<Vec<_>>(),
+            )
+        {
+            self.check_operator_shape(fn_name, symbol, visible.len(), result, right);
+            return;
+        }
         let Some(own) = own else {
             diagnostic!(
                 self.lexer,
                 Level::Error,
                 "`operator {fn_name}` defines `{symbol}` for a type of its own package, and \
-                 `{}` is not one; a built-in type already has its {}",
+                 `{}` is not one; a built-in type already has its {}{}",
                 first.typedef.source_name(&self.data),
                 if fn_name == "compare" {
                     "order"
                 } else {
                     "arithmetic"
+                },
+                // `@FR-Op-Home` (@C206) — the one built-in `self` a definition may take.
+                if visible.len() == 2 && fn_name != "negate" {
+                    if fn_name == "plus" && matches!(first.typedef.base(), Type::Text(_)) {
+                        ", and a text's `+` appends any value"
+                    } else {
+                        "; a built-in `self` takes a definition only where the other operand is \
+                         a struct or enum of this package"
+                    }
+                } else {
+                    ""
                 }
             );
             return;
