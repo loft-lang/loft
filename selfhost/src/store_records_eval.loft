@@ -764,7 +764,7 @@ pub fn join_adopts_held_on(s: State, base: integer, x: integer, value: Val) -> v
 }
 
 // The record a parameter's stored reference names beside a join's witness that does not name it:
-// the bind adopts it (`@FR-H-RefHome`).  A witness naming the slot itself copies it.
+// the bind adopts it (`@FR-H-RefHome`, loft#2916).  A witness naming the slot itself copies it.
 pub fn join_adopts_slots(s: State, base: integer, value: Val) -> vector<Pt> {
   if base < 0 || base == VMAX || env_on("LOFT_RECORDS_NO_JOIN_ADOPT_SLOT") {
     return [];
