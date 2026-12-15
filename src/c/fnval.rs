@@ -547,8 +547,9 @@ impl Cx<'_> {
             self.copy_type(tp)?;
             let _ = write!(
                 out,
-                " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {}, {tp});",
-                self.stores.size(tp)
+                " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {}, {tp_c});",
+                self.stores.size(tp),
+                tp_c = self.type_number(tp)
             );
         }
         if ret == CType::Void {

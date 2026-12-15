@@ -6445,6 +6445,10 @@ pub struct Data {
     /// function value's buffer is reachable (`headers::Header::guard_free`): a caller's frame
     /// keeps no guard for a call of one (`@FR-R-GuardFree`).
     pub guard_free_elsewhere: HashSet<u32>,
+    /// @PLN249 — of the functions placed from a header, what each answers through its hidden
+    /// return buffer (`headers::Header::buffers`, the `headers::BUFFER_*` bits); absent is
+    /// nothing.
+    pub buffers_elsewhere: HashMap<u32, u8>,
     /// @PLN249 — of the functions placed from a header, what each fn-carrying parameter's body
     /// does with it, by `(function, parameter)` (`headers::Header::closure_params`): bit 1 the
     /// body only calls it, bit 2 it hands it back or only calls it (`scopes::closure_keep`).
@@ -7561,6 +7565,7 @@ impl Data {
             written_elsewhere: HashMap::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
+            buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
             inline_open_lambdas: false,
@@ -15523,13 +15528,15 @@ impl Data {
         self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
     }
 
+    /// Does function `d` have a loft body — here, or in the unit of the file a header placed it
+    /// from?  A body is any code: a rewrite can root it in a sequence (`Value::Insert`) as well
+    /// as a block, and such a function is no less a loft function to its callers.
     #[must_use]
     pub fn has_loft_body(&self, d: u32) -> bool {
         let def = self.def(d);
         def.def_type() == DefType::Function
             && def.rust().is_empty()
-            && (matches!(def.code().unspan(), Value::Block(_))
-                || self.bodied_elsewhere.contains(&d))
+            && (*def.code() != Value::Null || self.bodied_elsewhere.contains(&d))
     }
 
     pub(crate) fn passes_on(&self, d_nr: u32) -> bool {

@@ -11063,8 +11063,9 @@ impl FnWriter<'_> {
                 let val = self.expr(val, ind)?;
                 return Ok(Some(E::new(
                     format!(
-                        "loft_struct_from_jsonvalue(cx, loft_ptypes, {}, {tp})",
-                        as_ref(val)?
+                        "loft_struct_from_jsonvalue(cx, loft_ptypes, {}, {tp_c})",
+                        as_ref(val)?,
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Ref,
                 )));
@@ -11216,8 +11217,9 @@ impl FnWriter<'_> {
                 let v = self.expr(v, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_record_from_text(cx, loft_ptypes, {}, {tp})",
-                        as_view(v)?
+                        "loft_record_from_text(cx, loft_ptypes, {}, {tp_c})",
+                        as_view(v)?,
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Ref,
                 ))
@@ -11605,8 +11607,9 @@ impl FnWriter<'_> {
                 crate::rewrite_census::fired("R-SliceArg", 1);
                 Ok(Some(E::new(
                     format!(
-                        "loft_slice_take(cx, loft_types, &{}, {size}, {tp})",
-                        self.var(*var)
+                        "loft_slice_take(cx, loft_types, &{}, {size}, {tp_c})",
+                        self.var(*var),
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Void,
                 )))
@@ -12055,9 +12058,10 @@ impl FnWriter<'_> {
                 let host = self.expr(host, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_place_record(cx, {}, {tp}, {size}, {image}, {n}, {})",
+                        "loft_place_record(cx, {}, {tp_c}, {size}, {image}, {n}, {})",
                         as_ref(host)?,
-                        u8::from(foreign)
+                        u8::from(foreign),
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Ref,
                 ))
@@ -12874,7 +12878,10 @@ impl FnWriter<'_> {
         let size = self.cx.stores.enum_parent_size(tp);
         let (image, n) = self.cx.default_image(tp);
         Ok(E::new(
-            format!("if (!loft_reset_pool_root(cx, {r}, {tp}, {size}, {image}, {n})) {walk}"),
+            format!(
+                "if (!loft_reset_pool_root(cx, {r}, {tp_c}, {size}, {image}, {n})) {walk}",
+                tp_c = self.cx.type_number(tp)
+            ),
             K::Void,
         ))
     }

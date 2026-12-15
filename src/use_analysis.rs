@@ -4823,7 +4823,14 @@ pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
     let Some(b) = def.hidden_return_buffer_attr() else {
         return false;
     };
-    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+    if matches!(def.code, Value::Null) {
+        // A function placed from its header answers from it (`headers::Header::buffers`).
+        return data
+            .buffers_elsewhere
+            .get(&fn_nr)
+            .is_some_and(|bits| bits & crate::headers::BUFFER_ITS != 0);
+    }
+    if !def.is_loft_defined() {
         return false;
     }
     let b = b as u16;

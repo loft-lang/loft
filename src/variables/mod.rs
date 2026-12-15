@@ -6756,7 +6756,7 @@ impl Function {
         let Some(Value::Call(f, args)) = call else {
             return None;
         };
-        if (*f as usize) >= data.definitions.len() || *data.def(*f).code() == Value::Null {
+        if (*f as usize) >= data.definitions.len() || data.is_native_callee(*f) {
             return None;
         }
         data.def(*f)

@@ -17,7 +17,7 @@
 //! read by a program that numbers differently can show it: [`check_all`] writes headers in
 //! one run (`LOFT_WRITE_HEADERS=<dir>`) and compares them in another (`LOFT_CHECK_HEADERS`).
 
-use crate::data::{Data, Definition, Type, Value};
+use crate::data::{Data, DefType, Definition, Type, Value};
 use crate::database::{BASE_TYPES, Stores};
 use crate::lib_ids::TypeNames;
 use std::collections::{HashMap, HashSet};
@@ -580,6 +580,11 @@ pub struct Header {
     /// closure handed to one is released with the call's statement only where the callee
     /// stores it nowhere, and a declaration has no body to ask.
     pub closure_params: Vec<(u32, u16, u8)>,
+    /// What each own loft function that takes a hidden return buffer answers, by `(place,
+    /// bits)` ([`BUFFER_LIVE`], [`BUFFER_LIVE_OR_NULL`], [`BUFFER_ITS`]): a caller drops the
+    /// guard on, or rebinds to, a buffer the callee always answers, and a declaration has no
+    /// body to ask.
+    pub buffers: Vec<(u32, u8)>,
 }
 
 /// The header of file `source` of a compiled program.
@@ -685,6 +690,7 @@ pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
         shared,
         guard_free: guard_free_of(data, &own),
         closure_params: closure_params_of(data, &own),
+        buffers: buffers_of(data, &own),
     }
 }
 
@@ -747,6 +753,42 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         data.closure_params_elsewhere
             .insert((placed[i as usize], p), bits);
     }
+    for &(i, bits) in &header.buffers {
+        data.buffers_elsewhere.insert(placed[i as usize], bits);
+    }
+}
+
+/// [`Header::buffers`]: the function answers the live store its caller hands as its hidden
+/// buffer on every exit (`opt::buffer_guards::answers_live_buffer`).
+pub const BUFFER_LIVE: u8 = 1;
+/// [`Header::buffers`]: the function answers its live buffer or null on every exit.
+pub const BUFFER_LIVE_OR_NULL: u8 = 2;
+/// [`Header::buffers`]: the function answers its hidden buffer on every exit and writes that
+/// slot only by a mint (`use_analysis::answers_its_buffer`).
+pub const BUFFER_ITS: u8 = 4;
+
+/// [`Header::buffers`]: by place among the file's declarations, what each loft function with a
+/// hidden return buffer answers.
+fn buffers_of(data: &Data, own: &[u32]) -> Vec<(u32, u8)> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| {
+            data.has_loft_body(d) && data.def(d).hidden_return_buffer_attr().is_some()
+        })
+        .filter_map(|(i, &d)| {
+            let mut bits = 0;
+            if crate::opt::buffer_guards::answers_live_buffer(data, d, &mut Vec::new()) {
+                bits |= BUFFER_LIVE;
+            }
+            if crate::opt::buffer_guards::answers_live_buffer_or_null(data, d) {
+                bits |= BUFFER_LIVE_OR_NULL;
+            }
+            if crate::use_analysis::answers_its_buffer(data, d) {
+                bits |= BUFFER_ITS;
+            }
+            (bits != 0).then_some((i as u32, bits))
+        })
+        .collect()
 }
 
 /// [`Header::closure_params`]: by place among the file's declarations, each loft function's
@@ -1162,6 +1204,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
+    for (i, bits) in &header.buffers {
+        let _ = writeln!(keys, "@buffer {i} {bits}");
+    }
     if !header.guard_free.is_empty() {
         let list: Vec<String> = header.guard_free.iter().map(u32::to_string).collect();
         let _ = writeln!(keys, "@guard_free {}", list.join(" "));
@@ -1218,6 +1263,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         loads: false,
         shared: Vec::new(),
         guard_free: Vec::new(),
+        buffers: Vec::new(),
         closure_params: Vec::new(),
     };
     for line in lines {
@@ -1261,6 +1307,11 @@ pub fn load(path: &str) -> std::io::Result<Header> {
                     ))
                 })
                 .collect();
+        } else if let Some(rest) = line.strip_prefix("@buffer ") {
+            let mut it = rest.split(' ').filter_map(|n| n.parse::<u32>().ok());
+            if let (Some(i), Some(bits)) = (it.next(), it.next()) {
+                header.buffers.push((i, u8::try_from(bits).unwrap_or(0)));
+            }
         } else if let Some(list) = line.strip_prefix("@guard_free ") {
             header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if let Some(list) = line.strip_prefix("@writes ") {
@@ -1459,6 +1510,7 @@ pub fn place_group(
     data.rebuild_indices();
     for ((header, _, _), placed) in group.iter().zip(&placed_of) {
         make_tuples(data, stores, lexer, header, placed)?;
+        make_vector_wrappers(data, lexer, placed);
     }
     for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
         if header.package {
@@ -1504,6 +1556,39 @@ pub fn place_group(
         defs: placed_of,
         keys: std::rc::Rc::new(group_keys),
     })
+}
+
+/// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names.
+/// A caller mints a store of that type for a vector it hands over — a work buffer lifted from
+/// the callee's body is one of its parameters — and the parse of the callee's body, which
+/// made the wrapper in a whole build, does not run when the function is placed.
+#[cfg(feature = "mmap")]
+fn make_vector_wrappers(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32]) {
+    let mut elms: Vec<Type> = Vec::new();
+    for &d in placed {
+        let def = data.def(d);
+        if def.def_type() != DefType::Function {
+            continue;
+        }
+        for tp in def
+            .attributes()
+            .iter()
+            .map(|a| &a.typedef)
+            .chain([def.returned()])
+        {
+            tp.any_node(&mut |t| {
+                if let Type::Vector(elm, _) = t.base()
+                    && !elms.contains(elm)
+                {
+                    elms.push((**elm).clone());
+                }
+                false
+            });
+        }
+    }
+    for elm in &elms {
+        data.vector_def(lexer, elm);
+    }
 }
 
 /// The tuples member `header`'s declarations name, made as the parser makes them, and each

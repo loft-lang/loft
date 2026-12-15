@@ -9328,7 +9328,14 @@ fn a_split_build_compiles_only_the_units_a_change_reaches() {
 /// (type numbers), a function value with a closure (its number and dispatcher), a library
 /// function that writes a parameter (a body fact the header carries), a store load (the
 /// runtime's feature set), and a library enum read through a chain of fields, whose record
-/// store the unit makes by type number.
+/// store the unit makes by type number, and a library function whose body a rewrite roots in
+/// a sequence rather than a block (`twice`, answered in the caller's buffer): its header says it
+/// has a body, so the unit calls it as a loft function and judges its own frame by it.  And
+/// a program function whose work buffer is lifted from a library function's body (`run`'s
+/// `vector<character>` from `count`): the unit mints that buffer's store by its wrapper type,
+/// which only the library's parse made.  And calls of a library function that answers its
+/// result buffer on every exit (`rec`), rebound and lifted: whether the caller keeps or frees
+/// that buffer's store is a fact of the callee's body, which its header carries.
 /// @falsified-at 7032af3861 with `Cx::type_number` answering the literal: the unit read
 /// `loft_database_typed(cx, &v0_b, 16, 106)` where the cut reads `107`.
 #[test]
@@ -9352,6 +9359,16 @@ fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
             "pub struct Box {\n  pub n: integer,\n  pub ks: vector<integer> = [],\n  \
              pub name: text = \"box{$.n}\"\n}\n\
              pub fn mk(n: integer) -> Box { Box { n: n } }\n\
+             pub enum Tok { Gt, Shr, Id { pub name: text } }\n\
+             pub struct Toks { pub src: vector<Tok>, pub pos: integer }\n\
+             pub fn twice(t: Toks) -> Toks {\n  p = Toks { src: [], pos: 0 };\n  \
+             for i in 0..len(t.src) {\n    k = t.src[i];\n    if k is Shr {\n      \
+             p.src += [Gt, Gt];\n    } else {\n      p.src += [k];\n    }\n  }\n  p\n}\n\
+             pub struct Rec { pub n: integer, pub v: vector<integer> }\n\
+             pub fn rec(n: integer) -> Rec {\n  r = Rec { n: n, v: [] };\n  \
+             for i in 0..n {\n    r.v += [i];\n  }\n  r\n}\n\
+             pub fn count(t: text) -> integer {\n  r: vector<character> = [];\n  \
+             for c in t {\n    r += [c];\n  }\n  len(r)\n}\n\
              pub fn load_into(b: Box, path: text) -> boolean { store_load(b, path) }\n",
         ),
         (
@@ -9376,14 +9393,18 @@ fn a_file_unit_built_from_headers_equals_the_whole_builds_cut() {
              state[1] = len(defs);\n  });\n  state[0]! + state[1]! * 0\n}\n\n\
              fn marked(b: g::Bundle) -> integer {\n  kept = b.data.defs;\n  g::mark(kept[0]!);\n  \
              len(kept[0]!.code) * 10 + len(b.data.defs[0]!.code)\n}\n\n\
-             fn main() {\n  b = g::Bundle { data: g::Data { defs: [g::Def { name: \"a\", code: [3, 4] }, \
+             fn run(t: text) -> integer {\n  ld::count(t)\n}\n\n\
+             fn sizes() -> integer {\n  r = ld::rec(1);\n  s = 0;\n  for i in 0..4 {\n    \
+             r = ld::rec(i);\n    s += len(ld::rec(i).v);\n    q = ld::rec(i);\n    \
+             s += q.n;\n  }\n  s + r.n\n}\n\n\
+             fn main() {\n  n = 0;\n  for t in [\"ab\", \"xyz\"] {\n    n += run(t);\n  }\n  b = g::Bundle { data: g::Data { defs: [g::Def { name: \"a\", code: [3, 4] }, \
              g::Def { name: \"b\", code: [] }] }, tag: 1 };\n  \
              ls = [Local { a: 1, b: \"x\" }, Local { a: 2, b: \"y\" }];\n  x = ld::mk(3);\n  \
              if len(arguments()) > 5 && !ld::load_into(x, \"absent.store\") {\n    \
              println(\"no image\");\n  }\n  \
              st = h::Store { b: h::Bundle { data: h::Data { definitions: [h::Def { name: \"a\", \
              attributes: [h::Attr { name: \"x\", typedef: [h::TyInt { bits: 32 }] }] }] } } };\n  \
-             println(\"{total(b)} {marked(b)} {len(ls)} {ls[1].b} {x.name} {bits(value_of(st, 0))}\");\n}\n",
+             println(\"{total(b)} {marked(b)} {len(ls)} {ls[1].b} {x.name} {bits(value_of(st, 0))} {len(ld::twice(ld::Toks { src: [ld::Shr, ld::Id { name: \"a\" }], pos: 0 }).src)} {n} {sizes()}\");\n}\n",
         ),
     ];
     for (name, text) in files {

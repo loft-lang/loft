@@ -5477,8 +5477,9 @@ fn moved_args(
             copies,
             "    loft_ref mv{j} = {{ 0, 0, 0, 0 }};\n    \
              if (a{j}.rec && a{j}.store_nr != (uint16_t) ({store}) && !loft_ffi_is_foreign(cx, a{j})) {{ \
-             mv{j} = loft_ffi_move_in(cx, loft_types, (uint32_t) ({store}), a{j}, {v}, {tp}, {size}); \
-             r{j} = loft_ffi_moved_ref(cx, mv{j}, {v}); }}"
+             mv{j} = loft_ffi_move_in(cx, loft_types, (uint32_t) ({store}), a{j}, {v}, {tp_c}, {size}); \
+             r{j} = loft_ffi_moved_ref(cx, mv{j}, {v}); }}",
+            tp_c = cx.type_number(tp)
         );
         let _ = writeln!(
             back,

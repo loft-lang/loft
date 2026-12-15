@@ -36,7 +36,7 @@ pub fn calls_a_frame(data: &Data, code: &Value) -> bool {
             name.starts_with("n_")
                 || callee.is_free_overload()
                 || ((name.starts_with("t_") || callee.is_instance())
-                    && matches!(callee.code(), Value::Block(_)))
+                    && (*callee.code() != Value::Null || data.bodied_elsewhere.contains(d)))
         }
         Value::CallRef(..) | Value::Parallel(..) | Value::Yield(..) => true,
         _ => false,
@@ -75,7 +75,7 @@ impl GuardFree {
                 let user_fn = name.starts_with("n_") || name.starts_with("t_");
                 // A function placed from its header answers from it (`Header::guard_free`).
                 let opaque = user_fn
-                    && !matches!(callee.code(), Value::Block(_))
+                    && *callee.code() == Value::Null
                     && !data.guard_free_elsewhere.contains(d)
                     && (!crate::file_access::is_stdlib_source(callee.position.file.as_str())
                         || callee
@@ -112,7 +112,7 @@ impl GuardFree {
             let mut out: Vec<u32> = Vec::new();
             data.def(d).code().any_node(&mut |v| {
                 if let Value::Call(c, _) = v
-                    && matches!(data.def(*c).code(), Value::Block(_))
+                    && *data.def(*c).code() != Value::Null
                     && !out.contains(c)
                 {
                     out.push(*c);

@@ -181,6 +181,11 @@ pub(crate) fn answers_live_buffer(data: &Data, d: u32, active: &mut Vec<u32>) ->
     live_buffer_verdict(data, d, active, false).is_ok()
 }
 
+/// [`answers_live_buffer`], where an exit may also answer null.
+pub(crate) fn answers_live_buffer_or_null(data: &Data, d: u32) -> bool {
+    live_buffer_verdict(data, d, &mut Vec::new(), true).is_ok()
+}
+
 /// The frees of `buf` under `if OpDistinctStore(buf, w)`, `w = OpRefAlias(buf)` bound once:
 /// the rebound-parameter release, which runs only once the buffer names another store — over
 /// a live buffer [`live_buffer_verdict`] rules that out, so these frees never run there.
@@ -235,8 +240,20 @@ fn live_buffer_verdict(
         return Err("cycle");
     }
     let def = data.def(d);
-    if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+    if def.def_type != DefType::Function {
         return Err("no body");
+    }
+    if matches!(def.code(), Value::Null) {
+        // A function placed from its header answers from it (`headers::Header::buffers`).
+        let bit = if nullable {
+            crate::headers::BUFFER_LIVE_OR_NULL
+        } else {
+            crate::headers::BUFFER_LIVE
+        };
+        return match data.buffers_elsewhere.get(&d) {
+            Some(bits) if bits & bit != 0 => Ok(()),
+            _ => Err("no body"),
+        };
     }
     let vars = def.variables();
     let Some(buf) = def
