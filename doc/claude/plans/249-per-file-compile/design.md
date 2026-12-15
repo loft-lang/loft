@@ -600,6 +600,27 @@ library before it starts (`loft-libs-world`'s `hex_ground` guide: seven units, `
   gain there is the parallel compile.  An interpreted run that builds no unit before it
   starts is its own question (README `Q13`).
 
+### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
+
+The per-file table (B10d: each file's front-end and C-compile time and peak memory) names the
+files that cost most.  This step works down that list, a few files at a time, so the
+numbers fall release by release:
+
+- **Pick:** the top files of lil's table by time and by memory, front end and C compile
+  apart (a file's C compile is the C writer's output, its front end is loft's own work).
+- **Find where it goes, per file:** the front end's passes timed one by one over that file
+  alone, and its memory by pass (the peak each pass leaves); a profile of the file's front
+  end as PROFILING.md § loft's own compile time takes one; for the C compile, which
+  functions of the unit `cc` spends on (`-ftime-report`) and how large each is.
+- **Read the class, not the file:** a cost that grows faster than the file (a pass
+  quadratic in its functions, a table copied per definition) is a compiler finding, cured
+  in the compiler and guarded by `scripts/scaling-guard.sh` with a shape that has it; a
+  file that is simply large is split as any other (`split-file`).
+- **Ratchet:** the top file's time and memory and the sum over lil are recorded with each
+  round, and a round that raises one says why.
+- **Guard:** a measured fall in the table for the file a round worked on, with the
+  build's output unchanged (byte-identical units).
+
 ### B11 — loft in loft, and the crossing pass (M) — README `P7`
 
 Every step above has its self-hosted twin (the plans' stage 2: the loft front end in
