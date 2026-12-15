@@ -11,6 +11,7 @@ use super::disturbance::{disturbance_site, disturbance_via, report_materialised_
 use super::free_vars::Delivered;
 use super::handoff::{collect_drop_transferred, drop_bearing_source};
 use super::insert_free::scope_free_op_var;
+use super::scan_set::release_moved_subject_on_default;
 use super::witness::witness_points_at;
 use super::{Adopts, BindShape};
 use crate::data::{Block, Data, Type, Value, v_set};
@@ -475,6 +476,8 @@ impl Scopes<'_> {
                 if resets.is_empty() {
                     set
                 } else {
+                    let mut set = set;
+                    release_moved_subject_on_default(&mut set, &resets, data);
                     let mut ops = vec![set];
                     ops.extend(resets.into_iter().map(|t| {
                         Value::Call(data.def_nr("OpInitRefSentinel"), vec![Value::Var(t)])

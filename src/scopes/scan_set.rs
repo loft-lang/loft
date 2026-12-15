@@ -3744,6 +3744,60 @@ fn derived_locals(
 /// the subject temp and the temps its default arms are held in.  The walk follows what
 /// `Scopes::bound_ncc_temps` follows — `if` arms, a block's or insert's tail — and a `??` whose
 /// temp the bind did not take adds nothing, so its holders keep their own releases.
+/// `@FR-H-Move`, `@FR-O-Complete` — a moved `??` (`moved_join_holders`) whose default arm runs
+/// leaves its subject temp holding what the subject answered: nothing, or a live store whose
+/// tag reads null (a null element or field copied out of a container is such a store).  The
+/// bind takes the default, and the temp is reset behind it, so that store has no owner left:
+/// the default arm releases the subject first.  A true null makes the release a no-op.  Each
+/// `??` of a chain (`f() ?? g() ?? P { … }`) whose subject was moved is treated, and a subject
+/// not in `resets` keeps its view (its own release is elsewhere).
+/// `LOFT_NO_MOVED_JOIN_DEFAULT_FREE=1` leaves the default arm as it is.
+pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], data: &Data) {
+    fn walk(val: &mut Value, resets: &[u16], data: &Data) {
+        match val.unspan_mut() {
+            Value::Set(_, inner) => walk(inner, resets, data),
+            Value::If(_, t, f) => {
+                walk(t, resets, data);
+                walk(f, resets, data);
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    walk(last, resets, data);
+                }
+            }
+            Value::Block(b) => {
+                // The block's first `Set` binds the subject (a release of the temp's earlier
+                // store may stand ahead of it).
+                let subject = if b.name == "ncc" {
+                    b.operators.iter().find_map(|o| match o.unspan() {
+                        Value::Set(t, _) => Some(*t),
+                        _ => None,
+                    })
+                } else {
+                    None
+                }
+                .filter(|t| resets.contains(t));
+                if let Some(last) = b.operators.last_mut() {
+                    if let Some(t) = subject
+                        && let Value::If(_, _, f) = last.unspan_mut()
+                    {
+                        let default = std::mem::replace(&mut **f, Value::Null);
+                        **f = Value::Insert(vec![
+                            Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(t)]),
+                            default,
+                        ]);
+                    }
+                    walk(last, resets, data);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !crate::keys::env_set("LOFT_NO_MOVED_JOIN_DEFAULT_FREE") {
+        walk(set, resets, data);
+    }
+}
+
 fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
     fn walk(val: &Value, function: &Function, out: &mut Vec<u16>) {
         match val.unspan() {

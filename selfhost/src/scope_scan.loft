@@ -1285,6 +1285,9 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(resets) == 0 {
         set
       } else {
+        if env_variable("LOFT_NO_MOVED_JOIN_DEFAULT_FREE") == null {
+          set = release_moved_subject_on_default(set, resets, s.ops.free_ref);
+        }
         items: vector<ir::Node> = [set];
         for av in resets {
           items += [ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: av }] }];
@@ -2446,3 +2449,64 @@ pub fn vp_census_copy(s: Scopes, ov: integer, nv: integer) {
   }
   s.vp_views[nv] = row;
 }
+
+// `@FR-H-Move`, `@FR-O-Complete` — a moved `??` whose default arm runs leaves its subject temp
+// holding what the subject answered: nothing, or a live store whose tag reads null.  The temp
+// is reset behind the bind, so the default arm releases the subject first.  `resets` are the
+// temps the bind moved.
+fn release_moved_subject_on_default(n: ir::Node, resets: vector<integer>, free_ref: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: release_moved_subject_on_default(inner, resets, free_ref) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: release_moved_subject_on_default(inner, resets, free_ref) },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: cond,
+      t: release_moved_subject_on_default(t, resets, free_ref),
+      f: release_moved_subject_on_default(f, resets, free_ref)
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k == 0 {
+        return n;
+      }
+      out: vector<ir::Node> = [for x in items[0..k - 1] { x }];
+      out += [release_moved_subject_on_default(items[k - 1]!, resets, free_ref)];
+      ir::NdInsert { items: out }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      k = len(bl.operators);
+      if k == 0 {
+        return n;
+      }
+      // The block's first `Set` binds the subject (a release of the temp's earlier store may
+      // stand ahead of it).
+      subject = -1;
+      if bl.name == "ncc" {
+        for o in bl.operators {
+          match scope_fn::unspan(o) {
+            NdSet { var, inner: _ } => if subject < 0 { subject = var; },
+            _ => {}
+          }
+        }
+      }
+      last = bl.operators[k - 1]!;
+      if subject >= 0 && resets.contains(subject) {
+        match scope_fn::unspan(last) {
+          NdIf { cond, t, f } => {
+            last = ir::NdIf {
+              cond: cond,
+              t: t,
+              f: ir::NdInsert { items: [ir::NdCall { def_nr: free_ref, args: [ir::NdVar { n: subject }] }, f] }
+            };
+          },
+          _ => {}
+        }
+      }
+      ops: vector<ir::Node> = [for x in bl.operators[0..k - 1] { x }];
+      ops += [release_moved_subject_on_default(last, resets, free_ref)];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => n
+  }
+}
+
