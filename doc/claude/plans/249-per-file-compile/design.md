@@ -620,6 +620,12 @@ numbers fall release by release:
   round, and a round that raises one says why.
 - **Guard:** a measured fall in the table for the file a round worked on, with the
   build's output unchanged (byte-identical units).
+- **The same files are lil's first per-file test (owner, 2026-12-15).**  B11's twin is held
+  against these files before any other: lil's front end and C writer, given one of them and
+  the headers it uses, write the same unit and the same header as the Rust compiler, byte
+  for byte, so both compile to the same object (the object cache, keyed by the unit's C,
+  holds one).  The costliest files exercise the most of both compilers, and a file both
+  build identically is one whose speed-up in either is measured on equal output.
 
 ### B11 — loft in loft, and the crossing pass (M) — README `P7`
 
@@ -636,7 +642,9 @@ them to Phase B, `Data::has_loft_body`), and a placed function's written paramet
 shared vectors (`@shared`), the group placement of a cycle (`headers::place_group`) and the
 second read of its values after the layout (`headers::read_values_again`).  A field default's table has its twin
 (`el_definitions::field_table`), but a default lowered into a function of its own
-(`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  Then the crossing pass: packages,
+(`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  The per-file twins are held file by file, the
+costliest files of B13's table first: lil's unit and header of a file equal the Rust
+compiler's, byte for byte.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be
