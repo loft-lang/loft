@@ -2463,7 +2463,7 @@ pub fn emit_unit(data: &Data, stores: &Stores, roots: &[u32]) -> Result<String, 
 /// What one unit is written for — the options of ONE emission, handed down to its [`Cx`] rather
 /// than kept beside it (@PLN226): a browser page's module, a wasm32 module, a debug build's
 /// `#line`s, a shipped artefact that keeps its functions whole (an ESP app), a hosted unit's
-/// source root.
+/// source root, a fragment another unit includes.
 #[derive(Default, Clone)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -2474,6 +2474,9 @@ pub(crate) struct UnitShape {
     pub(crate) wasm: bool,
     pub(crate) source_lines: bool,
     pub(crate) whole: bool,
+    /// Code another C unit includes (the loft runner's compiled bodies, `bodies.rs`): one unit
+    /// whatever `LOFT_C_UNITS` says, configured by the unit that includes it.
+    pub(crate) fragment: bool,
     pub(crate) source_root: Option<String>,
 }
 
@@ -2619,7 +2622,8 @@ fn emit_unit_with(
             }
         }
     }
-    let split = split_units_asked(hosted.is_some() || shape.browser || shape.wasm);
+    let split =
+        split_units_asked(hosted.is_some() || shape.browser || shape.wasm || shape.fragment);
     cx.split_units.set(split);
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
@@ -2820,7 +2824,7 @@ fn emit_unit_with(
 /// @PLN229 B1 — the opt-in split build (`LOFT_C_UNITS=1`): one C unit per source file, compiled
 /// apart and linked.  For a development pass of a large program: no inlining between files and no
 /// whole-program optimisation, so it is never the shipped tier (`--ship` keeps one unit), nor a
-/// hosted unit, a page or a wasm module.
+/// hosted unit, a page, a wasm module or a fragment another unit includes.
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
         && !crate::ship_tier::shipped_units()
