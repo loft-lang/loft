@@ -1,0 +1,14 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index fbe61a0987..1f7b46c98e 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -1782,7 +1782,8 @@ impl Parser {
+             Type::Void,
+             "param copy",
+         );
+-        v_if(p_null, v_set(v, null), present)
++        let _ = (p_null, null);
++        present
+     }
+ 
+     /// `if p == null { p = <a fresh empty record> }` for a `&R?` parameter `p` written whole

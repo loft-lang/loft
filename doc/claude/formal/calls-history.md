@@ -7,11 +7,28 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **0** — `D-call-35` opened AND CLOSED 2026-12-15 (a value-struct parameter whose struct is declared below its function was the caller's value, so a write in the callee reached the caller, against `(F-Order)` and `(F-ParamValue)`, below); `D-call-34` opened AND CLOSED 2026-12-14 (a vector concatenation bound to a local, its first operand reading a struct declared below, was built into a local nothing created, against `(F-Order)`, below); `D-call-33` opened AND CLOSED 2026-11-30 (loft#2717, a tuple return or `&(…)` parameter refused a member type declared later, against `(F-Order)`, below); `D-call-32` opened 2026-11-27 and CLOSED 2026-11-28 (loft#2659, @PLN232, `-> &T` place-returning accessors implemented across both backends and selfhost, below); `D-call-23` and `D-call-22` opened AND CLOSED 2026-09-28 (loft#1719, an errored operand read as a missing argument; loft#1722, a block value's null arm answered a record; below); `D-call-21` opened AND CLOSED 2026-09-14 (the method spelling read the receiver alone when picking between `m(τ, …)` and `m(τ?, …)`, below); `D-call-20` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1485, a lambda's heap return that reaches a CAPTURE is handed out as a view, below); `D-call-19` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1484, a generic monomorph's `-> T` record return aliases the argument where its concrete twin copies, and D-call-13's guard reads green over it, below); `D-call-18` opened AND CLOSED 2026-09-09 (loft#1482, the DENSE half of `D-call-17`: a `-> S` return whose tail is a named binding viewing a PARAMETER aliases the caller too, and `D-call-17` closed on the belief that it does not, below); `D-call-17` opened and closed 2026-09-08 (loft#1468, a `-> τ?` return of a match-arm view of a PARAMETER aliased the caller, where its dense twin copies, below); `D-call-16` opened and closed 2026-09-08 (loft#1451, a generic's `-> T?` at a tuple was not boxed, because the promotion matched one spelling of its own shape, below); `D-call-15` opened and closed 2026-09-08 (loft#1432, a method's two receiver nullabilities resolved by declaration order and by call spelling, below); `D-call-14` opened and closed 2026-09-05 (a vector parameter reassigned from a variable refilled the caller's store, below); `D-call-13` opened and closed 2026-09-05 (a generic's instance returned the argument it was handed, below); `D-call-12` opened and closed 2026-09-04 (loft#1357, the residue of
+OPEN: **0** — `D-call-36` opened AND CLOSED 2026-12-15 (a lambda's by-value parameter was read without the shadow a function's has, so a write reached the caller, against `(F-ParamValue)`, `(F-ParamTuple)` and `(F-ParamScalar)`, below); `D-call-35` opened AND CLOSED 2026-12-15 (a value-struct parameter whose struct is declared below its function was the caller's value, so a write in the callee reached the caller, against `(F-Order)` and `(F-ParamValue)`, below); `D-call-34` opened AND CLOSED 2026-12-14 (a vector concatenation bound to a local, its first operand reading a struct declared below, was built into a local nothing created, against `(F-Order)`, below); `D-call-33` opened AND CLOSED 2026-11-30 (loft#2717, a tuple return or `&(…)` parameter refused a member type declared later, against `(F-Order)`, below); `D-call-32` opened 2026-11-27 and CLOSED 2026-11-28 (loft#2659, @PLN232, `-> &T` place-returning accessors implemented across both backends and selfhost, below); `D-call-23` and `D-call-22` opened AND CLOSED 2026-09-28 (loft#1719, an errored operand read as a missing argument; loft#1722, a block value's null arm answered a record; below); `D-call-21` opened AND CLOSED 2026-09-14 (the method spelling read the receiver alone when picking between `m(τ, …)` and `m(τ?, …)`, below); `D-call-20` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1485, a lambda's heap return that reaches a CAPTURE is handed out as a view, below); `D-call-19` opened 2026-09-09 and CLOSED 2026-09-12 (loft#1484, a generic monomorph's `-> T` record return aliases the argument where its concrete twin copies, and D-call-13's guard reads green over it, below); `D-call-18` opened AND CLOSED 2026-09-09 (loft#1482, the DENSE half of `D-call-17`: a `-> S` return whose tail is a named binding viewing a PARAMETER aliases the caller too, and `D-call-17` closed on the belief that it does not, below); `D-call-17` opened and closed 2026-09-08 (loft#1468, a `-> τ?` return of a match-arm view of a PARAMETER aliased the caller, where its dense twin copies, below); `D-call-16` opened and closed 2026-09-08 (loft#1451, a generic's `-> T?` at a tuple was not boxed, because the promotion matched one spelling of its own shape, below); `D-call-15` opened and closed 2026-09-08 (loft#1432, a method's two receiver nullabilities resolved by declaration order and by call spelling, below); `D-call-14` opened and closed 2026-09-05 (a vector parameter reassigned from a variable refilled the caller's store, below); `D-call-13` opened and closed 2026-09-05 (a generic's instance returned the argument it was handed, below); `D-call-12` opened and closed 2026-09-04 (loft#1357, the residue of
 `D-call-9` under the release valgrind sweep), the same day as `D-call-10` and `D-call-11`
 (loft#1345, loft#1347), `D-call-9` (loft#1338) and `D-call-8` (loft#1337); before them
 `D-call-7` closed 2026-09-02 and `D-call-6` was opened and closed the same day by the
 reference review of chapter 31.
+
+### D-call-36 — OPENED AND CLOSED (2026-12-15): a lambda's by-value parameter was the caller's value
+
+`fn(p: V) { p.x += 1; … }` changed the caller's record, a tuple parameter's vector appended
+into the caller's vector, and a lambda that captured and wrote a parameter was refused with
+"Unknown variable '__tp_x'"; the short form `|p| { … }` did the same.  A function's by-value
+parameters take their `__tp_<name>` shadows in `parse_function`, and a lambda's body is parsed
+by `parse_lambda_body` / `parse_lambda_short_body`, which made none.  Found while closing
+D-call-35 (@PLN236 P5).
+
+**Closed the same day.**  The shadows are made in one place, `Parser::shadow_by_value_params`,
+which a function, an interface's default body and both lambda forms call; the enclosing body's
+tuple seeds are held apart while a lambda's body is read, and put back after it.  calls.md now
+says the parameter-binding rules hold for every function, a lambda included.  lil reads a
+lambda through its definition parser and had the shadows; its C writer split a function value's
+signature key at the commas inside a tuple's shape, fixed beside it.  Guard:
+`loft-suite/rules/calls/F-ParamValue/a-lambdas-by-value-parameter-is-its-own-as-a-functions-is.loft`.
 
 ### D-call-35 — OPENED AND CLOSED (2026-12-15): a value-struct parameter declared below its function was the caller's value
 
@@ -32,7 +49,7 @@ but for line numbers, and the emitted C the same as a set.  lil crosses the pass
 `el_definitions::between_passes` and does the same.  Guard:
 `loft-suite/rules/calls/F-Order/a-value-struct-parameter-is-the-callees-own-whatever-order-its-type-is-declared-in-{above,below}.loft`.
 A lambda's value-struct parameter is the caller's value in either order — a defect of its own,
-not of order.
+not of order: D-call-36.
 
 ### D-call-34 — OPENED AND CLOSED (2026-12-14): a concatenation bound to a local read its target's type from pass 1
 
