@@ -3371,8 +3371,6 @@ pub(crate) fn structural_arg_base<'a>(
     }
 }
 
-/// Public, test-facing entry: the ownership class of function `d_nr`'s return.
-#[must_use]
 /// `own` as a header carries it (`headers::Header::returns`): a kind and a base, a parameter
 /// number of the function itself, the same in every program.
 #[must_use]
@@ -3396,6 +3394,8 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
     }
 }
 
+/// Public, test-facing entry: the ownership class of function `d_nr`'s return.
+#[must_use]
 pub fn return_ownership(data: &Data, d_nr: u32) -> Own {
     Ownership::new(data).return_ownership(d_nr)
 }

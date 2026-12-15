@@ -50,6 +50,7 @@ use loft::platform;
 use loft::platform::process::{Program, Spawn, Tree};
 use loft::scopes;
 mod test_runner;
+mod unit_times;
 
 use crate::native_utils::{
     default_artifact_path, html_wasm_import_modules_ok, html_wasm_named_functions, is_output_path,

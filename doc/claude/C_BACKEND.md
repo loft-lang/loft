@@ -348,6 +348,12 @@ unit, whatever the switch says.
   unit that names what it changed.  A unit's source is written as `u-<key>.c`, so the same
   program links the same bytes whatever the cache held.  The directory keeps the 4096 most
   recently used objects.  `LOFT_NO_CACHE` and a lint (`LOFT_C_LINT`) compile every unit.
+- **What each file cost:** every unit compiled writes its file's row in `times.tsv`: the C
+  compile's wall time, its peak resident size (the compiler's own and its `cc1`'s, reported
+  by the kernel at the reap, `platform::process::Ran::peak_kib`), the unit's size and the
+  program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
+  the object cache; a unit served from the cache keeps its last row.
+  `scripts/unit_times.py <dir> --by cc_kib` lists the costliest files (`src/unit_times.rs`).
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),

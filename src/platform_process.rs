@@ -155,6 +155,10 @@ pub struct Ran {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub timed_out: bool,
+    /// The child's peak resident size in KiB, its own or that of a process it waited for,
+    /// whichever was larger, as the kernel reported it at the reap (`wait4` on unix, the job's
+    /// peak on Windows); `None` where the system does not say.
+    pub peak_kib: Option<u64>,
 }
 
 impl Spawn {
@@ -398,6 +402,7 @@ impl Spawn {
             stdout,
             stderr,
             timed_out,
+            peak_kib: running.peak_kib,
         })
     }
 }
@@ -418,6 +423,8 @@ pub struct Running {
     os: os::Tree,
     /// The status once reaped.
     status: Option<ExitStatus>,
+    /// The peak resident size the reap reported, in KiB.
+    peak_kib: Option<u64>,
 }
 
 impl Running {
@@ -428,6 +435,7 @@ impl Running {
             tree,
             os,
             status: None,
+            peak_kib: None,
         }
     }
 
@@ -497,8 +505,9 @@ impl Running {
     fn reap(&mut self) -> io::Result<ExitStatus> {
         // The tree lets go of the child's id first, while the unreaped child still holds it.
         self.os.release(&self.child);
-        let s = self.child.wait()?;
+        let (s, peak) = os::reap(&self.os, &mut self.child)?;
         self.status = Some(s);
+        self.peak_kib = peak;
         Ok(s)
     }
 
@@ -1088,6 +1097,40 @@ mod os {
         }
     }
 
+    /// Reap `child` with `wait4`, which reports its peak resident size beside its status: the
+    /// larger of its own and that of every process it waited for (a compiler driver's `cc1`).
+    /// Linux counts the size in KiB, macOS in bytes.  The status is kept by [`super::Running`],
+    /// so `std` never waits on the reaped id.
+    pub(super) fn reap(
+        _tree: &Tree,
+        child: &mut Child,
+    ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
+        use std::os::unix::process::ExitStatusExt as _;
+        let pid = libc::pid_t::try_from(child.id()).map_err(std::io::Error::other)?;
+        loop {
+            let mut status: libc::c_int = 0;
+            // SAFETY: `wait4` writes one status and one `rusage` this frame owns.
+            let (r, max) = unsafe {
+                let mut ru: libc::rusage = std::mem::zeroed();
+                let r = libc::wait4(pid, &raw mut status, 0, &raw mut ru);
+                (r, ru.ru_maxrss)
+            };
+            if r == pid {
+                let max = u64::try_from(max).ok().filter(|&m| m > 0);
+                let kib = if cfg!(target_vendor = "apple") {
+                    max.map(|b| b / 1024)
+                } else {
+                    max
+                };
+                return Ok((std::process::ExitStatus::from_raw(status), kib));
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+    }
+
     /// The owned groups a forwarded signal reaches: a fixed table the handler reads without a
     /// lock.  A group that finds it full is not forwarded to; a stop still reaches it.
     static GROUPS: [AtomicI32; 1024] = [const { AtomicI32::new(0) }; 1024];
@@ -1664,6 +1707,31 @@ mod os {
         }
         !matches!(child.try_wait(), Ok(None))
     }
+
+    /// Reap `child`; the peak is the job's (`PeakJobMemoryUsed`): the child and everything it
+    /// started, in KiB.  A child with no job reports none.
+    pub(super) fn reap(
+        tree: &Tree,
+        child: &mut Child,
+    ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
+        let status = child.wait()?;
+        let peak = tree.job.as_ref().and_then(|job| {
+            let mut info = ExtendedLimits::default();
+            // SAFETY: the job's own handle; the call writes one struct of the size it is told.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    job.0,
+                    EXTENDED_LIMIT_INFORMATION,
+                    (&raw mut info).cast(),
+                    u32::try_from(std::mem::size_of::<ExtendedLimits>()).unwrap_or(0),
+                    std::ptr::null_mut(),
+                )
+            };
+            (ok != 0 && info.peak_job_memory_used > 0)
+                .then(|| info.peak_job_memory_used as u64 / 1024)
+        });
+        Ok((status, peak))
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1705,5 +1773,13 @@ mod os {
             return true;
         }
         !matches!(child.try_wait(), Ok(None))
+    }
+
+    /// Reap `child`; this platform reports no peak.
+    pub(super) fn reap(
+        _tree: &Tree,
+        child: &mut Child,
+    ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
+        Ok((child.wait()?, None))
     }
 }
