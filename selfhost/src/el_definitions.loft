@@ -4396,6 +4396,16 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
         if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
       } else if len(block[0].operators) > 0 {
         inner_env = env + block[0].operators;
+        if bn == "tuple_field_place" && len(block[0].operators) > 0 {
+          match el_ir::unspan(block[0].operators[0]!) { NdDrop { inner: tfp } => { place_leaf_roots(e, vars, tfp, inner_env, marks, direct: false); return; }, _ => {} }
+        }
+        if bn == "tuple_unbox" && len(block[0].operators) > 0 {
+          match el_ir::unspan(block[0].operators[0]!) { NdSet { inner: tub } => { place_leaf_roots(e, vars, tub, inner_env, marks, direct: false); return; }, _ => {} }
+        }
+        if bn == "tvtupleread" && len(block[0].operators) == 1 {
+          place_leaf_roots(e, vars, block[0].operators[0]!, inner_env, marks, direct: false);
+          return;
+        }
         if (bn == "place_ref_call" || bn == "place_ref_ret") && len(block[0].operators) >= 2 {
           match el_ir::unspan(block[0].operators[-2]!) {
             NdSet { inner: pr_call } => {
@@ -4503,6 +4513,9 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       }
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
         el_vars::set_amp_link(vars, v);
+        if e.first_pass && !e.slot_links.contains(e.context * 65536 + v) {
+          e.slot_links += [e.context * 65536 + v];
+        }
       }
       for op in rev(env) {
         match el_ir::unspan(op) {

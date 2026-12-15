@@ -1130,7 +1130,8 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       if len(dep) > 0 {
         return dbref(e);
       }
-      if el::def(e, n).def_type != el::DT_STRUCT {
+      d_tp = el::def(e, n).def_type;
+      if d_tp != el::DT_STRUCT && !(d_tp == el::DT_ENUM_VALUE && len(el::def(e, n).attributes) > 0) {
         return -1;
       }
       if el::def(e, n).known_type == NO_TYPE && !layout_blocked(e, n, []) {

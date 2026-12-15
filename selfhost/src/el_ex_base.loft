@@ -39,6 +39,18 @@ pub fn ex(code: ir::Node, tp: ir::TypeT) -> Ex {
   Ex { code: code, tp: tp }
 }
 
+pub fn ref_tuple_record_ok(elems: vector<ir::TypeT>) -> boolean {
+  if len(elems) == 0 {
+    return false;
+  }
+  for x in elems {
+    if x is TyOptional || el_types::base(x) is TyRoutine || el_types::base(x) is TyTuple || el_types::base(x) is TyFunction {
+      return false;
+    }
+  }
+  true
+}
+
 // Into `counts`: [copies outside a loop, builds] of the local `v` — a copy inside a loop builds.
 pub fn fills(e: el::El, n: ir::Node, v: integer, looped: boolean, counts: vector<integer>) {
   match n {
@@ -980,6 +992,20 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
     NdVar { n: _ } => true,
     // A vector member of a stack tuple (`b = a.0`).
     NdTupleGet { var: _ } => true,
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "tvfield" && len(bl.operators) >= 3 {
+        match el_ir::unspan(bl.operators[2]!) {
+          NdVar { n: tbv } => {
+            tbt = el_types::unrewritten(el_types::base(el_vars::tp(vars, tbv)));
+            tbt is TyReference && len(el_types::deps(tbt)) == 0
+          },
+          _ => false
+        }
+      } else {
+        false
+      }
+    },
     NdCall { def_nr, args } => {
       // (`is_const_view`, loft#1686: a top-level vector constant's view of the write-locked
       // constant store is read whole exactly like a bare variable — the bind copies.)
@@ -1162,6 +1188,15 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
         return place_root(e, bl.operators[2]!);
       }
+      if bl.name == "tuple_field_place" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdDrop { inner } => place_root(e, inner), _ => -1 };
+      }
+      if bl.name == "tuple_unbox" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => place_root(e, inner), _ => -1 };
+      }
+      if bl.name == "tvtupleread" && len(bl.operators) == 1 {
+        return place_root(e, bl.operators[0]!);
+      }
       -1
     },
     NdCallRef { args } => {
@@ -1333,7 +1368,7 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       if len(dep) > 0 {
         return el::cl(e, "OpGetDbRef", [r, pos]);
       }
-      if el::def(e, fd).def_type != el::DT_STRUCT {
+      if el::def(e, fd).def_type != el::DT_STRUCT && el::def(e, fd).def_type != el::DT_ENUM_VALUE {
         el::refuse(e, "a field read of this type");
         return null;
       }
@@ -1400,7 +1435,12 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
           }
         }
       }
-      ir::NdTuple { items: items }
+      tup_val = ir::NdTuple { items: items };
+      ret_tup_place = e.context >= 0 && e.context < len(e.b.data.definitions) && env_variable("LOFT_NO_TUPLE_PLACE_RETURN") == null && el::def(e, e.context).returned_ref && match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyReference { n: rtn } => starts_with(el::def(e, rtn).name, "__tuple<"), _ => false };
+      if ret_tup_place && ref_tuple_record_ok(elems) {
+        return el_ir::v_block([ir::NdDrop { inner: el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, td).known_type }]) }, tup_val], ir::TyTuple { elems: elems }, "tuple_field_place");
+      }
+      tup_val
     },
     TyInteger { spec } => {
       fa = def.attributes[a]!;

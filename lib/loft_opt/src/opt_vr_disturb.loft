@@ -583,7 +583,41 @@ fn type_def_nr(t: ir::TypeT) -> integer {
 pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<integer>) {
   u = loop_shape::unspan(n);
   match u {
+    NdSet { var: lv, inner: rhs } => {
+      ru = loop_shape::unspan(rhs);
+      is_repoint_call = match ru {
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (def_name(b, cd) == "OpCreateStack" || def_name(b, cd) == "OpVarRef"),
+        _ => false
+      };
+      if lv >= 0 && lv < len(vars.variables) && binds::slot_link_def(b, vars.variables[lv]!.type_def[0] ?? ir::TyVoid) != null && !((ru is NdBlock) || (ru is NdInsert) || is_repoint_call) {
+        for c in own::tp_depend(vars, lv) {
+          if !binds::is_compiler_generated(vars, c) {
+            add(out, Place { v: c, f: ANY, depth: 0 }, REMOVED);
+          }
+        }
+      }
+    },
     NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        attrs = b.data.definitions[def_nr]!.attributes;
+        for arg in args {
+          i = arg#index;
+          if i < len(attrs) && binds::slot_link_def(b, attrs[i]!.typedef[0] ?? ir::TyVoid) != null {
+            match loop_shape::unspan(arg) {
+              NdVar { n: lv } => {
+                if lv >= 0 && lv < len(vars.variables) && !vars.variables[lv]!.argument && binds::slot_link_def(b, vars.variables[lv]!.type_def[0] ?? ir::TyVoid) != null {
+                  for c in own::tp_depend(vars, lv) {
+                    if !binds::is_compiler_generated(vars, c) {
+                      add(out, Place { v: c, f: ANY, depth: 0 }, REMOVED);
+                    }
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
       nm = def_name(b, def_nr);
       // A clear of a field: a reshape of its elements.
       if nm == "OpClearVector" && len(args) > 0 {

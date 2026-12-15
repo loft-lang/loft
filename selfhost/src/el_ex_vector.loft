@@ -2117,6 +2117,10 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       },
       _ => {}
     }
+    if !e.first_pass && !(a.code is NdVar) && place_root(e, a.code) < 0 && !keyed_kind(el_types::base(a.tp)) {
+      el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
+      return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
+    }
     el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {type_kind(el_types::base(a.tp))}");
     // Refused; a link to a KEYED collection keeps Rust's type (`@FR-B-Ref-Uniform`: `&τ` is a
     // link to the place of any `τ`): unknown, the link's next use read its operand untyped, so

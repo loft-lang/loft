@@ -2821,7 +2821,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
     if e.first_pass {
       p = el_ex_method::predict_template_return(e, d, types, at: past);
-      return el_ex_link::wrap_predicted_place_call(e, vars, d, ir::NdNull, p ?? ir::TyUnknown { n: 0 });
+      return el_ex_link::wrap_predicted_place_call(e, vars, d, ir::NdNull, p ?? ir::TyUnknown { n: 0 }, arg_tps: types);
     }
     // A tuple argument that binds a variable has its `__tuple<…>` record made here, where the
     // call's statement ends (`ensure_tuple_defs`): the instance is named and laid out by it.

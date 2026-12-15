@@ -1319,6 +1319,126 @@ fn followable_removal_links(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integ
   out
 }
 
+fn slot_self_var_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, state: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: cd, args: cargs } => {
+      if cd >= 0 && cd < len(b.data.definitions) {
+        attrs = b.data.definitions[cd]!.attributes;
+        for arg in cargs {
+          i = arg#index;
+          if i < len(attrs) && binds::slot_link_def(b, attrs[i]!.typedef[0] ?? ir::TyVoid) != null {
+            match scope_fn::unspan(arg) {
+              NdVar { n: lv } => {
+                if !scope_fn::is_argument(f, lv) && binds::slot_link_def(b, scope_fn::tp(f, lv)) != null {
+                  if state[0]! < 0 {
+                    state[0] = lv;
+                  } else if state[0]! != lv {
+                    state[1] = 1;
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    slot_self_var_walk(b, f, c, state);
+  }
+}
+
+fn slot_self_var(b: ir::Bundle, f: ir::Function, stmt: ir::Node) -> integer {
+  match scope_fn::unspan(stmt) {
+    NdSet { var: lv, inner: rhs } => {
+      if binds::slot_link_def(b, scope_fn::tp(f, lv)) != null && !link_set_repoints(b, f, lv, rhs) {
+        return lv;
+      }
+    },
+    _ => {}
+  }
+  state = [-1, 0];
+  slot_self_var_walk(b, f, stmt, state);
+  if state[1]! != 0 { -1 } else { state[0]! }
+}
+
+fn has_other_reshaped(b: ir::Bundle, f: ir::Function, n: ir::Node, skip_lv: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: lv, inner: rhs } => {
+      ru = scope_fn::unspan(rhs);
+      is_repoint_call = match ru {
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_args::def_name(b, cd) == "OpCreateStack" || scope_args::def_name(b, cd) == "OpVarRef"),
+        _ => false
+      };
+      if lv != skip_lv && binds::slot_link_def(b, scope_fn::tp(f, lv)) != null && !((ru is NdBlock) || (ru is NdInsert) || is_repoint_call) {
+        for c in scope_fn::deps(f, lv) {
+          if !scope_fn::is_compiler_generated(f, c) {
+            return true;
+          }
+        }
+      }
+    },
+    NdCall { def_nr: cd, args: cargs } => {
+      nm = scope_args::def_name(b, cd);
+      if nm == "OpRemove" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpHashRemove" {
+        return true;
+      }
+      if nm == "OpSetChildRec" && len(cargs) == 3 {
+        vb = scope_fn::unspan(cargs[1]!);
+        if !((vb is NdBlock) || (vb is NdInsert)) {
+          return true;
+        }
+      }
+      if cd >= 0 && cd < len(b.data.definitions) {
+        attrs = b.data.definitions[cd]!.attributes;
+        for arg in cargs {
+          i = arg#index;
+          if i < len(attrs) && binds::slot_link_def(b, attrs[i]!.typedef[0] ?? ir::TyVoid) != null {
+            match scope_fn::unspan(arg) {
+              NdVar { n: lv } => {
+                if lv != skip_lv && !scope_fn::is_argument(f, lv) && binds::slot_link_def(b, scope_fn::tp(f, lv)) != null {
+                  for c in scope_fn::deps(f, lv) {
+                    if !scope_fn::is_compiler_generated(f, c) {
+                      return true;
+                    }
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    NdInsert { items } => {
+      if len(items) == 2 {
+        match scope_fn::unspan(items[0]!) {
+          NdSet { inner } => match scope_fn::unspan(inner) {
+            NdCall { def_nr } => if scope_args::def_name(b, def_nr) == "OpSlotTag" {
+              if match scope_fn::unspan(items[1]!) { NdCall { def_nr: cs } => scope_args::def_name(b, cs) == "OpCreateStack", _ => false } {
+                return true;
+              }
+            },
+            _ => {}
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if has_other_reshaped(b, f, ch, skip_lv) {
+      return true;
+    }
+  }
+  false
+}
+
 fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
@@ -1350,7 +1470,17 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   w.rem_keys = rks;
   w.via = -1;
   w.opaque = false;
+  slot_lv = slot_self_var(b, w.f, stmt);
+  if slot_lv >= 0 && (!in_range(w, slot_lv) || has_other_reshaped(b, w.f, stmt, slot_lv)) {
+    slot_lv = -1;
+  }
+  slot_prior_sh = if slot_lv >= 0 { w.shaken[slot_lv]! } else { -1 };
+  slot_prior_by = if slot_lv >= 0 { w.shaken_by[slot_lv]! } else { -1 };
   producers(w, b, stmt);
+  if slot_lv >= 0 {
+    w.shaken[slot_lv] = slot_prior_sh;
+    w.shaken_by[slot_lv] = slot_prior_by;
+  }
   w.rem_keys = [];
   release_followed(w, grow_kept);
   for v in rem_followed {
@@ -1389,7 +1519,43 @@ fn disturb_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
 fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
   u = scope_fn::unspan(n);
   match u {
+    NdSet { var: lv, inner: rhs } => {
+      ru = scope_fn::unspan(rhs);
+      is_repoint_call = match ru {
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && (scope_args::def_name(b, cd) == "OpCreateStack" || scope_args::def_name(b, cd) == "OpVarRef"),
+        _ => false
+      };
+      if binds::slot_link_def(b, scope_fn::tp(w.f, lv)) != null && !((ru is NdBlock) || (ru is NdInsert) || is_repoint_call) {
+        w.cause = RELEASED;
+        for c in scope_fn::deps(w.f, lv) {
+          if !scope_fn::is_compiler_generated(w.f, c) {
+            shake_deeper(w, c, ANY, 0, true);
+          }
+        }
+      }
+    },
     NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        attrs = b.data.definitions[def_nr]!.attributes;
+        for arg in args {
+          i = arg#index;
+          if i < len(attrs) && binds::slot_link_def(b, attrs[i]!.typedef[0] ?? ir::TyVoid) != null {
+            match scope_fn::unspan(arg) {
+              NdVar { n: lv } => {
+                if !scope_fn::is_argument(w.f, lv) && binds::slot_link_def(b, scope_fn::tp(w.f, lv)) != null {
+                  w.cause = RELEASED;
+                  for c in scope_fn::deps(w.f, lv) {
+                    if !scope_fn::is_compiler_generated(w.f, c) {
+                      shake_deeper(w, c, ANY, 0, true);
+                    }
+                  }
+                }
+              },
+              _ => {}
+            }
+          }
+        }
+      }
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
       p_arg = -1;
@@ -1869,7 +2035,7 @@ fn callees_established_walk(w: VW, b: ir::Bundle, n: ir::Node) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
       if d != null && binds::is_loft_defined(d!) {
-        for i in reassigned_ref_params(d!) {
+        for i in reassigned_ref_params(b, d!) {
           if i < len(args) {
             match peel_stack_ref(b, args[i]!) {
               NdVar { n: t } => note_established(w, t),
@@ -1951,7 +2117,7 @@ fn call_disturbs_below(w: VW, b: ir::Bundle, def_nr: integer, args: vector<ir::N
   }
   d = b.data.definitions[def_nr];
   if d != null && binds::is_loft_defined(d!) {
-    for i in reassigned_ref_params(d!) {
+    for i in reassigned_ref_params(b, d!) {
       if i < len(args) && (peel_stack_ref(b, args[i]!) is NdVar) {
         return true;
       }
@@ -2011,18 +2177,18 @@ fn callee_argument_uses(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer>
 }
 
 // port: view_walk.rs fn reassigned_ref_params — the `&` parameters a body reassigns wholesale.
-fn reassigned_ref_params(d: ir::Definition) -> vector<integer> {
+fn reassigned_ref_params(b: ir::Bundle, d: ir::Definition) -> vector<integer> {
   out: vector<integer> = [];
   if len(d.code) == 0 {
     return out;
   }
-  ref_sets(d, d.code[0]!, out);
+  ref_sets(b, d, d.code[0]!, out);
   out
 }
 
-fn ref_sets(d: ir::Definition, n: ir::Node, out: vector<integer>) {
+fn ref_sets(b: ir::Bundle, d: ir::Definition, n: ir::Node, out: vector<integer>) {
   match n {
-    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && var < len(d.attributes) && !scope_fn::has(out, var) {
+    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) && var < len(d.attributes) && !scope_fn::has(out, var) && !link_set_repoints(b, d.variables, var, inner) {
       a = d.attributes[var];
       if a != null && ((a!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
         out += [var];
@@ -2031,7 +2197,7 @@ fn ref_sets(d: ir::Definition, n: ir::Node, out: vector<integer>) {
     _ => {}
   }
   for c in scope_fn::children(n) {
-    ref_sets(d, c, out);
+    ref_sets(b, d, c, out);
   }
 }
 
@@ -2903,6 +3069,7 @@ pub fn value_view_places_depth(b: ir::Bundle, value: ir::Node, f: ir::Function) 
   out
 }
 
+#long "inherited"
 fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   if depth > 16 || len(out) >= 8 {
     return;
@@ -2915,12 +3082,106 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
       return;
     },
     NdBlock { block } => {
+      prc = place_ref_inner_vw(block[0]!);
+      if !(prc is NdNull) {
+        view_place_in(b, prc, f, env, depth + 1, out);
+        return;
+      }
       block_tail_place(b, block[0]!.operators, f, env, depth, out);
       return;
     },
     NdInsert { items } => {
       block_tail_place(b, items, f, env, depth, out);
       return;
+    },
+    NdCallRef { var: fv, args } => {
+      ret_ref = match scope_fn::base(scope_fn::tp(f, fv)) {
+        TyFunction { consts } => ((consts >> 32) & 1) != 0,
+        _ => false
+      };
+      if ret_ref {
+        for arg in args {
+          arg_in = scope_fn::unspan(arg);
+          match arg_in {
+            NdCall { def_nr: cs, args: cargs } => if scope_args::def_name(b, cs) == "OpCreateStack" && len(cargs) > 0 {
+              arg_in = cargs[0]!;
+            },
+            _ => {}
+          }
+          ap = opt_vr_disturb::named_place(b, arg_in);
+          if ap.v >= 0 && !scope_fn::is_compiler_generated(f, ap.v) {
+            ed = if ap.depth < 1 { 1 } else { ap.depth };
+            merged_cr = false;
+            for o in out {
+              if o.v == ap.v && o.f == ap.f {
+                if ed > o.depth {
+                  out[o#index].depth = ed;
+                }
+                merged_cr = true;
+              }
+            }
+            if !merged_cr {
+              out += [VPlace { v: ap.v, f: ap.f, depth: ed }];
+            }
+          }
+        }
+        return;
+      }
+    },
+    NdCall { def_nr: d_nr, args } => {
+      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.name == "OpVarRef" && len(args) == 1 && (scope_fn::unspan(args[0]!) is NdVar) {
+        view_place_in(b, args[0]!, f, env, depth + 1, out);
+        return;
+      }
+      if d_nr >= 0 && d_nr < len(b.data.definitions) && b.data.definitions[d_nr]!.returned_ref {
+        cdef = b.data.definitions[d_nr]!;
+        rdeps = scope_fn::depend(cdef.returned[0] ?? ir::TyVoid);
+        p_idx = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
+        if p_idx >= 0 && p_idx < len(args) {
+          bp = opt_vr_disturb::call_arg_place(b, args[p_idx]!);
+          if bp.v >= 0 && !scope_fn::is_compiler_generated(f, bp.v) {
+            cplaces: vector<VPlace> = [];
+            if len(cdef.code) > 0 {
+              collect_callee_param_vplaces(b, cdef.code[0]!, p_idx, 0, cplaces);
+            }
+            if len(cplaces) == 0 {
+              ed0 = if bp.depth < 1 { 1 } else { bp.depth };
+              merged0 = false;
+              for o in out {
+                if o.v == bp.v && o.f == bp.f {
+                  if ed0 > o.depth {
+                    out[o#index].depth = ed0;
+                  }
+                  merged0 = true;
+                }
+              }
+              if !merged0 {
+                out += [VPlace { v: bp.v, f: bp.f, depth: ed0 }];
+              }
+            } else {
+              sd = binds::out_of_line_def(b, cdef.returned[0] ?? ir::TyVoid);
+              slot_place = sd != null && len([for ca in cdef.attributes if binds::slot_link_def(b, ca.typedef[0] ?? ir::TyVoid) == sd { 1 }]) > 0;
+              for cp in cplaces {
+                eff_d = if slot_place && cp.f == ANY && cp.depth < 1 { 1 } else { cp.depth };
+                comp = opt_vr_disturb::compose(bp, cp.f, eff_d);
+                merged_c = false;
+                for o in out {
+                  if o.v == comp.v && o.f == comp.f {
+                    if comp.depth > o.depth {
+                      out[o#index].depth = comp.depth;
+                    }
+                    merged_c = true;
+                  }
+                }
+                if !merged_c {
+                  out += [VPlace { v: comp.v, f: comp.f, depth: comp.depth }];
+                }
+              }
+            }
+          }
+        }
+        return;
+      }
     },
     NdVar { n: x } => {
       // A loop's step variable views the places its step reads (`loop_step_view_places`).

@@ -208,7 +208,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     p1_args = [for g in given { g.code }];
     vars.arg_pres = saved_pres;
     vars.arg_posts = saved_posts;
-    return el_ex_link::wrap_place_call_ref(e, vars, v, ir::NdCallRef { var: v, args: p1_args }, rt, pts, fconsts, p1_args);
+    return el_ex_link::wrap_place_call_ref(e, vars, ir::NdCallRef { var: v, args: p1_args }, rt, pts, fconsts, p1_args);
   }
   break_mark = len(vars.break_check_flags);
   vis_len = len(list);
@@ -260,7 +260,12 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       }
     }
   }
-  wrapped = el_ex_link::wrap_place_call_ref(e, vars, v, call, rt, pts, fconsts, list);
+  slot_ret = el_ex_link::callref_slot_return_param(e, rt, pts, fconsts) >= 0;
+  fold_pres = len(posts) == 0 && ((fconsts >> 32) & 1) != 0 && (slot_ret || el_ex_link::link_slot_kt(e, rt, true, ((fconsts >> 33) & 1) != 0) < 0) && (slot_ret || binds::out_of_line_def(e.b, rt) != null || (el_types::base(rt) is TyRefVar)) && (!e.first_pass || (el_types::base(rt) is TyRefVar));
+  wrapped = el_ex_link::wrap_place_call_ref(e, vars, call, rt, pts, fconsts, list, pre_ops: if fold_pres { pres } else { [] });
+  if fold_pres {
+    pres = [];
+  }
   out_ex = if len(posts) > 0 {
     if el_types::base(wrapped.tp) is TyVoid {
       ex(el_ir::v_block(pres + [wrapped.code] + posts, ir::TyVoid, "amp slot write-back"), ir::TyVoid)

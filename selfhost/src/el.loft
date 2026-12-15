@@ -275,6 +275,12 @@ pub struct CursorBreakEdge {
   pub param_idx: integer
 }
 
+pub struct RefMember {
+  pub ctx: integer,
+  pub t: integer,
+  pub k: integer
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -487,8 +493,7 @@ pub struct El {
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],
-  pub referenced_members: vector<text> = [],
-  pub referenced_members_seen: vector<text> = [],
+  pub referenced_members: vector<RefMember> = [],
   pub slot_link_field: vector<integer> = [],
   pub slot_link_other: vector<integer> = [],
   pub slot_link_whole: vector<integer> = [],
@@ -639,6 +644,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     speculative: [],
     loft_ops: [],
     referenced_locals: [],
+    referenced_members: [],
     pass1_ended: [],
     unsettled_calls: 0,
     ret_site_unsettled: false,

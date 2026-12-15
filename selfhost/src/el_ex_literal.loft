@@ -457,7 +457,10 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             vars.lambda_hint = el_types::base(at);
           }
           amp_op = match e.p.nodes[fe!] { SUnary { op, e: ue } => if op == "&" { ue } else { null }, _ => null };
-          _ = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          fx_p1 = el_ex_assign::expression(e, vars, if el_types::is_pointer(at) && amp_op != null { amp_op! } else { fe! });
+          if el_types::is_pointer(at) && !(fx_p1.tp is TyNull) {
+            el_ex_into::note_stored_ref_value(e, vars, fx_p1.code);
+          }
           if vars.lambda_node == fe! {
             vars.lambda_node = -1;
             vars.lambda_hint = ir::TyVoid;
@@ -1566,7 +1569,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             el::refuse(e, "a vector literal mixing variant literals with a value that is no plain value of their enum: {type_kind(mx.tp)}");
             return refused_build();
           }
-          ls += [el::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if el_ex_link::gives_away_its_store(e, mx.code) { 32768 } else { 0 }) + 16384 }])];
+          mx_give = el_ex_link::gives_away_its_store(e, mx.code);
+          ls += [el::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if mx_give { 32768 } else { 0 }) + 16384 }])];
+          ls += el_ex_link::disarm_copied_work_ref(e, vars, mx.code, mx_give);
           ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
           continue;
         }
@@ -1834,7 +1839,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     kt = el::def(e, senum).known_type;
     for x in xs {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
-      ls += [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 }) + 16384 }])];
+      se_give = el_ex_link::gives_away_its_store(e, x.code);
+      ls += [el::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if se_give { 32768 } else { 0 }) + 16384 }])];
+      ls += el_ex_link::disarm_copied_work_ref(e, vars, x.code, se_give);
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
     }
     xs = [];

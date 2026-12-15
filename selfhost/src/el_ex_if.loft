@@ -591,17 +591,6 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // read against the then arm's enum (`arm_expectation`), so its block is the enum, the literal
   // inside keeping its variant.)
   fven = el_ex_deliver::variant_parent(e, f.tp);
-  // (Measured for a then arm that is a parameter or a field read: a local beside a variant
-  // literal (`if (s is V) { s } else { V { inner: s } }`), or a match whose first arm is itself an
-  // `if` beside a variant arm, Rust copies into the buffer arm by arm (`Bind`) — not carried,
-  // refused as before.  A local the first pass renamed onto the return buffer is a HIDDEN
-  // argument: no parameter.)
-  // (A unit variant's literal, `if c { NdNull } else { NdVar { n: i } }`, is a fresh record of
-  // the enum, no local: the join is the same.)
-  tleaf = unit_variant_tail(t.code) || match el_ir::unspan(el_ex_deliver::last_value(t.code)) { NdVar { n: tlv } => vars.vars[tlv]!.argument && !hidden_param(e, vars, tlv), NdCall { def_nr: tld } => el::def(e, tld).name == "OpGetField", _ => false };
-  if !tleaf {
-    fven = -1;
-  }
   if fven >= 0 && ven < 0 && el_types::struct_enum_def(t.tp) == fven && !(t.tp is TyOptional) && !(f.tp is TyOptional) {
     fet = ir::TyEnum { n: fven, is_ref: true, dep: el_types::deps(f.tp) };
     f = ex(block_typed(f.code, fet), fet);
@@ -610,7 +599,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // against `E?` is typed so, without the store its literal mints (`arm_join_type`), and the join
   // is the then arm's `E?`, borrowing what either arm does.  An `else if` whose arms joined to
   // the dense enum is read against `E?` arm by arm.)
-  if fven < 0 && ven < 0 && tleaf && t.tp is TyOptional && !(f.tp is TyOptional) && el_types::struct_enum_def(f.tp) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(f.tp) && el_ir::unspan(f.code) is NdIf {
+  if fven < 0 && ven < 0 && t.tp is TyOptional && !(f.tp is TyOptional) && el_types::struct_enum_def(f.tp) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(f.tp) && el_ir::unspan(f.code) is NdIf {
     fven = el_types::struct_enum_def(f.tp);
   }
   if fven >= 0 && ven < 0 && t.tp is TyOptional && el_types::struct_enum_def(el_types::base(t.tp)) == fven && !(f.tp is TyOptional) {

@@ -1395,7 +1395,7 @@ pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) 
       if len(dep) > 0 {
         return el::cl(e, "OpSetDbRef", [r, pos, val]);
       }
-      if el::def(e, fd).def_type == el::DT_STRUCT {
+      if el::def(e, fd).def_type == el::DT_STRUCT || el::def(e, fd).def_type == el::DT_ENUM_VALUE {
         k = ir::NdInt { n: el::def(e, fd).known_type };
         return el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [r, pos, k]), k]);
       }

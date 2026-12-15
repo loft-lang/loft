@@ -837,7 +837,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // a dense one — the `?` is the field's tag 0, which the ordinal overwrites.  Not where the `?`
   // is the receiver's, a nullable pointer or local.)
   lit_recv = match el_ir::unspan(p.code) { NdCall { args: lra } => el_ir::unspan(lra[0] ?? ir::NdNull), _ => ir::NdNull };
-  lit_field_opt = p.tp is TyOptional && !calls(e, lit_recv, "OpGetDbRef") && !calls(e, lit_recv, "OpGetVector") && match lit_recv { NdVar { n: lrv } => !(el_vars::tp(vars, lrv) is TyOptional), _ => true };
+  lit_field_opt = p.tp is TyOptional && !calls(e, lit_recv, "OpGetDbRef") && !calls(e, lit_recv, "OpGetVector") && !calls(e, lit_recv, "OpVectorRef") && match lit_recv { NdVar { n: lrv } => !(el_vars::tp(vars, lrv) is TyOptional), _ => true };
   if op == "=" && lit_sed >= 0 && (!(p.tp is TyOptional) || lit_field_opt) && calls(e, el_ir::unspan(p.code), "OpGetField") && el_ex_literal::variant_literal(e, rhs) {
     lfs: vector<integer> = [];
     lvd = -1;
@@ -1068,6 +1068,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   if e.first_pass {
     p1pl = el_ir::unspan(p.code);
+    if op == "=" && calls(e, p1pl, "OpGetDbRef") && !(x.tp is TyNull) {
+      el_ex_into::note_stored_ref_value(e, vars, x.code);
+    }
     p1wr = place_write(e, p1pl, ir::NdNull);
     if p1wr == null && op == "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) && (calls(e, p1pl, "OpGetField") || calls(e, p1pl, "OpGetVector") || calls(e, p1pl, "OpVectorRef")) {
       p1wr = el::cl(e, "OpCopyRecord", [ir::NdNull, p1pl, ir::NdInt { n: 0 }]);
@@ -1080,7 +1083,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   if op != "=" && el_types::base(pt) is TyInteger && el_types::base(x.tp) is TyInteger {
     cplace = el_ir::unspan(p.code);
     cfield = match cplace {
-      NdCall { args } => len(args) > 0 && !(el_ir::unspan(args[0]) is NdCall && calls(e, el_ir::unspan(args[0]), "OpGetVector")) && !calls(e, cplace, "OpGetVector"),
+      NdCall { args } => len(args) > 0 && !(el_ir::unspan(args[0]) is NdCall && calls(e, el_ir::unspan(args[0]), "OpGetVector")) && !calls(e, cplace, "OpGetVector") && !calls(e, cplace, "OpVectorRef"),
       _ => false
     };
     // The place is `τ?` because the FIELD is declared so — not because its receiver may be
@@ -1194,7 +1197,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if calls(e, dsp, "OpGetField") {
       dsp = match dsp { NdCall { args: dfa } => el_ir::unspan(dfa[0] ?? ir::NdNull), _ => dsp };
     }
-    if calls(e, dsp, "OpGetVector") && match dsp { NdCall { args: dsa } => !(place_type(e, vars, dsa[0] ?? ir::NdNull) is TyOptional), _ => false } {
+    if (calls(e, dsp, "OpGetVector") || calls(e, dsp, "OpVectorRef")) && match dsp { NdCall { args: dsa } => !(place_type(e, vars, dsa[0] ?? ir::NdNull) is TyOptional), _ => false } {
       pt = el_types::base(pt);
     }
   }
@@ -1202,7 +1205,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     pb = el_types::base(pt);
     rd_place = el_ir::unspan(p.code);
     field_place = match rd_place {
-      NdCall { args } => len(args) > 0 && !(el_ir::unspan(args[0]) is NdCall && calls(e, el_ir::unspan(args[0]), "OpGetVector")) && !calls(e, rd_place, "OpGetVector"),
+      NdCall { args } => len(args) > 0 && !(el_ir::unspan(args[0]) is NdCall && calls(e, el_ir::unspan(args[0]), "OpGetVector")) && !calls(e, rd_place, "OpGetVector") && !calls(e, rd_place, "OpVectorRef"),
       _ => false
     };
     elem_nullable = !field_place && match rd_place { NdCall { args } => place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional, _ => false };
@@ -1325,7 +1328,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         return vector_field_bind(e, vars, rd_place, pb, x);
       }
     }
-    if op == "=" && !field_place && !(fowner is NdNull) && calls(e, rd_place, "OpGetField") && calls(e, el_ir::unspan(fowner), "OpGetVector") && pb is TyVector && x.tp is TyNull {
+    if op == "=" && !field_place && !(fowner is NdNull) && calls(e, rd_place, "OpGetField") && (calls(e, el_ir::unspan(fowner), "OpGetVector") || calls(e, el_ir::unspan(fowner), "OpVectorRef")) && pb is TyVector {
+      if !(x.tp is TyNull) {
+        return vector_field_bind(e, vars, rd_place, pb, x);
+      }
       ev_declared_opt = match el_ir::unspan(fowner) { NdCall { args: gva } => match el_types::base(place_type(e, vars, gva[0] ?? ir::NdNull)) { TyVector { inner: evi } => evi is TyOptional, _ => false }, _ => false };
       if ev_declared_opt {
         return ex(ir::NdInsert { items: el_ex_into::clear_vector_at(e, vars, rd_place, pb) + [el::cl(e, "OpSetInt4", [fowner, fpos, ir::NdInt { n: -1 }])] }, ir::TyVoid);
@@ -1401,6 +1407,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       refuse_known(e, x.tp, "a pointer field set to this value: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if !(x.tp is TyNull) {
+      el_ex_into::note_stored_ref_value(e, vars, x.code);
+    }
     return ex(w1!, ir::TyVoid);
   }
   if op == "=" && struct_ref(e, el_types::base(pt)) >= 0 {
@@ -1422,10 +1431,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // literal is built in the field and a nullable or unit value has rules of its own — not
   // carried here.
   sed = el_types::struct_enum_def(el_types::base(pt));
-  senum_place_ok = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code));
+  senum_place_ok = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef") || el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code));
   if op == "=" && sed >= 0 && !(pt is TyOptional) && !(x.tp is TyOptional) && (el_types::struct_enum_def(el_types::base(x.tp)) == sed || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false }) && senum_place_ok {
     xc = el_ir::unspan(x.code);
-    plain_src = xc is NdVar || calls(e, xc, "OpGetField") || calls(e, xc, "OpGetVector") || el_ex_link::is_place_return_call(e, vars, xc) || match xc { NdBlock { block: ub } => ub[0].name == "EnumUnitLit" || ub[0].name == "Object", NdCall { def_nr: nd } => (starts_with(el::def(e, nd).name, "n_") || starts_with(el::def(e, nd).name, "t_")) && el_ir::is_null(el::def(e, nd).code[0] ?? ir::NdNull), _ => false };
+    plain_src = xc is NdVar || calls(e, xc, "OpGetField") || calls(e, xc, "OpGetVector") || calls(e, xc, "OpVectorRef") || el_ex_link::is_place_return_call(e, vars, xc) || match xc { NdBlock { block: ub } => ub[0].name == "EnumUnitLit" || ub[0].name == "Object", NdCall { def_nr: nd } => (starts_with(el::def(e, nd).name, "n_") || starts_with(el::def(e, nd).name, "t_")) && el_ir::is_null(el::def(e, nd).code[0] ?? ir::NdNull), _ => false };
     fresh = match xc { NdCall { def_nr: xd } => starts_with(el::def(e, xd).name, "n_") && !el_ir::is_null(el::def(e, xd).code[0] ?? ir::NdNull) && !el::def(e, xd).returned_ref && !returns_argument_view(el::def(e, xd)), _ => false };
     if plain_src || fresh {
       if e.first_pass {
@@ -3265,7 +3274,7 @@ pub fn bind_text_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integ
   if (had_var && store) || (had_store && !store) {
     prev_k = if had_store { "text field or element" } else { "text variable" };
     new_k = if store { "text field or element" } else { "text variable" };
-    el::diag_error(e, at, "`{el_vars::written_name_of(vars, v)}` links a {prev_k}, so it cannot also link a {new_k} — a text field or element and a text variable are different places to a link. Use a second link for the other one");
+    el::diag_error_coded(e, "text-link-kind", at, "`{el_vars::written_name_of(vars, v)}` links a {prev_k}, so it cannot also link a {new_k} — a text field or element and a text variable are different places to a link. Use a second link for the other one");
   }
   k = v * 2 + (if store { 1 } else { 0 });
   if !vars.var_text_links.contains(k) {
@@ -3622,7 +3631,7 @@ fn compound_slot_holds_null(e: el::El, vars: el_vars::Vars, code: ir::Node, pt: 
   rd = el_ir::unspan(code);
   match rd {
     NdCall { args } => {
-      field_place = len(args) > 0 && !(el_ir::unspan(args[0]!) is NdCall && calls(e, el_ir::unspan(args[0]!), "OpGetVector")) && !calls(e, rd, "OpGetVector");
+      field_place = len(args) > 0 && !(el_ir::unspan(args[0]!) is NdCall && calls(e, el_ir::unspan(args[0]!), "OpGetVector")) && !calls(e, rd, "OpGetVector") && !calls(e, rd, "OpVectorRef");
       field_place || place_type(e, vars, args[0] ?? ir::NdNull) is TyOptional
     },
     _ => false
@@ -3809,11 +3818,19 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     }
   }
   if x.tp is TyRefVar && !vars.vars[v].argument && match x.tp { TyRefVar { inner: txi } => el_types::base(txi) is TyText, _ => false } {
-    store_tl = match el_ir::unspan(x.code) {
+    tl_node = el_ir::unspan(x.code);
+    match tl_node {
+      NdBlock { block: tlb } => if (tlb[0].name == "place_ref_call" || tlb[0].name == "place_ref_ret") && len(tlb[0].operators) > 0 {
+        tl_node = el_ir::unspan(tlb[0].operators[-1]!);
+      },
+      _ => {}
+    }
+    store_tl = match tl_node {
       NdCall { def_nr: tld, args: tla } => {
         tln = el::def(e, tld).name;
         (tln == "OpGetField" && len(tla) == 2) || tln == "OpGetVector" || (tln == "OpVarRef" && len(tla) == 1 && match el_ir::unspan(tla[0]!) { NdVar { n: tls } => el_ex_vector::store_text_link(vars, tls), _ => false })
       },
+      NdVar { n: tlsv } => el_ex_vector::store_text_link(vars, tlsv),
       _ => false
     };
     bind_text_link_kind(e, vars, e.at, v, store_tl);
@@ -4283,7 +4300,11 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   }
   if c == null {
     if !diagnostics::has_errors(e.diags) {
-      refuse_known(e, x.tp, "a value its declared type converts: {type_kind(x.tp)} to {type_kind(declared!)}");
+      if !e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
+        el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_ex_base::display_type_name(e, declared!)} to {el_ex_base::display_type_name(e, x.tp)}; use a new variable name or cast with 'as'");
+      } else {
+        refuse_known(e, x.tp, "a value its declared type converts: {type_kind(x.tp)} to {type_kind(declared!)}");
+      }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
