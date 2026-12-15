@@ -530,6 +530,20 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   a comment, a private signature leave it; a `pub` parameter's type, a constant's value, a
   `pub` function added, a `pub` field renamed, and a private change in a `#package` file move
   it.  The users of a file come from the headers' `@use` lines.
+- **A header is binary data, mapped, and every compile writes it (owner, 2026-12-15).**  Today
+  the header is a store image (`ir_store::save_bundle`) that the reader maps
+  (`ir_read::open_bundle`) and then DECODES whole into a `Data`, beside a text sidecar
+  (`.keys`); it is written only under `LOFT_WRITE_HEADERS`.  The driver changes three things:
+  - every front end of a file writes that file's header as it finishes, from the
+    declarations it holds anyway, under a temporary name renamed into place, so a reader
+    in another worker never maps half a file; the users rebuild only when its `@api`
+    stamp moved;
+  - the sidecar's lines move into the image, so a header is one file and one mapping;
+  - the reader decodes only the definitions its file names: the image carries an index of
+    its definitions by key, and a lookup decodes one on its first use, as a lazy store
+    fetches one record ([LAZY_STORES.md](../../LAZY_STORES.md)).  Measured first: how
+    much of a file's front end is header decoding today, over lil's files, before the
+    lazy reader is built.
 - **Files are built side by side (owner, 2026-12-15).**  Two phases, each a pool of workers
   as `c_driver::compile_units` is for the C compiles today:
   - *headers*: a file's header needs the headers of the files it uses, so they are written
