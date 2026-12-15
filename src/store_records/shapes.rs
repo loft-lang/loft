@@ -1858,11 +1858,14 @@ impl Run<'_> {
             }
             let cause = format!("`{callee}` replaced `{}`", self.var_name(w));
             self.shapes_map(st, |run, mut g| {
-                if let Tgt::Node(n) = g.get(w) {
+                let own = g.get(w);
+                if let Tgt::Node(n) = own {
                     run.shape.lost.insert(g.nodes[n as usize].site);
                 }
                 let t = run.walk_node(&g, w);
-                run.replace_walked(&mut g, t, &cause);
+                if matches!(own, Tgt::Node(_)) || run.replaces_walked_whole(&g, w, t) {
+                    run.replace_walked(&mut g, t, &cause);
+                }
                 vec![g]
             });
         }
@@ -1883,6 +1886,25 @@ impl Run<'_> {
             }
         }
         Tgt::Unknown
+    }
+
+    /// `@FR-I-Replace` — does replacing `w`, which names no store of its own and reaches the
+    /// walked collection in node `t` only through what it views, replace that collection?  Only
+    /// where `w` IS the walked collection — the local a walk keeps, or a link to it, of its
+    /// type.  A part below it (an element `v[i]`, a field of one) is written in place and the
+    /// walk goes on over the collection it started with, as `ReplacePlace::replaces` reads a
+    /// longer place.  A part of the collection's own type (a recursive record's child vector)
+    /// reads as the collection, which can only report more.
+    fn replaces_walked_whole(&self, g: &Graph, w: u16, t: Tgt) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        let peel = |tp: &crate::data::Type| match tp.base() {
+            crate::data::Type::RefVar(inner) => inner.base().clone(),
+            other => other.clone(),
+        };
+        let wt = peel(vars.tp(w));
+        g.holds
+            .values()
+            .any(|(c, n, _)| *n == t && (*c == w || peel(vars.tp(*c)).is_equal(&wt)))
     }
 
     /// The collection in node `t` is replaced in place: every walk over it reads what replaced
