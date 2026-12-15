@@ -52,6 +52,22 @@ pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Dia
   hit
 }
 
+fn is_value_expecting_op(t: Tok) -> boolean {
+  t is Assign || t is PlusEq || t is MinusEq || t is StarEq || t is SlashEq || t is PercentEq
+    || t is Plus || t is Minus || t is Star || t is StarStar || t is Slash || t is Percent
+    || t is QuestQuest || t is EqEq || t is Ne || t is Lt || t is Le || t is Gt || t is Ge
+    || t is Spaceship || t is AndAnd || t is OrOr || t is KwAnd || t is KwOr
+    || t is Caret || t is Shl || t is Shr || t is Pipe || t is Amp
+}
+
+fn is_binary_or_postfix_only(t: Tok) -> boolean {
+  t is KwOr || t is KwAnd || t is OrOr || t is AndAnd
+    || t is Star || t is StarStar || t is Slash || t is Percent || t is Plus
+    || t is Quest || t is QuestQuest
+    || t is EqEq || t is Ne || t is Lt || t is Le || t is Gt || t is Ge || t is Spaceship
+    || t is Caret || t is Shl || t is Shr
+}
+
 // Emit a positioned syntax error at `p.farthest` when `parse_file(p)` returned `null`.
 #long "inherited"
 pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) {
@@ -76,9 +92,10 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   // parameter, or return type (`-> &T`).  Scan tokens on the failing line `ln` because PEG
   // fallback to expression parsing (`vector < &T >`) can advance `p.farthest` past `&`.
   ti = 0;
+  found_bad_amp = false;
   #decreases len(p.src) - ti
   while ti < len(p.src) {
-    if (p.line[ti] ?? 0) == ln && (p.src[ti]! is Amp) {
+    if p.src[ti]! is Amp {
       p1 = tok_at(p, ti - 1);
       p2 = tok_at(p, ti - 2);
       n1 = tok_at(p, ti + 1);
@@ -97,19 +114,23 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
         }
       }
       if bad_amp {
+        amp_ln = p.line[ti] ?? ln;
         amp_col = p.col[ti] ?? cl;
         diagnostics::add_at(
           d,
           diagnostics::DG_ERROR,
           "`&` marks a variable, a parameter or a return type as a link to a place",
           target_file,
-          ln,
+          amp_ln,
           amp_col
         );
-        return;
+        found_bad_amp = true;
       }
     }
     ti += 1;
+  }
+  if found_bad_amp {
+    return;
   }
 
   if cur is Amp && ((prev is KwAs) || (prev is Lt) || (prev is Comma && !(prev2 is LParen)) || (prev is Colon) || (prev is Assign && (prev2 is Ident))) {
@@ -167,6 +188,19 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
   // `return` followed by an invalid token or unexpected terminator.
   if prev is KwReturn {
     diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect expression after return", target_file, ln, cl);
+    return;
+  }
+
+  // `@FR-G-Prec` (loft#2543): binary/assignment operator followed by a binary-only or postfix `?` token.
+  if is_value_expecting_op(prev) && is_binary_or_postfix_only(cur) && !(prev is Plus && cur is Plus) {
+    diagnostics::add_at(d, diagnostics::DG_ERROR, "Expected a value after `{spell(prev)}`", target_file, ln, cl);
+    return;
+  }
+  nxt = tok_at(p, f + 1);
+  if is_value_expecting_op(cur) && is_binary_or_postfix_only(nxt) && !(cur is Plus && nxt is Plus) {
+    n_ln = p.line[f + 1] ?? ln;
+    n_cl = p.col[f + 1] ?? cl;
+    diagnostics::add_at(d, diagnostics::DG_ERROR, "Expected a value after `{spell(cur)}`", target_file, n_ln, n_cl);
     return;
   }
 

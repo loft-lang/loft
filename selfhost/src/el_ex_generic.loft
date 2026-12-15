@@ -51,10 +51,10 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
   // (Only a SHORT lambda takes it: a spelled `fn(…) -> R { … }` types itself.)
   if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SLambda { short: is_short } => is_short, _ => false } {
     gt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
-    gb = template_binding(e, d, sofar);
+    gb = el_ex_generic::template_binding(e, d, sofar);
     if gb != null {
       ab = el_dispatch::associated_bindings(e, d, gb!);
-      fb = Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
+      fb = el_ex_generic::Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
       el_types::open_instance_bindings(e, d, fb.vars, fb.types);
       tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
       for bt in fb.types {
@@ -618,7 +618,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || bl.name == "tvfield" || bl.name == "tvfieldset" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || bl.name == "tvfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }

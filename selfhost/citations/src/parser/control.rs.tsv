@@ -17,7 +17,9 @@ port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_match.loft
 port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_name.loft
+port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_null.loft
+port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_ex_operator.loft
 port	selfhost/src/el_ex_pattern.loft

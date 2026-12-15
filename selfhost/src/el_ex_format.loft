@@ -205,9 +205,11 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
   if len(parts) > 1 {
     for h in parts {
       match e.p.nodes[h] {
-        SHole { e: he, spec, spec_end } => {
+        SHole { at: hat, e: he, spec, spec_end } => {
           if he == null {
-            el::refuse(e, "a hole with no value");
+            if !e.first_pass {
+              el::diag_error(e, hat, "an empty `{{}}` in a text is a format hole with nothing in it — write `{{{{}}}}` for a literal pair of braces, or put the value to show between them");
+            }
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           if spec < spec_end {
@@ -309,10 +311,15 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
   list: vector<ir::Node> = [el_ir::v_set(var, ir::NdText { s: text_part(e, (parts[0]) - 1) })];
   for h in parts {
     match e.p.nodes[h] {
-      SHole { e: he, spec, spec_end } => {
+      SHole { at: hat, e: he, spec, spec_end } => {
         if he == null {
-          el::refuse(e, "a hole with no value");
-          return ex(ir::NdNull, ir::TyText { dep: [] });
+          if !e.first_pass {
+            el::diag_error(e, hat, "an empty `{{}}` in a text is a format hole with nothing in it — write `{{{{}}}}` for a literal pair of braces, or put the value to show between them");
+          }
+          after0 = if h#index + 1 < len(parts) - 1 { (parts[h#index + 1] ?? 1) - 1 } else { last };
+          s0 = "{{}}" + text_part(e, after0);
+          list += [el::cl(e, if el_vars::tp(vars, var) is TyRefVar { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: var }, ir::NdText { s: s0 }])];
+          continue;
         }
         // (A `for` in a hole renders each body value: `iter_for` + `append_iter`.)
         if e.p.nodes[he!] is SFor && el_ex_loop::format_for_carried(e, vars, he!) {
@@ -347,11 +354,16 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         // to the whole.  A format loop (`"{for x in v { x }}"`) is no slice target and keeps its
         // element-by-element rendering below.
         if hole_slice >= 0 && match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
-          hr0 = len(e.refused);
-          hv = el_vars::create_unique(vars, "slice_hole", ir::TyVector { inner: match x.tp { TyIterator { step } => step, _ => ir::TyVoid }, dep: [] });
-          hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
-          if len(e.refused) == hr0 {
-            x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "slice_hole"), el_vars::tp(vars, hv));
+          hs_elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+          if e.first_pass {
+            x = ex(ir::NdNull, ir::TyVector { inner: hs_elem, dep: [] });
+          } else {
+            hr0 = len(e.refused);
+            hv = el_vars::create_unique(vars, "__iter_vec", ir::TyVector { inner: hs_elem, dep: [] });
+            hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
+            if len(e.refused) == hr0 {
+              x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "iter_vec"), el_vars::tp(vars, hv));
+            }
           }
         }
         if match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
@@ -371,10 +383,6 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           }
           continue;
         }
-        if !e.first_pass && match el_ir::unspan(x.code) { NdBlock { block: ivb } => ivb[0].name == "iter_vec", _ => false } {
-          el::refuse(e, "a formatted slice");
-          return ex(ir::NdNull, ir::TyText { dep: [] });
-        }
         // (A value whose type's `operator to_text` takes a spec owns it: its field-shaping front
         // pads the text, the rest reaches the operator as written.)
         f = if custom_format(e, x.tp) { owned_spec(e, vars, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
@@ -384,6 +392,12 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         tp = x.tp;
         if !e.first_pass && el_types::is_unknown(tp) {
           tp = ir::TyNever;
+        }
+        if !e.first_pass && !custom_format(e, tp) && f!.pad == 48 {
+          zbase = el_types::base(el_types::peel_link(tp));
+          if !(zbase is TyInteger || zbase is TyFloat || zbase is TySingle || zbase is TyIterator || el_types::is_unknown(tp) || tp is TyNever || el_types::type_var(e, zbase) >= 0) {
+            el::diag_error(e, e.p.nodes[h].at, "Zero-padding has no effect on {el_dispatch::source_type_name(e, el_types::peel_link(tp))}");
+          }
         }
         stack = el_vars::tp(vars, var) is TyRefVar;
         // (Registered where this hole ends — before the text after it — not at the string's end.)
@@ -805,6 +819,41 @@ pub fn un_ref(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 
 // `Parser::append_data` with the default output state: the format op a value of this type
 // renders through.  An untyped value (a callee the first pass has not met) renders nothing.
+pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: Fmt) {
+  if e.first_pass {
+    return;
+  }
+  bb = el_types::base(el_types::peel_link(bound));
+  if el_types::type_var(e, bb) >= 0 || el_types::is_unknown(bound) || (bb is TyNever) || custom_format(e, bound) {
+    return;
+  }
+  tnm = el_dispatch::source_type_name(e, el_types::peel_link(bound));
+  if pf.radix != 10 {
+    rletter = if pf.radix == -1 { "j" } else if pf.radix == 1 { "e" } else if pf.radix == 2 { "b" } else if pf.radix == 8 { "o" } else if pf.radix == 16 { "x" } else { "X" };
+    if bb is TyInteger {
+      if !(pf.radix == 2 || pf.radix == 8 || pf.radix == 16 || pf.radix == 17) {
+        el::diag_error(e, at, "`{rletter}` is not an integer format — use `x`, `X`, `b`, `o` or `d`");
+      }
+    } else if bb is TyFloat || bb is TySingle {
+      if pf.radix != 1 {
+        el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
+      }
+    } else if bb is TyReference || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
+      if pf.radix != -1 {
+        el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
+      }
+    } else {
+      el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
+    }
+  }
+  if pf.pad == 48 && pf.width != ir::NdInt { n: 0 } && !(bb is TyInteger || bb is TyFloat || bb is TySingle || bb is TyIterator) {
+    el::diag_error(e, at, "Zero-padding has no effect on {tnm}");
+  }
+  if (pf.float || (pf.width is NdFloat)) && !(bb is TyFloat || bb is TySingle) {
+    el::diag_error(e, at, "a precision has no effect on {tnm} — `.N` sets fractional digits, which only `float` and `single` have");
+  }
+}
+
 pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val: ir::Node, tp: ir::TypeT) {
   append_spec(e, vars, list, var, val, tp, false, plain_fmt());
 }

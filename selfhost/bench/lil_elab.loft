@@ -13,6 +13,7 @@ use el;
 use el_definitions;
 use el_expressions;
 use el_ex_call;
+use el_ex_closure;
 use el_loop_walk;
 use el_buffers;
 use el_store_text;
@@ -164,6 +165,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
+  el_ex_closure::check_closure_keeps(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -366,6 +368,13 @@ fn elaborate_one_spec(
       }
       sb_errs = sb_res.errors;
       cur_bundle = b;
+    } else if sb_cfg.active {
+      b_sb = front_bundle::graft(base, e.b);
+      sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
+      if sb_res.checked_file {
+        row.sb_checked = true;
+      }
+      sb_errs = sb_res.errors;
     }
 
     if des.ok {
@@ -398,6 +407,18 @@ fn elaborate_one_spec(
     }
     final_round_clean = false;
     break;
+  }
+
+  if row.is_script && len(buckets.errors) == 0 && !(deny_warnings && len(buckets.warnings) > 0) {
+    if final_bundle != null && out_raw_store != "" {
+      if !load::save(final_bundle!, out_raw_store) {
+        row.stop_code = 2;
+        row.stop_reason = "stopped: cannot write image {out_raw_store}";
+        return row;
+      }
+      row.raw_store = out_raw_store;
+    }
+    return row;
   }
 
   verdict = lil_test_diag::evaluate_file_diagnostics(
@@ -527,6 +548,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
+  el_ex_closure::check_closure_keeps(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -732,6 +754,9 @@ fn main() {
         }
         eprintln(row.stop_reason);
         exit(if row.stop_code != 0 { row.stop_code } else { 2 });
+      }
+      for dl in row.diag_lines {
+        eprintln(dl);
       }
       return;
     }

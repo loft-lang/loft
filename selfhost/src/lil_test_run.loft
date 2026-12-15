@@ -19,6 +19,8 @@ use syntax;
 use el;
 use el_definitions;
 use el_ex_call;
+use el_ex_closure;
+use el_loop_walk;
 use el_buffers;
 use el_store_text;
 use el_tret;
@@ -246,7 +248,9 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
+  el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
+  el_ex_closure::check_closure_keeps(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -558,6 +562,13 @@ pub fn compile_bundle_with_diags(
       }
       sb_errs = sb_res.errors;
       cur_bundle = b;
+    } else if sb_cfg.active {
+      b_sb = front_bundle::graft(base, e.b);
+      sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
+      if sb_res.checked_file {
+        rep.sandbox_checked = true;
+      }
+      sb_errs = sb_res.errors;
     }
 
     if des.ok {
@@ -989,6 +1000,9 @@ pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<tex
     return if rep.stop_code != 0 { rep.stop_code } else { 1 };
   }
   b = compiled!;
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);
@@ -1029,6 +1043,9 @@ pub fn run_pure_dump(std_path: text, prog_path: text, cli_libs: vector<text>, cl
     return if rep.stop_code != 0 { rep.stop_code } else { 1 };
   }
   b = compiled!;
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);

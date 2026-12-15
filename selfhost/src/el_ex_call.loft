@@ -38,6 +38,8 @@ use el_ex_if;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_link;
+use el_ex_format;
+use el_diag;
 use el_ex_literal;
 use el_ex_for;
 use el_ex_vector;
@@ -163,6 +165,9 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     return -1;
   }
   ab = el_dispatch::associated_bindings(e, g, b!);
+  if !e.first_pass && el_dispatch::check_template_bounds(e, g, b!, e.at) {
+    return -1;
+  }
   fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
   if has_body(e, g) {
     for sh in fb.vars {
@@ -614,6 +619,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && type_mentions(el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
     if wd >= 0 {
       welem = el_types::without_deps(match el_types::base(substitute(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound)) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
+      if !e.first_pass {
+        el_types::refuse_closure_carrying_collection(e, welem, e.at);
+      }
       wnm = el_types::elem_name(e, welem);
       wpos = if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, g).position } };
       if wnm != "" && el_schema::wants_vector_def(e, wnm) {
@@ -1015,6 +1023,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   el_ex_link::lower_monomorph_place_calls(e, d);
+  if !e.first_pass {
+    el_diag::warn_monomorph_tail_not_jumped(e, d, g, [bound]);
+  }
   true
 }
 
@@ -1117,6 +1128,7 @@ fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
               _ => {}
             }
           }
+          el_ex_format::check_concrete_format_spec(e, e.at, bound, pf);
           list: vector<ir::Node> = [];
           el_ex_format::append_spec(e, vars, list, wv, args[1]!, bound, el::def(e, def_nr).name == "OpFormatStackText", pf);
           return ir::NdInsert { items: list };
@@ -1328,7 +1340,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
   match u {
     NdBlock { block } => {
       nm = block[0].name;
-      if nm == "tvfield" || nm == "tvfieldset" || nm == "tvobject" || nm == "materialized_amp_field" {
+      if nm == "tvfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "materialized_amp_field" {
         return true;
       }
     },
@@ -1470,6 +1482,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
             pf.float = match el_ir::unspan(a2[10]!) { NdBoolean { b: pfl } => pfl, _ => false };
             pf.spec = match el_ir::unspan(a2[11]!) { NdText { s: ps } => ps, _ => "" };
           }
+          el_ex_format::check_concrete_format_spec(e, e.at, el_types::base(bound), pf);
           list: vector<ir::Node> = [];
           el_ex_format::append_spec(e, vars, list, wv, a2[1]!, el_types::base(bound), nm == "OpFormatStackDatabase", pf);
           return ir::NdInsert { items: list };
@@ -1511,6 +1524,47 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       if bl.name == "tvfieldset" {
         bl.operators = ops;
         return el_ex_name::lower_open_field_set(e, vars, bl, h, bound);
+      }
+      if !is_tv_bound && bl.name == "tvparamset" && len(ops) == 3 {
+        pv = match el_ir::unspan(ops[0]!) { NdInt { n: pvn } => pvn, _ => -1 };
+        vbl = match el_ir::unspan(ops[2]!) { NdBlock { block: pvb } => if len(pvb) > 0 { pvb[0] } else { null }, _ => null };
+        if pv >= 0 && pv < len(vars.vars) && vars.vars[pv].argument && vbl != null && len(vbl!.operators) > 0 {
+          vtp = el_vars::tp(vars, pv);
+          linner = match el_types::base(vtp) { TyRefVar { inner: pvi } => pvi, _ => ir::TyVoid };
+          lbase = el_types::base(linner);
+          lrd = match lbase {
+            TyReference { n: lrn } => if starts_with(el::def(e, lrn).name, "__tuple<") { -1 } else { lrn },
+            TyEnum { n: len_n, is_ref: len_r } => if len_r { len_n } else { -1 },
+            _ => -1
+          };
+          val_code = vbl!.operators[0]!;
+          val_tp = vbl!.result[0] ?? ir::TyVoid;
+          is_se = lbase is TyEnum;
+          opt_in = linner is TyOptional;
+          writes_in = lrd >= 0
+            && el_types::type_var(e, lbase) < 0
+            && env_variable("LOFT_NO_PARAM_WRITE_INTO") == null
+            && (!is_se || env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null)
+            && !(val_tp is TyNull)
+            && (!opt_in || (binds::slot_link_def(e.b, vtp) == null && env_variable("LOFT_NO_ENUM_NULLABLE_WRITE_INTO") == null && !(val_tp is TyOptional)));
+          if writes_in {
+            rec_tp = if is_se { ir::TyEnum { n: lrd, is_ref: true, dep: [] } } else { ir::TyReference { n: lrd, dep: [] } };
+            kt = el::def(e, lrd).known_type;
+            bit = if (el_ir::unspan(val_code) is NdCall) && el_ex_link::gives_away_its_store(e, val_code) { 32768 } else { 0 };
+            src_c = el_ex_place::staged_place_source(e, vars, ir::NdVar { n: pv }, val_code, lrd, kt);
+            dst_p = el_ex_place::release_displaced_closures(e, vars, ir::NdVar { n: pv }, ir::NdVar { n: pv }, rec_tp);
+            copy_op = el::cl(e, "OpCopyRecord", [src_c, dst_p, ir::NdInt { n: kt + bit }]);
+            if !opt_in {
+              return copy_op;
+            }
+            iw = el_vars::work_ref_p2(vars, rec_tp);
+            el_vars::set_skip_free(vars, iw, "install_into_empty_param");
+            fresh = el_ir::v_block([el_ir::v_set(iw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: iw }, ir::NdInt { n: kt }]), ir::NdVar { n: iw }], rec_tp, "param_install");
+            install = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: pv }])]), el_ir::v_set(pv, fresh), ir::NdNull);
+            return ir::NdInsert { items: [install, copy_op] };
+          }
+        }
+        return ops[1]!;
       }
       if bl.name == "tvobject" {
         bl.operators = ops;
@@ -2920,6 +2974,8 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
 
 #long "inherited"
 fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
+  call_arg_syn = [for s in vars.arg_syntax { s }];
+  call_site_tok = vars.call_tok;
   def = el::def(e, d);
   // `Disp-Exhaustive` (@PLN162, Rust's `call_nr`): a call reaching @F20's dispatcher is a
   // `match` on the enum — every call spelling and receiver spelling arrives here.
@@ -3143,6 +3199,18 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
         el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
       }
+      match at {
+        TyOptional { inner: ain } => {
+          p_inner = el_types::peel_link(pt);
+          if !(p_inner is TyOptional) {
+            cn_a = el_dispatch::original_name(def.name);
+            what_a = "parameter {a#index + 1} of `{cn_a}`";
+            cure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_a, el_convert::source_type_name(e, ain), true) };
+            _ = el_convert::nstore_unwrap_report(e, ain, p_inner, what_a, e.at, cure_for: cure_a);
+          }
+        },
+        _ => {}
+      }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {
         return null;
@@ -3263,6 +3331,23 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
       return null;
+    }
+  }
+  if !e.first_pass {
+    for gk in 0..len(given) {
+      if gk < len(conv) && gk < len(def.attributes) {
+        syn_n = if gk < len(call_arg_syn) { call_arg_syn[gk]! } else { -1 };
+        arg_tok = if syn_n >= 0 {
+          match e.p.nodes[syn_n] {
+            SArg { e: sae, at: sat } => if sae != null { el_ex_null::node_start(e, sae!) } else { sat },
+            _ => el_ex_null::node_start(e, syn_n)
+          }
+        } else if call_site_tok >= 0 { call_site_tok } else { e.at };
+        el_diag::report_const_argument(e, vars, d, gk, def.attributes[gk]!, given[gk]!, arg_tok);
+        if el_ex_object::fn_ref_source_captures(e, vars, conv[gk]!) {
+          e.closure_args += [el::ClosureArgSite { callee: d, arg: gk, pos: el::start_pos_at(e, arg_tok) }];
+        }
+      }
     }
   }
   list = conv;
@@ -3646,6 +3731,9 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
     b = el_ex_literal::empty_arm(e, vars, b, a.tp, a.tp, elm: false, syn: r);
   }
+  if !e.first_pass && (op == "/" || op == "%") && (el_ir::unspan(b.code) == ir::NdInt { n: 0 } || el_ir::unspan(b.code) == ir::NdLong { n: 0 }) {
+    el::diag_warn(e, "divide-by-constant-zero", at, "{if op == "/" { "Division" } else { "Modulo" }} by constant zero — result is always null");
+  }
   x = el_ex_operator::builtin_op(e, vars, op, a, b);
   x = width32_op(e, op, a.tp, b.tp, x);
   x.tp = arith_type(e, vars, op, a, b, x.tp);
@@ -3943,6 +4031,19 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
+  if !e.first_pass && el_ex_null::is_existing_tuple(e, x.tp) && el_ex_null::tuple_subject_is_held(e, x.code) {
+    el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
+    _ = el_ex_assign::expression(e, vars, r);
+    return ex(x.code, x.tp);
+  }
+  if !e.first_pass && (el_types::base(x.tp) is TyBoolean) && match e.p.nodes[l] { SBin { op: clop } => is_comparison(clop) || clop == "&&" || clop == "and" || clop == "||" || clop == "or", _ => false } {
+    el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
+  } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
+    nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
+    if nn_fld != "" {
+      el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
+    }
+  }
   // A record local read first into a bind's destination borrows nothing (`parse_var`'s `into`
   // arm: the bind copies); any other read of it borrows the local.  Where the subject is the
   // bind's copy leaf, `name_expression` has already asked that arm — which copies only into a
@@ -3975,11 +4076,22 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   first_new = len(vars.vars);
   // (A keyed subject's literal default is read as that collection: `parse_vector` under the
   // subject's type, `keyed_literal`.)
+  prev_ceh = vars.enum_hint;
+  vars.enum_hint = match el_types::peel_link(x.tp) {
+    TyEnum { n: cen } => cen,
+    TyReference { n: crn } => if crn >= 0 && el::def(e, crn).def_type == el::DT_ENUM {
+      crn
+    } else if crn >= 0 && el::def(e, crn).def_type == el::DT_ENUM_VALUE {
+      el::def(e, crn).parent
+    } else { -1 },
+    _ => -1
+  };
   kdef = match e.p.nodes[r] { SVecLit { items: kits } => if len(kits) > 0 && keyed_kind(el_types::base(x.tp)) { el_ex_vector::keyed_literal(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { null }, _ => null };
   d = if kdef != null { kdef! } else { match e.p.nodes[r] {
     SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
     _ => el_ex_assign::expression(e, vars, r)
   } };
+  vars.enum_hint = prev_ceh;
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;
   // `build_null_coalesce_default_inner` decides that buffer's flags on this pass all the same.)
   if e.first_pass && el_types::base(x.tp) is TyVector && el_ex_place::vec_lit_len(e, r) > 0 {

@@ -434,7 +434,12 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
                   _ => {}
                 }
               }
-              fvi2 = match at { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
+              fvi2 = match el_types::base(at) { TyVector { inner: vi0 } => vi0, _ => ir::TyVoid };
+              vars.enum_hint = match el_types::peel_link(fvi2) {
+                TyEnum { n: fven } => fven,
+                TyReference { n: fvrn } => if fvrn >= 0 && el::def(e, fvrn).def_type == el::DT_ENUM { fvrn } else { -1 },
+                _ => -1
+              };
               for it in items {
                 if struct_literal_def(e, it) >= 0 {
                   literal_field_exprs(e, vars, it, holder: fpe);
@@ -1097,6 +1102,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     return refused_build();
+  }
+  if !e.first_pass && len(items) > 0 && !(v >= 0 && vars.annotated.contains(v)) {
+    el_types::refuse_closure_carrying_collection(e, in_t, e.at);
   }
   // `parse_item`: each later item is converted to the element the first set
   // (`convert_store_lenient`: a `null`, or a nullable value of the element's own base, is stored
@@ -1833,7 +1841,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     for x in xs {
       // A collection takes non-capturing fns only (@C116).
       if !e.first_pass && el_ex_object::fn_ref_source_captures(e, vars, x.code) {
-        el::diag_error(e, -1, el_ex_object::CAPTURING_IN_COLLECTION);
+        it_tok = if x#index < len(items) { el_ex_null::node_start(e, items[x#index]!) } else { e.at };
+        el::diag_error(e, it_tok, el_ex_object::CAPTURING_IN_COLLECTION);
+        continue;
       }
       fw = el_ex_object::fn_number_write(e, vars, at, ir::NdInt { n: 0 }, x.code, in_t);
       if fw == null {

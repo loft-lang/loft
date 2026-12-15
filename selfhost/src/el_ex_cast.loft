@@ -104,8 +104,12 @@ fn checked_narrowing(src: ir::TypeT, dst: ir::TypeT) -> boolean {
 // The `operator to_<t>` whose `self` is `fb` and whose answer is `tb`, or -1.  Only a definition
 // written `operator` is a conversion: a plain `fn to_<t>` is not the operator (`@FR-Op-Name`).
 fn conversion_from(e: el::El, fb: ir::TypeT, tb: ir::TypeT) -> integer {
+  want_cn = el_op_def::conversion_name(e, tb);
+  if want_cn == "" {
+    return -1;
+  }
   for d in e.b.data.definitions {
-    if d.operator_form && (contains(d.name, "_#to_") || contains(d.name, "_to_")) && (!(ends_with(d.name, "_#to_text") || ends_with(d.name, "_to_text")) || fb is TyReference || fb is TyEnum) && len(d.attributes) >= 1 && len(d.returned) > 0 {
+    if d.operator_form && (ends_with(d.name, "_#to_{want_cn}") || ends_with(d.name, "_to_{want_cn}")) && (want_cn != "text" || fb is TyReference || fb is TyEnum) && len(d.attributes) >= 1 && len(d.returned) > 0 {
       st = el_types::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid);
       rt = el_types::base(d.returned[0]!);
       if el_types::is_equal(e, el_types::without_deps(st), el_types::without_deps(fb)) && el_types::is_equal(e, el_types::without_deps(rt), el_types::without_deps(tb)) {
@@ -194,6 +198,19 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     ucr = el_ex_call::call_args(e, vars, uc, uc_args, uc_tps);
     if ucr != null {
       return ucr!;
+    }
+  } else if (!el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to)) && !(el_types::base(el_types::peel_link(x.tp)) is TyText && el_types::base(to) is TyText) {
+    cname_op = el_op_def::conversion_name(e, el_types::base(to));
+    if cname_op != "" {
+      plain_fn = el_ex_member::find_fn(e, "to_{cname_op}", el_types::base(el_types::peel_link(x.tp)));
+      if plain_fn >= 0 && !el::def(e, plain_fn).operator_form {
+        if !e.first_pass {
+          src_nm_op = el_dispatch::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
+          dst_nm_op = el_dispatch::source_type_name(e, el_types::base(to));
+          el::diag_error(e, cast_at, "`{src_nm_op}` has a method `to_{cname_op}`, but `as {dst_nm_op}` reaches only one written with `operator`: declare it `operator to_{cname_op}(self: {src_nm_op}) -> {dst_nm_op}`");
+        }
+        return ex(ir::NdNull, to);
+      }
     }
   }
   // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name: `x as σ`
@@ -284,6 +301,12 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         if e.first_pass {
           return ex(x.code, cvt);
         }
+        if !(to is TyOptional) && !coalesced {
+          unf_v = el_diag::parse_unfillable_err(e, to);
+          if unf_v != "" {
+            el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {tps_name}` asserts the text fills every field, and it cannot: {unf_v}; or cast with `as {tps_name}?`, which answers null when the text leaves such a field out");
+          }
+        }
         narrow = match el_types::base(cvi) { TyInteger { spec: cvs } => el_types::narrow_width(cvs) > 0 || el_types::int4(cvs) || el_types::uint4(cvs), _ => false };
         cnm = el_types::elem_name(e, cvi);
         if narrow || cnm == "" {
@@ -310,6 +333,12 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   // pass; the first leaves the text as it was, as the vector cast does.
   ptd = match to { TyReference { n: prn } => if el::def(e, prn).def_type == el::DT_STRUCT { prn } else { -1 }, TyEnum { n: pen, is_ref: pir } => if pir { pen } else { -1 }, _ => -1 };
   if ptd >= 0 && el_types::base(x.tp) is TyText && !(x.tp is TyOptional) {
+    if !e.first_pass && !(to is TyOptional) && !coalesced {
+      unf_p = el_diag::parse_unfillable_err(e, to);
+      if unf_p != "" {
+        el::diag_error_coded(e, "text-parse-may-leave-a-field-unfilled", cast_at, "`as {tps_name}` asserts the text fills every field, and it cannot: {unf_p}; or cast with `as {tps_name}?`, which answers null when the text leaves such a field out");
+      }
+    }
     prt = if el::def(e, ptd).def_type == el::DT_ENUM { ir::TyEnum { n: ptd, is_ref: true, dep: [] } } else { ir::TyReference { n: ptd, dep: [] } };
     unfilled_cast(e, prt, coalesced);
     return ex(if e.first_pass { x.code } else { el::cl(e, "OpCastVectorFromText", [x.code, ir::NdInt { n: el::def(e, ptd).known_type }]) }, prt);
@@ -448,6 +477,13 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
     sn = match e.p.nodes[ae] { SName { name: an, member: am } => if am == "" { an } else { "" }, _ => "" };
     smade = match e.p.nodes[ae] { SName { made: amade } => amade, _ => false };
     vn = match e.p.nodes[tn] { STy { name: tyn } => tyn, _ => "" };
+    def_err = el_diag::has_default_err(e, ir::TyReference { n: vd, dep: [] });
+    if def_err != "" && vn != "" {
+      if !e.first_pass {
+        el::diag_error(e, cast_at, "`as {vn}` needs a default `{vn}` for a value holding another variant, but {def_err} — check the variant first (`if … is {vn} {{ … }}`), or write `as {vn}?` for null on a miss");
+      }
+      return ex_some(ex(x.code, ir::TyReference { n: vd, dep: el_types::deps(x.tp) }));
+    }
     if sn != "" && vn != "" && el_ir::unspan(x.code) is NdVar {
       if !e.first_pass {
         el::diag_warn(e, "", cast_at, "`as {vn}` answers a `{vn}` with every field at its default when `{sn}` holds another variant");
@@ -794,6 +830,12 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           SRange => {
             ae_src = pe!;
           },
+          SCall { f: pcf, args: pcargs } => {
+            if pcf != null && len(pcargs) == 1 && el::def_nr(e, "n_rev") < 0 && match e.p.nodes[pcf!] { SName { name: pcn, member: pcm } => pcn == "rev" && pcm == "", _ => false } {
+              rev_pending = true;
+              ae_src = match e.p.nodes[pcargs[0]!] { SArg { e: psae } => psae ?? pcargs[0]!, _ => pcargs[0]! };
+            }
+          },
           _ => {}
         }
       }
@@ -804,20 +846,12 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
         ae_src = wi!;
       }
     },
-    // (`rev(Dir)` reads as a call where its operand is no range: with no `rev` of the program's
-    // own, an enum type's name is the reversed walk of its variants.)
+    // (`rev(…)` reads as a call where its operand is no range: with no `rev` of the program's
+    // own, it reverses a slice, a collection or an enum's variants.)
     SCall { f: cf, args: cargs } => {
       if cf != null && len(cargs) == 1 && el::def_nr(e, "n_rev") < 0 && match e.p.nodes[cf!] { SName { name: cn, member: cm } => cn == "rev" && cm == "", _ => false } {
-        match e.p.nodes[cargs[0]!] {
-          SName { name: rn, member: rm } => {
-            rd = if rm == "" && el_vars::var(vars, rn) < 0 { el::def_nr(e, rn) } else { -1 };
-            if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM {
-              rev_pending = true;
-              ae_src = cargs[0]!;
-            }
-          },
-          _ => {}
-        }
+        rev_pending = true;
+        ae_src = match e.p.nodes[cargs[0]!] { SArg { e: sae } => sae ?? cargs[0]!, _ => cargs[0]! };
       }
     },
     _ => {}
@@ -983,6 +1017,24 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           lo_x = if len(slo) > 0 { el_ex_assign::expression(e, vars, slo[0]!) } else { ex(ir::NdInt { n: 0 }, cnt_tp) };
           open_hi = len(shi) == 0;
           hi_x = if !open_hi { el_ex_assign::expression(e, vars, shi[0]!) } else { ex(ir::NdInt { n: 0 }, cnt_tp) };
+          if !e.first_pass {
+            match lo_x.tp {
+              TyOptional { inner: loin } => {
+                lcure = el_convert::null_cure(e, vars, lo_x.code, "a slice bound", el_convert::source_type_name(e, loin), false);
+                _ = el_convert::nstore_unwrap_report(e, loin, cnt_tp, "a slice bound", if len(slo) > 0 { e.p.nodes[slo[0]!].at } else { cast_at }, cure_for: lcure);
+              },
+              _ => {}
+            }
+            if !open_hi {
+              match hi_x.tp {
+                TyOptional { inner: hiin } => {
+                  hcure = el_convert::null_cure(e, vars, hi_x.code, "a slice bound", el_convert::source_type_name(e, hiin), false);
+                  _ = el_convert::nstore_unwrap_report(e, hiin, cnt_tp, "a slice bound", e.p.nodes[shi[0]!].at, cure_for: hcure);
+                },
+                _ => {}
+              }
+            }
+          }
           if !el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(want)) && !el_types::is_unknown(want) && !el_types::is_unknown(inner) {
             if !e.first_pass {
               fnm = el_dispatch::source_type_name(e, sx.tp);

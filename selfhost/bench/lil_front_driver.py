@@ -96,6 +96,9 @@ def main(argv=None):
                 elif tok in ("--lib", "--project") and i + 1 < len(args):
                     eflags.extend([tok, args[i + 1]])
                     i += 2
+                elif tok in ("--no-warnings", "--deny-warnings"):
+                    eflags.append(tok)
+                    i += 1
                 else:
                     pos_args.append(tok)
                     i += 1

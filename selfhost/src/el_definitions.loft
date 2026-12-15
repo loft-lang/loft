@@ -49,8 +49,6 @@ use el_def_package;
 use diagnostics;
 use el_keys;
 
-
-// `Parser::parse_file`'s definition loop, over the file's items in order.
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
 // `__tuple<…>` record instead, so the record delivery applies and every member is copied out.
@@ -76,9 +74,7 @@ pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
 }
 
 pub fn elab_file(e: el::El, file: integer) {
-  // `parse_file_body`'s `start_def`: the first definition this pass of this file makes.
   start_def = len(e.b.data.definitions);
-  // (`Parser::lambda_counters` is cleared as each pass parses the file.)
   e.lambda_roots = [];
   e.lambda_next = [];
   if !e.default && e.file != "" {
@@ -1372,14 +1368,16 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     rows = el_ex_base::vector_rows(e, cst, value!, false);
     built = if rows == null { null } else { struct_constant_as_vector(e, x.code, cst, rows!) };
     if built == null {
-      el::refuse(e, "a struct constant not built from its literal fields");
+      el_diag::report_struct_constant_refusal(e, at, name, "is not built from its fields", el_dispatch::source_type_name(e, cst));
       return;
     }
     e.b.data.definitions[d].code = [built!];
     // (Rust's `const_vector_blocker`: a field the constant store cannot write — a value known
     // only at run time, a nullable field — is refused, never pre-built empty.)
     if consts::literal(e.b, d) == null {
-      el::refuse(e, "a struct constant with a field the constant store cannot build");
+      el_diag::report_struct_constant_refusal(e, at, name, "has a field the constant store cannot hold", el_dispatch::source_type_name(e, cst));
+    } else {
+      advise_const_reevaluated(e, at, name, built!);
     }
     return;
   }
@@ -1393,7 +1391,9 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
     // never read back as null at every use, loft#1090.)
     if !e.first_pass && consts::literal(e.b, d) == null {
-      el::refuse(e, "a vector constant with an element the constant store cannot build");
+      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp));
+    } else if !e.first_pass {
+      advise_const_reevaluated(e, at, name, x.code);
     }
     return;
   }
@@ -1443,11 +1443,41 @@ fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: integ
     }
   }
   if !plain || slot {
-    el::refuse(e, "a constant of this kind: {el_ex_base::type_kind(x.tp)}");
+    el_diag::report_scalar_or_text_constant_refusal(e, at, name, x.tp, slot, el_ex_base::type_kind(x.tp));
     return;
   }
   el::set_returned(e, d, el_types::without_deps(x.tp));
   e.b.data.definitions[d].code = [x.code];
+  if !e.first_pass {
+    advise_const_reevaluated(e, at, name, x.code);
+  }
+}
+
+fn const_initialiser_cost(e: el::El, val: ir::Node) -> text {
+  match el_ir::unspan(val) {
+    NdCall { def_nr, args } => {
+      df = el::def(e, def_nr);
+      if df.def_type == el::DT_FUNCTION && starts_with(df.name, "n_") && (df.source != el::STD_SOURCE || df.purity >= 2) {
+        return "{df.name[2..len(df.name)]}()";
+      }
+      for a in args { c = const_initialiser_cost(e, a); if c != "" { return c; } }
+      ""
+    },
+    NdBlock { block } => { for o in block[0].operators { c = const_initialiser_cost(e, o); if c != "" { return c; } } "" },
+    NdInsert { items } => { for o in items { c = const_initialiser_cost(e, o); if c != "" { return c; } } "" },
+    NdSet { inner } => const_initialiser_cost(e, inner),
+    NdReturn { inner } => const_initialiser_cost(e, inner),
+    NdDrop { inner } => const_initialiser_cost(e, inner),
+    _ => ""
+  }
+}
+
+fn advise_const_reevaluated(e: el::El, at: integer, name: text, val: ir::Node) {
+  if env_variable("LOFT_NO_CONST_EFFECT") != null { return; }
+  callee = const_initialiser_cost(e, val);
+  if callee != "" {
+    el::diag_advice(e, "const-reevaluated", at, "constant '{name}' is re-evaluated at EVERY reference — a file-scope constant is an inlined expression, not a once-computed value, so `{callee}` runs again for each use");
+  }
 }
 
 // The constant's definition (`DefType::Constant`), made on the first pass where the parser
@@ -2133,8 +2163,11 @@ fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, mem
   }
   if e.default && e.first_pass && name == "Equatable" && d >= 0 {
     stub = "__iface_{d}#2_OpEq";
-    if el::def_nr(e, "Self") >= 0 && el::def_nr(e, stub) < 0 {
+    self_d = el::def_nr(e, "Self");
+    if self_d >= 0 && el::def_nr(e, stub) < 0 {
       sn = el::add_def(e, stub, el::pos_at(e, end), el::DT_FUNCTION);
+      me = ir::TyReference { n: self_d, dep: [] };
+      e.b.data.definitions[sn].attributes += [el::attribute("self", me), el::attribute("other", me)];
       e.b.data.definitions[sn].parent = d;
       el::set_returned(e, sn, ir::TyBoolean);
     }
@@ -2769,7 +2802,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // own `chr` beside the standard library's is a definition of its own.  A library's names
     // are module-scoped, so the standard library can grow without breaking one (@C97).)
     if el::source_nr(e, e.source, el::made_key(key, made)) >= 0 {
-      el::refuse(e, "a function over an existing name: {name}");
+      el_diag::redefined_fn(e, after, name, el::source_nr(e, e.source, el::made_key(key, made)));
       return "";
     }
     e.context = if made { add_made_fn(e, key, name, arguments, el::pos_at(e, after)) } else { add_fn(e, key, name, arguments, el::pos_at(e, after)) };
@@ -2790,6 +2823,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // (The definition pass 1 registered under this source's own key — `@FR-F-Std`: a program's
     // function named like a private standard-library item is its own.)
     e.context = if made { el::made_nr(e, key) } else { el::written_nr(e, key) };
+    if e.context >= 0 && !made && el::def(e, e.context).position.line != el::pos_at(e, after).line {
+      e.context = -1;
+      return "";
+    }
   }
   if e.context < 0 {
     return "";
@@ -3214,6 +3251,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_trace::fn_end(e, vars, e.context);
   }
   el_walk_replace::store(e, vars, e.context);
+  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made && len(tvars) == 0 {
+    el_diag::check_fn_used_and_const(e, vars, e.context, body!, params);
+  }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
   if e.first_pass {
     // A lambda's nested lambdas outlive its body; a function's value captures settle now.
@@ -3731,6 +3771,7 @@ fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolean {
 // `direct`: `n` is the returned value itself, or a value it is bound to — not a root a place
 // was resolved to (`resolve_place_leaf_root`), which the value-or-place census tells apart.
 fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir::Node>, marks: vector<integer>, direct: boolean = true) {
+  if direct && el_ex_link::check_missing_place_exit(e, vars, n, env) { marks[1] = PLACE_REFUSED; return; }
   match el_ir::unspan(n) {
     NdNull => {},
     NdIf { t, f } => { place_leaf_roots(e, vars, t, env, marks, direct: direct); place_leaf_roots(e, vars, f, env, marks, direct: direct); },

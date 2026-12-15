@@ -746,7 +746,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     return ir::NdInsert { items: [init, el::cl(e, "OpKeepRange", [ir::NdVar { n: v }, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }])] };
   }
   // (The keep form mints no element temp: `parse_assign_op` returns before `materialize_iterator`.)
-  elm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+  elm_c = if vars.bind_starts == v && !vars.annotated.contains(v) { 0 } else {
+    match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vc } => if el_types::is_unknown(vc) { 0 } else { el_ex_base::type_def_nr(e, el_types::without_deps(vc)) }, _ => 0 }
+  };
+  elm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: if elm_c > 0 { elm_c } else { 0 }, dep: [v] });
   se = el_vars::create_unique(vars, "slice_elm", elem);
   // (`owns_vdb_backing`: a store that holds nothing but this vector may be a view of the source.)
   if rebind {
@@ -2082,6 +2085,17 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     return ex(ir::NdNull, if keyed_kind(el_types::base(a.tp)) { ir::TyRefVar { inner: a.tp } } else { ir::TyUnknown { n: 0 } });
   }
   x = el_ex_assign::expression(e, vars, n!);
+  if op == "!" && !e.first_pass {
+    eff = match x.tp { TyRefVar { inner: rvi } => rvi, _ => x.tp };
+    operand_nn = el_ex_null::not_null_field_name(e, n!, x.tp) != "" || match eff {
+      TyInteger { spec } => !el_ex_null::int_spec_reads_null(spec),
+      _ => false
+    };
+    if operand_nn && !(eff is TyBoolean) && !(eff is TyNull) && !el_types::is_unknown(eff) {
+      // @C69 — `!x` on a non-boolean tests for null, so on a non-null operand it is always false.
+      el::diag_warn(e, "redundant-null-negation", -1, "'!' on a 'not null' {el_convert::source_type_name(e, x.tp)} is always false — '!x' tests whether x is null, and a 'not null' value is never null");
+    }
+  }
   // `!` of a nullable operand is the negation of its truth: a `boolean?` as it is, anything
   // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …) — on a
   // non-boolean `!x` is a null test, not logical-not (@C69; LOFT.md § `!value` asymmetry, the

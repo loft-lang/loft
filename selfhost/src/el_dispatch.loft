@@ -230,6 +230,21 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
     return key;
   }
   set = own_set(e, name);
+  if set < 0 && e.first_pass && el::def_nr(e, name) >= 0 && el::def(e, el::def_nr(e, name)).def_type == el::DT_DYNAMIC {
+    lib_set = el::def_nr(e, name);
+    full_chk = full_spelling(e, types);
+    if full_chk != "" {
+      for la in el::def(e, lib_set).attributes {
+        if la.name == full_chk {
+          prev_d = match la.typedef[0] ?? ir::TyVoid { TyRoutine { n: r_nr } => r_nr, _ => lib_set };
+          ppos = el::def(e, prev_d).position;
+          diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "Cannot redefine '{name}' (already defined at {ppos.file}:{ppos.line}:{ppos.pos})", pos.file, pos.line, pos.pos);
+          return "";
+        }
+      }
+      return member_key(full_chk, name);
+    }
+  }
   incumbent = el::source_nr(e, e.source, key);
   // `incumbent_joins`: a function or a template (`@FR-D-Rank`'s generic member).
   joins = incumbent >= 0 && (el::def(e, incumbent).def_type == el::DT_FUNCTION || el::def(e, incumbent).def_type == el::DT_GENERIC);
@@ -835,6 +850,12 @@ pub fn original_name(key: text) -> text {
       break;
     }
     rest = body[digits + (body[0..digits] as integer ?? 0)..];
+    if rest.starts_with("#g") {
+      us = rest.find("_");
+      if us != null {
+        return rest[us! + 1..];
+      }
+    }
     if !rest.starts_with("_") {
       break;
     }
@@ -1153,7 +1174,7 @@ fn definition_ranks(e: el::El, d: integer, args: vector<ir::TypeT>, _literals: v
 // `@FR-D-Rank` for a template member: it takes the call where every variable binds and the bound
 // types satisfy the bounds.  A position whose parameter names a variable ranks `GENERIC` where the
 // argument takes the parameter AS BOUND without a conversion; any other ranks as a concrete
-// definition's does.  Changed: `bind_template` is `el_ex_object::template_binding`, which
+// definition's does.  Changed: `bind_template` is `el_ex_generic::template_binding`, which
 // answers null where two positions bind one variable differently (Rust binds the first and the
 // second position then fails its rank, so the member is out either way).  `refused_templates` has
 // no twin: a refused header refuses the program here, so no call of a refused template is left to
@@ -1435,19 +1456,20 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       if c.operator_form && (method == "#compare" || method == "compare") && want_arity == 2 && plain_enum && env_variable("LOFT_NO_ENUM_DECLARED_ORDER") == null {
         continue;
       }
-      // The key finds only an `operator to_text` (`@FR-Op-Name`); a plain `fn to_text` is asked by
-      // its name and fails the bound (`@FR-Op-Iface`) rather than passing as printable.
-      if c.operator_form && method == "#to_text" && want_arity == 1 {
-        tt_op = el_ex_member::find_fn(e, "#to_text", concrete_type);
-        if tt_op >= 0 && el::def(e, tt_op).operator_form {
+      // The key finds only an `operator` method (`@FR-Op-Name`); a plain `fn` of the operator's
+      // name is asked by its name and fails the bound (`@FR-Op-Iface`).
+      if c.operator_form {
+        op_plain = if method.starts_with("#") { method[1..] } else { method };
+        tt_op = el_ex_member::find_fn(e, method, concrete_type);
+        if tt_op >= 0 && el::def(e, tt_op).operator_form && len(visible_params(e, tt_op)) == want_arity {
           continue;
         }
-        tt_plain = el_ex_member::find_fn(e, "to_text", concrete_type);
+        tt_plain = el_ex_member::find_fn(e, op_plain, concrete_type);
         if tt_plain >= 0 && !el::def(e, tt_plain).operator_form {
-          out += ["plain fn to_text"];
+          out += ["`{op_plain}` is a plain `fn`, and the interface asks for `operator {op_plain}`"];
           continue;
         }
-        if structurally_printable(e, concrete) {
+        if method == "#to_text" && want_arity == 1 && structurally_printable(e, concrete) {
           continue;
         }
       }
@@ -1455,6 +1477,24 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       std_op = el_ex_member::find_fn(e, method, concrete_type);
       if std_op >= 0 && el::def(e, std_op).source == el::STD_SOURCE && len(visible_params(e, std_op)) == want_arity {
         continue;
+      }
+      prim_suf = match el_types::base(concrete_type) {
+        TyInteger => "Int",
+        TyFloat => "Float",
+        TySingle => "Single",
+        TyText => "Text",
+        TyCharacter => "Character",
+        TyBoolean => "Bool",
+        _ => ""
+      };
+      if prim_suf != "" {
+        p_op = el::source_nr(e, el::STD_SOURCE, "{method}{prim_suf}");
+        if p_op < 0 && prim_suf == "Int" {
+          p_op = el::source_nr(e, el::STD_SOURCE, "{method}Long");
+        }
+        if p_op >= 0 && len(visible_params(e, p_op)) == want_arity {
+          continue;
+        }
       }
       out += ["missing {method}"];
       continue;
@@ -1495,13 +1535,18 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     }
     have = visible_params(e, found);
     param_bad = false;
+    param_why = "";
     for p in visible_params(e, c#index) {
       w0 = if self_nr >= 0 { el_ex_base::substitute(p, self_nr, concrete_type) } else { p };
       w = substitute_all(w0, assoc);
+      have_p = have[p#index] ?? ir::TyVoid;
       wi = identity(e, el_types::peel_link(w));
-      hi = identity(e, el_types::peel_link(have[p#index] ?? ir::TyVoid));
+      hi = identity(e, el_types::peel_link(have_p));
       if wi != "" && hi != "" && wi != hi {
         param_bad = true;
+        if param_why == "" {
+          param_why = "'{method}' takes '{source_type_name(e, have_p)}' where the interface declares '{source_type_name(e, w)}'";
+        }
       }
     }
     if param_bad {
@@ -1512,7 +1557,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
         unoverridden_tmpls += [dflt2];
         continue;
       }
-      out += ["{method} parameter mismatch"];
+      out += [param_why];
       continue;
     }
     // The implementor's return is part of satisfaction (@PLN125 A2a).
@@ -1520,16 +1565,14 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     want0 = if self_nr >= 0 { el_ex_base::substitute(rw, self_nr, concrete_type) } else { rw };
     want = substitute_all(want0, assoc);
     got = el::def(e, found).returned[0] ?? ir::TyVoid;
-    // port: return_type_mismatch — @FR-B-RefType-Return: a place-returning `-> &T`
-    // and a value-returning `-> T` do not satisfy one another across an interface bound.
-    if c.returned_ref != el::def(e, found).returned_ref {
-      out += ["'{method}' returns {ref_return_shown(e, got, el::def(e, found).returned_ref)} but the interface declares {ref_return_shown(e, want, c.returned_ref)}"];
-      continue;
-    }
+    want_ref = c.returned_ref;
+    got_ref = el::def(e, found).returned_ref;
     want_id = identity(e, el_types::peel_link(want));
     got_id = identity(e, el_types::peel_link(got));
-    if !(el_types::peel_link(want) is TyVoid) && want_id != "" && want_id != got_id {
-      out += ["{method} answers another type"];
+    if (want_ref != got_ref) || ((el_types::peel_link(want) is TyVoid) != (el_types::peel_link(got) is TyVoid)) || (!(el_types::peel_link(want) is TyVoid) && want_id != "" && want_id != got_id) {
+      got_shown = if el_types::peel_link(got) is TyVoid { "nothing" } else if got_ref && !(el_types::base(got) is TyRefVar) { "'&{source_type_name(e, got)}'" } else { "'{source_type_name(e, got)}'" };
+      want_shown = if el_types::peel_link(want) is TyVoid { "nothing" } else if want_ref && !(el_types::base(want) is TyRefVar) { "'&{source_type_name(e, want)}'" } else { "'{source_type_name(e, want)}'" };
+      out += ["'{method}' returns {got_shown} but the interface declares {want_shown}"];
       continue;
     }
   }
@@ -1539,10 +1582,60 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
   out
 }
 
-// `return_type_mismatch`'s `fmt_ret`: a return as its author wrote it, `'&T'` for a place.
-fn ref_return_shown(e: el::El, t: ir::TypeT, r: boolean) -> text {
-  b = match el_types::base(t) { TyRefVar { inner } => if r { inner } else { t }, _ => t };
-  if r { "'&{source_type_name(e, b)}'" } else { "'{source_type_name(e, b)}'" }
+pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_generic::Binding, at: integer) -> boolean {
+  emitted = false;
+  ab = associated_bindings(e, d, b);
+  for v in b.vars {
+    bt = b.types[v#index] ?? ir::TyVoid;
+    concrete = el_ex_base::type_def_nr(e, bt);
+    if concrete < 0 || el_types::is_type_var_placeholder(e, concrete) {
+      continue;
+    }
+    ibounds = var_bounds(e, d, v, v#index == 0);
+    checked_methods: vector<text> = [];
+    for iface in ibounds {
+      fails = satisfaction_failures(e, iface, concrete, bt, ab, checked_methods);
+      for why in fails {
+        el::diag_error(e, at, "'{source_type_name(e, bt)}' does not satisfy interface '{el::def(e, iface).name}': {why}");
+        emitted = true;
+      }
+    }
+  }
+  emitted
+}
+
+pub fn report_failed_generic_bounds(e: el::El, source: integer, set: integer, name: text, types: vector<ir::TypeT>, at: integer) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  cands: vector<integer> = [];
+  if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
+    for sa in el::def(e, set).attributes {
+      match sa.typedef[0] ?? ir::TyVoid {
+        TyRoutine { n: r_nr } => if r_nr >= 0 && el::def(e, r_nr).def_type == el::DT_GENERIC && !cands.contains(r_nr) { cands += [r_nr]; },
+        _ => {}
+      }
+    }
+  }
+  direct = el_ex_member::look(e, source, "n_{name}");
+  if direct >= 0 && el::def(e, direct).def_type == el::DT_GENERIC && !cands.contains(direct) {
+    cands += [direct];
+  }
+  if len(types) > 0 {
+    m_fn = el_ex_member::find_fn(e, name, types[0]!, source);
+    if m_fn >= 0 && el::def(e, m_fn).def_type == el::DT_GENERIC && !cands.contains(m_fn) {
+      cands += [m_fn];
+    }
+  }
+  for g in cands {
+    b = el_ex_generic::template_binding(e, g, types);
+    if b != null && !satisfies(e, g, b!) {
+      if check_template_bounds(e, g, b!, at) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 fn stub_targets_member(cname: text, method: text, arity: integer) -> boolean {
@@ -2536,20 +2629,43 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   }
   from = nrs[0]!;
   ret_ref = el::def(e, from).returned_ref;
+  from_ret = el::def(e, from).returned[0] ?? ir::TyVoid;
+  from_id = identity(e, el_types::peel_link(from_ret));
+  from_rdeps = el_types::deps(from_ret);
+  from_rp = if ret_ref { if len(from_rdeps) > 0 { from_rdeps[0]! } else { 0 } } else { -1 };
   ret_mismatch = false;
+  mismatch_nr = -1;
   ret_const = false;
   for nr in nrs {
-    if el::def(e, nr).returned_ref != ret_ref {
+    nr_ret = el::def(e, nr).returned[0] ?? ir::TyVoid;
+    nr_id = identity(e, el_types::peel_link(nr_ret));
+    nr_rdeps = el_types::deps(nr_ret);
+    nr_rp = if el::def(e, nr).returned_ref { if len(nr_rdeps) > 0 { nr_rdeps[0]! } else { 0 } } else { -1 };
+    if el::def(e, nr).returned_ref != ret_ref || nr_id != from_id || nr_rp != from_rp {
       ret_mismatch = true;
+      if mismatch_nr < 0 && nr != from {
+        mismatch_nr = nr;
+      }
     }
     if el::def(e, nr).returned_const {
       ret_const = true;
     }
   }
+  name = original_name(el::def(e, from).name);
   if ret_mismatch {
+    if mismatch_nr >= 0 {
+      a_ps = [for a in el::def(e, from).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ");
+      b_ps = [for a in el::def(e, mismatch_nr).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ");
+      a_amp = if el::def(e, from).returned_ref && !(el_types::base(from_ret) is TyRefVar) { "&" } else { "" };
+      m_ret = el::def(e, mismatch_nr).returned[0] ?? ir::TyVoid;
+      b_amp = if el::def(e, mismatch_nr).returned_ref && !(el_types::base(m_ret) is TyRefVar) { "&" } else { "" };
+      a_sig = "{name}({a_ps}) -> {a_amp}{source_type_name(e, from_ret)}";
+      b_sig = "{name}({b_ps}) -> {b_amp}{source_type_name(e, m_ret)}";
+      mpos = el::def(e, mismatch_nr).position;
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "call of `{name}` on `{el::def(e, en).name}` is decided by the runtime variant, but its implementations return different types — {a_sig} and {b_sig}; give them one return type, or call it on a value held at the variant", mpos.file, mpos.line, mpos.pos);
+    }
     ret_ref = false;
   }
-  name = original_name(el::def(e, from).name);
   visible = [for a in el::def(e, from).attributes if a#index > 0 && !a.hidden { a }];
   common = len(visible);
   for nr in nrs[1..] {

@@ -947,7 +947,14 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
         "iterator<{source_type_name(e, step)}[{ks.join(", ")}]>"
       }
     },
-    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "reference" },
+    TyReference { n } => if n >= 0 && n < len(e.b.data.definitions) {
+      dnm = el::def(e, n).name;
+      if dnm.starts_with("__tuple<") {
+        "({[for a in el::def(e, n).attributes { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }].join(", ")})"
+      } else {
+        dnm
+      }
+    } else { "reference" },
     TyEnum { n } => if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "enum" },
     TyHash { n, names } => {
       nm = if n >= 0 && n < len(e.b.data.definitions) { el::def(e, n).name } else { "?" };
@@ -1264,7 +1271,7 @@ fn leaf_text(e: el::El, vars: el_vars::Vars, leaf: ir::Node, declare: text, plac
     NdCall { def_nr } => {
       df = el::def(e, def_nr);
       if df.def_type == el::DT_FUNCTION && !df.name.starts_with("Op") {
-        return "`{original_fn_name(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
+        return "`{ir::source_name_of_key(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
       }
     },
     _ => {}
@@ -1444,12 +1451,12 @@ fn nstore_place_what(e: el::El) -> text {
 
 // A value that may not fit a narrow slot is refused where the author can choose: at the store,
 // naming the cures (@C127).
-fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) {
-  if e.first_pass || e.source != el::MAIN_SOURCE {
-    return;
-  }
+fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> boolean {
   if !narrowing_store(el_types::base(src), el_types::base(should)) {
-    return;
+    return false;
+  }
+  if e.first_pass || e.source != el::MAIN_SOURCE {
+    return true;
   }
   src_nm = int_alias_name(src);
   dst_nm = int_alias_name(should);
@@ -1464,6 +1471,7 @@ fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::Node
     src_nm
   };
   el::diag_error(e, e.at, "cannot implicitly narrow {src_desc} to {dst_nm} (may lose data) — {narrowing_cures(e, code, should, dst_nm)}");
+  true
 }
 
 // `Parser::narrowing_cures`: the cures that compile where the narrowing is refused — a `??`
@@ -1666,7 +1674,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   }
   res = convert(e, vars, code, src, should, false);
   if res == null && !quiet {
-    report_narrowing_if_applicable(e, vars, code, src, should);
+    if report_narrowing_if_applicable(e, vars, code, src, should) {
+      return code;
+    }
   }
   res
 }

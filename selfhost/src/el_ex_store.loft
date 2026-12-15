@@ -217,7 +217,7 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
   if orelse == null {
     return x;
   }
-  ex(store_else(e, vars, x.code, orelse!), x.tp)
+  ex(store_else(e, vars, x.code, orelse!, se), x.tp)
 }
 
 // `Parser::parse_store_else`, `place = value else { B }` (@C130, `@FR-H-Write-Else`): B runs
@@ -230,7 +230,7 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) 
 // `_store_value_N`, its range guard reading that.  A statement that writes no place is refused
 // by name (Rust reports it).
 #long "inherited"
-pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer) -> ir::Node {
+pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer, se: integer = -1) -> ir::Node {
   arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
   // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
   // append's own steps, loft#2571 — is the same statement, its steps read at this level.)
@@ -313,6 +313,11 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
       }
     }
     if !(last is NdSet) && !(last is NdTuplePut) {
+      if e.first_pass && se >= 0 && match e.p.nodes[se] { SAssign { target: st_tgt } => !(e.p.nodes[st_tgt] is SName), _ => false } {
+        p1_wt = el_vars::create_unique(vars, "store_target", ir::TyUnknown { n: 0 });
+        el_vars::set_defined(vars, p1_wt);
+        el_vars::set_skip_free(vars, p1_wt, "parse_store_else");
+      }
       if !e.first_pass {
         el::refuse(e, "a store `else` after a statement that writes no place");
       }
@@ -345,6 +350,18 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   // bound through the view's projection (`@FR-R-CopyView`'s `OpGetField(a, 0)`): a plain set
   // from it is a copy (`@FR-B-Copy`), where the write would land.
   if has_target {
+    // `@FR-N-Default` and `@FR-H-Write-Else`: a place discharged with a constructed record always lands.
+    lands = discharge_always_lands(e, target) || match el_ir::unspan(target) {
+      NdVar { n: p } => len([for s in steps if match el_ir::unspan(s) { NdSet { var: q, inner: rhs } => q == p && discharge_always_lands(e, rhs), _ => false } { 1 }]) > 0,
+      _ => false
+    };
+    if lands {
+      eat = e.p.nodes[orelse].at;
+      if eat > 0 && (e.p.src[eat - 1] is Ident) {
+        eat -= 1;
+      }
+      el::diag_warn(e, "else-never-runs", eat, "this `else` never runs: the place is discharged with a record (`?` or `?? Type {{ … }}`), so the write always lands — in that record when the element is absent; drop the discharge to run the arm when the element is absent");
+    }
     tp = store_target_type(e, vars, target);
     present = el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }]);
     take_over = el_ir::v_if(el::cl(e, "OpNot", [present]), ir::NdBoolean { b: true }, el::cl(e, "n_get_store_lock", [ir::NdVar { n: wt }]));
@@ -361,15 +378,17 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   if narrow_at >= 0 {
     fv = el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
     el_vars::set_defined(vars, fv);
-    tk = take_range_operand(steps[narrow_at]!, ir::NdVar { n: fv });
+    below = el::cl(e, "OpLtInt", [ir::NdVar { n: fv }, ir::NdLong { n: lo }]);
+    above = el::cl(e, "OpLtInt", [ir::NdLong { n: hi }, ir::NdVar { n: fv }]);
+    missing = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: fv }])]);
+    cond = el_ir::v_if(missing, ir::NdBoolean { b: true }, el_ir::v_if(below, ir::NdBoolean { b: true }, above));
+    checked = el_ir::v_if(cond, el::cl(e, "OpConvIntFromNull", []), ir::NdVar { n: fv });
+    tk = take_range_operand(steps[narrow_at]!, checked);
     if tk.taken != null {
       steps[narrow_at] = tk.node;
       pre_at += [narrow_at];
       pre_ops += [[el_ir::v_set(fv, tk.taken!)]];
-      below = el::cl(e, "OpLtInt", [ir::NdVar { n: fv }, ir::NdLong { n: lo }]);
-      above = el::cl(e, "OpLtInt", [ir::NdLong { n: hi }, ir::NdVar { n: fv }]);
-      missing = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: fv }])]);
-      misfit = el_ir::v_if(missing, ir::NdBoolean { b: true }, el_ir::v_if(below, ir::NdBoolean { b: true }, above));
+      misfit = cond;
     }
   }
   // Each group goes in front of its step, the target's before the value's at one step.
@@ -389,12 +408,31 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   ir::NdInsert { items: out }
 }
 
+// Does `n` discharge null with a constructed `Object` literal fallback (`@FR-N-Default`)?
+fn discharge_always_lands(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "ncc" && len(block[0].operators) > 0 && match el_ir::unspan(block[0].operators[-1]!) {
+      NdIf { f } => match el_ir::unspan(f) {
+        NdBlock { block: fb } => fb[0].name == "Object",
+        _ => false
+      },
+      _ => false
+    },
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) > 0 && discharge_always_lands(e, args[0]!),
+    _ => false
+  }
+}
+
 // The store's place, bound once (`parse_store_else`): `_store_target_N` typed as what the target
 // answers (`store_target_type`), a view of what it names — never freed by this frame — borrowing
 // the variable the place is read out of (`depending`).  On the second pass the name is the first
 // pass's variable, whose type it keeps.
 fn store_target(e: el::El, vars: el_vars::Vars, target: ir::Node) -> integer {
-  wt = el_vars::create_unique(vars, "store_target", store_temp_type(e, vars, target));
+  stt = store_temp_type(e, vars, target);
+  wt = el_vars::create_unique(vars, "store_target", stt);
+  if el_types::is_unknown(el_vars::tp(vars, wt)) {
+    el_vars::set_type(vars, wt, stt);
+  }
   el_vars::set_defined(vars, wt);
   el_vars::set_skip_free(vars, wt, "parse_store_else");
   src = borrow_source(target);

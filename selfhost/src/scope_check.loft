@@ -67,12 +67,18 @@ use store_records;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
-#long "inherited"
 pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
+  unused_ivs: vector<scope::Intervals> = [];
+  check_with_ivs(b, from, unused_ivs)
+}
+
+#long "inherited"
+pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Intervals>) -> vector<text> {
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
   ops = scope_scan::ops_of(b);
   iops = scope::ops_of(b);
+  empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, iops);
   free = scope_pure::effect_free(b);
   // @PLN239 P4 S4–S5c — a local stored back or bound from a call names its callee's MOVED or
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
@@ -85,6 +91,7 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   while len(free) < len(b.data.definitions) {
     free += [true];
   }
+  ivs_out = [for _ in b.data.definitions { empty_iv }];
   // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.
   scope_bound_append::rewrite_program(b, from);
   // Tier-0 borrow elision (`elide_borrows`), then the last-use move elision (`move_elide`, @PLN90
@@ -331,6 +338,7 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
       continue;
     }
     iv = scope::intervals(code, f, iops);
+    ivs_out[d_nr] = iv;
     scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
     zcode = scope::zero_var_size(code);
     b.data.definitions[d_nr].code = [zcode];
@@ -352,7 +360,7 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // `adopt_and_release`, and re-lay out the frame.
   for hd in 0..len(b.data.definitions) {
     if hd >= from && (settled[hd] ?? false) && scope_host_result::rewrite_one(b, hd) {
-      relayout_host_result(b, hd);
+      relayout_host_result(b, hd, ivs_out);
     }
   }
   // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
@@ -498,7 +506,7 @@ fn settled_rewrites(b: ir::Bundle, code: ir::Node, f: ir::Function) -> text {
   w.why
 }
 
-fn relayout_host_result(b: ir::Bundle, d_nr: integer) {
+fn relayout_host_result(b: ir::Bundle, d_nr: integer, ivs_out: &vector<scope::Intervals>) {
   hiops = scope::ops_of(b);
   hcode = scope::zero_var_size(b.data.definitions[d_nr]!.code[0]!);
   hf = &b.data.definitions[d_nr].variables;
@@ -506,6 +514,9 @@ fn relayout_host_result(b: ir::Bundle, d_nr: integer) {
     return;
   }
   hiv = scope::intervals(hcode, hf, hiops);
+  if d_nr < len(ivs_out) {
+    ivs_out[d_nr] = hiv;
+  }
   scope::assign_slots(hf, hiv, scope::range_aliases(hcode, hf, hiops), scope::local_start(hf));
   b.data.definitions[d_nr].code = [scope::zero_var_size(hcode)];
 }

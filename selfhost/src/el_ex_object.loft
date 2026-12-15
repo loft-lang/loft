@@ -61,6 +61,22 @@ pub fn unique_elm_type(e: el::El, assign: ir::TypeT, was: integer, dep: vector<i
 #long "inherited"
 pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
   def = el::def(e, d);
+  ft0 = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
+  inner0 = match ft0 { TyVector { inner: vi0 } => vi0, _ => ir::TyReference { n: el_types::keyed_elem(ft0), dep: [] } };
+  prev_fv_eh = vars.enum_hint;
+  vars.enum_hint = match el_types::peel_link(inner0) {
+    TyEnum { n: ven } => ven,
+    TyReference { n: vrn } => if vrn >= 0 && el::def(e, vrn).def_type == el::DT_ENUM { vrn } else { -1 },
+    _ => -1
+  };
+  res = field_vector_inner(e, vars, v, r, d, fname, n);
+  vars.enum_hint = prev_fv_eh;
+  res
+}
+
+#long "inherited"
+fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: integer, fname: text, n: integer) -> vector<ir::Node>? {
+  def = el::def(e, d);
   // A `vector<T>?` field is built as its dense twin.
   ft = el_types::base(def.attributes[attr_nr(def, fname)]!.typedef[0]);
   keyed = !(ft is TyVector);
@@ -601,6 +617,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   probe_vars = el_vars::Vars { ..vars };
   probe_vars.expect_node = -1;
   probe_vars.expect = ir::TyUnknown { n: 0 };
+  probe_vars.enum_hint = -1;
   ref_len = len(e.refused);
   ref_at_len = len(e.refused_at);
   ref_in_len = len(e.refused_in);
@@ -744,6 +761,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   name = if qv != "" { qv } else { name0 };
   member = if qv != "" { "" } else { member0 };
   if base != null && (member == "" || el::use_exists(e, name)) {
+    if member != "" && el::use_exists(e, name) {
+      _ = el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, if lit_at >= 0 { lit_at } else { e.at });
+    }
     ud0 = el::qualified_def(e, name, member);
     if ud0 < 0 && member == "" && vars.enum_hint >= 0 {
       ud0 = el::variant_of(e, vars.enum_hint, name);
@@ -754,6 +774,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     el::refuse(e, "a qualified struct literal or an update");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  vis_at = if lit_at >= 0 { lit_at } else { e.at };
+  qual_refused = member != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, vis_at);
   d = el::qualified_def(e, name, member);
   if d < 0 && member == "" && vars.enum_hint >= 0 {
     d = el::variant_of(e, vars.enum_hint, name);
@@ -802,6 +824,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, if li >= 0 { el::def(e, li).returned[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } });
     }
+  }
+  if !qual_refused && !el_diag::refuse_building_a_name_only_type(e, d, vis_at) {
+    _ = el_diag::check_visibility(e, if el::def(e, d).def_type == el::DT_ENUM_VALUE { "variant" } else { "literal" }, d, -1, vis_at);
   }
   el_ex_literal::name_fields(e, d, fields);
   // A variant's literal is built in a buffer of its enum, the type every position it stands in
@@ -1061,7 +1086,8 @@ pub fn fn_local_captures(vars: el_vars::Vars, v: integer, depth: integer) -> boo
       return true;
     }
     if d != v && d >= 0 && d < len(vars.vars) && !vars.vars[d].argument {
-      if el_types::base(el_vars::tp(vars, d)) is TyTuple || (el_types::base(el_vars::tp(vars, d)) is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
+      db = el_types::base(el_vars::tp(vars, d));
+      if (db is TyReference && vars.vars[d].name.starts_with("___clos")) || db is TyTuple || (db is TyFunction && depth < 8 && fn_local_captures(vars, d, depth + 1)) {
         return true;
       }
     }
@@ -1659,9 +1685,14 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         },
         _ => {}
       }
+      prev_dw = e.nstore_what;
+      e.nstore_what = "the local `{nm}`";
       dc = el_convert::convert_store(e, vars, dsrc, et, dt);
+      e.nstore_what = prev_dw;
       if dc == null {
-        el::refuse(e, "a destructure into a declared local of another type");
+        if !diagnostics::has_errors(e.diags) {
+          el::refuse(e, "a destructure into a declared local of another type");
+        }
         return ex(ir::NdNull, ir::TyVoid);
       }
       steps += [el_ir::v_set(v, dc!)];

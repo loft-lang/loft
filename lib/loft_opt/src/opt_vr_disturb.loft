@@ -311,7 +311,7 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
                 tp = if tp > 0 { tp & 32767 } else { tp };
                 off = field_position(b, tp, fld);
                 if tp >= 0 && off >= 0 {
-                  add(out, Place { v: parent.v, f: add_offset(parent.f, off), depth: parent.depth }, GROWN);
+                  add(out, Place { v: parent.v, f: if parent.depth == 0 { add_offset(parent.f, off) } else { parent.f }, depth: parent.depth }, GROWN);
                 }
               }
             }

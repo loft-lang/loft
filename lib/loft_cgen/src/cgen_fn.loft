@@ -4101,6 +4101,56 @@ pub fn write_positional(x: Cx, d: integer, mode: integer, off: integer, vtp: int
   write_body(x, cgen_names::plain(d), -1, false, [], cgen_transient::no_fn(), mode, off, vtp)
 }
 
+// src/c/body.rs fn unused_texts (`@FR-E-Assert`, @C202): mark `NdVar` and `NdSet` targets in `node`.
+fn note_named_var_set(node: ir::Node, named: vector<boolean>) {
+  match node {
+    NdSpan { pos: _, inner } => note_named_var_set(inner, named),
+    NdVar { n } => if n >= 0 && n < len(named) { named[n] = true; },
+    NdSet { var, inner } => {
+      if var >= 0 && var < len(named) { named[var] = true; }
+      note_named_var_set(inner, named);
+    },
+    NdCall { def_nr: _, args } => for a in args { note_named_var_set(a, named); },
+    NdCallRef { var: _, args } => for a in args { note_named_var_set(a, named); },
+    NdInsert { items } => for a in items { note_named_var_set(a, named); },
+    NdTuple { items } => for a in items { note_named_var_set(a, named); },
+    NdParallel { arms } => for a in arms { note_named_var_set(a, named); },
+    NdBlock { block } => for a in block[0].operators { note_named_var_set(a, named); },
+    NdLoop { block } => for a in block[0].operators { note_named_var_set(a, named); },
+    NdReturn { inner } => note_named_var_set(inner, named),
+    NdDrop { inner } => note_named_var_set(inner, named),
+    NdYield { inner } => note_named_var_set(inner, named),
+    NdTuplePut { var: _, idx: _, inner } => note_named_var_set(inner, named),
+    NdIf { cond, t, f: other } => {
+      note_named_var_set(cond, named);
+      note_named_var_set(t, named);
+      note_named_var_set(other, named);
+    },
+    NdIter { var: _, create, next, init } => {
+      note_named_var_set(create, named);
+      note_named_var_set(next, named);
+      note_named_var_set(init, named);
+    },
+    _ => {}
+  }
+}
+
+// src/c/body.rs fn unused_texts (`@FR-E-Assert`, @C202): text locals never placed in a scope
+// and never named by `Var` or `Set` in `d.code` are omitted from C declarations.
+fn unused_texts(d: ir::Definition) -> vector<boolean> {
+  n = len(d.variables.variables);
+  named = [for _ in 0..n { false }];
+  if len(d.code) > 0 {
+    note_named_var_set(d.code[0]!, named);
+  }
+  [for v in d.variables.variables {
+    !v.argument
+      && v.scope == 65535
+      && (cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyText)
+      && !named[v#index]!
+  }]
+}
+
 // The body of twin `twin` (`FnWriter::write`); with `work_ret` a `__wr` twin's — the body
 // alone, answering nothing, its result the caller's buffer `work_ret`.
 #long "inherited"
