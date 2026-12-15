@@ -10089,8 +10089,10 @@ impl Parser {
         // that declares no `OpDrop`, so they are made before the drop pass's early return.
         self.synth_copy_cascades();
         // @PLN196 — likewise the fill functions a store upgrade calls, when asked for, and the
-        // drain after every whole-image load, which calls them for a converting load.
-        if self.upgrade_fills {
+        // drain after every whole-image load, which calls them for a converting load.  A
+        // per-file build always makes them: whether any file of the program loads a store is
+        // no fact of the file that declares the struct (@PLN249 B10).
+        if self.upgrade_fills || self.data.per_file {
             self.synth_upgrade_fills();
             self.synth_upgrade_routines();
         }
@@ -10244,9 +10246,10 @@ impl Parser {
         )
     }
 
-    /// Every upgrade fill function the program holds ([`Parser::upgrade_fill_name`]).  Only the
-    /// upgrade drain calls one, and the drain is the program's (@PLN249 B10: the link unit), so
-    /// a per-file build writes each with the file of its struct.
+    /// Every upgrade fill function ([`Parser::upgrade_fill_name`]) and routine wrapper
+    /// ([`Parser::upgrade_routine_name`]) the program holds.  Only the upgrade drain calls one,
+    /// and the drain is the program's (@PLN249 B10: the link unit), so a per-file build writes
+    /// each with the file that declares its struct or its routine.
     #[must_use]
     pub fn upgrade_fill_defs(data: &crate::data::Data) -> Vec<u32> {
         let mut out = Vec::new();
@@ -10260,6 +10263,12 @@ impl Parser {
                 if f != u32::MAX {
                     out.push(f);
                 }
+            }
+        }
+        for r in Self::upgrade_routine_defs(data) {
+            let f = data.def_nr(&format!("n_{}", Self::upgrade_routine_name(data, r.item)));
+            if f != u32::MAX {
+                out.push(f);
             }
         }
         out

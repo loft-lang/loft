@@ -3829,7 +3829,8 @@ fn emit_program_counted(
 /// the program it was built for happens to call: the program that links it may call more.
 /// A generic's template is no function until it is instantiated, and an instance or a
 /// standard-library function belongs to no one file, so neither roots a unit.  An upgrade fill
-/// roots its struct's file: the program's drain calls it, whichever files load a store.
+/// or routine wrapper roots its declaring file: the program's drain calls it, whichever files
+/// load a store.
 fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
     let fills: std::collections::HashSet<u32> = crate::parser::Parser::upgrade_fill_defs(data)
         .into_iter()

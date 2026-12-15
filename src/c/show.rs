@@ -257,7 +257,7 @@ impl Cx<'_> {
         ))
     }
 
-    /// `write_struct` over `fields`, for a type whose layout they are: `loft_showf{tp}`,
+    /// `write_struct` over `fields`, for a type whose layout they are: `loft_showf<suffix>`,
     /// framed by the `complex` flag of the type the caller renders (a variant's fields are
     /// framed by its enum's).
     fn fields_fn(&self, out: &mut String, tp: u16, fields: &[Field], chains: bool) {
@@ -271,7 +271,8 @@ impl Cx<'_> {
             .collect();
         let _ = writeln!(
             out,
-            "static void loft_showf{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{"
+            "static void loft_showf{}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{",
+            self.table_suffix(tp)
         );
         let _ = writeln!(
             out,
@@ -349,9 +350,10 @@ impl Cx<'_> {
         };
         let t = &self.stores.types[tp as usize];
         let complex = i32::from(t.is_complex());
+        let fx = self.table_suffix(tp);
         match &t.parts {
             Parts::Struct(_) => {
-                let _ = writeln!(out, "    loft_showf{tp}(cx, s, r, fmt, ind, {complex});");
+                let _ = writeln!(out, "    loft_showf{fx}(cx, s, r, fmt, ind, {complex});");
             }
             // `@FR-F-Render` — a variant held as itself is named as its enum names it, `V {…}`.
             Parts::EnumValue(..) => {
@@ -359,7 +361,7 @@ impl Cx<'_> {
                 let named = c_string(&format!("{} ", t.name));
                 let _ = writeln!(
                     out,
-                    "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else {{ loft_push_cstr(cx, s, {named}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); }}"
+                    "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{fx}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else {{ loft_push_cstr(cx, s, {named}); loft_showf{fx}(cx, s, r, fmt, ind, {complex}); }}"
                 );
             }
             Parts::Enum(values) => self.enum_body(out, &t.name, values, complex, brace),
@@ -513,14 +515,15 @@ impl Cx<'_> {
                 Some(Parts::EnumValue(..))
             );
             let json_open = c_string(&format!("{{\"{name}\":"));
+            let vx = self.table_suffix(*vtp);
             let body = if payload {
-                format!("loft_showf{vtp}(cx, s, r, fmt, ind, {complex});")
+                format!("loft_showf{vx}(cx, s, r, fmt, ind, {complex});")
             } else {
                 "loft_push(cx, s, \"{}\", 2);".into()
             };
             let plain = if payload {
                 format!(
-                    " loft_push_char(cx, s, ' '); loft_showf{vtp}(cx, s, r, fmt, ind, {complex});"
+                    " loft_push_char(cx, s, ' '); loft_showf{vx}(cx, s, r, fmt, ind, {complex});"
                 )
             } else {
                 String::new()
