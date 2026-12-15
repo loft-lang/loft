@@ -26,7 +26,8 @@ Decided 2026-04-17 — [record](DESIGN_DECISIONS-history.md#c62--no-type-annotat
 
 **Decision.** A `fn` definition inside a function or block is refused (`'fn' definitions must be
 at file scope, not inside a function or block`); a local helper is a lambda,
-`let helper = fn(x: integer) -> integer { x * 2 };`.  **Why.** A nested `fn` either captures
+`let helper = fn(x: integer) -> integer { x * 2 };`.  An `operator` is a method of its type and
+is refused the same way.  **Why.** A nested `fn` either captures
 (closures under a second syntax) or does not (surprising against every mainstream language);
 both are sugar with no capability closures lack.
 

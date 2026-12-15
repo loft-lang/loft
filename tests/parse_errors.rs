@@ -2511,6 +2511,19 @@ fn p85c_named_fn_inside_fn_emits_diagnostic() {
     );
 }
 
+/// @C63 — an `operator` is a method of its type and is defined at file scope as a `fn` is; one
+/// inside a body is refused by name rather than as a syntax error (`Expect token ;`).
+#[test]
+fn c63_operator_inside_fn_emits_diagnostic() {
+    code!(
+        "struct T { x: integer }\nfn test() {\n  operator plus(self: T, o: T) -> T { o }\n  x = 5;\n}"
+    )
+    .error(
+        "'operator' definitions must be at file scope, not inside a function or block \
+         at c63_operator_inside_fn_emits_diagnostic:3:3",
+    );
+}
+
 #[test]
 fn c61_nested_same_name_loop_rejected() {
     // C61: nested `for i { for i { } }` silently aliases the outer
