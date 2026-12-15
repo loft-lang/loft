@@ -664,6 +664,19 @@ pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   }
 }
 
+// `Parser::fresh_call_record`: the record a call to user function `fd` answers fresh — present or
+// absent, its deps naming no parameter, at most the callee's hidden return buffer; -1 otherwise.
+fn fresh_call_record(e: el::El, fd: integer) -> integer {
+  if starts_with(el::def(e, fd).name, "Op") {
+    return -1;
+  }
+  buf = binds::hidden_return_buffer_attr(el::def(e, fd)) ?? -1;
+  match el_types::base(el::def(e, fd).returned[0] ?? ir::TyVoid) {
+    TyReference { n, dep } => if buffer_only(dep, buf) { n } else { -1 },
+    _ => -1
+  }
+}
+
 // Every dep of a call's result names `buf`, the callee's hidden return buffer: none borrows a
 // parameter (`call_member_view`).
 fn buffer_only(dep: vector<integer>, buf: integer) -> boolean {
@@ -691,18 +704,36 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
         return null;
       }
       match el_ir::unspan(pargs[0]) {
+        // A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block's temp becomes the
+        // holder, so the record lives until the holder's end; the absence test still runs first.
+        NdBlock { block: nb } => {
+          ops = nb[0]!.operators;
+          if nb[0]!.name != "ncr" || len(ops) != 3 {
+            return null;
+          }
+          tmp = match el_ir::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+          tail = match el_ir::unspan(ops[2]!) { NdVar { n } => n, _ => -2 };
+          rec = match el_ir::unspan(ops[0]!) { NdSet { inner } => match el_ir::unspan(inner) { NdCall { def_nr: nfd } => fresh_call_record(e, nfd), _ => -1 }, _ => -1 };
+          if tmp < 0 || tmp != tail || rec < 0 {
+            return null;
+          }
+          holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
+          el_vars::mark_inline(vars, holder, "call_member_view");
+          tp = ir::TyReference { n: d, dep: [holder] };
+          na = [rename_var(pargs[0], tmp, holder)] + pargs[1..];
+          return ex(el_ir::v_block([ir::NdCall { def_nr: pd, args: na }], tp, "inline ref view"), tp);
+        },
         NdCall { def_nr: fd } => {
           call_tp = el::def(e, fd).returned[0] ?? ir::TyVoid;
-          // A fresh record: its deps name no parameter, at most the callee's hidden return
-          // buffer, which a returned local is delivered through — the caller's own store.
-          buf = binds::hidden_return_buffer_attr(el::def(e, fd)) ?? -1;
-          fresh = match call_tp { TyReference { dep } => buffer_only(dep, buf), _ => false };
-          if starts_with(el::def(e, fd).name, "Op") || !fresh {
+          // A `-> S?` read without `!` keeps the copy: a view would project out of a record
+          // that may not exist.
+          rec = if call_tp is TyOptional { -1 } else { fresh_call_record(e, fd) };
+          if rec < 0 {
             return null;
           }
           // The holder owns the record, so it carries no deps; a pass-2 site, its name an
           // owner's, so the bind adopts the store the callee minted.
-          holder = el_vars::work_ref_p2(vars, match call_tp { TyReference { n } => ir::TyReference { n: n, dep: [] }, _ => call_tp });
+          holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
           el_vars::mark_inline(vars, holder, "call_member_view");
           tp = ir::TyReference { n: d, dep: [holder] };
           na = [ir::NdVar { n: holder }] + pargs[1..];
