@@ -61,6 +61,16 @@ carries every clause, loft#2698's temp-held view and loft#2737's owned-join chai
 `??`, the rebind clearing, the return leg), which it had lacked, with it.  Guard:
 `H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind`.
 
+*Found by the store records at the PR (2026-12-15).*  A subject the join's test reads as null
+may still hold a store: a null element or field copied out of a container is returned as a
+live record whose tag says null.  The default arm ran, the subject temp was reset behind the
+bind, and that record had no owner: one leaked record per pass on both backends (a callee
+answering `v[0]` of a `vector<Sh?>`).  The default arm of a moved join now releases its
+subject first (`scopes::scan_set::release_moved_subject_on_default`, ported in
+`scope_scan.loft`; `LOFT_NO_MOVED_JOIN_DEFAULT_FREE=1` leaves the arm as it was), a no-op for a
+true null.  The records already report the leak with the release off.  Guard:
+`H-Move/a-join-bind-whose-default-runs-releases-the-store-its-subject-answered`.
+
 ## Found by the sequence gate's baseline (2026-12-14) — three chokepoints
 
 - **A loop's `??` rebind after a sibling loop's bind** (903dfe939e): `loop_coalesce_locals`
