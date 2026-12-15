@@ -156,6 +156,13 @@ pub struct PrivateImport {
   pub nr: integer
 }
 
+// A definition a second import wanted to bind under `key` (`note_ambiguity`).  A type of its
+// own: a second collection of `PrivateImport` in `El` would share `private`'s records.
+pub struct RivalImport {
+  pub key: text,
+  pub nr: integer
+}
+
 // One name of a selective import, bound under `bind` (`use lib::name as bind`).
 pub struct ImportName {
   pub name: text,
@@ -416,7 +423,7 @@ pub struct El {
   pub name_only: vector<integer>,
   // loft#788 (`Data::ambiguous`, `Parser::ambiguity_reported`): per `"{into}\t{name}"` the
   // definitions a second import wanted to bind there too, and the names already refused.
-  pub ambiguous: vector<PrivateImport>,
+  pub ambiguous: vector<RivalImport>,
   pub ambiguity_reported: vector<text>,
   // The keys `type_of` met this pass, judged for their type at the pass's end (`el_keys`).
   pub key_checks: vector<KeyCheck>,
@@ -1259,7 +1266,7 @@ fn note_ambiguity(el: El, name: text, into: integer, d: integer) {
       return;
     }
   }
-  el.ambiguous += [PrivateImport { key: k, nr: d }];
+  el.ambiguous += [RivalImport { key: k, nr: d }];
 }
 
 // port: ambiguous_with — the definitions a bare `name` could ALSO have meant in the
@@ -1289,7 +1296,11 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
 // `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
 pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stub: boolean = false) {
   for n in importable_names(el, lib, into) {
-    note_ambiguity(el, n.key, into, n.nr);
+    // Rebinding over a forward stub (`Data::import_all_overwrite`) is no second import:
+    // what it replaces declares nothing, so no rival is noted.
+    if !over_stub {
+      note_ambiguity(el, n.key, into, n.nr);
+    }
     bind_import(el, n.key, into, n.nr, public, over_stub: over_stub);
   }
 }
@@ -1347,15 +1358,21 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     return false;
   }
   for m in methods {
-    note_ambiguity(el, m.key, into, m.nr);
+    if !over_stub {
+      note_ambiguity(el, m.key, into, m.nr);
+    }
     bind_import(el, m.key, into, m.nr, public, over_stub: over_stub);
   }
   if found_plain >= 0 {
-    note_ambiguity(el, bind, into, found_plain);
+    if !over_stub {
+      note_ambiguity(el, bind, into, found_plain);
+    }
     bind_import(el, bind, into, found_plain, public, over_stub: over_stub);
   }
   if found_fn >= 0 {
-    note_ambiguity(el, "n_{bind}", into, found_fn);
+    if !over_stub {
+      note_ambiguity(el, "n_{bind}", into, found_fn);
+    }
     bind_import(el, "n_{bind}", into, found_fn, public, over_stub: over_stub);
   }
   true
