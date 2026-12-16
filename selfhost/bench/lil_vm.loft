@@ -501,6 +501,7 @@ fn run_pure_closed(closed_path: text, prog_path: text, user_args: vector<text>) 
   crt::set_store_limit(slim);
   crt::enter_source_dir(anchor_dir, !b!.cwd);
   s = state::new_state(img, 1 << 16);
+  fill_run::install_overrides(b!, s);
   log_cfg = debug_log::from_env();
   ok = if log_cfg.active {
     dbg_st = bgen_image::stream_debug(b!, img.natives, true);
@@ -536,6 +537,7 @@ fn run_legacy(run_path: text, closed_path: text) {
   bgen_image::install(b!, img!, nats, st);
   crt::fs_anchor(false);
   s = state::new_state(img!, 1 << 16);
+  fill_run::install_overrides(b!, s);
   ok = fill_run::run_main(img!, s);
   if !ok {
     eprintln("stopped: {s.fault}");

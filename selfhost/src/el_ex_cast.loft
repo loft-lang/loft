@@ -191,7 +191,8 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   // `convert`'s candidate for `S as T` before any built-in cast; `x as text` calls `operator
   // to_text` with `""` when the type declares the spec-taking form.  The cast is the call, typed
   // as the call answers (`@FR-Op-Result`): a struct the conversion built is not a view of `x`.
-  uc = user_conversion(e, x.tp, to);
+  as_text_cast = el_types::base(to) is TyText && !(el_types::base(el_types::peel_link(x.tp)) is TyText) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyNever) && !(el_types::base(x.tp) is TyNull);
+  uc = if as_text_cast { -1 } else { user_conversion(e, x.tp, to) };
   if uc >= 0 {
     uc_vis = len([for uca in el::def(e, uc).attributes if !uca.hidden { 1 }]);
     uc_args = if uc_vis == 2 { [x.code, ir::NdText { s: "" }] } else { [x.code] };
@@ -200,7 +201,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
     if ucr != null {
       return ucr!;
     }
-  } else if (!el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to)) && !(el_types::base(el_types::peel_link(x.tp)) is TyText && el_types::base(to) is TyText) {
+  } else if !as_text_cast && (!el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to)) && !(el_types::base(el_types::peel_link(x.tp)) is TyText && el_types::base(to) is TyText) {
     cname_op = el_op_def::conversion_name(e, el_types::base(to));
     if cname_op != "" {
       plain_fn = el_ex_member::find_fn(e, "to_{cname_op}", el_types::base(el_types::peel_link(x.tp)));
@@ -607,11 +608,11 @@ pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   utp = el_types::peel_link(ux.tp);
   w = el_vars::work_text(vars);
   wt = ir::TyText { dep: [w] };
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
+  el_ex_format::append_data(e, vars, ops, w, ux.code, utp);
   if e.first_pass {
     return ex(ir::NdNull, wt);
   }
-  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
-  el_ex_format::append_data(e, vars, ops, w, ux.code, utp);
   ops += [ir::NdVar { n: w }];
   ex(el_ir::v_block(ops, wt, "Formatted string"), wt)
 }

@@ -844,12 +844,42 @@ fn arm_returns(branch: ir::Node) -> boolean {
   k >= 0 && (scope_fn::unspan(ops[k]!) is NdReturn)
 }
 
+// `@FR-P-Cap-View` — a pattern with a nested sub-pattern binds its captures inside the `if`
+// condition, and the arm reads them as views of the subject's place.
+fn collect_guard_captures(f: ir::Function, node: ir::Node, out: &vector<ir::Node>) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var: p, inner: rhs } => {
+      if scope_fn::is_pattern_capture(f, p) && !(scope_fn::unspan(rhs) is NdNull) {
+        out += [u];
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    collect_guard_captures(f, ch, out);
+  }
+}
+
+fn open_guard_captures(w: VW, b: ir::Bundle, cond: ir::Node) {
+  if env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") != null {
+    return;
+  }
+  guard_binds: vector<ir::Node> = [];
+  collect_guard_captures(w.f, cond, guard_binds);
+  for bind in guard_binds {
+    note_binding_depth(w, bind);
+    record_target(w, b, bind);
+  }
+}
+
 // Each arm from the state before the `if`.
 fn walk_if_ids(w: VW, b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, uid: scope_link_reaim::IdTree) {
   outer_tail = w.wb.in_set_tail;
   w.wb.in_set_tail = false;
   leaf_id(w, b, cond, -1);
   w.wb.in_set_tail = outer_tail;
+  open_guard_captures(w, b, cond);
   before = snap(w);
   binds_before = if w.reaim.on { scope_link_reaim::clone_binds(w.reaim.binds) } else { [] };
   t_binds: vector<scope_link_reaim::BindEntry> = [];
@@ -1029,7 +1059,11 @@ fn shake_here(w: VW, c: integer, f: integer, min: integer, reassigned: boolean, 
   rem_sig = if w.cause == RESHAPED && w.via < 0 { lookup_rem_key(w.rem_keys, c, f) } else { "" };
   for e in w.open {
     // `names_container_itself`: a binding of the container itself is not inside it.
-    if w.vlink[e.view]! && w.wc_c[e.view]! == c || !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
+    if w.vlink[e.view]! {
+      if w.wc_c[e.view]! == c {
+        continue;
+      }
+    } else if !reassigned && w.wc_c[e.view]! == c && w.wc_f[e.view]! == f {
       continue;
     }
     if rem_sig != "" && in_range(w, e.view) {
@@ -1156,7 +1190,8 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
     }
     outer = if use_step { w.step_c[0]! } else { w.open[k]!.c };
     outer_field = if use_step { w.step_f[0]! } else { w.open[k]!.f };
-    if outer == c || scope_fn::is_compiler_generated(w.f, outer) {
+    through_capture = scope_fn::is_pattern_capture(w.f, outer) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
+    if outer == c || (scope_fn::is_compiler_generated(w.f, outer) && !through_capture) {
       return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
     if w.maybe_own[c] ?? false {
@@ -3389,7 +3424,8 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
   // `@FR-B-Copy` — a TUPLE the lowering made for the author's own (a destructure's copy, a
   // parameter's shadow): a member read off it is the author's projection (loft#2880).
   made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
-  if scope_fn::is_compiler_generated(f, c) && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
+  through_cap = scope_fn::is_pattern_capture(f, c) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
+  if scope_fn::is_compiler_generated(f, c) && !through_cap && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {

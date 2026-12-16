@@ -495,16 +495,18 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       if op#index < 2 {
         continue;
       }
-      match op {
-        NdCall { def_nr: pd, args: pa } => {
-          if el::def(e, pd).name == "OpSetChildRec" && len(pa) == 3 && el_ir::unspan(pa[1]) == ir::NdVar { n: v } && place_root(e, el_ir::unspan(pa[0])) == v {
-            own_child = op#index;
-          } else if starts_with(el::def(e, pd).name, "OpSet") && len(pa) >= 3 && el_ir::unspan(pa[0]) == ir::NdVar { n: v } && el_ir::reads_var(pa[-1], v) {
-            other_reads += [op#index];
-          }
-        },
-        _ => {}
-      }
+        match op {
+          NdCall { def_nr: pd, args: pa } => {
+            if el::def(e, pd).name == "OpSetChildRec" && len(pa) == 3 && el_ir::unspan(pa[1]) == ir::NdVar { n: v } && place_root(e, el_ir::unspan(pa[0])) == v {
+              own_child = op#index;
+            } else if el::def(e, pd).name == "OpSetChildRec" && len(pa) == 3 && place_root(e, el_ir::unspan(pa[0])) == v && el_ir::reads_var(pa[1], v) {
+              other_reads += [op#index];
+            } else if starts_with(el::def(e, pd).name, "OpSet") && el::def(e, pd).name != "OpSetChildRec" && len(pa) >= 3 && el_ir::unspan(pa[0]) == ir::NdVar { n: v } && el_ir::reads_var(pa[-1], v) {
+              other_reads += [op#index];
+            }
+          },
+          _ => {}
+        }
     }
     if own_child >= 0 {
       am = vars.work_ref;
@@ -563,7 +565,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             prj_root = if cvw < 0 { place_root(e, el_ir::unspan(args[0])) } else { -1 };
             prj_kt = match el_ir::unspan(args[2]) { NdInt { n: pkn } => pkn, _ => -1 };
             prj_def = -1;
-            if prj_root >= 0 && prj_root != v && viewers.contains(prj_root) && prj_kt >= 0 && match el_ir::unspan(args[0]) { NdCall { def_nr: pgd } => el::def(e, pgd).name == "OpGetField", _ => false } {
+            if prj_root >= 0 && viewers.contains(prj_root) && prj_kt >= 0 && match el_ir::unspan(args[0]) { NdCall { def_nr: pgd } => projection_op(el::def(e, pgd).name), _ => false } {
               for pdd in e.b.data.definitions {
                 if prj_def < 0 && pdd.known_type == prj_kt && pdd.def_type == el::DT_STRUCT {
                   prj_def = pdd#index;
@@ -575,7 +577,15 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               el_vars::set_var_type(vars, ptmp, ir::TyReference { n: prj_def, dep: [prj_root] });
               el_vars::set_skip_free(vars, ptmp, "parse_object_field");
               staged += [el_ir::v_set(ptmp, args[0]!)];
-              ops[op#index] = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: ptmp }, args[1]!, args[2]!] };
+              if env_variable("LOFT_NO_PART_READ_COPY") == null {
+                pown = el_vars::work_ref(vars, ir::TyReference { n: prj_def, dep: [] });
+                el_vars::set_var_type(vars, pown, ir::TyReference { n: prj_def, dep: [] });
+                vars.work_refs = [for wr in vars.work_refs if wr != pown { wr }];
+                staged += [el_ir::v_set(pown, ir::NdVar { n: ptmp })];
+                ops[op#index] = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: pown }, args[1]!, args[2]!] };
+              } else {
+                ops[op#index] = ir::NdCall { def_nr: def_nr, args: [ir::NdVar { n: ptmp }, args[1]!, args[2]!] };
+              }
             }
             if cvw >= 0 && cvw != v && viewers.contains(cvw) {
               cvt = el_types::with_deps(el_types::without_deps(el_types::base(el_vars::tp(vars, cvw))), [cvw]);
@@ -614,9 +624,63 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               _ => {}
             }
           }
+          // `@FR-E-Record`, `@FR-B-Copy`: an out-of-line field of the rebuilt local whose value
+          // reads the local (or a viewer of it) — a child projection `a.right` / `d.left.left`, or
+          // a nested literal `Tree { key: d.key, … }` — is staged before `OpDatabase(v, kt)` resets
+          // `v`, and a child view is copied into an owned work-ref (`BindOrCopy`).
+          if el::def(e, def_nr).name == "OpSetChildRec" && len(args) == 3 && el_ir::unspan(args[1]) != ir::NdVar { n: v } && place_root(e, el_ir::unspan(args[0])) == v && !(defaults_at >= 0 && op#index >= defaults_at) {
+            creads = false;
+            for cw0 in viewers {
+              if el_ir::reads_var(args[1]!, cw0) {
+                creads = true;
+              }
+            }
+            if creads {
+              cval = el_ir::unspan(args[1]!);
+              ckt = match el_ir::unspan(args[2]!) { NdInt { n: ckn } => ckn, _ => -1 };
+              csd = -1;
+              if ckt >= 0 {
+                for cdd in e.b.data.definitions {
+                  if csd < 0 && cdd.known_type == ckt && (cdd.def_type == el::DT_STRUCT || cdd.def_type == el::DT_ENUM) {
+                    csd = cdd#index;
+                  }
+                }
+              }
+              if calls(e, cval, "OpRefFromChildRec") && csd >= 0 {
+                croot = place_root(e, cval);
+                cbase = if el::def(e, csd).def_type == el::DT_ENUM { ir::TyEnum { n: csd, is_ref: true, dep: if croot >= 0 { [croot] } else { [v] } } } else { ir::TyReference { n: csd, dep: if croot >= 0 { [croot] } else { [v] } } };
+                ctp = ir::TyOptional { inner: cbase };
+                ctmp = el_vars::work_ref(vars, ctp);
+                el_vars::set_var_type(vars, ctmp, ctp);
+                el_vars::set_skip_free(vars, ctmp, "parse_object_field");
+                staged += [el_ir::v_set(ctmp, args[1]!)];
+                if env_variable("LOFT_NO_PART_READ_COPY") == null {
+                  cown_tp = el_types::without_deps(ctp);
+                  cown = el_vars::work_ref(vars, cown_tp);
+                  el_vars::set_var_type(vars, cown, cown_tp);
+                  vars.work_refs = [for wr in vars.work_refs if wr != cown { wr }];
+                  staged += [el_ir::v_set(cown, ir::NdVar { n: ctmp })];
+                  ops[op#index] = ir::NdCall { def_nr: def_nr, args: [args[0]!, ir::NdVar { n: cown }, args[2]!] };
+                } else {
+                  ops[op#index] = ir::NdCall { def_nr: def_nr, args: [args[0]!, ir::NdVar { n: ctmp }, args[2]!] };
+                }
+              } else {
+                match cval {
+                  NdBlock { block: cbl } => if cbl[0].name == "Object" {
+                    cotp = el_types::without_deps(cbl[0].result[0] ?? (if csd >= 0 { ir::TyReference { n: csd, dep: [] } } else { ir::TyVoid }));
+                    cotmp = el_vars::work_ref(vars, cotp);
+                    el_vars::set_var_type(vars, cotmp, cotp);
+                    staged += [el_ir::v_set(cotmp, args[1]!)];
+                    ops[op#index] = ir::NdCall { def_nr: def_nr, args: [args[0]!, ir::NdVar { n: cotmp }, args[2]!] };
+                  },
+                  _ => {}
+                }
+              }
+            }
+          }
           // (An omitted field's default is replayed as it stands: `parse_object_field` stages
           // only what the literal writes.)
-          if starts_with(el::def(e, def_nr).name, "OpSet") && len(args) >= 3 && el_ir::unspan(args[0]) == ir::NdVar { n: v } && !(defaults_at >= 0 && op#index >= defaults_at) {
+          if starts_with(el::def(e, def_nr).name, "OpSet") && el::def(e, def_nr).name != "OpSetChildRec" && len(args) >= 3 && el_ir::unspan(args[0]) == ir::NdVar { n: v } && !(defaults_at >= 0 && op#index >= defaults_at) {
             reads = false;
             for w in viewers {
               if el_ir::reads_var(args[-1], w) {
@@ -2681,6 +2745,162 @@ pub fn link_word_push_item(e: el::El, vars: el_vars::Vars, vec_expr: ir::Node, l
 // gives its store away is copied in and that store freed (the type's 32768 bit).  A read of
 // another child (the move), a call answering a view of its argument (the write-back) and any
 // other value are refused by name.
+fn collect_field_roots(n: ir::Node, out: &vector<integer>) {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => if !out.contains(v) { out += [v]; },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    collect_field_roots(c, out);
+  }
+}
+
+fn names_tmp_non_value(n: ir::Node, tmp: integer) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: sv, inner: si } => if sv == tmp { return true; } else { return names_tmp_non_value(si, tmp); },
+    NdTupleGet { var: tv } => if tv == tmp { return true; },
+    NdTuplePut { var: pv, inner: pi } => if pv == tmp { return true; } else { return names_tmp_non_value(pi, tmp); },
+    NdVar { n: _ } => { return false; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if names_tmp_non_value(c, tmp) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::place_demote` (`@FR-R-Demote`): `h.next = Node { v: i, next: h.next }`
+// moves the displaced child into the new record (`OpDemoteRec`) when present, or allocates in place
+// (`OpChildRec`) when absent.
+fn place_demote(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, val: ir::Node) -> ir::Node? {
+  if e.first_pass || env_variable("LOFT_NO_DEMOTE") != null {
+    return null;
+  }
+  bl = match el_ir::unspan(val) { NdBlock { block } => block[0], _ => { return null; } };
+  n = len(bl.operators);
+  if n < 4 {
+    return null;
+  }
+  r = -1;
+  read_op = ir::NdNull;
+  match el_ir::unspan(bl.operators[0]!) {
+    NdSet { var: rv, inner: ri } => { r = rv; read_op = el_ir::unspan(ri); },
+    _ => { return null; }
+  }
+  if !calls(e, read_op, "OpRefFromChildRec") {
+    return null;
+  }
+  rarg0 = match read_op { NdCall { args: ra } => if len(ra) == 1 { el_ir::unspan(ra[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+  if rarg0 != el_ir::unspan(field) {
+    return null;
+  }
+  at_db = match el_ir::unspan(bl.operators[1]!) {
+    NdSet { inner: ni } => if el_ir::unspan(ni) is NdNull { 2 } else { 1 },
+    _ => 1
+  };
+  if at_db >= n - 1 {
+    return null;
+  }
+  tmp = -1;
+  lit_tp = -1;
+  match el_ir::unspan(bl.operators[at_db]!) {
+    NdCall { def_nr: dbd, args: dba } => if el::def(e, dbd).name == "OpDatabase" && len(dba) == 2 {
+      tmp = match el_ir::unspan(dba[0]!) { NdVar { n: tv } => tv, _ => -1 };
+      lit_tp = match el_ir::unspan(dba[1]!) { NdInt { n: tk } => tk, _ => -1 };
+    },
+    _ => {}
+  }
+  if tmp < 0 || lit_tp != kt {
+    return null;
+  }
+  if at_db == 2 && match el_ir::unspan(bl.operators[1]!) { NdSet { var: sv1 } => sv1 != tmp, _ => true } {
+    return null;
+  }
+  if el_ir::unspan(bl.operators[n - 1]!) != ir::NdVar { n: tmp } {
+    return null;
+  }
+  g_off = -1;
+  writes: vector<ir::Node> = [];
+  for wi in at_db + 1..n - 1 {
+    wop = el_ir::unspan(bl.operators[wi]!);
+    matched_child = false;
+    match wop {
+      NdCall { def_nr: scd, args: sca } => if el::def(e, scd).name == "OpSetChildRec" && len(sca) == 3 && el_ir::unspan(sca[1]!) == ir::NdVar { n: r } && g_off < 0 {
+        match el_ir::unspan(sca[0]!) {
+          NdCall { def_nr: gfd, args: gfa } => if el::def(e, gfd).name == "OpGetField" && len(gfa) >= 2 && el_ir::unspan(gfa[0]!) == ir::NdVar { n: tmp } {
+            off0 = match el_ir::unspan(gfa[1]!) { NdInt { n: ofn } => ofn, _ => -1 };
+            if off0 >= 0 {
+              g_off = off0;
+              matched_child = true;
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    if !matched_child {
+      writes += [wop];
+    }
+  }
+  if g_off < 0 {
+    return null;
+  }
+  roots: vector<integer> = [];
+  collect_field_roots(field, roots);
+  for wchk in writes {
+    if el_ir::reads_var(wchk, r) || names_tmp_non_value(wchk, tmp) {
+      return null;
+    }
+    for rv0 in roots {
+      if el_ir::reads_var(wchk, rv0) {
+        return null;
+      }
+    }
+  }
+  view_d = match el_types::base(el_vars::tp(vars, r)) { TyReference { n: vdn } => vdn, _ => -1 };
+  if view_d < 0 {
+    return null;
+  }
+  view_tp = ir::TyReference { n: view_d, dep: [] };
+  placed = el_vars::create_unique(vars, "demote_old", view_tp);
+  el_vars::set_defined(vars, placed);
+  el_vars::set_skip_free(vars, placed, "place_demote");
+  child = el_vars::create_unique(vars, "demote_child", view_tp);
+  el_vars::set_defined(vars, child);
+  el_vars::set_skip_free(vars, child, "place_demote");
+  fresh = el_vars::create_unique(vars, "demote_fresh", view_tp);
+  el_vars::set_defined(vars, fresh);
+  el_vars::set_skip_free(vars, fresh, "place_demote");
+  k = ir::NdInt { n: kt };
+  present_ops: vector<ir::Node> = if env_variable("LOFT_NO_DIRECT_DEMOTE") == null {
+    [el::cl(e, "OpDemoteRec", [ir::NdVar { n: r }, ir::NdInt { n: g_off }, k, ir::NdInt { n: 65535 }, ir::NdInt { n: 65535 }])]
+  } else {
+    [
+      el_ir::v_set(placed, el::cl(e, "OpPlaceRecord", [ir::NdVar { n: r }, k])),
+      el::cl(e, "OpMoveField", [ir::NdVar { n: r }, ir::NdVar { n: placed }, k]),
+      el_ir::v_set(child, el::cl(e, "OpChildRec", [el::cl(e, "OpGetField", [ir::NdVar { n: r }, ir::NdInt { n: g_off }, k]), k])),
+      el::cl(e, "OpMoveField", [ir::NdVar { n: placed }, ir::NdVar { n: child }, k]),
+      el::cl(e, "OpFreeRecordIn", [ir::NdVar { n: placed }, k])
+    ]
+  };
+  for pw in writes {
+    present_ops += [rename_var(pw, tmp, r)];
+  }
+  absent_ops: vector<ir::Node> = [el_ir::v_set(fresh, el::cl(e, "OpChildRec", [field, k]))];
+  for aw in writes {
+    absent_ops += [rename_var(aw, tmp, fresh)];
+  }
+  is_null = el::cl(e, "OpRefIsNull", [ir::NdVar { n: r }]);
+  el_ir::v_block([
+    bl.operators[0]!,
+    el_ir::v_if(is_null, el_ir::v_block(absent_ops, ir::TyVoid, "demote_place_fresh"), el_ir::v_block(present_ops, ir::TyVoid, "demote_place"))
+  ], ir::TyVoid, "demote_place_write")
+}
+
 #long "inherited"
 pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, sd: integer, fe: integer, init: boolean = false, owner_d: integer = -1, fname: text = "") -> ir::Node? {
   k = ir::NdInt { n: kt };
@@ -2694,19 +2914,60 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   literal = el_ex_base::literal_matches_struct(e, fe, sd) || (vl >= 0 && el::def(e, vl).parent == sd);
   saved_lp = vars.lit_place;
   saved_lr = vars.lit_root;
+  saved_ls = vars.lit_stage;
+  saved_ln = vars.lit_notes;
+  saved_ld = vars.lit_declined;
   saved_en = vars.expect_node;
   saved_ex = ex(ir::NdNull, vars.expect);
-  vars.lit_place = [];
-  vars.lit_root = -1;
+  froot_ol = if !init && literal && !e.first_pass && calls(e, field, "OpGetField") { place_root(e, field) } else { -1 };
+  arm_ol_place = froot_ol >= 0 && froot_ol < len(vars.vars) && !el_vars::is_compiler_generated(vars, froot_ol);
+  ol_rmark = vars.work_ref;
+  ol_rmark_p2 = vars.work_ref_p2;
+  vars.lit_place = if arm_ol_place { [el::cl(e, "OpRefFromChildRec", [field])] } else { [] };
+  vars.lit_root = if arm_ol_place { froot_ol } else { -1 };
+  if arm_ol_place {
+    vars.lit_stage = [];
+    vars.lit_notes = [];
+    vars.lit_declined = "";
+  }
   if sd >= 0 {
     vars.expect_node = fe;
     vars.expect = if el::def(e, sd).def_type == el::DT_ENUM { ir::TyEnum { n: sd, is_ref: true, dep: [] } } else { ir::TyReference { n: sd, dep: [] } };
   }
   x = el_ex_assign::expression(e, vars, fe);
+  ol_stage = if arm_ol_place { vars.lit_stage } else { [] };
+  ol_decl = if arm_ol_place { vars.lit_declined } else { "" };
+  if arm_ol_place && ol_decl != "" {
+    abandon_work_refs(vars, ol_rmark, ol_rmark_p2);
+    vars.lit_place = [];
+    vars.lit_root = -1;
+    vars.lit_stage = [];
+    vars.lit_notes = [];
+    vars.lit_declined = "";
+    if sd >= 0 {
+      vars.expect_node = fe;
+      vars.expect = if el::def(e, sd).def_type == el::DT_ENUM { ir::TyEnum { n: sd, is_ref: true, dep: [] } } else { ir::TyReference { n: sd, dep: [] } };
+    }
+    x = el_ex_assign::expression(e, vars, fe);
+    ol_stage = [];
+  }
   vars.expect_node = saved_en;
   vars.expect = saved_ex.tp;
   vars.lit_place = saved_lp;
   vars.lit_root = saved_lr;
+  if arm_ol_place {
+    vars.lit_stage = saved_ls;
+    vars.lit_notes = saved_ln;
+    vars.lit_declined = saved_ld;
+    if len(ol_stage) > 0 {
+      match el_ir::unspan(x.code) {
+        NdBlock { block: obl } => if obl[0].name == "Object" {
+          x = ex(el_ir::v_block(ol_stage + obl[0].operators, obl[0].result[0] ?? x.tp, "Object"), x.tp);
+        },
+        _ => {}
+      }
+    }
+  }
   from_tag = is_nullable_wrapper(e, x.tp);
   if from_tag {
     rt = read_through_tag(e, vars, x);
@@ -2747,6 +3008,32 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
           vars.lit_notes += [if nearest_root_field_off(e, spl, spr) < 0 { "{fname}:copied_first" } else { "{fname}:copy_staged" }];
         }
         return el::cl(e, "OpSetChildRec", [field, ir::NdVar { n: pw }, k]);
+      }
+    }
+    if init && same && len(vars.lit_place) == 1 && vars.lit_declined == "" {
+      spl2 = vars.lit_place[0]!;
+      spr2 = if vars.lit_root >= 0 { vars.lit_root } else { place_root(e, spl2) };
+      if spr2 >= 0 && literal_place_read(e, vars, x.code, spr2, spl2) {
+        if fname != "" {
+          vars.lit_notes += ["{fname}:staged"];
+        }
+        stmp = el_vars::work_ref(vars, x.tp);
+        _ = el_vars::change_var_type(e, vars, stmp, x.tp);
+        sview = match xc { NdCall { def_nr: spgd } => projection_op(el::def(e, spgd).name), _ => false } && (el_types::base(x.tp) is TyReference || el_types::struct_enum_def(el_types::base(x.tp)) >= 0);
+        if sview {
+          el_vars::set_skip_free(vars, stmp, "parse_object_field");
+        }
+        whole_pl = xc == el_ir::unspan(spl2);
+        vars.lit_stage += [el_ir::v_set(stmp, x.code)];
+        if sview && !whole_pl && env_variable("LOFT_NO_PART_READ_COPY") == null {
+          sown_tp = el_types::without_deps(x.tp);
+          sown = el_vars::work_ref(vars, sown_tp);
+          _ = el_vars::change_var_type(e, vars, sown, sown_tp);
+          vars.work_refs = [for wr in vars.work_refs if wr != sown { wr }];
+          vars.lit_stage += [el_ir::v_set(sown, ir::NdVar { n: stmp })];
+          return el::cl(e, "OpSetChildRec", [field, ir::NdVar { n: sown }, k]);
+        }
+        return el::cl(e, "OpSetChildRec", [field, ir::NdVar { n: stmp }, k]);
       }
     }
     // The record the field lies in, handed to its own child, is demoted into it
@@ -2790,7 +3077,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     }
     // `move_child`: a read of a child rooted at this field's own child (`t.left = t.left.right`)
     // installs that child's record by its number (`OpMoveChildRec`).
-    src = child_chain_of(e, vars, field, xc);
+    src = if init { null } else { child_chain_of(e, vars, field, xc) };
     if src != null {
       return el::cl(e, "OpMoveChildRec", [field, src!, k]);
     }
@@ -2804,6 +3091,12 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     }
     el::refuse(e, "an out-of-line field given a value that is no literal, local or fresh call of its record");
     return null;
+  }
+  if !init {
+    pd = place_demote(e, vars, field, kt, x.code);
+    if pd != null {
+      return pd;
+    }
   }
   bl = match el_ir::unspan(x.code) { NdBlock { block } => block[0], _ => { el::refuse(e, "an out-of-line field given a value that is no literal, local or fresh call of its record"); return null; } };
   w = match el_ir::unspan(el_ir::last(bl.operators)) { NdVar { n } => n, _ => -1 };
@@ -2825,6 +3118,34 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     }
   }
   if !plain {
+    if init && len(vars.lit_place) == 1 && vars.lit_declined == "" {
+      lspl = vars.lit_place[0]!;
+      lspr = if vars.lit_root >= 0 { vars.lit_root } else { place_root(e, lspl) };
+      if lspr >= 0 && literal_place_read(e, vars, x.code, lspr, lspl) {
+        if fname != "" {
+          vars.lit_notes += ["{fname}:staged"];
+        }
+        ltmp_tp = el_types::without_deps(x.tp);
+        ltmp = el_vars::work_ref(vars, ltmp_tp);
+        _ = el_vars::change_var_type(e, vars, ltmp, ltmp_tp);
+        vars.lit_stage += [el_ir::v_set(ltmp, x.code)];
+        return el::cl(e, "OpSetChildRec", [field, ir::NdVar { n: ltmp }, k]);
+      }
+    }
+    if init && len(vars.lit_place) == 0 {
+      lfroot = place_root(e, field);
+      if lfroot >= 0 && lfroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, lfroot) {
+        lreads = false;
+        for lvw in el_ex_copy::store_viewers(vars, lfroot) + [lfroot] {
+          if el_ir::reads_var(x.code, lvw) {
+            lreads = true;
+          }
+        }
+        if lreads {
+          return el::cl(e, "OpSetChildRec", [field, x.code, k]);
+        }
+      }
+    }
     return given_to_child(e, field, kt, x.code);
   }
   ops: vector<ir::Node> = [];

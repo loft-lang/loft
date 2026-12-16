@@ -1540,6 +1540,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     el_vars::set_defined(vars, own_out);
   }
   w = ir::NdVar { n: if own_out >= 0 { own_out } else { v } };
+  old_staged_len = len(staged);
   ls: vector<ir::Node> = if own_out >= 0 { literal_store(e, vars, own_out, r) } else { staged };
   // A local with no store takes one where its literal is built (`build_vector_list`'s
   // `vector_db`); a literal rebinding a local that has one mints its fresh store after the items
@@ -1671,6 +1672,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
       early_store = literal_store(e, vars, v, r);
     }
+    rec_reads_dest = false;
+    rec_write_idxs: vector<integer> = [];
     for it in order {
       // An item that is no literal (`build_vector_list`'s record arm): copied into its element.
       if it < 0 {
@@ -1678,6 +1681,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         if mixed_enum >= 0 {
           // A value of the enum is copied whole into the fresh element.
           mx = xs[it#index]!;
+          if el_ir::reads_var(mx.code, v) {
+            rec_reads_dest = true;
+          }
           // (A `null` item of a `vector<E?>` copies the null sentinel into its element.)
           mxn = mx.tp is TyNull || el_ir::unspan(mx.code) is NdNull || match el_ir::unspan(mx.code) { NdCall { def_nr: mnd, args: mna } => len(mna) == 0 && el::def(e, mnd).name == "OpNullRefSentinel", _ => false };
           if mxn && !e.first_pass {
@@ -1694,16 +1700,23 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             return refused_build();
           }
           mx_give = el_ex_link::gives_away_its_store(e, mx.code);
+          rec_write_idxs += [len(ls)];
           ls += [el::cl(e, "OpCopyRecord", [mx.code, at, ir::NdInt { n: el::def(e, mixed_enum).known_type + (if mx_give { 32768 } else { 0 }) + 16384 }])];
           ls += el_ex_link::disarm_copied_work_ref(e, vars, mx.code, mx_give);
           ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
           continue;
         }
+        if el_ir::reads_var(xs[it#index]!.code, v) {
+          rec_reads_dest = true;
+        }
         copy = el_ex_link::record_item_copy(e, vars, elm, rd, xs[it#index]!);
         if copy == null {
           return refused_build();
         }
-        ls += copy!;
+        for cop_node in copy! {
+          rec_write_idxs += [len(ls)];
+          ls += [cop_node];
+        }
         ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
       }
@@ -1773,10 +1786,29 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // `object_fields`' own header (a fresh record) is the element's `OpNewRecord` here.
       for op in fl! {
         if op#index >= 2 {
+          if el_ir::reads_var(op, v) {
+            rec_reads_dest = true;
+          }
+          rec_write_idxs += [len(ls)];
           ls += [op];
         }
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
+      linked_rec_any = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
+      srow_rec = el_ex_vector::append_row(e, in_t);
+      if linked_rec_any || srow_rec < 0 {
+        el::refuse(e, "a vector literal rebinding a local it reads");
+        return refused_build();
+      }
+      rsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+      el_vars::set_defined(vars, rsrc);
+      rsnap = literal_store(e, vars, rsrc, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: rsrc }, ir::NdVar { n: v }, ir::NdInt { n: srow_rec }])];
+      staged += rsnap;
+      for rwi in rec_write_idxs {
+        ls[rwi] = rename_reads(ls[rwi]!, v, rsrc);
+      }
     }
     xs = [];
   }
@@ -2087,7 +2119,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     ls += [el::cl(e, "OpAppendCopy", [w, rep_code!, ir::NdInt { n: rk }])];
   }
   if late_store {
-    ls = staged + (if fields_first && len(early_store) > 0 { early_store } else { literal_store(e, vars, v, r) }) + ls[len(staged)..];
+    ls = staged + (if fields_first && len(early_store) > 0 { early_store } else { literal_store(e, vars, v, r) }) + ls[old_staged_len..];
     if fresh_entry && elm >= 0 {
       el_vars::depend(vars, elm, el_types::deps(el_vars::tp(vars, v))[0] ?? v);
     }

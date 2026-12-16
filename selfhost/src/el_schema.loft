@@ -181,6 +181,12 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     }
   }
   record_reference_targets(e);
+  for ld in start_def..len(e.b.data.definitions) {
+    lkt = el::def(e, ld).known_type;
+    if lkt != NO_TYPE && element_is_link_word(e, ld) {
+      e.b.types[lkt].linked = true;
+    }
+  }
   finish(e);
 }
 

@@ -661,7 +661,14 @@ pub fn is_field_step(e: el::El, n: integer) -> boolean {
 // the chain is held only where its member owns a droppable (D-heap-3): copied, borrowing
 // nothing, so the site that consumes it owns the copy.
 pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
-  d = match x.tp { TyReference { n, dep } => if len(dep) == 0 { n } else { -1 }, _ => -1 };
+  lit_temp_member = env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null && match el_ir::unspan(x.code) {
+    NdCall { def_nr: lt_d, args: lt_a } => el::def(e, lt_d).name == "OpGetField" && len(lt_a) > 0 && match el_ir::unspan(lt_a[0]!) {
+      NdBlock { block: lt_bl } => lt_bl[0].name == "Object",
+      _ => false
+    },
+    _ => false
+  };
+  d = match x.tp { TyReference { n, dep } => if len(dep) == 0 || lit_temp_member { n } else { -1 }, _ => -1 };
   if d < 0 || x.code is NdVar {
     return x;
   }
@@ -669,7 +676,7 @@ pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
     NdCall { def_nr } => projection_op(el::def(e, def_nr).name) || el::def(e, def_nr).name == "OpGetDbRef",
     _ => false
   };
-  if !more && !(projection && el_types::owns_droppable(e, d, [])) {
+  if !more && !lit_temp_member && !(projection && el_types::owns_droppable(e, d, [])) {
     return x;
   }
   if more {
@@ -678,7 +685,7 @@ pub fn chain_hold(e: el::El, vars: el_vars::Vars, x: Ex, more: boolean) -> Ex {
       return v!;
     }
   }
-  w = el_vars::work_ref(vars, x.tp);
+  w = el_vars::work_ref(vars, el_types::without_deps(x.tp));
   el_vars::mark_inline(vars, w, "parse_part_inner");
   kt = el::def(e, d).known_type;
   if projection && kt != el::NO_TYPE {
@@ -720,9 +727,10 @@ pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 // of the member is elided together with the release a copy would make (`@FR-H-Elide`, the
 // read-through half of @PLN163 P6).
 pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integer) -> Ex? {
-  if !el_types::owns_droppable(e, d, []) {
+  if e.first_pass {
     return null;
   }
+  droppable = el_types::owns_droppable(e, d, []);
   match el_ir::unspan(proj) {
     NdCall { def_nr: pd, args: pargs } => {
       pn = el::def(e, pd).name;
@@ -730,7 +738,19 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
         return null;
       }
       match el_ir::unspan(pargs[0]) {
+        NdBlock { block: pbl } => {
+          lit_view_ok = if droppable { env_variable("LOFT_NO_LITERAL_MEMBER_VIEW") == null } else { env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null };
+          pdeps = match el_types::base(pbl[0].result[0] ?? ir::TyVoid) { TyReference { dep } => dep, _ => [] };
+          if pbl[0].name == "Object" && lit_view_ok && len(pdeps) > 0 {
+            ltp = ir::TyReference { n: d, dep: pdeps };
+            return ex(ir::NdCall { def_nr: pd, args: pargs }, ltp);
+          }
+          return null;
+        },
         NdCall { def_nr: fd } => {
+          if !droppable {
+            return null;
+          }
           call_tp = el::def(e, fd).returned[0] ?? ir::TyVoid;
           plain = match call_tp { TyReference { dep } => len(dep) == 0, _ => false };
           if starts_with(el::def(e, fd).name, "Op") || !plain {
