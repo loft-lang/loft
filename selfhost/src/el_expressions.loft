@@ -2073,6 +2073,16 @@ pub fn keyed_field_copy_out(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::
       return ir::NdInsert { items: items[..-1] + [r!] };
     },
     NdCall { def_nr, args: ka } => {
+      // A CAPTURE the lambda answers (`{ cap }` reads `OpGetDbRef(__closure, k)`, a field of a
+      // captured record `OpGetField` over it) is the closure's store, not the caller's argument:
+      // copied, so a call through the value answers a store the caller owns.
+      if capture_read_root(e, n) >= 0 {
+        ct = el_types::without_deps(el_types::base(t));
+        ckt = el_schema::keyed_type(e, ct);
+        ctmp = el_vars::create_unique(vars, "__blk_val", ct);
+        el_vars::set_defined(vars, ctmp);
+        return ir::NdInsert { items: [el_ir::v_set(ctmp, ir::NdNull), el::cl(e, "OpReplaceKeyed", [n, ir::NdVar { n: ctmp }, ir::NdInt { n: ckt }]), ir::NdVar { n: ctmp }] };
+      }
       if el::def(e, def_nr).name != "OpGetField" || len(ka) != 3 {
         return null;
       }
@@ -2090,6 +2100,26 @@ pub fn keyed_field_copy_out(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::
     _ => {}
   }
   null
+}
+
+// The closure variable, when `n` reads a capture of this lambda: `OpGetDbRef` or `OpGetField`
+// steps down to `__closure`; -1 for none.  `LOFT_NO_KEYED_CAPTURE_COPY=1` answers none.
+fn capture_read_root(e: el::El, n: ir::Node) -> integer {
+  if e.closure_var < 0 || env_variable("LOFT_NO_KEYED_CAPTURE_COPY") != null {
+    return -1;
+  }
+  capture_root_below(e, el_ir::unspan(n), false)
+}
+
+fn capture_root_below(e: el::El, n: ir::Node, stepped: boolean) -> integer {
+  match n {
+    NdVar { n: x } => if stepped && x == e.closure_var { x } else { -1 },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpGetDbRef" || nm == "OpGetField") && len(args) > 0 { capture_root_below(e, el_ir::unspan(args[0]!), true) } else { -1 }
+    },
+    _ => -1
+  }
 }
 
 // Does the syntax under `n` hold a `return` (not one inside a lambda)?

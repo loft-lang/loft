@@ -472,6 +472,24 @@ fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: 
     s.pending_join_witness = MAX;
     returned = peeled(r);
     opt = r is TyOptional;
+    // A KEYED answer has no run-time bind to decide adopt or copy, so the lift's free is guarded
+    // by witnesses, as the keyed `??` lift's is: it declines where the answer is an argument's
+    // store.  The arguments are every store the answer can share
+    // (`binds::value_call_signature`), so a complete set makes the free right on both arms.
+    if scope_fn::is_keyed(returned) {
+      wit = binds::value_call_witnesses(b, s.d_nr, defs, val);
+      if wit == null {
+        return null;
+      }
+      if len(wit!) > 0 {
+        s.pending_join_witness = wit![0]!;
+        s.pending_extra_witnesses.clear();
+        for x in wit![1..] {
+          s.pending_extra_witnesses += [x];
+        }
+      }
+      return reopt(opt, with_deps(returned, wit!));
+    }
     return match returned {
       TyReference { n } => reopt(opt, ir::TyReference { n: n, dep: [] }),
       TyEnum { n, is_ref } => if is_ref { reopt(opt, ir::TyEnum { n: n, is_ref: true, dep: [] }) } else { null },
@@ -495,7 +513,7 @@ fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: 
   join_lifts = record_return && is_named_join(o) && outer_call >= 0;
   blocks = callref_capture_blocks(s, b, val);
   collection_join = !record_return && is_named_join(o);
-  witnessed_lifts = !blocks && (record_return || collection_join) && binds::protectable_ref_args(b, defs, val).covers_all;
+  witnessed_lifts = !blocks && (record_return || collection_join) && binds::protectable_ref_args(b, s.d_nr, defs, val).covers_all;
   if blocks && !join_lifts {
     return null;
   }
@@ -710,6 +728,15 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
           add_base(bases, roots[0]!);
           continue;
         }
+      }
+      // A keyed answer of an unresolved value call (`f(b) ?? []`, `f` a parameter) is minted or
+      // an argument's: its arguments are its bases.
+      wit = binds::value_call_witnesses(b, s.d_nr, scope_scan::defs(s, b), a);
+      if wit != null {
+        for w in wit! {
+          add_base(bases, w);
+        }
+        continue;
       }
       return null;
     }
