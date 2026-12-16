@@ -32,9 +32,10 @@ SCENES = {
     "arms": "10 11",
     "arms-return": "11 12 15",
     "two-ifs": "21 9",
-    # (L-CapKeep) a fn-ref copied out of a struct field is a record of its own
-    "field-copy": "11 12 13 0",
-    "field-return": "11 12 11",
+    # (L-FieldCall): a closure read out of a struct field is called where it is read; kept
+    # in a local or returned, it is refused.  `refused: <text>` wants a refusal naming <text>.
+    "field-copy": "refused: can only be called where it is read",
+    "field-return": "refused: can only be called where it is read",
 }
 
 
@@ -127,7 +128,8 @@ def main():
     right, per = 0, {}
     for (kind, scene), (ans, note) in zip(todo, got):
         want = "silent" if mode == "records" else SCENES[scene]
-        ok = ans == want
+        ok = ans == want or (want.startswith("refused: ") and "rc=" in ans
+                             and want[len("refused: "):] in note)
         right += ok
         n, r = per.get(scene, (0, 0))
         per[scene] = (n + 1, r + ok)
