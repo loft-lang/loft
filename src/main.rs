@@ -9802,13 +9802,15 @@ fn main() {
         && dist_dir.is_none()
         && script_desugared.is_none()
         && c_driver::c_backend_selected())
-    .then(|| match per_file_build::prepare(&abs_file, &flag_lib_dirs) {
-        Ok(prepared) => prepared,
-        Err(why) => {
-            eprintln!("{why}");
-            std::process::exit(1);
-        }
-    });
+    .then(
+        || match per_file_build::prepare(&abs_file, &flag_lib_dirs) {
+            Ok(prepared) => prepared,
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1);
+            }
+        },
+    );
     if let Some(prepared) = &per_file {
         let hdr = prepared.hdr.to_string_lossy().to_string();
         loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
@@ -9998,8 +10000,7 @@ fn main() {
     if p.diagnostics.level() < Level::Error {
         let t = std::time::Instant::now();
         // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
-        if loft::per_file::write_dir().is_some()
-            || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
             loft::scopes::snapshot_parse_facts(&mut p.data, &p.database);
         }
@@ -10060,9 +10061,7 @@ fn main() {
     loft::use_analysis::dump_link_observability(&p.data);
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
-    if std::env::var_os("LOFT_CHECK_HEADERS").is_some()
-        || loft::per_file::write_dir().is_some()
-    {
+    if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
         for line in loft::headers::check_all(&p.data, &p.database) {
             eprintln!("{line}");
         }

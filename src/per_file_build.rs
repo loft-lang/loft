@@ -63,7 +63,7 @@ fn read_keys(path: &Path) -> Option<Keys> {
             keys.build = v.to_string();
         } else if let Some(v) = line.strip_prefix("@use ") {
             if let Some((l, p)) = v.split_once('\t') {
-                keys.uses.push((l.to_string(), p.to_string()));
+                keys.uses.push((l.to_string(), fa::plain_canonical_str(p)));
             }
         } else if let Some(v) = line.strip_prefix("@api ") {
             keys.api = v.to_string();
@@ -149,7 +149,9 @@ pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, 
     }
     libs.retain(|l| fa::exists(&l.path));
     let groups = ordered_groups(&libs);
-    let mut dirty: HashSet<usize> = (0..libs.len()).filter(|&i| !fresh(&hdr, &libs[i])).collect();
+    let mut dirty: HashSet<usize> = (0..libs.len())
+        .filter(|&i| !fresh(&hdr, &libs[i]))
+        .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let mut level_of: Vec<usize> = vec![0; groups.len()];
     let group_of: HashMap<usize, usize> = groups
@@ -191,7 +193,16 @@ pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, 
         let before: HashMap<usize, String> = jobs
             .iter()
             .flat_map(|&g| groups[g].iter())
-            .map(|&i| (i, libs[i].keys.as_ref().map(|k| k.api.clone()).unwrap_or_default()))
+            .map(|&i| {
+                (
+                    i,
+                    libs[i]
+                        .keys
+                        .as_ref()
+                        .map(|k| k.api.clone())
+                        .unwrap_or_default(),
+                )
+            })
             .collect();
         for &g in &jobs {
             for &i in &groups[g] {
@@ -211,7 +222,10 @@ pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, 
                     .collect();
                 handles
                     .into_iter()
-                    .map(|h| h.join().unwrap_or_else(|_| Err("a build thread panicked".into())))
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| Err("a build thread panicked".into()))
+                    })
                     .collect()
             });
             for r in results {
@@ -223,11 +237,18 @@ pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, 
         for (&i, old) in &before {
             let label = libs[i].label.clone();
             libs[i].keys = read_keys(&with_ext(&header_file(&hdr, &label), "keys"));
-            let new = libs[i].keys.as_ref().map(|k| k.api.clone()).unwrap_or_default();
+            let new = libs[i]
+                .keys
+                .as_ref()
+                .map(|k| k.api.clone())
+                .unwrap_or_default();
             if &new != old {
                 let path = libs[i].path.clone();
                 for (j, l) in libs.iter().enumerate() {
-                    if l.keys.as_ref().is_some_and(|k| k.uses.iter().any(|(_, p)| *p == path)) {
+                    if l.keys
+                        .as_ref()
+                        .is_some_and(|k| k.uses.iter().any(|(_, p)| *p == path))
+                    {
                         dirty.insert(j);
                     }
                 }
@@ -235,6 +256,12 @@ pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, 
         }
     }
     Ok(prepared)
+}
+
+/// `LOFT_TRACE_PER_FILE`: name each library front end the build runs and each unit it compiles
+/// (NATIVE.md § The per-file build).
+pub(crate) fn trace() -> bool {
+    std::env::var_os("LOFT_TRACE_PER_FILE").is_some()
 }
 
 fn with_ext(p: &Path, ext: &str) -> PathBuf {
@@ -248,12 +275,13 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
     if let Ok(text) = fa::read_to_string(state.join("main.uses")) {
         for line in text.lines() {
             if let Some((l, p)) = line.split_once('\t') {
-                named.insert(p.to_string(), l.to_string());
+                named.insert(fa::plain_canonical_str(p), l.to_string());
             }
         }
     }
     let mut seen: HashMap<String, Keys> = HashMap::new();
-    let mut todo: Vec<(String, String)> = named.iter().map(|(p, l)| (l.clone(), p.clone())).collect();
+    let mut todo: Vec<(String, String)> =
+        named.iter().map(|(p, l)| (l.clone(), p.clone())).collect();
     while let Some((label, path)) = todo.pop() {
         if seen.contains_key(&path) {
             continue;
@@ -335,8 +363,10 @@ fn run_job(
     fa::write(&root, text).map_err(|e| e.to_string())?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = loft::platform::process::Spawn::new(loft::platform::process::Program::os(&exe));
+    // The directories as the program's process holds them (`plain_canonical_str`): a library
+    // file is named by the same path in every process, or one file would be two.
     for d in lib_flags {
-        cmd.push_arg("--lib").push_arg(d);
+        cmd.push_arg("--lib").push_arg(fa::plain_canonical_str(d));
     }
     cmd.push_arg("--native-emit").push_arg(&out).push_arg(&root);
     cmd.push_env("LOFT_HEADERS", &prepared.hdr)
@@ -345,8 +375,14 @@ fn run_job(
         .push_env("LOFT_UNIT_USE", binds.join(";"))
         .push_env("LOFT_PER_FILE", "0")
         .push_env("LOFT_NO_CACHE", "1");
+    if trace() {
+        let names: Vec<&str> = members.iter().map(|m| m.path.as_str()).collect();
+        eprintln!("per-file: front end {}", names.join(" "));
+    }
     let start = std::time::Instant::now();
-    let ran = cmd.run(&[]).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let ran = cmd
+        .run(&[])
+        .map_err(|e| format!("{}: {e}", exe.display()))?;
     let ms = start.elapsed().as_millis() as u64;
     if !ran.status.success() {
         return Err(String::from_utf8_lossy(&ran.stderr).trim_end().to_string());
@@ -362,11 +398,16 @@ fn run_job(
         let Some(path) = name.strip_prefix("file ") else {
             continue;
         };
-        if Path::new(path) == root || body.contains(loft::c::SPLIT_PLACED) {
+        let path = fa::plain_canonical_str(path);
+        if Path::new(&path) == root || body.contains(loft::c::SPLIT_PLACED) {
             continue;
         }
-        store_unit(&prepared.units, path, &format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT))?;
-        stored.insert(path.to_string());
+        store_unit(
+            &prepared.units,
+            &path,
+            &format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT),
+        )?;
+        stored.insert(path);
     }
     let mut rows = Vec::new();
     for m in members {
@@ -408,7 +449,9 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
     let mut seed = String::new();
     if let Ok(entries) = fa::read_dir(&prepared.units) {
         for e in entries {
-            if let Ok(text) = fa::read_to_string(prepared.units.join(e.file_name().unwrap_or_default())) {
+            if let Ok(text) =
+                fa::read_to_string(prepared.units.join(e.file_name().unwrap_or_default()))
+            {
                 for line in text.lines().filter(|l| l.starts_with("extern const ")) {
                     seed.push_str(line);
                     seed.push('\n');
@@ -431,16 +474,18 @@ pub(crate) fn splice(
     prepared: &Prepared,
     abs_file: &str,
 ) -> Result<String, String> {
-    let placed: HashSet<&str> = data
+    let placed: HashSet<String> = data
         .placed_sources
         .iter()
         .filter_map(|&s| loft::headers::source_path(data, s))
+        .map(fa::plain_canonical_str)
         .collect();
     let mut head = Vec::new();
     let mut tail = Vec::new();
     for (name, body) in units_of(c) {
         let unit = format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT);
-        match name.strip_prefix("file ") {
+        let path = name.strip_prefix("file ").map(fa::plain_canonical_str);
+        match path.as_deref() {
             Some(path) if placed.contains(path) => {}
             Some(path) if path != abs_file && !body.contains(loft::c::SPLIT_PLACED) => {
                 store_unit(&prepared.units, path, &unit)?;
@@ -450,11 +495,15 @@ pub(crate) fn splice(
             _ => head.push(unit),
         }
     }
-    let mut paths: Vec<&str> = placed.into_iter().collect();
+    let mut paths: Vec<String> = placed.into_iter().collect();
     paths.sort_unstable();
-    for path in paths {
-        let text = fa::read_to_string(unit_file(&prepared.units, path))
-            .map_err(|_| format!("the per-file build has no unit of {path}; remove {} and build again", prepared.state.display()))?;
+    for path in &paths {
+        let text = fa::read_to_string(unit_file(&prepared.units, path)).map_err(|_| {
+            format!(
+                "the per-file build has no unit of {path}; remove {} and build again",
+                prepared.state.display()
+            )
+        })?;
         if !text.is_empty() {
             head.push(text);
         }
@@ -478,7 +527,10 @@ fn check_copies(units: &[String]) -> Result<(), String> {
         let Some(at) = unit.find(loft::c::COPY_MARK) else {
             continue;
         };
-        for copy in unit[at..].split(loft::c::COPY_MARK).filter(|c| !c.is_empty()) {
+        for copy in unit[at..]
+            .split(loft::c::COPY_MARK)
+            .filter(|c| !c.is_empty())
+        {
             let Some((f, text)) = copy.split_once("*/\n") else {
                 continue;
             };
@@ -504,6 +556,7 @@ fn record_program_uses(data: &Data, prepared: &Prepared) {
     let mut text = String::new();
     for s in data.uses_of(loft::data::MAIN_SOURCE) {
         if let Some(path) = loft::headers::source_path(data, s) {
+            let path = fa::plain_canonical_str(path);
             text.push_str(&format!("{}\t{path}\n", keys.of(data, s)));
         }
     }

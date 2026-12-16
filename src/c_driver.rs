@@ -1236,6 +1236,9 @@ fn split_build(
             }
         }
         let c = src_dir.join(format!("u-{key}.c"));
+        if crate::per_file_build::trace() {
+            eprintln!("per-file: compile {file}");
+        }
         fa::write(&c, body)?;
         scratch.push(c.clone());
         jobs.push(SplitJob {
