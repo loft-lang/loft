@@ -1,0 +1,6 @@
+// @PLN236 P13 — a route round a refusal that holds (p13-cannot-claims.md § Routes).
+// VP-R1 — a parameter assigned inside a closure.  Accepted today, as LOFT_LITERALS.md § Capture rules
+// says (the parameter is copied into a hidden local).  Expires with VP-R9 (ruled, not built).
+fn f(msg: text) -> text { g = fn() { msg = "x"; }; g(); msg }
+fn main() { println(f("hi")); }
+// EXPECT: x
