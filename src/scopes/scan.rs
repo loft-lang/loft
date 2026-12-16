@@ -699,6 +699,33 @@ impl Scopes<'_> {
                         }
                     }
                 }
+                // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms
+                // (a `match` arm, a `??` arm the return's copy-out reached: the block's type
+                // names the copy, `Parser::keyed_field_leaves_copy_out`) hands that copy up to
+                // the frame.  Homed at the function body scope as a text tail is above, its
+                // release is the frame's exit, not this block's.
+                // `LOFT_NO_KEYED_TAIL_HOME=1` leaves it in the block.
+                if hoisted_ref.is_none()
+                    && self.scope >= 1
+                    && crate::parser::vectors::is_keyed(bl.result.base())
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_TAIL_HOME").is_some())
+                {
+                    for d in bl.result.depend() {
+                        let v = *self.var_mapping.get(&d).unwrap_or(&d);
+                        if (v as usize) < function.count() as usize
+                            && !self.var_scope.contains_key(&v)
+                            && !function.is_argument(v)
+                            && !function.is_skip_free(v)
+                            && crate::parser::vectors::is_keyed(function.tp(v).base())
+                        {
+                            self.var_scope.insert(v, 1);
+                            self.var_order.push(v);
+                            // Null at the body's entry: an arm that does not run leaves its
+                            // copy unwritten, and the return's release reads it.
+                            self.entry_inits.push(v);
+                        }
+                    }
+                }
                 // The function body block (scope 0 → 1) with a non-void
                 // result needs is_return=true so frees land between the
                 // tail expression and the Return, not after it.
