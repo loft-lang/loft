@@ -8,7 +8,7 @@
 //! with no type yet: an empty vector grown through a field of a struct declared further down
 //! never learnt its element type.  So pass 1 walks the program twice.  The header sweep
 //! declares every item of every file — a function's signature is read and its body stepped
-//! over (`Lexer::skip_group`) — and the body sweep walks the same files in the same order,
+//! over (`Parser::skip_body`) — and the body sweep walks the same files in the same order,
 //! steps over every item that is not a function, and reads each function's body into the
 //! definition the header sweep made (`swept_fns`).  Pass 2 is unchanged.
 //!
@@ -16,7 +16,7 @@
 //! `LOFT_NO_HEADER_SWEEP=1` turns the sweep off, the first step of a bisect.
 
 use super::Parser;
-use crate::lexer::LexItem;
+use crate::lexer::{LexItem, Mode};
 use crate::lexer::Position;
 
 impl Parser {
@@ -94,33 +94,100 @@ impl Parser {
         true
     }
 
-    /// The body sweep is at an item that is not a function: the header sweep declared it,
-    /// so step over it — to its `;`, or past its first `{ … }`.  A constant's value may hold
-    /// a group, so a constant ends at its `;` only.
-    pub(super) fn step_over_item(&mut self) {
-        // A constant starts with `const` or its UPPER_CASE name; every other item with its
-        // keywords (`struct`, `value struct`, `enum`, `type`, `interface`, `capability`).
-        let constant = self.lexer.peek_token("const")
-            || matches!(&self.lexer.peek().has,
-                LexItem::Identifier(t) if t.starts_with(|c: char| c.is_ascii_uppercase()));
-        let block_item = !constant;
+    /// The header sweep read an item from `at` to `end`: the body sweep steps over it there.
+    pub(super) fn note_swept_item(&mut self, at: &Position) {
+        if self.sweeping_headers() {
+            let end = *self.lexer.peek_pos();
+            self.swept_items.insert(Self::sweep_key(at), (end.line, end.pos));
+        }
+    }
+
+    /// The body sweep is at an item that is not a function: the header sweep declared it, so
+    /// step to where its reading ended.  False when the header sweep read no item here.
+    pub(super) fn step_over_item(&mut self) -> bool {
+        let at = *self.lexer.peek_pos();
+        let Some(&end) = self.swept_items.get(&Self::sweep_key(&at)) else {
+            return false;
+        };
+        self.skip_tokens(Some(end));
+        true
+    }
+
+    /// Step over a function body: the group the next token opens.
+    pub(super) fn skip_body(&mut self) {
+        self.skip_tokens(None);
+    }
+
+    /// Step over tokens as the parse would read them: up to and including the closer of the
+    /// group the next token opens, or — given `to` — up to the token at that line and column.
+    ///
+    /// Brackets alone do not say where a body ends: a text with a hole hands the hole to the
+    /// parser, which reads it as code and hands the closing `}` back to resume the text.  So
+    /// this walks holes as [`Parser::peek_paren_value_apart`] does — a text that leaves a hole
+    /// open (its own, or a nested literal's) starts a hole at depth 0, a `:` there is a spec
+    /// ([`Parser::skip_format_spec_ahead`]), and a `}` there resumes the text.
+    fn skip_tokens(&mut self, to: Option<(u32, u32)>) {
+        let mut depth: i32 = 0;
+        // The depth to return to as each open hole closes.
+        let mut holes: Vec<i32> = Vec::new();
         loop {
-            match &self.lexer.peek().has {
+            match self.lexer.peek().has {
                 LexItem::None => return,
-                LexItem::Token(t) if *t == ";" => {
+                LexItem::CString(_) => {
+                    self.lexer.cont();
+                    if self.lexer.nested_hole_open() || self.lexer.mode() == Mode::Formatting {
+                        self.lexer.set_mode(Mode::Code);
+                        holes.push(depth);
+                        depth = 0;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+            if depth == 0
+                && let Some(&outer) = holes.last()
+            {
+                let closes = if self.lexer.peek_token(":") {
+                    self.skip_format_spec_ahead();
+                    true
+                } else {
+                    self.lexer.peek_token("}")
+                };
+                if closes {
+                    if self.lexer.peek_token("}") {
+                        self.lexer.set_mode(Mode::Formatting);
+                    }
+                    holes.pop();
+                    depth = outer;
+                    continue;
+                }
+            }
+            let outside = holes.is_empty();
+            if outside
+                && let Some(end) = to
+            {
+                let here = self.lexer.peek_pos();
+                if (here.line, here.pos) >= end {
+                    return;
+                }
+            }
+            if self.lexer.peek_token("(") || self.lexer.peek_token("[") || self.lexer.peek_token("{")
+            {
+                depth += 1;
+            } else if self.lexer.peek_token(")")
+                || self.lexer.peek_token("]")
+                || self.lexer.peek_token("}")
+            {
+                if depth == 0 && to.is_none() {
+                    return;
+                }
+                depth -= 1;
+                if depth == 0 && outside && to.is_none() {
                     self.lexer.cont();
                     return;
                 }
-                LexItem::Token(t) if matches!(*t, "{" | "(" | "[") => {
-                    let brace = *t == "{";
-                    self.lexer.skip_group();
-                    if brace && block_item {
-                        return;
-                    }
-                }
-                LexItem::Token(t) if matches!(*t, "}" | ")" | "]") => return,
-                _ => self.lexer.step(),
             }
+            self.lexer.cont();
         }
     }
 }

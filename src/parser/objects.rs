@@ -5046,7 +5046,7 @@ impl Parser {
     /// read in `Formatting` mode, which resumes it — or on the `}` itself when the width's
     /// code read it, for the caller to resume.  The one other reader of this grammar is
     /// that branch; this reads the same tokens and computes nothing.
-    fn skip_format_spec_ahead(&mut self) {
+    pub(super) fn skip_format_spec_ahead(&mut self) {
         self.lexer.set_mode(Mode::Formatting);
         self.lexer.cont();
         if let LexItem::Token(t) = self.lexer.peek().has.clone()

@@ -1709,6 +1709,9 @@ pub struct Parser {
     /// The function the header sweep declared for each `fn`, by the file, line and column of
     /// its keyword: the body sweep reads that body into it.
     swept_fns: HashMap<(String, u32, u32), u32>,
+    /// Where the header sweep's reading of each other item ended, by where it started: the
+    /// body sweep steps over the item to there.
+    swept_items: HashMap<(String, u32, u32), (u32, u32)>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -2645,6 +2648,7 @@ impl Parser {
             qualifier_reach: Vec::new(),
             header_sweep: 0,
             swept_fns: HashMap::new(),
+            swept_items: HashMap::new(),
             unresolved_names: 0,
             unresolved_types: 0,
             data,
@@ -4163,13 +4167,12 @@ impl Parser {
             {
                 self.test_mark = false;
                 self.routine_marks.clear();
-                let at = *self.lexer.peek_pos();
-                self.step_over_item();
-                if *self.lexer.peek_pos() == at {
+                if !self.step_over_item() {
                     break;
                 }
                 continue;
             }
+            let item_at = *self.lexer.peek_pos();
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -4183,6 +4186,7 @@ impl Parser {
             {
                 break;
             }
+            self.note_swept_item(&item_at);
             // @PLN244 — the same for a deviation marker.
             if !self.routine_marks.is_empty() {
                 let at = self.routine_marks_at.take().unwrap_or(mark_at);

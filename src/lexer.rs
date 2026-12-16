@@ -14,8 +14,6 @@ use std::io::Result as IoResult;
 use std::iter::Peekable;
 use std::rc::Rc;
 
-mod skip;
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     /// Expect code with spaces, line ends and remarks removed.
