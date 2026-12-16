@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); steps 3–4 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 designed (the owned parameter call); steps 4–5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -162,11 +162,38 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    separate run-time decider, and are not on M11's path; M11's path is the vector answer typed
    owned at the call through a value, measured by B falling to 0.
 
-3. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
+3. **A call through a fn-typed PARAMETER is typed owned** (design, before code).  The site
+   is `@FR-O-Opaque` (`Parser` CallRef typing, `src/parser/control.rs`): today a heap answer of
+   a call through a fn-typed parameter borrows every heap argument, because the fn type cannot
+   say whether the target hands one back.  That reading is what leaves the call site's buffer
+   to M11's hand-up (the B effect above).  Typed owned, the bind owns the buffer and frees it,
+   and B has nothing left to free.
+   *The premise, and why a census cannot carry it.*  Owned is right only if EVERY body that
+   can arrive through the parameter answers its buffer or a store it minted.  The borrowed
+   answers over the suite (`probes/p4s7/m11-borrowed-sentinel.patch`, positive control
+   `n_proj` with `LOFT_NO_VALUE_BODY=1`) are keyed lambdas and generic keyed accumulators, the
+   `-> &…` place returns (`n_rkid`, `n_child`, `n_first`, `n_pin`, `n_pe`…), and one lambda
+   answering a record ELEMENT of its vector parameter (`N-Road/1934`, `match p { [a, ..] => a }`,
+   which `value_mask` keeps: *the answered parameter is not a record*).  That lambda is called
+   through a local there; through a parameter, typed owned, its caller would free the vector's
+   store.  So the premise is made total at the value's creation, not counted:
+   - **keyed answers stay on the witness** (excluded from the flip by type; (a)–(d) above);
+   - **place returns stay borrowed** (`ConstParams::ret_ref`: the answer IS a place);
+   - **every other function made a value answers in its buffer.**  `value_mask`'s copy body
+     where its walk applies; where it does not (a kept lambda, an element read, a function
+     with a `&` parameter, a generic instance), a COPYING FORWARDER: a twin that calls the
+     origin and copies its answer into `__retbuf` (`OpCopyRecord` for a record, clear + append
+     for a vector), which is right whatever the origin answered, at the price of one copy per
+     call on exactly those bodies.
+   Measured by: the B sentinel at 0 over the suite, the matrix `1327`/`1323`/`1328`/`2001`
+   and `a1`–`a5` on both backends under `LOFT_POISON=1` and a 200-store ceiling, and a cell
+   where the element-read lambda goes through a `fn(…)` parameter (red today if typed owned
+   without the forwarder).
+4. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
    result is freed plainly.  Then M11's interpreter half goes, then the C half, the `par`
    workers with it, one commit each, each against the cells below.
-4. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
+5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
 ## Cells
