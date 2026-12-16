@@ -94,7 +94,21 @@ impl Parser {
                 .iter()
                 .any(|(v2, k)| v2 == v && *k == ParViolation::Param);
             let name = self.vars.name(*v).to_string();
-            if is_param {
+            let through = viol.iter().find_map(|(v2, k)| match k {
+                ParViolation::ClosureWrite(c) if v2 == v => Some(*c),
+                _ => None,
+            });
+            if let (false, Some(c)) = (is_param, through) {
+                let closure = self.vars.name(c).to_string();
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "cannot write or mutate enclosing-scope variable '{name}' inside a \
+                     parallel arm — the arm runs `{closure}`, a closure that writes it; an arm \
+                     runs in an isolated worker, so a parallel arm may only READ enclosing \
+                     state: call the closure before or after the block"
+                );
+            } else if is_param {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -166,6 +180,7 @@ impl Parser {
             // it is an enclosing parameter.
             Value::CallRef(v, args) => {
                 self.note_param(*v, encl, out);
+                self.note_closure_writes(*v, encl, out);
                 for a in args {
                     self.collect_parallel_violations(a, encl, out);
                 }
@@ -173,6 +188,7 @@ impl Parser {
             // Any reference to a var: flagged only if it is a captured parameter.
             Value::Var(v) | Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
                 self.note_param(*v, encl, out);
+                self.note_closure_writes(*v, encl, out);
             }
             Value::FnRef(_, v, _) => self.note_param(*v, encl, out),
             // Container recursion.
@@ -216,6 +232,37 @@ impl Parser {
         if Self::is_enclosing(v, encl) && self.is_user_var(v) {
             self.assert_enclosing_invariant(v);
             out.push((v, ParViolation::Mutation));
+        }
+    }
+
+    /// `@FR-C-Arms`, P17-R1 — a closure made outside the arm, called or handed on inside it,
+    /// writes the enclosing locals it captures and writes (a written capture is a link): each
+    /// is an enclosing write.  The lambdas are those whose closure record is the local's.
+    fn note_closure_writes(&self, v: u16, encl: &[bool], out: &mut Vec<(u16, ParViolation)>) {
+        if !Self::is_enclosing(v, encl) || !matches!(self.vars.tp(v).base(), Type::Function(..)) {
+            return;
+        }
+        let Some(cv) = self.vars.closure_var_of(v) else {
+            return;
+        };
+        let Type::Reference(rec, _) = self.vars.tp(cv).base() else {
+            return;
+        };
+        for (d, def) in self.data.definitions.iter().enumerate() {
+            if def.closure_record != *rec {
+                continue;
+            }
+            let Ok(d) = u32::try_from(d) else { continue };
+            for name in crate::scopes::closure_written_captures(&self.data, d) {
+                for w in 0..self.vars.count() {
+                    if self.vars.name(w) == name
+                        && Self::is_enclosing(w, encl)
+                        && self.is_user_var(w)
+                    {
+                        out.push((w, ParViolation::ClosureWrite(v)));
+                    }
+                }
+            }
         }
     }
 

@@ -373,6 +373,9 @@ pub(super) enum ParViolation {
     /// Writing or mutating an enclosing local — write is silently dropped
     /// (scalar/text) or crashes on the read-only store clone (heap).
     Mutation,
+    /// Calling or handing on a closure made outside the arm that writes this enclosing
+    /// local (the closure local's number) — the same write, made through the closure.
+    ClosureWrite(u16),
 }
 
 /// True for the IR ops that MUTATE their host — the var reachable from the
