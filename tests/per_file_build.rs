@@ -1,0 +1,157 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! @PLN249 B10d — the per-file build (`LOFT_PER_FILE=1`): a native program built file by
+//! file, each library file in a process of its own, linked from the units each wrote.  The
+//! guard edits one program step by step and checks, at each step, the answer against the one
+//! the program must give, and what the build ran again: which library front ends, which
+//! units it compiled (`LOFT_TRACE_PER_FILE`).
+
+use loft::file_access as fa;
+use std::path::{Path, PathBuf};
+
+fn scratch(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("loft-per-file-{name}-{}", std::process::id()))
+}
+
+/// One build: its answer, the library files whose front end it ran, the units it compiled.
+struct Step {
+    answer: String,
+    fronts: Vec<String>,
+    compiled: Vec<String>,
+}
+
+fn build(loft: &str, dir: &Path) -> Step {
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .arg("--native")
+        .arg("--lib")
+        .arg("lib")
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "the build failed: {err}");
+    let base = format!("{}/", fa::plain_canonical_str(&dir.to_string_lossy()));
+    let named = |prefix: &str| -> Vec<String> {
+        err.lines()
+            .filter_map(|l| l.strip_prefix(prefix))
+            .flat_map(|l| l.split(' ').map(|f| f.replace(&base, "")))
+            .collect()
+    };
+    Step {
+        answer: String::from_utf8_lossy(&run.stdout).trim_end().to_string(),
+        fronts: named("per-file: front end "),
+        compiled: named("per-file: compile "),
+    }
+}
+
+fn edit(dir: &Path, file: &str, from: &str, to: &str) {
+    let path = dir.join(file);
+    let text = fa::read_to_string(&path).expect("read a source");
+    assert!(text.contains(from), "{file} holds `{from}`");
+    // A source edited within the second its header was written in reads as older than it.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fa::write(&path, text.replace(from, to)).expect("write a source");
+}
+
+/// The answers are computed by hand: `x` is `ld::mk(3)` with `[7, 8]` added and formatted
+/// whole; `y`, a copy of it, has one element more; `ld::dup` copies a `Box` made with two
+/// elements and adds one (3); `ld::weight` doubles `g::sum` of `[1, 2, 3]` (12);
+/// `ld::cut("héllo")` takes characters 1 to 3 (`él`).
+/// Each step names what it must run again: a library body edit its file's front end and unit,
+/// a body edit of the program's file its unit only, an `@api` change the file and its users.
+/// The library's unit, once built alone, holds every `pub` function of it: `g::walk` calls
+/// through a function value no other file calls through, and `ld::dup` reads `Box`'s row of
+/// the type table, which the program's own file never does — both are the link unit's to
+/// define.
+#[test]
+fn a_per_file_build_runs_again_only_what_an_edit_moved() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("steps");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/g.loft",
+            "pub struct Def { pub name: text, pub code: vector<integer> }\n\n\
+             pub fn walk(xs: vector<integer>, f: fn(integer)) {\n  for x in xs {\n    f(x);\n  }\n}\n\n\
+             pub fn sum(d: Def) -> integer {\n  s = 0;\n  for x in d.code {\n    s += x;\n  }\n  s\n}\n",
+        ),
+        (
+            "lib/ld.loft",
+            "use g;\n\n\
+             pub struct Box {\n  pub n: integer,\n  pub ks: vector<integer> = [],\n  \
+             pub name: text = \"box{$.n}\"\n}\n\n\
+             pub fn mk(n: integer) -> Box {\n  Box { n: n }\n}\n\n\
+             pub fn dup(b: Box) -> Box {\n  c = b;\n  c.ks += [1];\n  c\n}\n\n\
+             pub fn weight(d: g::Def) -> integer {\n  g::sum(d) * 2\n}\n\n\
+             pub fn cut(t: text) -> text {\n  t.char_slice(1, 3)\n}\n",
+        ),
+        (
+            "main.loft",
+            "use g;\nuse ld;\n\n\
+             fn main() {\n  x = ld::mk(3);\n  x.ks += [7, 8];\n  y = x;\n  y.ks += [9];\n  \
+             two = ld::mk(2);\n  two.ks += [4, 5];\n  z = ld::dup(two);\n  \
+             d = g::Def { name: \"d\", code: [1, 2, 3] };\n  \
+             println(\"{x} {len(y.ks)} {len(z.ks)} {ld::weight(d)} {ld::cut(\\\"héllo\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let first = "{n:3,ks:[7,8],name:\"box3\"} 3 3 12";
+    let fresh = build(loft, &dir);
+    assert_eq!(fresh.answer, format!("{first} él"), "the whole build");
+    assert!(fresh.fronts.is_empty(), "a fresh state is one whole build");
+    let again = build(loft, &dir);
+    assert_eq!(again.answer, format!("{first} él"));
+    assert!(again.fronts.is_empty(), "nothing moved: {:?}", again.fronts);
+
+    edit(&dir, "lib/ld.loft", "t.char_slice(1, 3)", "t.char_slice(1, 4)");
+    let body = build(loft, &dir);
+    assert_eq!(body.answer, format!("{first} éll"), "a library body edit");
+    assert_eq!(body.fronts, ["lib/ld.loft"], "its file's front end alone");
+    assert!(
+        body.compiled.iter().all(|u| u == "lib/ld.loft" || u == "shared"),
+        "its unit, and no other file's: {:?}",
+        body.compiled
+    );
+
+    edit(
+        &dir,
+        "lib/g.loft",
+        "pub fn sum(",
+        "pub fn extra() -> integer {\n  5\n}\n\npub fn sum(",
+    );
+    let api = build(loft, &dir);
+    assert_eq!(api.answer, format!("{first} éll"), "an api edit");
+    assert_eq!(
+        api.fronts,
+        ["lib/g.loft", "lib/ld.loft"],
+        "the file, then the file that uses it"
+    );
+    let still = build(loft, &dir);
+    assert!(
+        still.fronts.is_empty() && still.compiled.is_empty(),
+        "the headers it wrote are current: {:?} {:?}",
+        still.fronts,
+        still.compiled
+    );
+
+    edit(&dir, "main.loft", "println(\"{x}", "println(\"={x}");
+    let own = build(loft, &dir);
+    assert_eq!(own.answer, format!("={first} éll"), "a body edit of the program");
+    assert!(own.fronts.is_empty(), "no library front end: {:?}", own.fronts);
+    assert_eq!(own.compiled, ["main.loft"], "its unit alone");
+
+    edit(&dir, "lib/ld.loft", "t.char_slice(1, 4)", "t.char_slice(1, 3)");
+    let back = build(loft, &dir);
+    assert_eq!(back.answer, format!("={first} él"));
+    assert_eq!(back.fronts, ["lib/ld.loft"]);
+    assert_eq!(back.compiled, ["lib/ld.loft"], "the link unit kept its text");
+    let _ = fa::remove_dir_all(&dir);
+}
