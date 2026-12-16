@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: a scalar match with no `_` returned into a declared `text` warns.
+fn name(n: integer) -> text { match n { 1 => "one", 2 => "two" } }
+fn main() { println(name(1)); }
+// EXPECT: warning: a nullable

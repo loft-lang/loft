@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: a bare name with a guard, `x if x > 10 => "big"`.
+fn size(n: integer) -> text { match n { x if x > 10 => "big", _ => "small" } }
+fn main() { println("{size(11)} {size(10)}"); }
+// EXPECT: big small

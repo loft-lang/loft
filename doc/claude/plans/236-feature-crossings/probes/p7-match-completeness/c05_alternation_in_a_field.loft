@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: an alternation inside a field: `Box { s: Circle { r } | Square { r }, n } => r + n`.
+enum S { Circle { r: integer }, Square { r: integer } }
+struct Bx { s: S, n: integer }
+fn add(b: Bx) -> integer { match b { Bx { s: Circle { r } | Square { r }, n } => r + n } }
+fn main() { println("{add(Bx { s: Square { r: 3 }, n: 4 })}"); }
+// EXPECT: 7

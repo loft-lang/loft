@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D1's boundary: an absent `boolean?` as a tuple element under `true` and `false` arms and `_`.
+fn yn(w: boolean?) -> text { match (w, 1) { (true, _) => "y", (false, _) => "n", _ => "other" } }
+fn main() { w: boolean? = null; println(yn(w)); }
+// EXPECT: other

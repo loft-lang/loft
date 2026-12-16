@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4's boundary: a slice ELEMENT capture of a record, the vector cleared through a link in the body.
+struct Box { t: text, n: integer }
+fn main() { v = [Box { t: "hello", n: 7 }, Box { t: "b", n: 1 }]; l = &v; r = match v { [first, ..rest] => { l.clear(); first.t }, [] => "none" }; println(r); }
+// EXPECT: hello

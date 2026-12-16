@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: binding a match with a hole to a LOCAL does not warn; the local is nullable.
+fn main() { n = 3; t = match n { 1 => "one", 2 => "two" }; println(t ?? "hole"); }
+// EXPECT: hole
