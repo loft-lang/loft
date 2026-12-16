@@ -452,7 +452,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if coalesced && !e.first_pass && el_convert::plain_scalar(xb) && checked_narrowing(xb, to) && !el_convert::value_fits(e, vars, x.code, to) {
     return dn4_cast(e, vars, ex(x.code, xb), to);
   }
-  cast_expr_to(e, vars, x, to)
+  cast_expr_to(e, vars, x, to, cast_at: cast_at)
 }
 
 // `@C131`, `Parser::cast`'s struct-enum arm: a value of a struct enum cast to one of its own
@@ -616,7 +616,8 @@ pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   ex(el_ir::v_block(ops, wt, "Formatted string"), wt)
 }
 
-pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
+pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_at: integer = -1) -> Ex {
+  at_pos = if cast_at >= 0 { cast_at } else { e.at };
   if el_types::base(to) is TyText {
     fb = el_types::base(el_types::peel_link(x.tp));
     if fb is TyText && !(x.tp is TyOptional && !(to is TyOptional)) {
@@ -629,7 +630,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
       return if to is TyOptional { ex(fx.code, ir::TyOptional { inner: fx.tp }) } else { fx };
     }
   }
-  if el_types::is_unknown(x.tp) {
+  if el_types::is_unknown(x.tp) || el_types::is_unknown(to) || el_types::type_has_unresolved(to) {
     if !e.first_pass {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -644,8 +645,10 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
     return ex(ir::NdNull, to);
   }
   if !el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to) {
-    el::refuse(e, "a cast between these types: {type_kind(x.tp)} to {type_kind(to)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    if !e.first_pass && !(x.tp is TyNever) && !(to is TyNever) {
+      el::diag_error(e, at_pos, "Unknown cast from {el_dispatch::source_type_name(e, x.tp)} to {el_dispatch::source_type_name(e, to)}");
+    }
+    return ex(ir::NdNull, to);
   }
   if e.first_pass {
     return ex(ir::NdNull, to);
@@ -665,8 +668,10 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
     c = el_convert::cast(e, x.code, x.tp, to);
   }
   if c == null {
-    el::refuse(e, "a cast between these types: {type_kind(x.tp)} to {type_kind(to)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    if !(x.tp is TyNever) && !(to is TyNever) {
+      el::diag_error(e, at_pos, "Unknown cast from {el_dispatch::source_type_name(e, x.tp)} to {el_dispatch::source_type_name(e, to)}");
+    }
+    return ex(ir::NdNull, to);
   }
   ex(c!, to)
 }

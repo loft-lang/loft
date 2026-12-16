@@ -665,7 +665,7 @@ pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
     },
     TyInteger { spec: _ } => return el::cl(e, "OpEqInt", [v, el::cl(e, "OpConvIntFromNull", [])]),
     TyBoolean => return el::cl(e, "OpEqBool", [v, el::cl(e, "OpConvBoolFromNull", [])]),
-    TyCharacter => return el::cl(e, "OpEqCharacter", [v, el::cl(e, "OpConvCharacterFromNull", [])]),
+    TyCharacter => return el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromCharacter", [v]), el::cl(e, "OpConvIntFromNull", [])]),
     TyText { dep: _ } => return el::cl(e, "OpEqText", [v, el::cl(e, "OpConvTextFromNull", [])]),
     _ => return el::cl(e, "OpEqRef", [v, el::cl(e, "OpNullRefSentinel", [])])
   }

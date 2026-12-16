@@ -122,7 +122,9 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     return ex(ir::NdText { s: display_type_name(e, vt) }, text_t);
   }
   if st == null {
-    el::refuse(e, "a `type_name` with nothing to name");
+    if !e.first_pass {
+      el::diag_error(e, -1, "Expect a variable or type after type_name");
+    }
     return ex(ir::NdNull, text_t);
   }
   plain_name = match e.p.nodes[st!] {
@@ -153,6 +155,12 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     return ex(ir::NdNull, text_t);
   }
   d = if tv_holder >= 0 { tv_holder } else if plain_name == "" { -1 } else { el::def_nr(e, plain_name) };
+  if plain_name != "" && tv_holder < 0 && el_vars::var(vars, plain_name) < 0 && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[st!].at, "Undefined type {plain_name} — type_name needs a variable or a declared type");
+    }
+    return ex(if e.first_pass { ir::NdText { s: "" } } else { ir::NdNull }, text_t);
+  }
   t: ir::TypeT = ir::TyUnknown { n: 0 };
   if plain_name == "" || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
     pt = el_types::parse_type(e, st!);
@@ -194,6 +202,12 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
         tv_found = true;
       }
     }
+    if plain_name != "" && !tv_found && el_vars::var(vars, plain_name) < 0 && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
+      if !e.first_pass {
+        el::diag_error(e, e.p.nodes[st!].at, "Undefined type {plain_name} — sizeof needs a variable or a declared type");
+      }
+      return ex(ir::NdNull, int_t);
+    }
     if plain_name == "" || tv_found || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
       t = el_types::parse_type(e, st!);
       if t == null {
@@ -204,7 +218,9 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
     value = st;
   }
   if value == null {
-    el::refuse(e, "a `sizeof` with nothing to size");
+    if !e.first_pass {
+      el::diag_error(e, -1, "Expect a variable or type after sizeof");
+    }
     return ex(ir::NdNull, int_t);
   }
   aft = assoc_field_type(e, vars, value!);

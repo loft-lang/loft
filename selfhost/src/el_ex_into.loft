@@ -81,6 +81,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         if uqm != "" && el::use_exists(e, uqn) {
           _ = el_diag::check_qualified_visibility(e, el::get_source(e, uqn), uqn, uqm, e.p.nodes[n].at);
         }
+        if el_ex_object::forward_literal(e, vars, uqn, uqm, e.p.nodes[n].at) {
+          if uqm == "" {
+            defer_forward_literal_fields(e, vars, uqn, ufs);
+          }
+          _ = el_ex_assign::expression(e, vars, ub!);
+          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
         ud0 = el::qualified_def(e, uqn, uqm);
         if ud0 < 0 && uqm == "" && v >= 0 && el_types::struct_enum_def(el_vars::tp(vars, v)) >= 0 {
           uvd_h = el::variant_of(e, el_types::struct_enum_def(el_vars::tp(vars, v)), uqn);

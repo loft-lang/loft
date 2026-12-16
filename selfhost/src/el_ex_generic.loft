@@ -10,6 +10,8 @@ use syntax::*;
 use lex;
 use el;
 use el_ir;
+use binds;
+use el_ex_vector;
 use scope_fn;
 use fold;
 use el_vars;
@@ -1186,5 +1188,169 @@ pub fn closure_parameter_last(e: el::El, d: integer) {
     }
     e.b.data.definitions[d].variables = f;
     e.b.data.definitions[d].code = [code];
+  }
+}
+
+// `Parser::rewrite_generic_vector_binds`: `@FR-B-Copy` for a type-variable local
+// `v` bound from `u` (`v = u`) when instantiated at a vector or keyed collection.
+pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn: ir::Function, h: integer, node: ir::Node, declared: vector<integer>) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
+    NdSet { var: v, inner } => {
+      first = !declared.contains(v);
+      declared += [v];
+      u = match el_ir::unspan(inner) { NdVar { n: un } => un, _ => -1 };
+      tv_typed = v >= 0 && v < len(tmpl_fn.variables) && type_mentions(tmpl_fn.variables[v]!.type_def[0] ?? ir::TyVoid, h);
+      if u >= 0 && u != v && tv_typed && u < len(vars.vars) && !vars.vars[v]!.argument && !el_types::deps(el_vars::tp(vars, v)).contains(u) {
+        src = el_types::base(el_types::peel_link(el_vars::tp(vars, u)));
+        rep = match src {
+          TyVector { inner: elm } => {
+            rec = el_ex_vector::append_row(e, elm);
+            if rec >= 0 { el::cl(e, "OpReplaceVector", [ir::NdVar { n: v }, ir::NdVar { n: u }, ir::NdInt { n: rec }]) } else { ir::NdNull }
+          },
+          _ => if el_ex_base::keyed_kind(src) && !(src is TyVector) {
+            kt = el_schema::keyed_type(e, el_types::without_deps(src));
+            if kt >= 0 && kt != el::NO_TYPE { el::cl(e, "OpReplaceKeyed", [ir::NdVar { n: u }, ir::NdVar { n: v }, ir::NdInt { n: kt }]) } else { ir::NdNull }
+          } else {
+            ir::NdNull
+          }
+        };
+        if !(rep is NdNull) {
+          for dp in el_types::deps(el_vars::tp(vars, v)) {
+            el_vars::make_independent(vars, v, dp);
+          }
+          return if first { ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), rep] } } else { rep };
+        }
+      }
+      ir::NdSet { var: v, inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) }
+    },
+    NdBlock { block } => {
+      b0 = block[0];
+      b0.operators = [for o in b0.operators { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, declared) }];
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0];
+      b0.operators = [for o in b0.operators { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, declared) }];
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { rewrite_generic_collection_binds(e, vars, tmpl_fn, h, o, declared) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, cond, declared), t: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, t, declared), f: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, f, declared) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_generic_collection_binds(e, vars, tmpl_fn, h, inner, declared) },
+    _ => node
+  }
+}
+
+fn is_view_return_leaf(e: el::El, v: ir::Node) -> boolean {
+  u = el_ir::unspan(v);
+  !(u is NdVar) && (binds::projection_container_var(e.b, u) ?? -1) >= 0
+}
+
+fn has_view_return_leaf(e: el::El, node: ir::Node, tail: boolean) -> boolean {
+  match el_ir::unspan(node) {
+    NdReturn { inner } => has_view_return_leaf(e, inner, true),
+    NdIf { t, f } => has_view_return_leaf(e, t, tail) || has_view_return_leaf(e, f, tail),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      n = len(ops);
+      for op in ops {
+        if has_view_return_leaf(e, op, tail && op#index + 1 == n) {
+          return true;
+        }
+      }
+      false
+    },
+    NdLoop { block } => {
+      for op in block[0].operators {
+        if has_view_return_leaf(e, op, false) {
+          return true;
+        }
+      }
+      false
+    },
+    NdInsert { items } => {
+      n = len(items);
+      for op in items {
+        if has_view_return_leaf(e, op, tail && op#index + 1 == n) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => tail && is_view_return_leaf(e, node)
+  }
+}
+
+pub fn owned_return_views(e: el::El, d: integer, g: integer, code: ir::Node) -> boolean {
+  if (env_variable("LOFT_NO_VIEW_RETURN_COPY") ?? "") != "" {
+    return false;
+  }
+  ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+  rb = el_types::base(ret);
+  if !(rb is TyVector || (el_ex_base::keyed_kind(rb) && !(rb is TyVector))) {
+    return false;
+  }
+  if !has_view_return_leaf(e, code, true) {
+    return false;
+  }
+  params: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    t = el_types::base(a.typedef[0] ?? ir::TyVoid);
+    if !a.hidden && (t is TyText || el_ex_assign::dbref_type(t)) {
+      params += [a#index];
+    }
+  }
+  selfs = if g >= 0 && g != d { [d, g] } else { [d] };
+  !el_ex_call::leaves_view(e, code, params, selfs, false)
+}
+
+fn replace_view_leaf_op(e: el::El, leaf: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer) -> ir::Node? {
+  if el_types::base(owned) is TyVector {
+    if rec_tp < 0 {
+      return null;
+    }
+    return el::cl(e, "OpReplaceVector", [ir::NdVar { n: copy }, leaf, ir::NdInt { n: rec_tp }]);
+  }
+  kt = el_schema::keyed_type(e, el_types::without_deps(owned));
+  if kt < 0 || kt == el::NO_TYPE {
+    return null;
+  }
+  el::cl(e, "OpReplaceKeyed", [leaf, ir::NdVar { n: copy }, ir::NdInt { n: kt }])
+}
+
+pub fn copy_returned_views_into(e: el::El, node: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer, tail: boolean) -> ir::Node {
+  if tail && is_view_return_leaf(e, node) {
+    r = replace_view_leaf_op(e, node, copy, owned, rec_tp);
+    return if r == null { node } else { ir::NdInsert { items: [r!, ir::NdVar { n: copy }] } };
+  }
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_views_into(e, inner, copy, owned, rec_tp, tail) },
+    NdReturn { inner } => if is_view_return_leaf(e, inner) {
+      r = replace_view_leaf_op(e, inner, copy, owned, rec_tp);
+      if r == null { node } else { ir::NdInsert { items: [r!, ir::NdReturn { inner: ir::NdVar { n: copy } }] } }
+    } else {
+      ir::NdReturn { inner: copy_returned_views_into(e, inner, copy, owned, rec_tp, true) }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_views_into(e, t, copy, owned, rec_tp, tail), f: copy_returned_views_into(e, f, copy, owned, rec_tp, tail) },
+    NdBlock { block } => {
+      b0 = block[0];
+      n = len(b0.operators);
+      b0.operators = [for op in b0.operators { copy_returned_views_into(e, op, copy, owned, rec_tp, tail && op#index + 1 == n) }];
+      if tail {
+        b0.result = [owned];
+      }
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0];
+      b0.operators = [for op in b0.operators { copy_returned_views_into(e, op, copy, owned, rec_tp, false) }];
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => {
+      n = len(items);
+      ir::NdInsert { items: [for op in items { copy_returned_views_into(e, op, copy, owned, rec_tp, tail && op#index + 1 == n) }] }
+    },
+    _ => node
   }
 }

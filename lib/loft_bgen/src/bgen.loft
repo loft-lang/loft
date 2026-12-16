@@ -1295,7 +1295,7 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   // `value_size` packs the yielded value's byte size in its low byte and the native channel
   // tag above it; only the size moves the position (@P327).
-  if name == "OpCoroutineNext" && len(args) >= 2 {
+  if (name == "OpCoroutineNext" || name == "OpCursorPeek") && len(args) >= 2 {
     _ = generate(g, args[0]!, false);
     size = match args[1]! {
       NdInt { n } => n & 65535,

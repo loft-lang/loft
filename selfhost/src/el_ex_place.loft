@@ -217,7 +217,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
-  check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
+  el_ex_loop::check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   validate_place_write(e, vars, e.at, target, place_host, p.code, op);
   if !e.first_pass {
@@ -633,7 +633,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       fa_first = if vec_lit_len(e, cfirst) > 0 { el_ex_append::field_append(e, vars, p, cfirst) } else { ex(ir::NdInsert { items: [] }, ir::TyVoid) };
       cparts: vector<Ex> = [];
       for crn in cparts_syn {
-        cp = if narrow_celm && !e.first_pass && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
+        cp = if narrow_celm && e.p.nodes[crn] is SVecLit { el_ex_literal::vector_value(e, vars, crn, elem: celm).x } else { el_ex_assign::expression(e, vars, crn) };
         if !el_types::is_unknown(cp.tp) && !el_types::is_equal(e, el_types::base(cp.tp), el_types::without_deps(el_types::base(p.tp))) {
           el::refuse(e, "a concatenation of vectors of different element types");
           return ex(ir::NdNull, ir::TyVoid);

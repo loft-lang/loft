@@ -2732,9 +2732,16 @@ fn co_matches(self: State, r: integer, p: integer) -> boolean {
   r > 0 && r < len(self.cos) && (self.cos[r]?.live ?? false) && (self.cos[r]?.generation ?? -1) == p
 }
 
-// Is the handle exhausted: a null or stale one is; a live frame is when it ended.
+// Is the handle exhausted: a null or stale one is; a live frame is when it ended (and no peeked
+// item remains in its stash).
 fn co_done(self: State, h: DbRef) -> boolean {
-  h.store_nr != NULL_STORE || h.rec == 0 || !self.co_matches(h.rec, h.pos) || (self.cos[h.rec]?.status ?? CO_EXHAUSTED) == CO_EXHAUSTED
+  if h.store_nr != NULL_STORE || h.rec == 0 || !self.co_matches(h.rec, h.pos) {
+    return true;
+  }
+  if self.cos[h.rec]!.stash_state == 1 {
+    return false;
+  }
+  (self.cos[h.rec]?.status ?? CO_EXHAUSTED) == CO_EXHAUSTED
 }
 
 // What an advance of an exhausted, null or stale handle answers (`push_null_value`), written
@@ -2932,6 +2939,14 @@ pub fn coroutine_next(self: State, value_size: integer) {
     _ = crt::coro_op(1, self.cos[r]!.c_rec, 0, 0);
     return;
   }
+  if self.cos[r]!.stash_state == 2 {
+    self.cos[r].stash_state = 0;
+    if self.cos[r]!.c_rec > 0 {
+      _ = crt::coro_op(2, self.cos[r]!.c_rec, 0, 0);
+    }
+    self.push_null_value(self.stack_pos, value_size);
+    return;
+  }
   st = self.cos[r]!.status;
   if st == CO_RUNNING {
     self.stop("a generator advanced while it runs");
@@ -2994,7 +3009,31 @@ pub fn coroutine_return(self: State, value_size: integer) {
   base = self.cos[r]!.stack_base;
   back = self.cos[r]!.caller_return_pos;
   g = self.cos[r]!.gen;
-  self.co_release(r);
+  for c in self.cos[r]!.owned {
+    crt::owned_free(c);
+  }
+  self.cos[r].owned = [];
+  held = self.cos[r]!.held;
+  k = 0;
+  #decreases len(held) - (k + 2)
+  while k + 2 < len(held) {
+    crt::release_frame_hold(held[k] ?? NULL_STORE, held[k + 1] ?? 0, held[k + 2] ?? 0);
+    k += 3;
+  }
+  self.cos[r].held = [];
+  self.cos[r].bytes = [];
+  if self.cos[r]!.peeking {
+    self.cos[r].peeking = false;
+    self.cos[r].stash_state = 2;
+    self.cos[r].stash = [];
+  } else {
+    if self.cos[r]!.c_rec > 0 {
+      _ = crt::coro_op(2, self.cos[r]!.c_rec, 0, 0);
+    }
+    self.cos[r].stash_state = 0;
+    self.cos[r].stash = [];
+  }
+  self.cos[r].status = CO_EXHAUSTED;
   self.push_null_value(base, value_size);
   if g >= 0 {
     for off in self.gens[g]!.tuple_refs {
@@ -3136,6 +3175,10 @@ pub fn cursor_peek(self: State, value_size: integer) {
     self.ensure_stack(nb + 24);
     crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.stash, 0, nb);
     self.stack_pos += nb;
+    return;
+  }
+  if self.cos[r]!.stash_state == 2 {
+    self.push_null_value(self.stack_pos, value_size);
     return;
   }
   st = self.cos[r]!.status;

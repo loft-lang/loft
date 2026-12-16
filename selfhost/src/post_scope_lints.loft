@@ -857,6 +857,18 @@ fn check_bind_slot(
     }
     return;
   }
+  if lname != "" && el_types::base(find_var_type(def.variables, lname)) is TyIterator {
+    match p.nodes[expr_idx]! {
+      SName { name: snm, member: smemb } => if smemb == "" && !lifted {
+        sown = resolve_view_owner(view_owners, snm);
+        if sown != snm {
+          upsert_view_owner(view_owners, lname, sown);
+        }
+      },
+      _ => {}
+    }
+    return;
+  }
   match p.nodes[expr_idx]! {
     SParen { e: pe } => {
       if pe != null {

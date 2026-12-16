@@ -3300,7 +3300,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         e.b.data.definitions[tw].returned = el::def(e, e.context).returned;
       }
     }
-    if !e.first_pass && len(e.type_vars) > 0 {
+    if !e.first_pass {
       e.bodies2 += [e.context];
     }
   }

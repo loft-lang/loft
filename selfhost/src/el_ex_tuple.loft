@@ -217,8 +217,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A nullable plain scalar is held as it is: its null is the scalar's own sentinel.
     nullable_scalar = match x.tp { TyOptional { inner } => is_scalar(inner), _ => false };
-    // A vector LITERAL or comprehension member is its value block, the tuple holding the vector.
-    vec_lit = (x.tp is TyVector || keyed_kind(x.tp)) && (e.p.nodes[n] is SVecLit || e.p.nodes[n] is SComprehension) && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector" || vb[0].name == "Vector comprehension" || vb[0].name == "Const fill comprehension", _ => false });
+    // A vector LITERAL, concatenation or comprehension member is its value block, the tuple holding the vector.
+    vec_concat_syn = match e.p.nodes[n] { SBin { op: tbop } => tbop == "+", _ => false };
+    vec_lit = (x.tp is TyVector || keyed_kind(x.tp)) && (e.p.nodes[n] is SVecLit || e.p.nodes[n] is SComprehension || vec_concat_syn) && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector" || vb[0].name == "Vector comprehension" || vb[0].name == "Const fill comprehension" || vb[0].name == "Append Vector", _ => false });
     // A tuple of plain values as a member (`((1, 2), 3)`) is held as the tuple it is.
     // (A text member of it was handled where the inner literal was built: `((1, "a1"), 2)`.)
     // (An inner tuple LITERAL had each of its members built here already: `((a, 1), 2)`.)
