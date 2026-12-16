@@ -264,6 +264,9 @@ fn type_refuses_copy_in(b: ir::Bundle, tp: ir::TypeT, seen: &vector<integer>) ->
 // or holds a generator, whose handle owns its frame without any hook, `@FR-G-Hold`) and does NOT
 // lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
 pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
+  if el_types::base(tp) is TyIterator {
+    return false;
+  }
   seen: vector<integer> = [];
   type_refuses_copy_in(b, tp, seen)
 }

@@ -1911,7 +1911,7 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
       // `parse_insert` at the bound element.
       if bl.name == "tvinsert" && len(bl.operators) == 3 {
         io: vector<ir::Node> = [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }];
-        iw = el_ex_store::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::without_deps(bound));
+        iw = el_ex_store::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::without_deps(bound), bl.result[0] ?? ir::TyVoid);
         if iw != null {
           return iw!;
         }
@@ -3876,7 +3876,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     el::refuse(e, "a call returning a heap value: {type_kind(el_types::base(ret))}");
     return null;
   }
-  ex(ir::NdCall { def_nr: d, args: list }, ret)
+  ex(el_ex_generic::wrap_cursor_keep_count(e, def, ret, ir::NdCall { def_nr: d, args: list }), ret)
 }
 
 // A call of a function whose last, hidden parameter is a vector buffer (`add_defaults`): a fresh

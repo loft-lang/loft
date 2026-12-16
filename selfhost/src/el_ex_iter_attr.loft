@@ -565,6 +565,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     return ex(ir::NdNull, ir::TyVoid);
   }
   // Active loop walking a cursor (`for x in it { x#remove }`):
+  el_vars::in_use(vars, lv, true);
   cli = len(vars.cursor_loop_vars) - 1;
   #decreases cli
   while cli >= 0 {
@@ -642,6 +643,18 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     if db_tp >= 0 && is_source_place(e, scoll) {
       rec = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }));
       hrem = el::cl(e, "OpHashRemove", [scoll, ir::NdVar { n: rec }, ir::NdInt { n: db_tp }]);
+      hfield = match scoll { NdCall { def_nr: hfd } => el::def(e, hfd).name == "OpGetField", _ => false };
+      hsite: el_ex_object::FieldSite? = if hfield { el_ex_object::keyed_field_site(e, vars, scoll) } else { null };
+      hmembers = if hsite != null { el_ex_object::keyed_group_members(e, hsite!.tp, hsite!.off) } else { [] };
+      if len(hmembers) >= 2 {
+        hgops: vector<ir::Node> = [];
+        for hm in hmembers {
+          if hm.off != hsite!.off {
+            hgops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(scoll, hm.off, content: hm.content), ir::NdVar { n: rec }, ir::NdInt { n: hm.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+          }
+        }
+        hrem = ir::NdInsert { items: hgops + [hrem] };
+      }
       if el_types::holds_generator(e, elem, []) {
         hrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
         if hrel != null {

@@ -69,6 +69,18 @@ pub struct WriteEvent {
   pub place: ReplacePlace
 }
 
+// One collection cursor cast (`c as iterator<T>`), in source order (`seq`).
+pub struct CursorSite {
+  pub seq: integer,
+  pub loop_nr: integer,
+  pub line: integer,
+  pub cursor_dnr: integer,
+  pub occurrence: integer,
+  pub sub_expr: ir::Node,
+  pub coll_tp: ir::TypeT,
+  pub src_places: vector<ReplacePlace>
+}
+
 // What the second pass keeps of one body's walks and writes; `d` the definition it belongs to.
 pub struct WalkReplaceFn {
   pub d: integer,
@@ -76,6 +88,7 @@ pub struct WalkReplaceFn {
   pub active: vector<ActiveWalk>,
   pub writes: vector<WriteEvent>,
   pub marks: vector<MarkedWrite>,
-  pub walks: vector<WalkSite>
+  pub walks: vector<WalkSite>,
+  pub cursors: vector<CursorSite> = []
 }
 

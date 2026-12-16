@@ -108,7 +108,7 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
       if el_types::type_var(e, el_types::base(inner)) >= 0 {
         return ex(el_ir::v_block(list, types[0] ?? ir::TyVoid, "tvinsert"), ir::TyVoid);
       }
-      w = vector_insert(e, vars, list[0]!, list[1]!, ex(list[2]!, types[2] ?? ir::TyVoid), inner);
+      w = vector_insert(e, vars, list[0]!, list[1]!, ex(list[2]!, types[2] ?? ir::TyVoid), inner, types[0] ?? ir::TyVoid);
       if w != null {
         return ex(w!, ir::TyVoid);
       }
@@ -121,7 +121,7 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
 
 // The element is a store into the vector's element slot (`stored`): converted as every element
 // write is, a narrowing refused (`@FR-I-Narrow`).
-pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT) -> ir::Node? {
+pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
   it = el_types::without_deps(inner);
   ib = el_types::base(it);
   root = place_root(e, el_ir::unspan(vec));
@@ -140,7 +140,15 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::N
   if val == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
-  tmp = el_vars::create_unique(vars, "ins", ir::TyReference { n: ed, dep: if root >= 0 { [root] } else { [] } });
+  vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
+  match el_ir::unspan(vec) {
+    NdVar { n: vv } => if !vdeps.contains(vv) { vdeps += [vv]; },
+    _ => {}
+  }
+  if root >= 0 && len(vdeps) == 0 {
+    vdeps += [root];
+  }
+  tmp = el_vars::create_unique(vars, "ins", ir::TyReference { n: ed, dep: vdeps });
   el_vars::set_defined(vars, tmp);
   at = ir::NdVar { n: tmp };
   set = if struct_ref(e, ib) >= 0 {

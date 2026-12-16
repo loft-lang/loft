@@ -46,6 +46,7 @@ use opt_length;
 use el_vp_census;
 use diagnostics;
 use el_ex_into;
+use el_walk_replace;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -1087,6 +1088,7 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
   }
   el_vars::in_use(vars, e.closure_var, true);
   place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+  el_walk_replace::record_write(e, vars, place, op, ft);
   el_ex_place::literal_into_place(e, vars, place, srd, rhs, in_place: true)
 }
 
@@ -1125,6 +1127,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     x = el_ex_assign::expression(e, vars, rhs);
     el_vars::in_use(vars, e.closure_var, true);
     place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+    el_walk_replace::record_write(e, vars, place, op, cap_tp);
     kt = el_schema::keyed_type(e, el_types::without_deps(cap_base));
     kbit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
     return ex(el::cl(e, "OpReplaceKeyed", [x.code, place, ir::NdInt { n: kt + kbit }]), ir::TyVoid);
@@ -1136,6 +1139,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     if vrec >= 0 {
       el_vars::in_use(vars, e.closure_var, true);
       place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+      el_walk_replace::record_write(e, vars, place, op, cap_tp);
       vbit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };
       return ex(el::cl(e, "OpReplaceVector", [place, x.code, ir::NdInt { n: vrec + vbit }]), ir::TyVoid);
     }
