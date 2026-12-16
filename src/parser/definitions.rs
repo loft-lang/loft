@@ -3521,10 +3521,14 @@ impl Parser {
                 type_var_name
             );
         }
-        self.context = if self.default && self.first_pass && is_op(&fn_name) {
+        self.context = if self.sweeping_bodies() {
+            // `@FR-F-Order` — the header sweep declared it; this walk reads its body.
+            self.swept_fn(&fn_at)
+        } else if self.default && self.first_pass && is_op(&fn_name) {
             self.data.add_op(&mut self.lexer, &fn_name, &arguments)
         } else if self.first_pass {
             let d = self.data.add_fn(&mut self.lexer, &fn_name, &arguments);
+            self.note_swept_fn(&fn_at, d);
             if is_generic && d != u32::MAX {
                 self.data.definitions[d as usize].def_type = DefType::Generic;
             }
@@ -3920,7 +3924,7 @@ impl Parser {
         if !self.first_pass {
             self.vars.strip_carried_deps();
         }
-        if self.first_pass {
+        if self.declares() {
             self.data.set_returned(self.context, result);
             self.data.definitions[self.context as usize].returned_not_null = returned_not_null;
             self.data.definitions[self.context as usize].returned_fact = returned_fact;
@@ -4037,11 +4041,20 @@ impl Parser {
                     .returned()
                     .ret_promo_base()
                     .clone();
-                let a =
-                    self.data
-                        .add_attribute(&mut self.lexer, self.context, "__retbuf", ret.clone());
-                self.data.definitions[self.context as usize].attributes[a].hidden = true;
-                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                // The body sweep reads a body into the signature the header sweep declared,
+                // which holds the buffer already; only its variable is this walk's.
+                if !self.sweeping_bodies()
+                    || self.data.attr(self.context, "__retbuf") == usize::MAX
+                {
+                    let a = self.data.add_attribute(
+                        &mut self.lexer,
+                        self.context,
+                        "__retbuf",
+                        ret.clone(),
+                    );
+                    self.data.definitions[self.context as usize].attributes[a].hidden = true;
+                    self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                }
                 let v = self.create_var(VarName::made("__retbuf"), &ret);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
@@ -4150,6 +4163,11 @@ impl Parser {
                 // `remove_claims`, `copy_claims`).
             }
             self.vars.mark_declared_parameters(&self.data, self.context);
+            // `@FR-F-Order` — the header sweep declares; the body is read once every header is.
+            if self.sweeping_headers() {
+                self.lexer.skip_group();
+                return self.end_swept_header();
+            }
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_code();
             // A routine's length, from its `fn` line to the line of the `}` that ends its body.
@@ -5034,7 +5052,19 @@ impl Parser {
                     && [&dtype, &typedef]
                         .iter()
                         .any(|tp| matches!(tp.base(), Type::Enum(_, true, _)));
-                if !matches!(typedef, Type::RefVar(_))
+                // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
+                // a default it minted is a call of that function, whose body the header sweep
+                // read; the value just read in place stands for nothing else.
+                if self.sweeping_bodies() {
+                    let d_nr = self.minted_default_nr(&dflt_fn, arguments);
+                    if d_nr != u32::MAX {
+                        let call_args = self
+                            .hoisted_default_signature(&dflt_fn, arguments)
+                            .map(|(_, args)| args)
+                            .unwrap_or_default();
+                        t = Value::Call(d_nr, call_args);
+                    }
+                } else if !matches!(typedef, Type::RefVar(_))
                     && (named_a_forward_reference
                         || typed_against_a_forward_declaration
                         || hoisted_in_pass_1
@@ -9501,7 +9531,7 @@ impl Parser {
         fn_name: &str,
         arguments: &[Argument],
     ) -> Option<(Vec<Argument>, Vec<Value>)> {
-        if self.first_pass {
+        if self.declares() {
             return None;
         }
         let d_nr = self.minted_default_nr(fn_name, arguments);

@@ -203,7 +203,7 @@ impl Parser {
         }
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
-        self.parse_file();
+        self.first_pass_walks(filename, content);
         self.resolve_deferred_unknowns();
         // H5 — two-pass name-stability contract: snapshot every def's attribute
         // count at the end of pass 1.  `data.reset()` between passes preserves
@@ -2239,7 +2239,7 @@ impl Parser {
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
-        self.parse_file();
+        self.first_pass_walks(filename, Some(content));
         self.resolve_deferred_unknowns();
         self.between_passes();
         let lvl = self.lexer.diagnostics().level();
@@ -2294,7 +2294,7 @@ impl Parser {
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
         self.lexer.parse_string(content, filename);
-        self.parse_file();
+        self.first_pass_walks(filename, Some(content));
         self.resolve_deferred_unknowns();
         self.between_passes();
         let lvl = self.lexer.diagnostics().level();

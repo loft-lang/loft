@@ -1671,6 +1671,14 @@ pub struct Parser {
     /// `@FR-F-Reach` — each qualifier the second pass resolved to a library: the file it is
     /// written in, the qualifier, the library and where (`qualifier_reach.rs`).
     qualifier_reach: Vec<(u16, String, u16, Position)>,
+    /// `@FR-F-Order` (@PLN250) — which walk of pass 1 is running: 0 the whole first pass in
+    /// one walk (the standard library, and `LOFT_NO_HEADER_SWEEP=1`), 1 the header sweep (every
+    /// item declared, every function body stepped over), 2 the body sweep (every body read,
+    /// every item already declared).  `header_sweep.rs`.
+    header_sweep: u8,
+    /// The function the header sweep declared for each `fn`, by the file, line and column of
+    /// its keyword: the body sweep reads that body into it.
+    swept_fns: HashMap<(String, u32, u32), u32>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -2450,6 +2458,7 @@ mod parallel;
 mod passes;
 mod place_values;
 mod places;
+mod header_sweep;
 mod qualifier_reach;
 mod read_values;
 mod sandbox;
@@ -2570,6 +2579,8 @@ impl Parser {
             qualified_stubs: std::collections::HashMap::new(),
             deferred_import_misses: Vec::new(),
             qualifier_reach: Vec::new(),
+            header_sweep: 0,
+            swept_fns: HashMap::new(),
             unresolved_names: 0,
             unresolved_types: 0,
             data,
@@ -4066,6 +4077,22 @@ impl Parser {
             let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
             self.test_mark = self.read_definition_marks() || marked;
+            // `@FR-F-Order` — the body sweep reads function bodies only; the header sweep
+            // declared every other item.
+            if self.sweeping_bodies()
+                && !self.lexer.peek_token("fn")
+                && !self.lexer.peek_token("operator")
+                && self.lexer.peek().has != LexItem::None
+            {
+                self.test_mark = false;
+                self.routine_marks.clear();
+                let at = *self.lexer.peek_pos();
+                self.step_over_item();
+                if *self.lexer.peek_pos() == at {
+                    break;
+                }
+                continue;
+            }
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
