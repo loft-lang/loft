@@ -694,19 +694,27 @@ header records its `use`s as its parse would (`Parser::place_header_group`).  Gu
             (F-ParamValue)'s copy, and (N-Join)'s join.
 ```
 
-**In words.** Moving a declaration is never a change to the program.  The compiler reads a
-file in two passes, and an item used above its declaration is known on the first pass only
-by name.  Every fact the second pass learns about it — its fields, its variants, its return
-type, whether a result is nullable, which store a result lives in — must reach the user exactly
-as it would have if the item had come first.  A difference in any value, diagnostic or release
-order is a defect of the site that decided early, never a reason to reorder the program.
+**In words.** Moving a declaration is never a change to the program.  The first pass reads the
+whole program twice: the header sweep declares every item of every file — each function's
+signature, with its body stepped over — and the body sweep then reads each body, so no body is
+read before any header, across files and across a `use` cycle.  A field's default is read with
+its struct's header; one that calls a function whose body is not read yet is lowered into a
+function of its own, which is sound whatever that body turns out to need.  The facts only a body
+gives — a callee's hidden buffers, a result inferred from a body — are known on the second pass,
+and each must reach the user exactly as it would have if the item had come first.  A difference
+in any value, diagnostic or release order is a defect of the site that decided early, never a
+reason to reorder the program.
 
-*Anchors:* DESIGN_DECISIONS @C168; the two-pass definition loop in `src/parser/mod.rs`; the
+*Anchors:* DESIGN_DECISIONS @C168; the sweeps in `src/parser/header_sweep.rs` and
+`el_definitions::first_pass_walks` (loft in loft); the two-pass definition loop in
+`src/parser/mod.rs`; the
 frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`); for a tuple
 signature naming a type declared below it, `Parser::promote_forward_tuple_returns` and
 `promote_forward_ref_tuple_params` (`src/parser/passes.rs`), which settle it between the
 passes and lay its record out before pass 2 reads it.  Guards:
-`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order), and for a
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order, and a `use`
+cycle entered from either file), `tests/repl.rs::one_input_reads_every_body_after_every_header`
+for one REPL input, and for a
 callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
 
