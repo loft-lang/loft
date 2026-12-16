@@ -1,0 +1,11 @@
+// a2: the exits of a function taken as a value that answer outside its buffer (tail call, returned local, mixed choice); want `2 3 7 0 7`
+struct P { n: integer }
+fn mk(n: integer) -> P { P { n: n } }
+fn tail(n: integer) -> P { mk(n + 1) }
+fn local(n: integer) -> P { r = mk(n); r.n += 2; r }
+fn pick(a: P, n: integer) -> P { if n > 0 { a } else { mk(n) } }
+fn main() {
+  f = tail; g = local; h = pick;
+  b = P { n: 7 };
+  println("{f(1).n} {g(1).n} {h(b, 1).n} {h(b, 0).n} {b.n}");
+}

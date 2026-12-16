@@ -1,0 +1,72 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN239 P4 S7 — a call through a function value owns its answer
+
+**Status: design, not built.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
+`disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
+interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
+runtime, their emitters in `src/c/fnval.rs`, `src/c/body.rs` and the `par` workers
+(`src/c/body/par.rs`); the port's twins of each.
+
+## The invariant
+
+**The body a function value names answers, on every exit, the store of the caller's return
+buffer.**  A call through a value then has one static answer: the caller owns its buffer, and
+the buffer is the result.  Nothing is compared, stamped or handed up at run time.
+
+## What the probes show
+
+[`a1-returned-values-never-alias.loft`](probes/p4s7/a1-returned-values-never-alias.loft) and
+[`a2-exits-outside-the-buffer.loft`](probes/p4s7/a2-exits-outside-the-buffer.loft), both
+hand-computed and measured on both backends (`1 2 0 0 0 | 11 22 33 44 55`, `2 3 7 0 7`):
+
+- **A returned value never aliases its source**, through a direct call or a value: a write
+  through the result leaves the argument and the capture as they were.  So a copy at an exit
+  is not observable, and the copy the convention adds changes no answer (C122: the contract is
+  the semantics).
+- **A lambda answering its capture already copies into its buffer**
+  (`materialized_view_return` in `n___lambda_main_0`).  Captures need nothing new.
+- **A named function taken as a value borrows**: `proj` is `-> In["p"]`, `whole` is
+  `-> H["p"]`.  Today the call's bind copies (`CopyRefOrNull`), and whether it may then free the
+  source is the per-run marker `fnref_borrowed_return`.
+- **Three exits answer a store outside the buffer:**
+  - a parameter answered whole or by projection (`proj`, `whole`, `pick`'s first arm);
+  - a returned local whose bind is a call handed another buffer (`local`: `r = mk(n, __ref_1)`
+    where `r` is the hidden buffer itself);
+  - an arm of a choice that mints into its own temp (`pick`'s second arm, `__ref_1`, released
+    after by `OpFreeRefIfDistinct(__ref_1, __ret_1)`).
+
+## The build
+
+1. **The value body.**  A definition taken as a value is compiled, for that use, as the
+   twin that answers in its buffer: `variants::copy_variant` over every parameter its return
+   names (P4 S5's `Assumption::Copied`, registry key `(def, mask)`), so a parameter exit copies
+   into `__retbuf`.  `FnRef` names that twin; a direct call keeps the shared body.  A function
+   whose return names no parameter is its own value body.
+2. **Minting exits build into the buffer.**  In a value body, a call whose answer reaches an
+   exit is handed `__retbuf` as its buffer (the rebind-as-buffer pass, `@FR-O-Buffer`), and a
+   choice arm's temp is the buffer.  An exit that still answers another store after this
+   copies, as a parameter exit does.  Measure first: the exits of every value body, by kind,
+   over the corpus (`LOFT_LOG=static` lists lambda bodies, which `introspect` leaves out).
+3. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
+   is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
+   result is freed plainly.  Then M11's interpreter half goes, then the C half, the `par`
+   workers with it, one commit each, each against the cells below.
+4. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
+   a call through a function value answers a value the caller owns.
+
+## Cells
+
+The loft#1185 and @PLN150 cells (a forwarder over a capture-returning lambda, the 70000-call
+loop that exhausted the store table), the two probes above as suite cells, and one cell per
+exit kind of step 2.  Red: a store a call through a value returned owned by nobody (a leak or a
+watermark that grows per call) or freed by two frames.
+
+## Cost
+
+A copy at each borrowing exit of a function taken as a value, and only on calls through the
+value.  P4's gate prices it on the tester laptop (`--ship`) before step 3 lands.
