@@ -194,6 +194,20 @@ impl Scopes<'_> {
                 };
                 let (returned, opt) = ret.peel_optional();
                 self.pending_join_witness.set(u16::MAX);
+                // A KEYED answer has no run-time bind to decide adopt or copy, so the lift's
+                // free is guarded by witnesses instead, as the keyed `??` lift's is: it
+                // declines where the answer is an argument's store.  The arguments are every
+                // store the answer can share (`use_analysis::value_call_signature`: a keyed
+                // lambda copies a capture it answers), so a complete set makes the free right
+                // on both arms — a minted answer is released, an argument's is left.
+                if crate::parser::vectors::is_keyed(returned) {
+                    let bases = crate::use_analysis::value_call_witnesses(data, self.d_nr, val)?;
+                    if let Some((&first, rest)) = bases.split_first() {
+                        self.pending_join_witness.set(first);
+                        *self.pending_extra_witnesses.borrow_mut() = rest.to_vec();
+                    }
+                    return Some(Self::reopt(opt, returned.with_deps(&Deps::frame(bases))));
+                }
                 return match returned {
                     Type::Reference(d, _) => {
                         Some(Self::reopt(opt, Type::Reference(*d, Deps::none())))
@@ -611,6 +625,16 @@ impl Scopes<'_> {
                 {
                     if !bases.contains(r) {
                         bases.push(*r);
+                    }
+                    continue;
+                }
+                // A keyed answer of an unresolved value call (`f(b) ?? []`, `f` a parameter)
+                // is minted or an argument's: its arguments are its bases.
+                if let Some(wit) = crate::use_analysis::value_call_witnesses(data, self.d_nr, a) {
+                    for w in wit {
+                        if !bases.contains(&w) {
+                            bases.push(w);
+                        }
                     }
                     continue;
                 }

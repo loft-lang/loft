@@ -4579,6 +4579,16 @@ impl Parser {
                 }
             }
             leaf => {
+                // A CAPTURE the lambda answers (`{ cap }` reads `OpGetDbRef(__closure, k)`, a
+                // field of a captured record `OpGetField` over it) is the closure's store, not
+                // the caller's argument: copied, so a call through the value answers a store
+                // the caller owns, as a record capture's `materialized_view_return` does.
+                if let Some(root) = self.capture_read_root(leaf) {
+                    if self.materialize_collection_value(leaf, t) != u16::MAX {
+                        roots.push(root);
+                    }
+                    return;
+                }
                 let get_field = self.data.def_nr("OpGetField");
                 if !matches!(leaf, Value::Call(d, _) if *d == get_field) {
                     return;
@@ -4591,6 +4601,30 @@ impl Parser {
                 if self.materialize_collection_value(leaf, t) != u16::MAX {
                     roots.push(root);
                 }
+            }
+        }
+    }
+
+    /// The closure variable, when `v` reads a capture of this lambda: `OpGetDbRef` or
+    /// `OpGetField` steps down to `__closure`.  `LOFT_NO_KEYED_CAPTURE_COPY=1` answers none.
+    fn capture_read_root(&self, v: &Value) -> Option<u16> {
+        if self.closure_param == u16::MAX
+            || crate::env_once!(std::env::var_os("LOFT_NO_KEYED_CAPTURE_COPY").is_some())
+        {
+            return None;
+        }
+        let mut at = v.unspan();
+        let mut stepped = false;
+        loop {
+            match at {
+                Value::Var(x) => return (stepped && *x == self.closure_param).then_some(*x),
+                Value::Call(d, args)
+                    if matches!(self.data.def(*d).name(), "OpGetDbRef" | "OpGetField") =>
+                {
+                    stepped = true;
+                    at = args.first()?.unspan();
+                }
+                _ => return None,
             }
         }
     }
