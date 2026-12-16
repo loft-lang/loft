@@ -739,6 +739,16 @@ Closed so far, each by one of the two answers:
   the moved and copy variants (`variants::in_reach`, `lower` and `opt_decode_view`): a callee
   of another file has its body in a unit compiled apart, so the per-file build reads none of it.
 
+### B17 — a file names only what its `use`s reach (S) — the lil gate, @C205
+
+A file built alone loads only what its own `use`s reach, so a qualifier `L::` on a library
+another file of the program happened to load was refused alone and accepted whole (five lil
+files).  The whole build now refuses it too, in either load order, naming the cure: `formal/calls.md`
+`(F-Reach)`, checked after the second pass over the finished `use` graph
+(`Parser::check_qualifier_reach`).  A file placed from its header records its `use`s as its
+parse would, so what it reaches through a placed library is the same alone and whole
+(`Parser::place_header_group`).  lil's files each name their own `use`s.
+
 ### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
 
 The per-file table (B10d: each file's front-end and C-compile time and peak memory) names the

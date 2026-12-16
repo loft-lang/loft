@@ -605,6 +605,22 @@ Decided 2026-12-13 (owner, @PLN244 `coding-standard-build.md` step 3d).
 production row `decreases`).
 **Catalogue:** `formal/calls.md` (F-Decreases, F-Counted, F-Mark) · @PLN244.
 
+## C205 — A qualifier names only a library its file reaches through its `use`s
+
+**Decision.** A qualifier `L::` in a file names `L` only when the file's own `use`s reach it,
+directly or through the libraries they use; a file that writes no `use` reaches what is loaded
+for its qualifiers.  Any other qualifier is refused where it is written, with the cure `use L;`,
+whatever other files load `L`.  **Why.** Accepting a library another file loaded made a file
+compile or not by the order `main` named its `use`s, and made a file built on its own mean
+something else than in the program — the per-file build compiles each file alone.  The parser
+already called such a qualifier a forgotten `use`; this makes every build say so.
+
+**Revisit when.** A program family needs one file to name, without a `use`, a library a
+sibling loads (a test harness, a generated file) at enough sites that the `use` line reads as
+noise.  Decided 2026-12-16 (owner, @PLN249's lil gate: five files refused alone).
+**Guard:** `loft-suite/rules/calls/F-Reach/`.
+**Catalogue:** `formal/calls.md` `(F-Reach)` · @PLN249.
+
 ## C204 — A plain enum is ordered by its declaration, and by nothing else
 
 **Decision.** A plain enum (no variant carries fields) meets `Ordered` by the order of its

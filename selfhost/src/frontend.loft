@@ -26,6 +26,7 @@ use el_closure_flow;
 use el_drop;
 use el_upgrade;
 use scope_view_walk;
+use el_diag;
 
 // The standard library's files, in the order `Parser::parse_dir` reads them.
 pub fn stdlib_files(dir: text) -> vector<text> {
@@ -76,6 +77,8 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // text-return promotion and the work buffers, then the stored-reference checks and the
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
+  // `@FR-F-Reach` — the `use` graph is whole now.
+  el_diag::check_qualifier_reach(e);
   el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_ex_match::check_match_post_pass2(e);

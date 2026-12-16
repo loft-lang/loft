@@ -6598,6 +6598,9 @@ pub struct Data {
     /// packages' modules can share a short name, and the name then answers for whichever
     /// bound it last — which blamed the wrong package for a name it never used.
     bare_uses: Vec<(u16, String, u16)>,
+    /// `@FR-F-Reach` — each library a file that writes no `use` had loaded for a qualifier it
+    /// names (`Disp-Trigger`'s qualifier half): `(into_source, lib_source)`.
+    auto_qualified: Vec<(u16, u16)>,
     /// Names a plain `use` bound in a source, as `source → key → (the def it bound, the
     /// library the import read it from)`: they
     /// serve that source only and are not passed on to whoever imports it; a `pub use`
@@ -7637,6 +7640,7 @@ impl Data {
             wide_instances: std::collections::BTreeSet::new(),
             applied: Vec::new(),
             bare_uses: Vec::new(),
+            auto_qualified: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
             package_files: HashSet::new(),
@@ -15839,6 +15843,35 @@ impl Data {
             }
         }
         out
+    }
+
+    /// `@FR-F-Reach` — a file that writes no `use` had `lib_source` loaded for a qualifier it
+    /// names: the library is that file's reach, as a `use` of it would be.
+    pub fn note_auto_qualified(&mut self, into_source: u16, lib_source: u16) {
+        if !self.auto_qualified.contains(&(into_source, lib_source)) {
+            self.auto_qualified.push((into_source, lib_source));
+        }
+    }
+
+    /// `@FR-F-Reach` (@C205) — the libraries file `source` reaches: those it names in a `use` (or had
+    /// loaded for a qualifier, writing none), and those a library it reaches names in one.
+    #[must_use]
+    pub fn reached_from(&self, source: u16) -> std::collections::HashSet<u16> {
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![source];
+        while let Some(s) = todo.pop() {
+            let auto = self
+                .auto_qualified
+                .iter()
+                .filter(|&&(into, _)| into == s)
+                .map(|&(_, lib)| lib);
+            for lib in self.uses_of(s).into_iter().chain(auto) {
+                if seen.insert(lib) {
+                    todo.push(lib);
+                }
+            }
+        }
+        seen
     }
 
     /// `#package` (`@FR-F-Package`): `file` shows its internals to the other files of its own

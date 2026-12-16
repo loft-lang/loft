@@ -32,6 +32,7 @@ use el_walk_replace;
 use el_ir;
 use own;
 use el_definitions;
+use el_diag;
 
 // `parse_file`'s use region: a library is loaded the first time a `use` names it — elaborated
 // under a source of its own, ahead of this file's definitions, as the Rust parser switches to
@@ -976,6 +977,19 @@ fn script_dir(f: text) -> text {
 fn tests_base_dir(dir: text) -> text {
   i = dir.find("/tests/");
   if i == null { "" } else { dir[..i!] }
+}
+
+// `Parser::unknown_library`: "Unknown library" for a qualifier `name` that names no loaded
+// library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C205) refusal
+// with its cure, in whatever order the program loads it.  False when this port cannot tell (a
+// library only `LOFT_LIB`, an installed package or the registry could answer): the caller refuses.
+pub fn unknown_library(e: el::El, name: text, at: integer) -> boolean {
+  f = lib_path(e, name);
+  if f == "" {
+    return false;
+  }
+  el::diag_error(e, at, if exists(f) { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
+  true
 }
 
 // `Parser::lib_path`'s probes a program outside a package reaches: the project's `lib/`, the

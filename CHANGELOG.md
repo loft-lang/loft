@@ -16,6 +16,13 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A file uses the libraries it names.**  A qualifier such as `json::parse(…)` in a library
+file now needs that file's own `use json;`, or a `use` of a library that itself uses `json`.
+Before, it compiled whenever another file of the program happened to load `json` first, so
+the same file compiled or not depending on the order `main` listed its `use`s.  The error
+names the line to add: `add use json; to this file`.  A script that writes no `use` at all
+still has the libraries its qualifiers name loaded for it.
+
 **The exit code says what stopped the run.**  Running, checking or testing a program now exits
 0 when it ran and every check held, 1 when it ran and failed (an `assert`, a fault, a failed
 test), 2 when the command line names nothing to run (an unknown option, a missing file), 3 when

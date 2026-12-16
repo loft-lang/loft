@@ -44,6 +44,7 @@ use el_ex_bind;
 use el_ex_into;
 use el_ex_deliver;
 use el_diag;
+use el_def_package;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -1067,7 +1068,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
 // when it does not.
 pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
   if !el::use_exists(e, lib) {
-    if !e.first_pass {
+    if !e.first_pass && !el_def_package::unknown_library(e, lib, e.at) {
       el::diag_error(e, e.at, "Unknown library '{lib}'");
     }
     return -1;
@@ -1129,6 +1130,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !el::use_exists(e, name) {
+      // (`@FR-F-Reach`: a library file of that name is there, so the qualifier is a `use` this
+      // file forgot — reported as a call to an unknown function is, `Never`.)
+      if !e.first_pass && el::def_nr(e, name) < 0 && el_def_package::unknown_library(e, name, e.at) {
+        return ex(ir::NdNull, ir::TyNever);
+      }
       el::refuse(e, "a qualified name");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

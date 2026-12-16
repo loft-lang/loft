@@ -47,6 +47,7 @@ use el_head_cells;
 use binds;
 use el_ex_closure;
 use el_ex_null;
+use el_def_package;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1090,6 +1091,10 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         qual_lib = n;
         name = member;
         source = el::get_source(e, n);
+      } else if !e.first_pass && el::def_nr(e, n) < 0 && el_def_package::unknown_library(e, n, at) {
+        // (`@FR-F-Reach`: the qualifier is a `use` this file forgot, or names no library — the
+        // call is reported, `Never`, as Rust's `parse_var` reports it.)
+        return ex(ir::NdNull, ir::TyNever);
       }
     },
     _ => {}

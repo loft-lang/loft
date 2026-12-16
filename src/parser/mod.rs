@@ -1668,6 +1668,9 @@ pub struct Parser {
     /// yet.  Checked again once every file has registered (`resolve_deferred_unknowns`):
     /// `(lib_source, into_source, name, bind, public, where the use was applied)`.
     deferred_import_misses: Vec<(u16, u16, String, String, bool, Position)>,
+    /// `@FR-F-Reach` — each qualifier the second pass resolved to a library: the file it is
+    /// written in, the qualifier, the library and where (`qualifier_reach.rs`).
+    qualifier_reach: Vec<(u16, String, u16, Position)>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -2447,6 +2450,7 @@ mod parallel;
 mod passes;
 mod place_values;
 mod places;
+mod qualifier_reach;
 mod read_values;
 mod sandbox;
 mod ship_assertions;
@@ -2565,6 +2569,7 @@ impl Parser {
             speculative_type_refs: std::collections::HashSet::new(),
             qualified_stubs: std::collections::HashMap::new(),
             deferred_import_misses: Vec::new(),
+            qualifier_reach: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
             data,
@@ -3880,7 +3885,14 @@ impl Parser {
             // Tier-0: `lib::x` — the library is named directly.
             let mut to_load: Vec<String> = Vec::new();
             for name in refs {
-                if self.data.use_exists(&name) || self.data.def_nr(&name) != u32::MAX {
+                if self.data.use_exists(&name) {
+                    // `@FR-F-Reach` — loaded for this file's qualifier (on the first pass, or
+                    // by another file first): this file reaches it.
+                    let lib = self.data.get_source(&name);
+                    self.data.note_auto_qualified(self.data.source, lib);
+                    continue;
+                }
+                if self.data.def_nr(&name) != u32::MAX {
                     continue;
                 }
                 if !to_load.contains(&name) {

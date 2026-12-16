@@ -5578,6 +5578,8 @@ impl Parser {
         let tp_nr = if self.lexer.has_token("::") {
             if let Some(name) = self.lexer.has_identifier() {
                 let source = self.data.get_source(type_name);
+                let at = *self.lexer.pos();
+                self.note_qualifier(type_name, source, &at);
                 let nr = self.data.source_nr(source, &name);
                 // loft#1848 — `lib::Type` reaches only what `use lib::*` would.
                 if source != u16::MAX

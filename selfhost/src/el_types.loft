@@ -318,6 +318,7 @@ fn type_lib_of(file: text) -> text {
 }
 
 fn check_type_qual_visibility(e: el::El, lib_source: integer, lib: text, name: text, at: integer) {
+  el::note_qualifier(e, lib, lib_source, at);
   if e.first_pass || lib_source < 0 || lib_source == el::STD_SOURCE || lib_source == e.source {
     return;
   }

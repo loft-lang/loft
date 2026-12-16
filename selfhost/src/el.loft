@@ -109,6 +109,17 @@ pub struct UseSource {
   pub source: integer
 }
 
+// `@FR-F-Reach` — a qualifier the second pass resolved to a library: the file it is written in,
+// the qualifier, the library and where (`Parser::qualifier_reach`).
+pub struct QualNote {
+  pub from: integer,
+  pub name: text,
+  pub lib: integer,
+  pub file: text,
+  pub line: integer,
+  pub pos: integer
+}
+
 pub struct GuardCheck {
   pub def_nr: integer,
   pub root: integer,
@@ -517,6 +528,7 @@ pub struct El {
   pub pending: vector<PendingImport>,
   pub applied_imports: vector<PendingImport>,
   pub deferred_imports: vector<PendingImport>,
+  pub qualifier_reach: vector<QualNote>,
   pub loading: vector<integer>,
   // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
@@ -707,6 +719,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     pending: [],
     applied_imports: [],
     deferred_imports: [],
+    qualifier_reach: [],
     loading: [],
     name_only: [],
     ambiguous: [],
@@ -875,6 +888,17 @@ pub fn diag_at_coded(el: El, lvl: integer, code: text, at: integer, msg: text) {
     ir::Position { file: el.file, line: ln, pos: 0 }
   };
   diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
+}
+
+// `@FR-F-Reach` (@C205) — `Parser::note_qualifier`: a qualifier `name` the second pass resolved
+// to library `lib`, noted for `check_qualifier_reach`.  None of the standard library's, and none
+// naming the file itself or the standard library: those are reached by definition.
+pub fn note_qualifier(el: El, name: text, lib: integer, at: integer) {
+  if el.first_pass || el.default || lib < 0 || lib == STD_SOURCE || lib == el.source {
+    return;
+  }
+  p = start_pos_at(el, at);
+  el.qualifier_reach += [QualNote { from: el.source, name: name, lib: lib, file: p.file, line: p.line, pos: p.pos }];
 }
 
 pub fn diag_error(el: El, at: integer, msg: text) {

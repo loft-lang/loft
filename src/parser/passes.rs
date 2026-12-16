@@ -973,6 +973,8 @@ impl Parser {
     /// to the promoted defs and never drained, and promoting a def twice would give it two
     /// buffers.
     pub(crate) fn after_pass2(&mut self) {
+        // `@FR-F-Reach` — the `use` graph is whole now.
+        self.check_qualifier_reach();
         // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
         // its callee's parameters are read before any promotion renumbers them.
         crate::timeout::checkpoint_phase("parse/loop-walks");

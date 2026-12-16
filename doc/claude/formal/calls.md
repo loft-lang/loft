@@ -635,6 +635,32 @@ its declaration is a forward-reference stub, not an item: it travels with any im
 in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one file,
 `a-module-names-its-importers-*.loft` across two.
 
+### A qualifier names a library its file reaches
+
+```
+  (F-Reach)   a qualifier `L::` written in file F names library L only when F reaches L: F
+              names L in a `use` (`use L;`, `use L::…`, `use L as m;` for `m::`,
+              `use self::L`), or a library F reaches names L in a `use`, and so on.  A file
+              that writes no `use` reaches the libraries loaded for the qualifiers it names
+              (Disp-Trigger).  F's own package name and the standard library are reached.  A
+              qualifier on a library F does not reach is refused where it is written, naming
+              the cure (`use L;`), whatever other files of the program load L and in whatever
+              order (@C205).
+```
+
+**In words.** What a file can name is decided by the file and what it uses, never by the rest
+of the program.  A library that some other file happens to load first is not a promise: the
+same file would compile or not depending on the order `main` lists its `use`s, and a file
+compiled on its own would mean something else than in the program.  Reaching a library
+through one you use is a promise, because the library you use always loads it.
+
+*Anchors:* `Parser::check_qualifier_reach` (`src/parser/qualifier_reach.rs`), asked after the
+second pass over what each qualifier site noted (`note_qualifier`: `parse_var`, the type
+parser, the two pattern parsers); `Data::reached_from` (`src/data.rs`), the closure over
+`Data::uses_of` and the libraries loaded for a no-`use` file's qualifiers; a file placed from its
+header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
+`loft-suite/rules/calls/F-Reach/`.
+
 ### Where an item is declared changes nothing a program can observe
 
 ```

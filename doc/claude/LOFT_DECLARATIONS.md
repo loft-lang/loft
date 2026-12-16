@@ -348,6 +348,13 @@ The rules are Rust's:
   bare `use self::module;`: a package's own module has no short qualifier (see below), so
   that form would bind nothing — write `use self::module::*;` or `use self::module as m;`.
 
+**A qualifier names only a library this file reaches (@C205).**  `lib::name` needs a `use` of
+`lib` in this file, or in a library this file uses, and so on through what that one uses.
+Another file of the program loading `lib` does not count, in whatever order the program names
+its libraries: such a qualifier is refused with the cure, `add use lib; to this file`.  A file
+that writes no `use` at all, a small script, has the libraries its qualifiers name loaded for
+it (`formal/calls.md` `(F-Reach)`).
+
 A name that does not resolve because of how it was imported says so, and names both
 cures: `unknown type Pt — it is in geo, and a bare use geo; brings in only the geo::
 qualifier: write geo::Pt, or import the name with use geo::(Pt);`.  The same holds for a
