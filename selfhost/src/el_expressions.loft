@@ -2800,6 +2800,17 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
       v = rename_candidate(e, vars, code, ir::NdVar { n: tdv });
     }
   }
+  // (`@FR-P-Rule`: a cursor rule answering its sub-rule's capture, `[LP, x: num, RP] => x`, has
+  // the cursor match as its tail.  Rust's arms are typed as borrowing that capture, so
+  // `ref_return`'s `ls` is `[x#1]` and the capture takes the buffer, `Rename(ls)`; the port finds
+  // the capture by the match's shape instead, as for a slice match's rest (`match_tail_capture`).)
+  if v == -1 && cursor_tail(tail) {
+    cvm = match el_ir::unspan(tail) { NdBlock { block: ctb } => if len(ctb[0].operators) > 0 { el_ir::unspan(el_ir::last(ctb[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
+    ccap = el_ex_copy::match_tail_capture(vars, cvm);
+    if ccap >= 0 {
+      v = rename_candidate(e, vars, code, ir::NdVar { n: ccap });
+    }
+  }
   // An owned `??` tail (`alt(x) ?? x`) holds its call's answer in `__ncc_N` (`deps == []`): on the
   // first pass `ls` is `[__ncc_N]`, which `classify_ret_promotion` renames onto the return buffer.
   if e.first_pass && v == -1 && (tail is NdNull) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
