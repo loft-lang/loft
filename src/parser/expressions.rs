@@ -1033,6 +1033,7 @@ impl Parser {
         if !self.first_pass {
             self.rotate_loop_retbufs(&mut v);
             self.own_fresh_binds(&mut v);
+            self.release_read_values(&mut v);
         }
         // Plan-22 phase 02a (2026-05-12): also save body in pass 1
         // so the closure mutation walker can run in pass 1 BEFORE
