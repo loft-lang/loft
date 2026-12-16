@@ -1919,6 +1919,14 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
       continue;
     }
     of = scope_fn::def_nr(b, name[len(VALUE_BODY_PREFIX)..]);
+    if answers_a_vector(b, of) && !own::vector_value_body_off() {
+      refill_twin(b, of, t, VALUE_BODY);
+      vector_forwarder(b, t, of);
+      if rep {
+        eprintln("value body {def_name(b, of)}: forwards a vector");
+      }
+      continue;
+    }
     if of < from {
       continue;
     }
@@ -1940,6 +1948,14 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
     if b.data.definitions[d]!.def_type != 1 || !b.data.definitions[d]!.name.starts_with("n___lambda") {
       continue;
     }
+    if answers_a_vector(b, d) && returns_a_parameter(b, d) && !own::vector_value_body_off() {
+      origin = add_twin(b, d, "{def_name(b, d)}@vo", "a lambda answering a vector its parameter may hold (@PLN239 P4 S7)");
+      vector_forwarder(b, d, origin);
+      if rep {
+        eprintln("value body {def_name(b, d)}: forwards a vector");
+      }
+      continue;
+    }
     why = value_mask_why(b, ops, d);
     if why == "" {
       copy_body(b, d, value_mask(b, d));
@@ -1949,6 +1965,61 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
       eprintln("value body {def_name(b, d)}: {answer}");
     }
   }
+}
+
+// Does `f` answer a vector in a return buffer of its own?
+fn answers_a_vector(b: ir::Bundle, f: integer) -> boolean {
+  scope_fn::base(b.data.definitions[f]!.returned[0] ?? ir::TyVoid) is TyVector && retbuf_var(b, f) >= 0
+}
+
+// Does `f`'s return name a parameter its caller hands it (not a hidden buffer)?
+fn returns_a_parameter(b: ir::Bundle, f: integer) -> boolean {
+  attrs = b.data.definitions[f]!.attributes;
+  for d in depend(b.data.definitions[f]!.returned[0] ?? ir::TyVoid) {
+    if d != NONE && d < len(attrs) && !attrs[d]!.hidden {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-O-Opaque`, `@PLN239` P4 S7 — the body of a function value whose VECTOR answer may be a
+// parameter's store: it calls `callee` with a buffer of its own, copies the answer into its
+// return buffer and answers that, so a call through the value always answers the buffer its
+// caller made.  `callee` never sees the return buffer, so the copy never reads the store it
+// writes; the own buffer is a local the scope pass frees whichever store the answer was.
+fn vector_forwarder(b: ir::Bundle, f: integer, callee: integer) {
+  w = retbuf_var(b, f);
+  buf = ir_vr_shape::hidden_return_buffer_attr(b.data.definitions[f]!);
+  if w < 0 || buf < 0 {
+    return;
+  }
+  scope = NONE;
+  match body_of(b, f) {
+    NdBlock { block } => { scope = block[0]!.scope; },
+    _ => {}
+  }
+  vt = ir_pass_tree::without_deps(tp(b.data.definitions[f]!.variables, w));
+  own_v = ir_pass_tree::add_unique(b.data.definitions[f].variables, "vown", vt, scope);
+  args: vector<ir::Node> = [];
+  for a in b.data.definitions[f]!.attributes {
+    if a#index == buf {
+      args += [ir::NdVar { n: own_v }];
+    } else {
+      args += [ir::NdVar { n: scope_fn::var(b.data.definitions[f]!.variables, a.name) }];
+    }
+  }
+  returned = ir_pass_tree::with_deps(b.data.definitions[f]!.returned[0] ?? ir::TyVoid, [buf]);
+  ops = [
+    scope_fn::v_set(own_v, ir::NdNull),
+    call(scope_fn::def_nr(b, "OpClearVector"), [ir::NdVar { n: w }]),
+    call(scope_fn::def_nr(b, "OpAppendVector"), [ir::NdVar { n: w }, call(callee, args), ir::NdInt { n: 0 }]),
+    ir::NdReturn { inner: ir::NdVar { n: w } }
+  ];
+  // (The body's result names the buffer by its VARIABLE; the return, by its attribute.)
+  bl = ir_pass_tree::block("vector_value_body", ops, ir_pass_tree::with_deps(returned, [w]), scope);
+  b.data.definitions[f].code = [ir::NdBlock { block: [bl] }];
+  b.data.definitions[f].returned = [returned];
 }
 
 // Give definition `t` a copy of `g`'s, as `add_twin` makes a new one; `t` keeps its name, file

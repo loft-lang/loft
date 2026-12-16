@@ -816,7 +816,10 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   // `fnref_result_type`: the result's borrows, named by parameter, become what those arguments
   // borrow; a record answered through a parameter that names none borrows its record arguments'
   // roots (`view_root_slots`) — the target is unknowable there and its fn type cannot say what
-  // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).
+  // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).  A VECTOR answer is the
+  // exception: every function made a value answers it in the buffer the call hands it
+  // (`scope_variants::vector_forwarder`), so the caller owns it (loft#2922); a place return
+  // (`-> &…`) still borrows.
   {
     ds: vector<integer> = [];
     for a in el_types::deps(rt) {
@@ -826,7 +829,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
         }
       }
     }
-    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) {
+    owned_vector = el_types::base(rt) is TyVector && (fconsts & (1 << 32)) == 0 && !own::vector_value_body_off();
+    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !owned_vector {
       for g in given {
         if el_ex_assign::dbref_type(el_types::base(g.tp)) {
           match el_ir::unspan(g.code) {

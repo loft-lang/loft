@@ -987,6 +987,17 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // (`@FR-F-Std`: a function the program names, not a private standard-library item.)
   fd = el::look_written(e, source, "n_{name}");
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
+    // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
+    // value body, whose answer is the caller's — its type names no parameter, `fn_value_return`.)
+    vb = el_ex_closure::value_body(e, fd);
+    if vb != fd {
+      match el_types::function_value_type(e, vb) {
+        TyFunction { args, result, dep, consts } => {
+          return ex(ir::NdInt { n: vb }, ir::TyFunction { args: args, result: el_types::with_deps(el_types::without_deps(result), []), dep: dep, consts: consts });
+        },
+        _ => {}
+      }
+    }
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }
   if source >= 0 && qual_lib != "" {

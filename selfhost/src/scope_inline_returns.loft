@@ -493,6 +493,9 @@ fn callref_owned_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: 
     return match returned {
       TyReference { n } => reopt(opt, ir::TyReference { n: n, dep: [] }),
       TyEnum { n, is_ref } => if is_ref { reopt(opt, ir::TyEnum { n: n, is_ref: true, dep: [] }) } else { null },
+      // (`@FR-O-Opaque`'s vector exception: every function made a value answers a vector in the
+      // buffer the call hands it, so the lift owns it as the bound `r = f(v)` does.)
+      TyVector { inner: _ } => if own::vector_value_body_off() { null } else { reopt(opt, with_deps(returned, [])) },
       _ => null
     };
   }

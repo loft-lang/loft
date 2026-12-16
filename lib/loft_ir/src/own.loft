@@ -2316,3 +2316,10 @@ pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<i
   }
   ops
 }
+
+// `LOFT_NO_VECTOR_VALUE_BODY=1` (`parser::vector_value_body_off`): no vector forwarder, and a call
+// through a fn-typed parameter answering a vector reads as borrowing its arguments again
+// (`@FR-O-Opaque`, loft#2922).
+pub fn vector_value_body_off() -> boolean {
+  env_variable("LOFT_NO_VECTOR_VALUE_BODY") != null
+}
