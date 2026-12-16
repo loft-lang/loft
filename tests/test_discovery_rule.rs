@@ -289,12 +289,11 @@ fn test_a_fault_is_not_asked() {
   assert(len(held) == 0, \"held on purpose\");
 }
 ";
-    // The interpreter runs both; `--native` skips the `@EXPECT_FAIL` one (it cannot catch
-    // a fault), so the native report reads `1 passed` with the fault SKIPPED — the clean
-    // walk is what the armed gate must pass on both.
+    // Both backends run both: `@EXPECT_FAIL` means the same on each (LOFT_TEST.md), so the
+    // declared fault passes as expected and the clean walk is what the armed gate must pass.
     for (case, extra, passed) in [
         ("leak_interp", &[][..], "2 passed"),
-        ("leak_native", &["--native"][..], "1 passed"),
+        ("leak_native", &["--native"][..], "2 passed"),
     ] {
         let armed = run_tests_env(case, src, extra, &[("LOFT_LEAK_CHECK", "1")]);
         assert!(
