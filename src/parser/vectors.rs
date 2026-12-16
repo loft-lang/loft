@@ -2048,7 +2048,11 @@ or build a local and use that."
         let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
+        // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
+        // reaches its names, which are numbered apart.
+        let outer_facts = self.take_facts();
         let tp = self.parse_lambda_body(code);
+        self.restore_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2405,7 +2409,11 @@ or build a local and use that."
         let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
+        // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
+        // reaches its names, which are numbered apart.
+        let outer_facts = self.take_facts();
         let tp = self.parse_lambda_short_body(code, expect_close);
+        self.restore_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;

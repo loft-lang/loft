@@ -2174,6 +2174,15 @@ pub struct Parser {
     /// Pushed on entry to the proven branch, truncated to the saved length on exit; a
     /// reassignment of `v` inside the branch removes it (the proof no longer holds).
     pub(crate) narrowed_non_null: Vec<u16>,
+    /// `@FR-N-Guard` — the names written by code that runs before code written ahead of it, by
+    /// `(function, line, column)` of the construct: a loop's body, which runs again before its
+    /// head (`loop_writes_begin`), and an update's `..base`, which runs before its field values
+    /// (`parse_as_at`).  Filled on pass 1, applied where the construct starts on pass 2.
+    pub(crate) writes_ahead: std::collections::HashMap<(u32, u32, u32), Vec<u16>>,
+    /// The loops open on pass 1, with the names written in each so far.
+    pub(crate) loop_writes_open: Vec<((u32, u32, u32), Vec<u16>)>,
+    /// The names written while code is parsed out of its running order (`parse_as_at`).
+    pub(crate) proof_write_log: Option<Vec<u16>>,
     /// loft#2025 — a match arm's root capture (`w: Circle { r } => …`) and the variant its
     /// pattern fixed, so a field access through the capture is the checked one the arm is.
     pub(crate) capture_variant: std::collections::HashMap<u16, u32>,
@@ -2968,6 +2977,9 @@ impl Parser {
             field_read_counts: std::collections::HashMap::new(),
             defended_field_reads: std::collections::HashSet::new(),
             narrowed_non_null: Vec::new(),
+            writes_ahead: std::collections::HashMap::new(),
+            loop_writes_open: Vec::new(),
+            proof_write_log: None,
             capture_variant: std::collections::HashMap::new(),
             const_views: std::collections::HashMap::new(),
             foreign_bound: std::collections::HashSet::new(),

@@ -1765,7 +1765,7 @@ impl Parser {
             own
         });
         let call = Value::Call(form, args);
-        let answer = if matches!(result, Type::Void) {
+        let answer = if matches!(result.base(), Type::Void) {
             ops.push(call);
             None
         } else {
