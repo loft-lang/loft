@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// The loft-write skill, § Text pitfalls: "Reassigning a `text` parameter works — `msg = msg + \"!\"`".  STALE.
+// A parameter is never the target of `=` (value-or-place VP-R1).
+fn shout(msg: text) -> text { msg = msg + "!"; msg }
+fn main() { println(shout("hi")); }
+// EXPECT: error: `msg` is a parameter and is not assigned

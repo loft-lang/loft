@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DECLARATIONS.md: `struct integer { … }` errors with "conflicts with a type".  HOLDS.
+// A VARIABLE named `integer` is accepted (`integer = 3` prints 3): the sentence's "reserved" is about types.
+struct integer { a: float }
+fn main() { println("x"); }
+// EXPECT: error: struct 'integer' conflicts with a type of the same name

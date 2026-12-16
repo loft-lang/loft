@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_CONTROL.md: a `for` over an enum whose variants carry fields is refused.  HOLDS.
+enum Shape { Dot, Circle { r: float } }
+fn main() { n = 0; for s in Shape { n += 1; } println("{n}"); }
+// EXPECT: error: `for` walks the variants of an enum without fields

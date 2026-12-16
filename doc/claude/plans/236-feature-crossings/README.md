@@ -960,6 +960,9 @@ Each uncited claim is evaluated as the passes evaluate a probe (§ Rules and fea
 that a rule states becomes a refusal cell; a claim no rule states needs the rule first; a
 claim that is stale goes, and the feature it denied is recorded as shipped.
 
+**A first probe** ([p13-cannot-claims.md](p13-cannot-claims.md)): 278 claim lines in the ten
+user docs, 28 run, 22 hold and 6 are stale; the lint and the ratchet are not built.
+
 ## Passes
 
 One row per finished pass.  A pass is finished when nothing it found is left open.

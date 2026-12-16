@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DATA.md § Write `&`: "… so the write would be lost either way".  STALE.  The write lands: `v` is [2, 99].
+struct P { n: integer }
+fn shift(p: P, v: vector<P>) { v.remove(0); p.n = 99; }
+fn main() { v = [P { n: 1 }, P { n: 2 }, P { n: 3 }]; shift(v[2], v); println("{v[0].n} {v[1].n}"); }
+// EXPECT: 2 99

@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_LITERALS.md: a collection cannot hold a capturing closure.  HOLDS.
+fn main() { k = 2; f = fn(x: integer) -> integer { x + k }; fs = [f]; println("{len(fs)}"); }
+// EXPECT: error: a capturing closure cannot be stored in a collection

@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DECLARATIONS.md: a binding-const parameter (`const p: T`) is not wired.  HOLDS, as a bare
+// parse error that names no cure.
+fn first(const p: vector<integer>) -> integer { p[0] }
+fn main() { v = [4, 5]; println("{first(v)}"); }
+// EXPECT: error: Expect token )
