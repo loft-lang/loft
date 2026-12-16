@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: `whole:` binds the matched value as a view — *"a write through it reaches the original"*.
+struct Rect { w: integer, h: integer }
+fn main() { r = Rect { w: 2, h: 3 }; match r { whole: Rect { w, h } => { whole.w = w + h + 4; } } println("{r.w}"); }
+// EXPECT: 9

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: a tuple pattern binding one element.
+fn where(a: integer, b: integer) -> text { match (a, b) { (0, _) => "on the y axis", (x, 0) => "on the x axis at {x}", _ => "elsewhere" } }
+fn main() { println(where(3, 0)); }
+// EXPECT: on the x axis at 3

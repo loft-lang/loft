@@ -6,14 +6,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 # P7 — match completeness
 
 **Status: analysis, 2026-12-16, on `tuxedo-loft2` at `15f252548` (a release build in a cloud
-session, with that tree's `default/`).  46 cells on four configurations, 37 right; 15 more for
-the question, its alternatives each run.  Four
-defects: an absent `boolean?` takes the last arm (P7-D1, silent), an absent enum's null leaves
-a complete match unreported (P7-D2, silent), a rest in a generic slice match crashes or is
-refused by the C backend (P7-D3), and a pattern capture reads released storage when the
-subject is written by another name (P7-D4).  One question, ruled (P7-R1: an absent subject
-matches `null` and `_` only).  Nothing in loft was
-changed.**
+session, with that tree's `default/`).  Two batches: 67 hand cells (53 right), 15 cells for
+the question and a generated matrix of 36 (29 as ruled today).  Five defects: an absent
+`boolean?` takes the last arm and a `null` arm takes `false` (P7-D1, silent), an absent enum's
+null leaves a complete match unreported (P7-D2, silent), a rest in a generic slice match
+crashes or is refused by the C backend (P7-D3), a pattern capture reads released storage or
+another value when its subject is written (P7-D4), a `null` arm after the complete slice arms
+is refused (P7-D5).  One gap (P7-G1).  One question, ruled (P7-R1: an absent subject matches
+`null` and `_` only), not built.  The catalogue's claims hold.  Nothing in loft was changed.**
 
 The pass is defined in [README.md § The families](README.md#the-families-in-risk-order):
 `[]` and `[x, ..rest]` complete a match; a scalar `match` with a hole says so.  Rules:
@@ -29,6 +29,10 @@ that is not right carries its answer of today on a `// TODAY:` line.
 | `f` — the subject holds still | 13 | `(M-Fixed)` by each route a guard can write the subject: itself, a link, a closure, its holder; the arm's BODY writing the subject while a capture is in use, by name, by a link, by a callee | 10 right; `f08`, `f12`, `f13` (P7-D4) |
 | `i` — idioms and neighbours | 7 | the first arm wins, a half-open range, text arms, a tuple subject, an alternation that binds, a link as the subject, an arm that leaves | 7 right |
 | `g` — generics | 6 | a slice match in a function over `vector<T>`, by the kind of `T` | 3 right; `g03`, `g04`, `g05` (P7-D3) |
+| `k` — a capture's boundary | 7 | P7-D4 by the kind of capture: a slice element, the record's own fields, the capture handed on, `whole:`, `is not`, a capture taken from a loop variable | 4 right; `k04`, `k05`, `k07` (P7-D4) |
+| `c` — the catalogue | 10 | each claim of @F29 its example does not run (§ The docs check) | 10 right |
+| `b` — below the top | 4 | an absent `boolean?` as a tuple element, a field, a slice element; a `null` arm after the complete slice arms | 2 right; `b03` (P7-G1), `b04` (P7-D5) |
+| `absent/` — generated | 36 | P7-R1: six kinds of subject by six forms of the arms, the answers worked out from the ruling by `absent_matrix.py` | 29 as ruled today (§ P7-R1's matrix) |
 
 ## What holds
 
@@ -63,6 +67,9 @@ on every configuration, and the same when the function is typed `-> text`.  `(M-
 the last arm the fallback so a `boolean` match is not nullable; the subject's type is not
 asked, so a `boolean?` gets the same lowering.  `null == false` is `false` everywhere else in
 the language, so no reading makes `n` right, and none makes the answer depend on arm order.
+
+**Below the top it holds.**  An absent `boolean?` as a tuple element or a field sub-pattern
+falls to `_` (`b01`, `b02`): the defect is the top-level subject's lowering.
 
 ## P7-D2 — an absent enum falls through a complete match, unreported
 
@@ -113,6 +120,21 @@ accident.  The static store checker (`LOFT_OWN_ORACLE=check-records`) reports no
 Replacing the subject through the link with another `Wrap` does the same.  Three routes to
 one write, three answers; only the one the compiler can see under the subject's name is right.
 
+**The boundary, by the kind of capture** (the write through a link unless said):
+
+| Cell | The capture | Answers |
+|---|---|---|
+| `k01`, `k02` | a slice ELEMENT (`[first, ..rest]`), the vector cleared by a link and by name | `hello` — right |
+| `k03` | the record's own fields, `Wrap { inner: Box { t, n } }` | `hello 7` — right: a text and a scalar are copies |
+| `k06` | `if e is not Wrap { inner } { return; }`, the subject emptied by name | `hello` — right |
+| `k04` | the capture handed to a function after the write | **`USE AFTER FREE (read)`** under the store checks |
+| `k05` | `whole: Wrap { inner }` | **`USE AFTER FREE (read)`**, and the answer `false` |
+| `k07` | taken from a loop variable, the vector's element replaced BY INDEX in the body (`es[0] = Empty`) | **`null`** on every configuration, no violation reported |
+
+So it is a record capture of a variant's field (and the `whole:` name) that is at risk; a
+slice element and a scalar or text field are not.  `k07` reaches it with no link at all: the
+write names the vector, the capture came through the loop variable.
+
 This is a store-lifetime defect, so it is owed in three places (STORE_RECORDS.md § Every new
 defect): the compiler, the store records, and the static checker, which must report `f08`
 with the cure switched off.
@@ -121,6 +143,32 @@ with the cure switched off.
 P6-E1 (a proof and a write by a link), and this.  Each check asks "is this place written?"
 by the name it knows; `(B-Disturb)` and C13 already answer "which names are this place?" for
 a link to an element.  A capture, a proof and a walk want the same answer.
+
+## P7-D5 — a `null` arm after the complete slice arms is refused
+
+`match v { [] => …, [x, ..rest] => …, null => … }` over a `vector<integer>?` is refused:
+*"match on vector is not exhaustive — a slice pattern can fail"* (`b04`, and the matrix's
+`m_vector_null_last_no_wild`).  With the `null` arm written first it compiles (`q1/t2`).  The
+two slice arms cover every length wherever the third arm stands; the check reads the LAST arm.
+Under P7-R1 a `null` arm is the spelling a `vector?` match needs, so this is in its way.
+
+## P7-G1 — a boolean literal is no slice element
+
+`match v { [true] => …, [false] => …, _ => … }` over a `vector<boolean?>` is a parse error,
+*"Expect token ,"* (`b03`).  An integer literal is a slice element (`[9, ..]`); a boolean one
+is not, and the message names neither the literal nor a cure.
+
+## The docs check
+
+@F29's first example is run by the feature tests; the other claims of the page were run here,
+and all ten hold (`c01`–`c10`): a hole returned into a declared `text` warns and one bound to
+a local does not; a `null` arm first on an integer leaves zero to its own arm; `|` on scalars
+and `,` on variants; an alternation over a tuple in either order, and inside a field; a name
+only some options bind is nullable; `whole:` is a view a write reaches the original through; a
+bare name with a guard; a tuple pattern that binds.  @F99's claims are each a worked example
+the repository already runs (`tests/scripts/35h`–`35j`, @FTR-050 to @FTR-054); not run again.
+`LOFT_CONTROL.md`'s match section and the `loft-write` skill were read for the cells' syntax
+and not checked claim by claim.
 
 ## P7-Q1 — an absent vector as a match subject: the alternatives, each run
 
@@ -196,6 +244,21 @@ So P7-D1 is wider than its first two cells: on a `boolean?` a `null` arm written
 `false` as well as the absent value, on every configuration, silently.  The `null` test of a
 boolean subject reads "not true".  C needs that fixed first; it is a defect under A and B too.
 
+### P7-R1's matrix
+
+`probes/p7-match-completeness/absent/absent_matrix.py` writes one program per kind of subject
+(`boolean?`, `integer?`, `float?`, `text?`, an enum, a vector) and form of the arms (`_`
+last; a `null` arm first; a `null` arm after the zero's arm; the value arms alone; a `null`
+arm first or last with no `_`), each printing the answer for the absent value, the type's
+zero and another value.  Its `EXPECT` is computed from the ruling.  36 programs, the same on
+three configurations: **29 answer as ruled today.**
+
+| Kind | As ruled | Not yet |
+|---|---:|---|
+| `integer?`, `float?`, `text?`, an enum | 24 of 24 | — a `null` arm takes the absent value and never the zero, in any position |
+| `boolean?` | 3 of 6 | `null` first takes `false` (2 forms); the value arms alone send the absent one to the last arm — P7-D1 |
+| a vector | 2 of 6 | `[]` takes the absent vector (3 forms) — the ruling, unbuilt; a `null` arm last is refused — P7-D5 |
+
 One choice inside C is the owner's as well: a `vector?` or `E?` match with no `null` arm
 and no `_` either answers null and is reported by `(N-Store)` (the enum's sentence today), or
 is refused as incomplete, *"missing: null"*, as Rust refuses it.  The first changes no rule;
@@ -204,15 +267,19 @@ the second makes `(M-Exhaust)`'s *"can never fall through to nothing"* true for 
 ## Not run
 
 `#width 32`, `--html`, through a library; a cursor match (`P-Cursor`, `P-Rule`); a match in a
-`par` worker or a generator; nested patterns (C8 covers their totality); `P-Opt` and `P-Rep`
-groups; a `match` over a `sorted` or `hash` element; the catalogue claims of @F29 and @F99.
+`par` worker or a generator; nested patterns beyond one level (C8 covers their totality);
+`P-Opt` and `P-Rep` groups beyond the repository's worked examples; a `match` over a `sorted`
+or `hash` element; declaration order beyond `a17`; a generated matrix of pattern kind against
+subject kind for the PRESENT values (the one here is the absent subject's).
 
 ## For the builder stream
 
-1. P7-D4 in its three places, with `f08`, `f12`, `f13` right.
-2. P7-D1: the `(M-Bool)` fallback asked only of a non-null `boolean`; `a11`, `a11b`.
+1. P7-D4 in its three places, with `f08`, `f12`, `f13`, `k04`, `k05`, `k07` right.
+2. P7-D1: the `(M-Bool)` fallback asked only of a non-null `boolean`, and a `null` arm that
+   tests absence, not "not true"; `a11`, `a11b`, `q1/c2`, the matrix's three `boolean` cells.
 3. P7-D2: the null a complete match over `E?` answers reported at a return; `a14b`.
 4. P7-D3: the rest's element type in a generic; `g03`–`g05` on both backends.
-5. P7-R1 (ruled C): `[]` does not take an absent vector; `q1/t1` then answers null for it and
+5. P7-D5 (`b04`) and P7-G1 (`b03`).
+6. P7-R1 (ruled C): `[]` does not take an absent vector; `q1/t1` then answers null for it and
    `q1/t7`'s `null` arm is live; `matching.md`'s sentence on an absent subject says every kind.
    `q1/c2` is P7-D1's.  The choice inside C waits on the owner.
