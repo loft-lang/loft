@@ -54,9 +54,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       return if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } };
     },
     NdReturn { inner } => {
-      match el_ir::unspan(inner) {
-        NdBlock { block } => if block[0].name == "synthetic_tuple_return" { return n; },
-        _ => {}
+      if built_into_record(inner) {
+        return n;
       }
       r = boxed_tail_into(e, vars, inner, w, td);
       return if r == null { null } else { ir::NdReturn { inner: r! } };
@@ -265,6 +264,16 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   el_ir::v_block(ops, owned, "synthetic_tuple_return")
 }
 
+// A returned value already built into its `__tuple<…>` record: the `synthetic_tuple_return`
+// block, or an element read unboxed first (`tuple_unbox`) whose tail is that block —
+// `return v[i]` under a declared tuple of another spelling.
+fn built_into_record(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "synthetic_tuple_return" || (block[0].name == "tuple_unbox" && len(block[0].operators) > 0 && built_into_record(block[0].operators[-1]!)),
+    _ => false
+  }
+}
+
 fn tail_is_boxed_tuple_return(code: ir::Node) -> boolean {
   bl = match code { NdBlock { block } => block[0], _ => return false };
   if len(bl.operators) == 0 {
@@ -278,7 +287,7 @@ fn tail_is_boxed_tuple_return(code: ir::Node) -> boolean {
   }
   ret_inner = match last_op { NdReturn { inner } => el_ir::unspan(inner), _ => return false };
   match ret_inner {
-    NdBlock { block: arb } => arb[0].name == "synthetic_tuple_return" || arb[0].name == "ncc" || arb[0].name == "ncr",
+    NdBlock { block: arb } => built_into_record(ret_inner) || arb[0].name == "ncc" || arb[0].name == "ncr",
     NdVar => true,
     NdCall => true,
     _ => false
