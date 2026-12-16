@@ -471,6 +471,7 @@ pub(super) fn collect_views_to_materialise(
         0,
         &[],
         copy_rule,
+        true,
     );
     // The materialise walk is the one whose answer is emitted, so the census counts here and
     // not in the refusal's walks over the same body.
@@ -644,6 +645,14 @@ pub(super) struct ViewWalk<'a> {
     maybe_own: HashSet<u16>,
     /// The nesting level of the loop being walked (0: none).
     loop_level: u8,
+    /// Whether a view handed to a callee whose parameter is dead at the callee's own growth or
+    /// removal has that disturbance deferred past the statement ([`Self::dead_handed_views`]).
+    /// Off in the walk that judges a callee's parameter dead, so a recursive callee does not
+    /// ask the question of itself again; it then keeps the read, the safe direction.
+    judge_dead: bool,
+    /// The disturbances deferred to the end of the statement being walked: a later read of the
+    /// view is still a use across them, the argument read that handed it to the callee is not.
+    deferred: Vec<(u16, Disturbance)>,
     /// `view-written-back` — each open view whose PLACE was written since it was bound, with
     /// the line of the first such write.  The view survives a write into its place (`(B-View)`:
     /// it re-reads what the place holds now), so writing it back there later restores nothing.
@@ -763,6 +772,7 @@ impl ViewWalk<'_> {
         start_line: u32,
         seeds: &[(u16, u16, u32)],
         copy_rule: Option<HashSet<u16>>,
+        judge_dead: bool,
     ) -> (
         HashMap<u16, Disturbance>,
         HashSet<u16>,
@@ -779,6 +789,7 @@ impl ViewWalk<'_> {
             start_line,
             seeds,
             copy_rule,
+            judge_dead,
         );
         walk.walk_block(std::slice::from_ref(code));
         walk.end_backs();
@@ -813,6 +824,7 @@ impl ViewWalk<'_> {
         start_line: u32,
         seeds: &[(u16, u16, u32)],
         copy_rule: Option<HashSet<u16>>,
+        judge_dead: bool,
     ) -> ViewWalk<'a> {
         let has_fnref =
             (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
@@ -833,6 +845,8 @@ impl ViewWalk<'_> {
             })
             .collect();
         ViewWalk {
+            judge_dead,
+            deferred: Vec::new(),
             call_opaque: false,
             function,
             data,
@@ -903,6 +917,7 @@ impl ViewWalk<'_> {
             start_line,
             &[],
             None,
+            true,
         );
         walk.reaim = Some(super::link_reaim::Reaim::of(code, data));
         walk.walk_block(std::slice::from_ref(code));
@@ -1749,6 +1764,11 @@ impl ViewWalk<'_> {
     /// ([`Self::disturb_via_calls`]), and a `&` argument the callee REASSIGNS
     /// ([`reassigned_ref_params`] — the caller's store is released, `@FR-C-Ref`).
     fn disturb_callees(&mut self, stmt: &Value) {
+        let dead: Vec<(u16, Option<Disturbance>)> = self
+            .dead_handed_views(stmt)
+            .into_iter()
+            .map(|v| (v, self.shaken.get(&v).copied()))
+            .collect();
         if let Some(removed) = self.cross_frame {
             for (container, callee) in reshaped_via_call(stmt, self.data, removed) {
                 self.shake(
@@ -1759,6 +1779,17 @@ impl ViewWalk<'_> {
             }
         }
         self.disturb_via_calls(stmt);
+        for (v, old) in dead {
+            if let Some(d) = self.shaken.get(&v).copied()
+                && Some(d) != old
+            {
+                match old {
+                    Some(o) => self.shaken.insert(v, o),
+                    None => self.shaken.remove(&v),
+                };
+                self.deferred.push((v, d));
+            }
+        }
         // A callee's write is a callee's shake: on loft#2349's path it lands after the reads
         // an argument completes before the call, as a growth one frame down does.
         self.shake_written_by_calls(stmt);
@@ -1770,6 +1801,109 @@ impl ViewWalk<'_> {
             &self.absent_fills,
         );
         self.shake(&established, ViewCause::Reassigned, None);
+    }
+
+    /// `@FR-B-Ref-Reshape` — *"LIVENESS is the condition, not existence"*, and the disturbance
+    /// may be in a callee: the views `stmt` hands to the ONE call in it that grows or removes,
+    /// each as an argument whose parameter the callee no longer reads where it disturbs.  The
+    /// argument read is complete before the callee runs and the callee is done with the
+    /// parameter before its disturbance, so that read is no use across the disturbance; a read
+    /// of the view after the statement still is ([`Self::leaf`] defers the shake to it).
+    ///
+    /// The same question the call-site refusal asks of the argument
+    /// (`reshape_refusals::param_dead_at_disturbance`), so the two consumers of the walk and
+    /// that refusal answer one call alike, however the argument is spelled: a projection the
+    /// compiler binds to a temporary, or a link the author bound.
+    ///
+    /// Only a parameter that can name an element is asked ([`param_names_an_element`](super::reshape_refusals::param_names_an_element)), the
+    /// parameters that refusal judges: whether a callee is done with a COLLECTION parameter is
+    /// not what `param_dead_at_disturbance` answers — a loop over it reads its next element
+    /// after a body that disturbs, which the callee's walk does not count as a use.
+    ///
+    /// Empty — every read stays a use — for a statement with a loop (a read on the next turn
+    /// follows this turn's call), more than one such call or a call through a function value
+    /// (a read in one call's arguments may follow the other call), a view read anywhere else
+    /// in the statement, a callee that disturbs a place this argument's parameter is not shown
+    /// dead at, and in the walk that judges a callee's parameter ([`Self::judge_dead`]).
+    fn dead_handed_views(&self, stmt: &Value) -> Vec<u16> {
+        let (true, Some(database), Some(disturbed)) =
+            (self.judge_dead, self.database, self.disturbed)
+        else {
+            return Vec::new();
+        };
+        let empty = super::disturbance::RemovedParams::default();
+        let removed = self.cross_frame.unwrap_or(&empty);
+        let mut calls: Vec<(u32, &[Value])> = Vec::new();
+        let mut other = false;
+        stmt.walk(&mut |v| match v {
+            Value::Loop(_) | Value::CallRef(..) => other = true,
+            Value::Call(d, args) if disturbed.contains_key(d) || removed.contains_key(d) => {
+                calls.push((*d, args.as_slice()));
+            }
+            _ => {}
+        });
+        let [(d, args)] = calls[..] else {
+            return Vec::new();
+        };
+        if other {
+            return Vec::new();
+        }
+        let places: Vec<(u16, u32)> = disturbed
+            .get(&d)
+            .into_iter()
+            .flat_map(|m| m.keys().copied())
+            .chain(
+                removed
+                    .get(&d)
+                    .into_iter()
+                    .flat_map(|ks| ks.iter().map(|k| (*k, ANY_FIELD))),
+            )
+            .collect();
+        let reads = |within: &Value, x: u16| {
+            let mut n = 0usize;
+            within.walk(&mut |a| {
+                if let Value::Var(y) = a
+                    && *y == x
+                {
+                    n += 1;
+                }
+            });
+            n
+        };
+        let mut out = Vec::new();
+        for (i, arg) in args.iter().enumerate() {
+            let Value::Var(x) = super::reshape_refusals::arg_target(arg, self.data) else {
+                continue;
+            };
+            let Ok(param) = u16::try_from(i) else {
+                continue;
+            };
+            if !self.data.def(d).attributes.get(i).is_some_and(|a| {
+                super::reshape_refusals::param_names_an_element(self.data, &a.typedef, arg)
+            }) || !self.open.iter().flatten().any(|(v, _, _)| v == x)
+                || reads(stmt, *x) != reads(arg, *x)
+            {
+                continue;
+            }
+            let judged: Vec<&(u16, u32)> =
+                places.iter().filter(|(slot, _)| *slot != param).collect();
+            if !judged.is_empty()
+                && judged.iter().all(|&&place| {
+                    super::reshape_refusals::param_dead_at_disturbance(
+                        self.data,
+                        d,
+                        place,
+                        param,
+                        removed,
+                        Some(disturbed),
+                        database,
+                    )
+                })
+            {
+                out.push(*x);
+            }
+        }
+        out
     }
 
     /// @PLN164 C3 (@FR-B-Disturb) — shake for every container place a CALLEE `stmt` invokes
@@ -2017,6 +2151,9 @@ impl ViewWalk<'_> {
             self.disturb(stmt);
             // Reading or writing a shaken view is what makes the disturbance matter.
             self.note_uses(stmt, &HashMap::default());
+        }
+        for (v, d) in std::mem::take(&mut self.deferred) {
+            self.shaken.entry(v).or_insert(d);
         }
         self.record_target(stmt);
         self.backs_here.clear();
