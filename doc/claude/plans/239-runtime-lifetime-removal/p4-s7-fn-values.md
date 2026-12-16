@@ -95,6 +95,50 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    (six over the corpus: five answer a parameter that is no record, one writes the
    parameter's slot).  Each of these is closed before step 3, whose caller no longer asks the
    run time.
+   *Record (2026-12-16) — what the run time still answers.*  M11 answers two questions.
+   (A) *A borrowed answer the caller would free* — `bind_fn_ref_result` and
+   `copy_ref_or_null` read `fnref_borrowed_return` and copy or keep the source.  A usage
+   sentinel on both fired 0 times over the 4083 suite programs (rules and attic) with value
+   bodies on, and 600 times on its positive control (a `proj` and a lambda through a
+   `fn(H) -> In` parameter, 300 calls each) with `LOFT_NO_VALUE_BODY=1`: every caller left
+   reads the borrow off the static type.  A call through a `fn(…)` PARAMETER publishes its
+   answer as borrowing the arguments (`fn apply(f, b) -> hash ["b"]`), so a keyed answer is
+   copied by its caller whatever the callee did.  (B) *A fresh answer the static type reads
+   as a borrow* — the `minted` class (30903 answers): the run time gives it an owner.  Step 3
+   replaces (B): with every value body answering fresh, a call through a value is typed owned.
+   The 868 answers the run time still classes as borrowed come from keyed lambdas (`q.m`,
+   `q ?? [..]` on a `hash` / `index` / `sorted`), named functions a value body does not take
+   (a `&` parameter, a generic keyed accumulator, an element read) and nothing else.
+
+   **Keyed answers.**  A keyed collection has no return buffer and the caller copies it at
+   the bind (`OpReplaceKeyed(answer, t, tp)`), freeing the answer only when its type says the
+   caller owns it.  The working form, proven on both backends as source (a lambda
+   `{ r = q.m; r }` through a value, 300 calls under a 200-store ceiling, values and source
+   right, no leak): an exit answering a parameter, or a projection rooted in one, becomes
+   `{ __vk = null; OpReplaceKeyed(leaf, __vk, tp); __vk }` with one local `__vk` per body, and
+   the value's type names no parameter.  `copy_body`'s walk carries over; the leaf form is
+   the only new part.  The publish must be EXACT: `OpReplaceKeyed` is no consumer of (A), so
+   a keyed lambda published owned but left uncopied frees its parameter's store.  So the
+   parser asks `value_mask` itself on the lambda's final body (pass 2 has it when the value
+   type is built) rather than a shape predicate.  Matrix (`probes/p4s7/`, both backends, today
+   all right with M11): a field view `q.m`, a nullable keyed parameter with its present and
+   absent arm (`q ?? mk()`), a choice with a fresh arm on either side — each through a local
+   value and through a `fn(…)` parameter (`a3-keyed-exits.loft`).
+   *A leak on main that this closes* (`a4-keyed-mint-through-a-parameter.loft`, main @
+   c8527ba0e5): a lambda that MINTS a keyed answer, called through a `fn(…)` parameter, is
+   never freed on the interpreter — the bind's source-free needs a witness for every argument
+   the answer may borrow, and `use_analysis::protectable_ref_args` cannot name an unresolved
+   callee, so it answers "incomplete" and the caller never frees.  Called through a local the
+   value's type says owned, the answer is lifted and freed.  The narrow cure — witnesses from
+   the call's own arguments — is unsound: a keyed lambda answers its CAPTURE uncopied
+   (`return OpGetDbRef(__closure, 0)`; a record lambda copies it, `materialized_view_return`),
+   and that store is no argument.  So the order is: (a) a value body for a named function
+   answering a keyed parameter view; (b) the keyed copy covering an exit rooted in a
+   parameter OR the closure; (c) the exact publish; (d) a call through a value answers a store
+   its caller owns, and the keyed bind frees it outright.  (d) is sound only when no keyed
+   body is left uncopied, so a body the walk cannot copy is a refusal of (d)'s premise and is
+   counted before (d) lands.
+
 3. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
    result is freed plainly.  Then M11's interpreter half goes, then the C half, the `par`
