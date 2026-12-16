@@ -809,7 +809,10 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // tail's is — `boxed_tail_into`, the tail's walk.
   rbtd = match el_types::base(result) { TyReference { n: rbn } => if starts_with(el::def(e, rbn).name, "__tuple<") { rbn } else { -1 }, _ => -1 };
   rv0 = if rbtd >= 0 && (el_types::base(v.tp) is TyTuple) { el_ex_tuple::unbox_tuple_element(e, vars, v) ?? v } else { v };
-  if rbtd >= 0 && (el_ir::unspan(rv0.code) is NdTuple || el_ir::unspan(rv0.code) is NdIf || (el_types::base(rv0.tp) is TyTuple)) {
+  // (So is ANOTHER tuple's record — `return mk(k)` with `mk -> (text, integer)` under `-> (text,
+  // float)`: its members are converted in, never the buffer renamed onto the call's.)
+  rv_td = match el_types::base(rv0.tp) { TyReference { n: rvn } => if rvn >= 0 && rvn != rbtd && starts_with(el::def(e, rvn).name, "__tuple<") { rvn } else { -1 }, _ => -1 };
+  if rbtd >= 0 && (el_ir::unspan(rv0.code) is NdTuple || el_ir::unspan(rv0.code) is NdIf || (el_types::base(rv0.tp) is TyTuple) || rv_td >= 0) {
     if e.first_pass {
       return ex(ir::NdReturn { inner: rv0.code }, ir::TyNever);
     }

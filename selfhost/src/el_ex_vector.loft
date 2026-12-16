@@ -1843,7 +1843,9 @@ pub fn text_place(e: el::El, n: ir::Node) -> ir::Node? {
         return null;
       }
       inner = el_ir::unspan(args[0]);
-      if place_root(e, inner) < 0 {
+      // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the place `l`
+      // links: `OpVarRef(l)` itself.)
+      if !calls(e, inner, "OpVarRef") && place_root(e, inner) < 0 {
         return null;
       }
       match inner {
@@ -2083,11 +2085,12 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
               }
               return ex(el::cl(e, "OpCreateStack", [ir::NdTupleGet { var: tv, idx: idx }]), ir::TyRefVar { inner: el_types::without_deps(elems[idx]) });
             }
-            // (Refused, but the tuple's record is made first, past the statement, as Rust boxes
-            // the tuple a link into a heap member needs: `c = &a.0` makes
-            // `__tuple<vector<integer>,integer>`.)
-            if idx < len(elems) && el_types::base(elems[idx]) is TyVector {
-              _ = el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 })));
+            // (A heap member — a record, a struct enum, a collection: the tuple's record is made
+            // past the statement and the local recorded, so the second pass builds it as that
+            // record and the member is its field, linked as a field is: `c = &a.0` makes
+            // `__tuple<vector<integer>,integer>`.  The first pass reads the member as it is.)
+            if el_ex_link::record_heap_member_link(e, vars, tv, idx, el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }))) && e.first_pass {
+              return a;
             }
           },
           _ => {}
@@ -2245,6 +2248,16 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
           }
           t_ret = if t_def >= 0 { ir::TyReference { n: t_def, dep: [] } } else { el_types::base(a.tp) };
           return ex(ir::NdNull, ir::TyRefVar { inner: t_ret });
+        }
+        // `@FR-T-Ref-Src`, `@FR-B-Ref-Lvalue`: a tuple PLACE in a store — a vector element, a
+        // struct field — arrives read with its address (`tuple_unbox`); the link is that
+        // record's view, borrowing the place's root, as a record element's link is.
+        if !(a.code is NdVar) && t_def >= 0 && len([for rm in re if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0 {
+          tdest = el_ex_link::stored_tuple_dest_node(a.code) ?? el_ir::unspan(a.code);
+          troot = place_root(e, tdest);
+          if troot >= 0 && el_ex_link::is_place_read_node(e, tdest) {
+            return ex(tdest, ir::TyReference { n: t_def, dep: [troot] });
+          }
         }
       },
       _ => {}

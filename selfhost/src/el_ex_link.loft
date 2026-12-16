@@ -240,12 +240,13 @@ pub fn scalar_link(vars: el_vars::Vars, v: integer) -> boolean {
   }
 }
 
-// `is_amp_place`'s scalar reads: an `OpGet<scalar>` of a place in a store.
+// `is_amp_place`'s scalar reads: an `OpGet<scalar>` of a place in a store — every narrow read
+// op included (loft#1567, `NarrowIntKind::is_get_op`).
 fn scalar_read(e: el::El, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr } => {
       nm = el::def(e, def_nr).name;
-      nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetInt4Full" || nm == "OpGetFloat" || nm == "OpGetSingle" || nm == "OpGetCharacter" || nm == "OpGetBoolean" || nm == "OpGetEnum"
+      nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetInt4Raw" || nm == "OpGetInt4Full" || nm == "OpGetShort" || nm == "OpGetShortRaw" || nm == "OpGetShortFull" || nm == "OpGetByte" || nm == "OpGetByteNullable" || nm == "OpGetFloat" || nm == "OpGetSingle" || nm == "OpGetCharacter" || nm == "OpGetBoolean" || nm == "OpGetEnum"
     },
     _ => false
   }
@@ -430,13 +431,17 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       }
       return el::cl(e, "OpCreateStack", [place]);
     }
-    if same && !narrow && el_convert::plain_scalar(el_types::base(inner)) && !(place is NdTupleGet) {
+    // (Matched through the SLOT, `convert`'s `RefVar` arm: a `&τ?` parameter links a `τ` place
+    // and a `&τ` one a `τ?` read — nullability is asked where the value lands, not here.  A
+    // narrow place is linked as a wide one is: the link holds the field's encoding.)
+    base_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
+    if base_same && (el_convert::plain_scalar(el_types::base(inner)) || el_convert::plain_enum(el_types::base(inner))) && !(place is NdTupleGet) {
       sp = el_ex_vector::scalar_place(e, place);
       if sp != null && scalar_read(e, place) {
         return sp;
       }
     }
-    if same && el_types::base(inner) is TyText && calls(e, place, "OpGetText") {
+    if base_same && el_types::base(inner) is TyText && calls(e, place, "OpGetText") {
       tp_place = el_ex_vector::text_place(e, place);
       if tp_place != null {
         return tp_place!;
@@ -449,7 +454,10 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // `S?`, it is the same record place — Rust's general road links it, with the nullable-store
     // warning the call already gives.)
     opt_record = at is TyOptional && !(inner is TyOptional) && !is_nullable_wrapper(e, at) && struct_ref(e, el_types::base(at)) >= 0 && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
-    if (same || senum_opt_slot || opt_record) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
+    // (And a nullable record place handed to a `&S?` parameter, `zap(t.left, …)`: the slot
+    // matches, the work ref holds what the place holds.)
+    opt_both = at is TyOptional && inner is TyOptional && base_same;
+    if (same || senum_opt_slot || opt_record || opt_both) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
       wv = el_vars::work_ref(vars, if senum_opt_slot || opt_record { el_types::base(at) } else { at });
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
@@ -481,8 +489,16 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if tv != null {
       return tv;
     }
+    // (A heap member of a tuple local: recorded here, the second pass builds the local as its
+    // record and hands the member as the field it then is.  The first pass holds the argument
+    // in the work ref the field's road takes, so both passes name their temporaries alike.)
     match place {
-      NdTupleGet { var: htv, idx: hti } => record_heap_member_link(e, vars, htv, hti),
+      NdTupleGet { var: htv, idx: hti } => {
+        if vars.call_tok >= 0 && record_heap_member_link(e, vars, htv, hti, el::pos_at(e, el::past_call(e, vars.call_tok))) && e.first_pass {
+          hwv = el_vars::work_ref(vars, at);
+          return ir::NdInsert { items: [el_ir::v_set(hwv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: hwv }])] };
+        }
+      },
       _ => {}
     }
     refuse_known(e, at, "a `&` argument that is not a local");
@@ -601,32 +617,40 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
   el::cl(e, "OpCreateStack", [arg])
 }
 
-// `Parser::record_heap_member_link` (`@FR-T-Record`): a `&` argument naming a HEAP member of a
-// by-value tuple local makes the tuple's `__tuple<…>` record where the call's statement ends,
-// when the record can lay every member out (`ref_tuple_is_record`: no `τ?`, fn-ref or nested
-// tuple).  Refused here, but registered first: every later definition keeps Rust's number.
-fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: integer) {
-  if t < 0 || t >= len(vars.vars) || vars.vars[t].argument || vars.call_tok < 0 {
-    return;
+// `Parser::record_heap_member_link` (`@FR-T-Record`): a link naming a HEAP member of a by-value
+// tuple local (`flip(t.0)`, `c = &t.0`) makes the tuple's `__tuple<…>` record at `pos`, when the
+// record can lay every member out (`ref_tuple_is_record`: no `τ?`, fn-ref or nested tuple), and
+// records the local (`ref_linked_tuple_locals`) so the second pass's bind builds it as that
+// record, whose field the link then names.  Answers whether it did.
+pub fn record_heap_member_link(e: el::El, vars: el_vars::Vars, t: integer, i: integer, pos: ir::Position) -> boolean {
+  if t < 0 || t >= len(vars.vars) || vars.vars[t].argument {
+    return false;
   }
   match el_types::base(el_vars::tp(vars, t)) {
     TyTuple { elems } => {
       if i < 0 || i >= len(elems) {
-        return;
+        return false;
       }
       m = el_types::base(elems[i]);
       scalar = m is TyInteger || m is TyFloat || m is TySingle || m is TyCharacter || m is TyBoolean || match m { TyEnum { is_ref } => !is_ref, _ => false };
       if scalar || m is TyText {
-        return;
+        return false;
       }
       for x in elems {
         if x is TyOptional || x is TyFunction || x is TyTuple {
-          return;
+          return false;
         }
       }
-      _ = el_types::tuple_def(e, [for x in elems { el_types::without_deps(x) }], el::pos_at(e, el::past_call(e, vars.call_tok)));
+      if el_types::tuple_def(e, [for x in elems { el_types::without_deps(x) }], pos) < 0 {
+        return false;
+      }
+      nm = el_vars::name_of(vars, t);
+      if len([for rt in e.ref_tuple_links if rt.d == e.context && rt.name == nm { 1 }]) == 0 {
+        e.ref_tuple_links += [el::StepOver { d: e.context, name: nm, site: -1 }];
+      }
+      true
     },
-    _ => {}
+    _ => false
   }
 }
 
@@ -1167,7 +1191,7 @@ pub fn call_is_const_place_ref(e: el::El, vars: el_vars::Vars, code: ir::Node) -
   }
 }
 
-fn stored_tuple_dest_node(code: ir::Node) -> ir::Node? {
+pub fn stored_tuple_dest_node(code: ir::Node) -> ir::Node? {
   match el_ir::unspan(code) {
     NdBlock { block } => {
       bl = block[0];
@@ -1192,7 +1216,7 @@ fn stored_tuple_dest_node(code: ir::Node) -> ir::Node? {
   }
 }
 
-fn is_place_read_node(e: el::El, n: ir::Node) -> boolean {
+pub fn is_place_read_node(e: el::El, n: ir::Node) -> boolean {
   cur = n;
   for _ in 0..64 {
     u = el_ir::unspan(cur);

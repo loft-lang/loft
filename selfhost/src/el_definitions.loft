@@ -1220,6 +1220,12 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
       slot = true;
     }
   }
+  // A tuple field's default (`t: (float, integer) = ($.n, 2)`): a literal of plain members,
+  // each stored into its member as a field default is into its field (`@FR-C-Tuple` over
+  // `@FR-C-Num`), replayed in place by the construction.
+  if !slot && el_types::base(ft) is TyTuple && el_types::base(x.tp) is TyTuple && el_ir::unspan(x.code) is NdTuple {
+    return tuple_default_value(e, vars, init, ft, x);
+  }
   if !plain || (slot && !unit_variant) {
     el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
     // (The first pass still registers the field: a refused default is no reason to drop it.)
@@ -1247,6 +1253,46 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value");
   }
   cv
+}
+
+// `field_default_value`'s tuple arm: a tuple literal of plain members — scalars, plain enums,
+// literal texts — each converted to the field's member type on the second pass.
+fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::TypeT, x: el_ex_base::Ex) -> ir::Node? {
+  want = match el_types::base(ft) { TyTuple { elems: wes } => wes, _ => [] };
+  have = match el_types::base(x.tp) { TyTuple { elems: hes } => hes, _ => [] };
+  items = match el_ir::unspan(x.code) { NdTuple { items: tis } => tis, _ => [] };
+  for hm in have {
+    hb = el_types::base(hm);
+    lit_text = hb is TyText && hm#index < len(items) && el_ir::unspan(items[hm#index]!) is NdText;
+    if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || lit_text) {
+      el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+      return if e.first_pass { ir::NdNull } else { null };
+    }
+  }
+  if e.first_pass {
+    return x.code;
+  }
+  mismatch = "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value";
+  if len(want) != len(have) || len(want) != len(items) {
+    el::diag_error(e, el_ex_null::node_start(e, init), mismatch);
+    return null;
+  }
+  out: vector<ir::Node> = [];
+  for it in items {
+    wt = el_types::base(want[it#index]!);
+    ht = have[it#index]!;
+    if wt is TyText && el_types::base(ht) is TyText {
+      out += [it];
+      continue;
+    }
+    cm = el_convert::convert(e, vars, it, ht, wt, false);
+    if cm == null {
+      el::diag_error(e, el_ex_null::node_start(e, init), mismatch);
+      return null;
+    }
+    out += [cm!];
+  }
+  ir::NdTuple { items: out }
 }
 
 // `parse_arguments`' `= default` for a constant: a plain scalar, a literal text or `null`, read

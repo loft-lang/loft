@@ -143,24 +143,39 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // other source of it is refused by name, as is a reversed walk that destructures or runs `par`.
   rev = false;
   unordered = false;
+  // (The token after `unordered(…)`'s `)`: the parser's peek once the wrapper is read.)
+  wrap_end = -1;
   if el_ex_for::rev_text_slice(e, vars, source) {
     return ex(ir::NdNull, ir::TyVoid);
   }
   match e.p.nodes[source] {
-    SIterWrap { kind, e: inner } => {
+    SIterWrap { at: wat, kind, e: inner } => {
       if inner == null || par != null || destructure || (kind != "rev" && kind != "unordered") {
         el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
         return ex(ir::NdNull, ir::TyVoid);
       }
       rev = kind == "rev";
       unordered = kind == "unordered";
+      wrap_end = el::past_call(e, wat);
       source = inner!;
     },
     _ => {}
   }
-  if unordered && (e.p.nodes[source] is SRange || e.p.nodes[source] is SVecLit || el_ex_for::plain_enum_source(e, vars, source) >= 0) {
-    el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
-    return ex(ir::NdNull, ir::TyVoid);
+  // `Parser::parse_unordered_source`: a range is refused where its `..` is read, its bound read
+  // so the refusal is the one diagnostic; the walk goes on as the range's own.
+  if unordered && (e.p.nodes[source] is SRange) {
+    if !e.first_pass {
+      open_hi = match e.p.nodes[source] { SRange { hi: rhi } => rhi == null, _ => false };
+      rp = el::pos_at(e, if open_hi { wrap_end - 1 } else { wrap_end - 2 });
+      el::diag_error_pos(e, rp.file, rp.line, rp.pos, "unordered() takes a collection, not a range — a range already walks in its own order");
+    }
+    unordered = false;
+  } else if unordered && el_ex_for::plain_enum_source(e, vars, source) >= 0 {
+    if !e.first_pass {
+      ep = el::pos_at(e, wrap_end);
+      el::diag_error_pos(e, ep.file, ep.line, ep.pos, "unordered() must wrap a collection (a hash, vector, sorted, index, spatial or trie)");
+    }
+    unordered = false;
   }
   if el_ex_for::fielded_enum_source(e, vars, source) {
     return ex(ir::NdNull, ir::TyVoid);
@@ -198,7 +213,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   x = ex(ir::NdNull, ir::TyUnknown { n: 0 });
   if e.p.nodes[source] is SVecLit {
     lit = el_ex_literal::vector_value(e, vars, source, hinted: false);
-    if !rev && par == null && len(lit.items) >= 1 && len(lit.items) <= 16 && el_ex_for::walkable_scalar(lit.elem) {
+    if !unordered && !rev && par == null && len(lit.items) >= 1 && len(lit.items) <= 16 && el_ex_for::walkable_scalar(lit.elem) {
       el_loop_walk::stale(e, for_at, marked, "its body cannot reach the collection it walks");
       return el_ex_for::literal_walk(e, vars, h, lit);
     }
@@ -233,11 +248,25 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   if unordered {
     // (Any keyed collection — a sorted or index one walks in its own order, unchanged; the walk
     // takes the mark.  A vector walks as it always does: only a keyed walk reads the mark.)
-    if !(keyed_kind(x.tp) || el_types::base(x.tp) is TyVector) || x.tp is TyOptional || x.code is NdIter {
+    // A nullable collection is refused first (`@FR-I-NullSrc`, as for `rev(…)`); anything else
+    // that is no collection — a text — is refused by name, and the walk goes on as its own.
+    if x.code is NdIter {
       el::refuse(e, "an `unordered(…)` walk, or a reversed one that destructures or runs `par`");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    vars.unordered_walk = true;
+    if nullable_collection_refusal(e, x.tp, "walk", "can be walked", "zero iterations") {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    ub = el_types::base(x.tp);
+    if keyed_kind(ub) || ub is TyVector || x.tp is TyNull || el_types::is_unknown(ub) {
+      vars.unordered_walk = true;
+    } else {
+      if !e.first_pass {
+        up = el::pos_at(e, wrap_end);
+        el::diag_error_pos(e, up.file, up.line, up.pos, "unordered() must wrap a collection (a hash, vector, sorted, index, spatial or trie)");
+      }
+      unordered = false;
+    }
   }
   // `@FR-B-Ref-Uniform`: a `&vector` walks as the vector it links (`peel_link`).
   lx = ex(x.code, el_ex_vector::linked_vector(x.tp));

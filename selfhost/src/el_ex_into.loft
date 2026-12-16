@@ -3512,6 +3512,17 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     }
     return [fw!];
   }
+  // A tuple field's default (`t: (float, integer) = ($.n, 2)`) is written member by member at
+  // the field's position, as the literal writes a tuple field (`emit_tuple_set_ops`).
+  if !((at.value[0] ?? ir::NdNull) is NdNull) && el_types::base(ft ?? ir::TyVoid) is TyTuple {
+    dtes = match el_types::base(ft ?? ir::TyVoid) { TyTuple { elems: dte } => dte, _ => [] };
+    dtfs = el_ex_object::tuple_field_set(e, vars, dtes, r, pos, val, ir::TyTuple { elems: dtes }, "tuple_field_set");
+    if dtfs == null {
+      el::refuse(e, "a tuple field default of this form");
+      return null;
+    }
+    return if e.first_pass { [] } else { [dtfs!] };
+  }
   if base == 0 {
     return [el_ex_object::set_field(e, d, a, r, val)];
   }
