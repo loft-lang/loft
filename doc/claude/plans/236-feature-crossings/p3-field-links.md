@@ -461,7 +461,7 @@ handed the reference as a use across the callee's disturbance.  Fixed in `2909d5
 and `a-link-across-a-vectors-growth-or-removal-is-refused.loft`.  The lil half is handed on
 ([handoff-2026-12-16-handed-dead-param.md](../91-self-host/handoff-2026-12-16-handed-dead-param.md)).
 
-### D21 — a walk over a parameter whose holder another parameter replaces (silent; open)
+### D21 — a walk over a parameter whose holder another parameter replaces (refused; fixed)
 
 ```loft
 fn f(e: vector<integer>, h: Hold) -> integer {
@@ -470,15 +470,22 @@ fn f(e: vector<integer>, h: Hold) -> integer {
   t
 }
 // f(h.r.items, h) with h.r.items = [10, 20, 30]:  null   (I-Replace: 60)
-// fn f(e: R, v: vector<R>), for x in e.items, v[1] = R { … }; f(v[1], v):  10   (60)
 ```
 
-`(I-Replace)`: the walk goes on over the collection it started with.  It does where the body
-replaces the walk's own source through the same name (`for x in h.r.items { h.r = … }`, in a
-frame or a callee: 60), and not where the replaced holder arrives through another
-parameter that shares the store — the parameter aliasing `@FR-F-ParamHeap` gives a growth or
-a removal across parameters, which the walk-replace isolation does not read.  Main at
-`d460a94fd9` answers the same, on both backends.  Probes `walk-replace/it1`–`it6`.
+Inside the callee nothing ties `e` to `h`, so its walk cannot keep the collection; only the
+caller sees the overlap.  The owner's call: a call that hands the walked collection beside a
+place holding it, where the callee replaces that place while the walk runs, is refused, as the
+cursor twin already was — `(I-Replace)` says so, D-iter-26.  A survey of the consumers, the
+libraries and the self-hosted compiler found no such call (1420 calls hand a part beside its
+holder, 23 of them to a callee walking the part, none replacing it); a call the indices make
+one place only at run time is refused too, and the cure — the vector and the indices — runs.
+`src/parser/walk_replace_args.rs`; probes `walk-replace/it1`–`it12`, the scratch matrix
+`r1`–`r9`, `n1`–`n11`; guarded in the section
+`a-collection-a-callee-walks-beside-the-place-it-replaces-is-refused` of
+`a-link-across-a-vectors-growth-or-removal-is-refused.loft` and in
+`I-Replace/a-call-handing-a-collection-apart-from-the-place-its-callee-replaces-runs.loft`.
+The lil half is handed on
+([handoff-2026-12-16-walk-arg-refusal.md](../91-self-host/handoff-2026-12-16-walk-arg-refusal.md)).
 
 ## A link to an element — moved
 
@@ -888,7 +895,6 @@ its container a new value is now refused saying it releases every element (`B-Di
 | class | what | probes |
 |---|---|---|
 | K6 | a link to an element follows its element (P3-R2, C13).  **Built:** an append and an add by literal key in the link's frame (@C191), an insert and a removal by position in the bind's block or an arm under it, under a link to an element or a record field of one (@C191, C13 steps 1 and 5; `element-link/c6a`, `linkremove/l06` run), a callee's growth, and its insert or removal in its own block (@C193; `follow/u5` runs), a call through a function value that holds one function (@C187, @C193).  **Still refused:** a move in a loop under the bind, and a removal under a link to a vector field (step 5); a walk's position across a callee that may remove — the callee's second form *by index, followed*, the position by `&` (P3-D39, @PLN239's registry step 4; hand form `follow/h4`); a callee's add under a key computed at run time (`c10h`, the owner's call) | `follow/u3`, `element-link/c2i`, `c10h` |
-| D21 | a walk over a parameter whose holder the body replaces through ANOTHER parameter the caller handed the holder (`(I-Replace)`: the route never matters; 60, not `null` or `10`).  Needs the aliasing decided where it is visible, at the call: a second callee form whose walk switches onto its copy at that write, picked where the caller proves the argument lies inside the replaced place — @C193's by-index forms are the pattern.  A switch in the one form would drop the writes into a parameter that does not alias (`(I-Resume)`), and a run-time alias test is ruled out; the owner's call | `walk-replace/it3`, `it4` |
 
 Each step is compile-time: the link costs a compare at the move it follows and nothing at a
 use, and what the compiler cannot see stays refused.  The loft-in-loft half of the link
