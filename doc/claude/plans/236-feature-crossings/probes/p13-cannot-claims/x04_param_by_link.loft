@@ -1,0 +1,5 @@
+// @PLN236 P13 — a route round a refusal that holds (p13-cannot-claims.md § Routes).
+// VP-R7 — a link made of a plain parameter.  Refused.
+fn f(n: integer) -> integer { l = &n; l = 9; n }
+fn main() { println("{f(1)}"); }
+// EXPECT: error: `n` is a parameter and no link is made of it

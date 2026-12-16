@@ -7,7 +7,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: a first probe, 2026-12-16, on `tuxedo-loft2` at `84317bd51` (a release build in a
 cloud session).  The premise holds: of 28 claims run, 22 hold and 6 are stale, four of them
-one passage.  The lint and its ratchet are not built.**  The pass is defined in
+one passage.  Routes round the refusals that hold found one defect, a silent wrong answer
+(P13-D1: an append through a link is not given by the walk).  The lint and its ratchet are not
+built.**  The pass is defined in
 [README.md § P13](README.md#p13--cannot-claims-expire-xss); the cells and the counter are in
 [probes/p13-cannot-claims/](probes/p13-cannot-claims/).
 
@@ -19,10 +21,13 @@ was measured.  Every line number below is the doc's at `84317bd51`.
 | instrument | cells | interpreter | `--native` | `--native --ship` | store records |
 |---|---:|---:|---:|---:|---:|
 | hand cells, one claim each, the expected answer written first (`h`, `s`, `r`) | 31 | 31 | 31 | 31 | 31 |
+| routes round a refusal that holds (`w`, `x`), the answer worked out from the rule | 26 | 22 | 22 | 22 | 26 |
 
 `LOFT=target/release/loft probes/p3-field-links/run_probes.sh probes/p13-cannot-claims`.  A cell
 that expects a refusal names the start of its message.  `h` cells are claims that hold, `s`
-cells claims that are stale, `r` cells measure a ruling no user doc states yet.
+cells claims that are stale, `r` cells measure a ruling no user doc states yet; `w` and `x`
+are § Routes round a refusal.  The four cells that are not right are P13-D1, each with its
+answer of today on a `// TODAY:` line.
 
 **The census.**  `probes/p13-cannot-claims/claims.py` lists the lines of the ten user docs that
 state a restriction, and those that carry no citation on the same line:
@@ -79,6 +84,82 @@ names.  Three of them carry a note.
 | `h02` | `LOFT_DECLARATIONS.md:118`: a binding-const parameter (`const p: T`) is not wired | holds as `Expect token )`, a parse error that names no cure; the doc's reason is a plan phase ("Phase 1 ships …"), which a user doc does not say (DOC_QUALITY § D) |
 | `h21` | `LOFT_DECLARATIONS.md:448`: built-in type keywords are reserved and cannot be shadowed | holds for a type (`struct integer`).  A VARIABLE named `integer` is accepted and prints its value, so "reserved" says more than the build does |
 
+## Routes round a refusal
+
+A claim that holds says the DIRECT spelling is refused.  It does not say the thing refused
+cannot be reached another way, and a claim run in the doc's own form never asks.  So for the
+refusals that hold, the second question is: by which other route does a program get there, and
+what does it answer?  This is where the pass finds a fault of the language and not of a doc.
+
+### A write to a vector while a walk runs over it — P13-D1
+
+`LOFT_CONTROL.md` § Mutation guard: appending to a collection while iterating over it is a
+compile error (`h13`).  The rule is wider than the refusal: `(I-Position)` says the walk follows
+the element it gave last *"while v changes, whoever changes it"*, that an element appended ahead
+*"is given in its turn"*, and that *"the route the write took makes no difference"*.
+
+The matrix: `v = [1, 2]`, each round appends while fewer than ten rounds have run.  By the rule
+every append is ahead of the walk and is given, so the walk makes 11 rounds over 11 elements.
+
+| cell | the route of the write | answers | plain walk |
+|---|---|---|---|
+| `w00` | none (the control) | `2 2` | yes |
+| `h13`, `w04` | `v += …`, `b.v += …` in the body | refused | — |
+| `w01` | a called function | `11 11`, warns `loop-without-end` | no |
+| `w05` | a second parameter handed the same vector | `11 11` | no |
+| `w06` | a closure that captured the vector | `11 11` | no |
+| `w07` | a method of the holder | `11 11`, warns | no |
+| `w08` | a link bound INSIDE the body | `11 11` | no |
+| `w16` | a link bound before the loop, `w.insert(len(w), e)` | `11 11` | no |
+| **`w02`** | **a link bound before the loop, `w += [e]`** | **`4 2`** | **yes** |
+| **`w03`** | **a link to the struct that holds the vector** | **`4 2`** | **yes** |
+| **`w09`** | **the same link, one append in round 1** (rule: `3 3 10`) | **`3 2 3`** | **yes** |
+| **`w17`** | **the same, the vector with room to grow in place** | **`3 2 3`** | **yes** |
+
+The other operations through the same link are right: a removal ahead (`w10`), a removal of the
+element just given (`w11`), a `clear` (`w12`), a write to the next element (`w13`), an insert
+ahead (`w14`); a `sorted` walk gives a key added through a link (`w20`).  The link and the name
+agree on the vector afterwards (`w18`): the append lands, the walk does not see it.
+
+**The defect.**  An append through a link bound before the loop, or through a link to the
+vector's holder, is not given by the walk.  The vector grows; the walk ends at the length it
+had when the loop started.  No diagnostic, the same on the interpreter, `--native` and
+`--native --ship`, the store records clean.  A silent wrong answer against `(I-Position)`.
+
+**The cause, measured.**  The compiler chose the plain form of the walk for exactly the four
+cells (the last column: `loft introspect` shows `_walk_len_N = OpLengthVector(…)` read once
+before the loop).  With `LOFT_NO_WALK_PLAIN=1` `w02` answers `11 11` and `w09` `3 3 10`; none of
+the other eighteen `LOFT_NO_WALK_*` switches changes either.  Room in the vector is not a factor
+(`w17`).  So the fault is the plain walk's admission, `(R-WalkPlain)`
+(`src/parser/walk_position.rs`): it does not count `link += …` as a write of the walked vector.
+
+**The rule's own text has the same gap.**  `(R-WalkPlain)` lists what keeps a walk from the
+plain form — `yield`, an unresolved call, *"an element-moving operation (`insert`, `remove`,
+`clear`, `keep_range`, `prepend`, `rotate` …)"* — and an append is not in the list.  Its "in
+words" says the plain step *"answers identically"*; with a length read once that holds only
+while nothing appends.  The direct append is refused, so the list never needed it; a link
+reaches it.  The rule wants the append named, and then the code follows the rule.
+
+**Three checks share the blind spot.**  The refusal (`h13`), the `loop-without-end` warning
+(`w01` warns, `w02` does not, though both loops end only by the `n < 10` guard) and the plain
+walk's admission each ask "does the body add to the walked collection?" and none follows a
+link bound outside the loop.  One answer to that question, read by all three, closes the
+class; a fix in the admission alone leaves the warning silent on `w02`.
+
+Not run: a slice walk (`for e in v[a..b]`), `rev`, a text walk, `#width 32`, `--html`; a link
+handed in as a parameter; the append made by a callee that is given the LINK.  Not measured on
+`main`: the build is `tuxedo-loft2`'s.  The slot matrix's reach is the builder's to state
+(ISSUE_TRACKING.md § Every defect is held against the slot matrix).
+
+### The other routes
+
+| cell | the refusal | the route | answers |
+|---|---|---|---|
+| `x01` | `h04`: a capturing closure in a collection | inside a struct element | refused, by the rule for a closure held in a variable |
+| `x02`, `x03` | VP-R1: `=` on a parameter, a loop variable | a tuple destructure | refused |
+| `x04` | VP-R7: no link is made of a plain parameter | `l = &n; l = 9` | refused |
+| `x05` | VP-R1: `=` on a parameter | inside a closure | accepted, as `LOFT_LITERALS.md` § Capture rules says; **expires with VP-R9** (ruled, not built) |
+
 ## Beside the claims
 
 Three cells state a ruling the user docs do not carry yet, each as ruled on every configuration:
@@ -100,11 +181,17 @@ pass, not a finding here.
 
 ## What P13 still needs
 
+0. **P13-D1 fixed**, by the builder stream: the append named in `(R-WalkPlain)`, the admission
+   following a link, the four `w` cells right, a suite cell under `(I-Position)` that fails on
+   this build.
+
 1. **The lint.**  `claims.py` is a counter with a crude pattern.  P13 asks for one that tells a
    restriction from a guarantee, reads a citation anywhere in the claim's paragraph, and fails
    when the count of uncited claims rises (`doc_lint.py` or `rule_tags.py fences`).
-2. **A cell per claim.**  The `h` cells are that for 22 claims, in the probe directory; a claim
-   a rule states wants its cell in the suite under that rule, cited from the doc line.
+2. **A cell per claim, and its routes.**  The `h` cells are that for 22 claims, in the probe
+   directory; a claim a rule states wants its cell in the suite under that rule, cited from the
+   doc line.  Each refusal that holds also wants the routes round it tried: one refusal of the
+   five tried had a way round.
 3. **The stale text corrected**, where it lives: `LOFT_DATA.md` § Write `&`, the conversion
    table's row, and the skill's line.  Not done here: the docs on this branch are behind the
    build, so the edit belongs on `tuxedo-loft2`.
