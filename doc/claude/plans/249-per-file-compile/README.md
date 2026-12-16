@@ -8,16 +8,36 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Status
 
 Active — a program builds and links per file (`LOFT_PER_FILE=1`,
-[SPLIT_BUILD.md](../../SPLIT_BUILD.md) § The per-file build).  Part A is in, and Part B through
-B10d: a file's front end and C from its own source and the headers it uses (B8), units that root
-what another file can call (B10a), names by key (B10b), the functions no file owns copied into
-each unit and compared (B10c), the link unit (B9) and the driver (B10d).  On a three-file program
-a library body edit runs one front end and one compile, a body edit of the program's file one
-compile, each answer as the one-unit build (`tests/per_file_build.rs`).  Still open: the lil
-classes of [design.md](design.md) § B10 (re-measured on the driver), the gate over the suite and
-`lil_check`, the production tier, the default switch, the header image (sidecar, lazy decode),
-B12–B13 and the loft-in-loft twin (B11).  [probe.md](probe.md) holds what a build cost before; the
-scripts are in [probes/](probes/).
+[SPLIT_BUILD.md](../../SPLIT_BUILD.md) § The per-file build).  Built: the split build's
+quick path up to A7, and Part B through B10d — a file's identity and its header (B1, B2), a
+used file placed from its header (B4) with the body facts its callers read (B5), generics,
+defaults and constants (B6), use-cycles placed as one group (B7), one file's front end and C
+(B8), the link unit (B9), units that root what another file can call (B10a), names by key
+(B10b), checked copies (B10c) and the driver (B10d).  On a three-file program a library body
+edit runs one front end and one compile, a body edit of the program's file one compile, each
+answer as the one-unit build (`tests/per_file_build.rs`).
+
+Open, in order:
+
+1. **The lil gate.**  65 of lil's 126 files built alone differ from the whole build's cut,
+   most of it naming and order: hidden locals are numbered by the order the parse met them,
+   C locals by a counter, and helpers are written in the order a build reached them.  The
+   cure names a hidden local by its source site (as `match_subject` is, loft#2520), a C local
+   by its name plus a disambiguator, and orders emission by C name; the C-text tests are
+   re-pinned with it.  The difference left after it (about 9 % of the lines today) is traced
+   class by class, as [design.md](design.md) § B10 records the classes already cured.
+2. **The gate** over the suite and `lil_check`.
+3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
+   `selfhost/bench/scratch.py::cached_tool` included.
+4. **The header image** — mapped, a sidecar in the image, decoded lazily.
+5. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
+   plan's static table (it holds type numbers), **B12** (a library rebuilt per file), **B13**
+   (the costliest files; lil's first per-file test is byte-identical) and **B11** (the
+   loft-in-loft twin: lil's unit and header byte-identical to Rust's, the twins it owes, the
+   crossing pass).
+6. The Documentation lines below, then the close.
+
+[probe.md](probe.md) holds what a build cost before; the scripts are in [probes/](probes/).
 
 **Where it applies (owner, 2026-12-15).**  Every build but the closed ones, once the per-file
 build passes its gate (every lil file built alone equals its cut, the linked program answers as
@@ -190,16 +210,16 @@ whole-program build, on the interpreter's image and in the C.
 | Item | What | Verify | Status |
 |---|---|---|---|
 | **P0** — the probe | what a build costs, which units an edit reaches, a unit built without the table | [probe.md](probe.md); `probes/table_once.py` answers 3553 | Done |
-| **P1** — the type table in one unit | a file's unit hands the runtime its own pointer to the table and holds no table | `a_split_build_compiles_only_the_units_a_change_reaches` gains "a field added to a struct compiles the unit that owns the table and the units that read the struct" — 9 units today, 2 after; the suite under `LOFT_C_UNITS=1` | Open |
-| **P2** — a type by name in a unit | a unit names a type by a name the link resolves (`Q2`) | the same guard, "a struct added to the first file compiles the units that name it" — 9 today; `probes/splitdiff.py --no-table` reads 0 changed lines for the others | Open |
-| **P3a** — a header written and read, types and plain functions | the record type, local numbers, the table of outside names, the one mapping function, the freshness test; a used file is taken from its header at the `use` (`data.use_exists`, `parser/mod.rs`) | `--emit-image` of the probe program typed through headers equals the image parsed whole; with one number field read unmapped the images differ (the falsifying run); a source made newer than its header is parsed, one made older is not opened (`LOFT_TIMING` counts the parses) | Open |
-| **P3b** — the facts a caller reads | each fact of `Q4` in the header | one cell per fact from the matrix: the user's definitions equal the whole-program ones, and differ when the fact is left out of the header | Open |
-| **P3c** — generics, defaults, constants | the bodies a user must hold | the generic, default and constant cells | Open |
-| **P3d** — files that use each other | `Q3`'s answer built | the cyclic cell; the count of cycles in loft's own tree | Open |
-| **P4** — a file's unit from its source and headers | the front end runs on one file; its rewrites and its C see that file's bodies only | for every file of the probe program and of the self-hosted compiler: the unit equals the one cut from the whole build (`splitdiff.py`: 0 lines) | Open |
-| **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Open |
-| **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Open |
-| **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open |
+| **P1** — the type table in one unit | a file's unit hands the runtime its own pointer to the table and holds no table | `a_split_build_compiles_only_the_units_a_change_reaches` gains "a field added to a struct compiles the unit that owns the table and the units that read the struct" — 9 units today, 2 after; the suite under `LOFT_C_UNITS=1` | Open (design.md A6) |
+| **P2** — a type by name in a unit | a unit names a type by a name the link resolves (`Q2`) | the same guard, "a struct added to the first file compiles the units that name it" — 9 today; `probes/splitdiff.py --no-table` reads 0 changed lines for the others | Built in a split build (A7); open: a static table's initialiser |
+| **P3a** — a header written and read, types and plain functions | the record type, local numbers, the table of outside names, the one mapping function, the freshness test; a used file is taken from its header at the `use` (`data.use_exists`, `parser/mod.rs`) | `--emit-image` of the probe program typed through headers equals the image parsed whole; with one number field read unmapped the images differ (the falsifying run); a source made newer than its header is parsed, one made older is not opened (`LOFT_TIMING` counts the parses) | Built (B1, B2, B4) |
+| **P3b** — the facts a caller reads | each fact of `Q4` in the header | one cell per fact from the matrix: the user's definitions equal the whole-program ones, and differ when the fact is left out of the header | Built (B5) |
+| **P3c** — generics, defaults, constants | the bodies a user must hold | the generic, default and constant cells | Built (B6) |
+| **P3d** — files that use each other | `Q3`'s answer built | the cyclic cell; the count of cycles in loft's own tree | Built (B7): a cycle is placed as one group |
+| **P4** — a file's unit from its source and headers | the front end runs on one file; its rewrites and its C see that file's bodies only | for every file of the probe program and of the self-hosted compiler: the unit equals the one cut from the whole build (`splitdiff.py`: 0 lines) | Built (B8); the lil gate is open: 65 of 126 files differ |
+| **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Built (B9) |
+| **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Driver built (B10a–d); the default is open |
+| **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open (B11) |
 
 ## Phase ordering
 
