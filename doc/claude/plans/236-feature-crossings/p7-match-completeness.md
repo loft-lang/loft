@@ -11,7 +11,8 @@ the question, its alternatives each run.  Four
 defects: an absent `boolean?` takes the last arm (P7-D1, silent), an absent enum's null leaves
 a complete match unreported (P7-D2, silent), a rest in a generic slice match crashes or is
 refused by the C backend (P7-D3), and a pattern capture reads released storage when the
-subject is written by another name (P7-D4).  One question (P7-Q1).  Nothing in loft was
+subject is written by another name (P7-D4).  One question, ruled (P7-R1: an absent subject
+matches `null` and `_` only).  Nothing in loft was
 changed.**
 
 The pass is defined in [README.md § The families](README.md#the-families-in-risk-order):
@@ -176,7 +177,11 @@ be built for the cure, only the default changes.
 
 Not in the census: the language suite and the games other than tile-world-game.
 
-**Recommended: C.**  It is the only one that agrees with every neighbour, and it makes the
+**Ruled C (P7-R1, owner, 2026-12-16): an absent subject matches `null` and `_` only, for
+every kind of subject.**  Not built.  The choice inside it (the last paragraph of this
+section) is still open.
+
+**Why C was recommended.**  It is the only one that agrees with every neighbour, and it makes the
 three kinds one rule.  That rule is also P7-D1's cure (an absent boolean matches `null` and
 `_` only) and gives P7-D2's its use (a match that answers null is reported where the null
 lands).  The premise was probed before this was written, and one half of it failed:
@@ -208,4 +213,6 @@ groups; a `match` over a `sorted` or `hash` element; the catalogue claims of @F2
 2. P7-D1: the `(M-Bool)` fallback asked only of a non-null `boolean`; `a11`, `a11b`.
 3. P7-D2: the null a complete match over `E?` answers reported at a return; `a14b`.
 4. P7-D3: the rest's element type in a generic; `g03`–`g05` on both backends.
-5. P7-Q1 waits on the owner; C is recommended (§ P7-Q1).  `q1/c2` is P7-D1's under any answer.
+5. P7-R1 (ruled C): `[]` does not take an absent vector; `q1/t1` then answers null for it and
+   `q1/t7`'s `null` arm is live; `matching.md`'s sentence on an absent subject says every kind.
+   `q1/c2` is P7-D1's.  The choice inside C waits on the owner.
