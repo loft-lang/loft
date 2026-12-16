@@ -788,7 +788,7 @@ Not filed; each is for the builder stream.
 | P5-D12 | Defect (silent) — **fixed** 2026-12-15, `dec99f308e`; guard `H-Drop/a-member-of-a-returned-local-read-through-is-released-once`, both backends, both loft-in-loft halves, the checker CAUGHT | a droppable member read through a call that returns a LOCAL (`mk().h.n`, `fn mk() -> S { a = S { … }; a }`) was copied out and the result released whole beside the copy: the member's hook ran twice.  A literal tail was already read in place; a result delivered through the hidden return buffer now is too | `dd/c01`–`c11` |
 | P5-D13 | Defect (silent) — **fixed** 2026-12-15, `c6bc9a80cd`; guard `H-Drop/a-member-of-an-unwrapped-call-result-read-through-is-released-once`, same reach | the same through a `!`-unwrapped call answering `S?` (`mk(1)!.h.n`): the unwrap's temp is now the holder the member is read through, after the absence test | `dd/c12`–`c23` |
 | P5-D14 | Defect (crash) — **fixed** 2026-12-15, `d5ffdc6ee1`; guard `H-DropOnce/a-vector-of-a-value-struct-releases-each-element-where-it-lives`, same reach | every release of a `vector<D>` of a value struct with `operator copy` and `operator drop` ended the run: *"a value was released twice"*.  The value-struct copy pass turned the synthesized cascade's element walk into an owning copy; it now leaves a synthesized cascade alone | `db/b01`–`b10` |
-| P5-G7 | Gap — **filed**, loft#2917 (needs two rulings: when a read, never-held fresh value dies, and whether `w += mk()` moves) | a collection a call answers, whose elements own a droppable, runs no hook when it is only read (`len(mk())`, `mk()[0].n`, `for h in mk()`, an argument); bound, stored, appended or returned it releases once.  Present on `main` | `dd/c15`–`c39` |
+| P5-G7 | Gap — **filed**, loft#2917; **ruled** (owner, 2026-12-16): a value no name holds dies when the expression that made it is finished, and a value taken out of one that dies then is moved (`w += mk()`).  Built by the stream that claimed it (`(H-Drop)`'s read clause) | a collection a call answers, whose elements own a droppable, runs no hook when it is only read (`len(mk())`, `mk()[0].n`, `for h in mk()`, an argument); bound, stored, appended or returned it releases once.  Present on `main` | `dd/c15`–`c39` |
 | P5-D11 | Defect (silent, crash, refusal) — **fixed** 2026-12-15, `a76437dcdb`; guard `Op-Hook/a-value-structs-hooks-act-on-the-value-itself`, both backends and both loft-in-loft halves | a hook's `self` on a value struct got `(F-ParamValue)`'s entry copy, though the hook acts on the value itself (`(Op-Hook)`): `operator drop` alone was refused as a copy of a droppable; `operator copy` copied its own `self`, which ran `operator copy`, until the call stack overflowed; `operator lit` and `hole_<kind>` filled the copy, so a format target read its zero values (`5 15` read `0 0`) | `third/th04b`; scratch |
 | P5-D10 | Defect (refusal) — **fixed** 2026-12-15, `d53a8b34a2`; guards `H-ConstRecord/a-constant-holds-four-byte-integers`, `a-32-bit-constant-holds-its-integers`, both backends and both loft-in-loft halves | a constant with a four-byte integer field or element was refused: an `i32` or `u32` field, a `vector<i32>`, and at `--width 32` every struct or vector constant of `integer` (`ORIGIN = V2 { x: 0, y: 0 }`).  The constant-store builder did not fold `OpSetInt4` / `OpSetInt4Raw` | `cross/x21` at `--width 32` |
 | P5-D7 | Defect (silent, corrupts) — **fixed** 2026-12-10, `40df611728`; guard `O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft` | a hole, `as text` or `println` over a type with its own `operator to_text`, whose subject is discharged (`!`, `?`, `??`) or lies inside a call's result, frees the store the subject lives in; later reads and writes of the owner reach whatever took the store | `hole/h02`, `h03`, `h04` |
@@ -867,8 +867,16 @@ reads is `lost-write`; `advice[slow-reference-parameter]` no longer names a valu
   `design/a02`, `everywhere/e02`, `e03`, `e09` turn right; no cell that was right turns.
   `cost/t01`, `t02`, `t06` still run out of time on the interpreter under the store checks, as
   on main, and finish compiled.
-- **The census** (`LOFT_TRACE_PARAM_VALUE_COPY=1` over the corpus, the libraries and the games)
-  is owed for this design: it was taken on the scope-pass copy this build replaced.
+- **The census** (`LOFT_TRACE_PARAM_VALUE_COPY=1`, `loft --check`, 2026-12-16 at `960e00e1cf`).
+  The corpus with the suite (4,220 programs): 204 functions with 290 value-struct parameters;
+  163 read the caller's value with no copy, 127 keep it — 70 where a call can write a store,
+  44 where the body writes it (25 hand it on, 19 write a field), 12 where the entry is not the
+  seed, 1 captured.  The libraries' `main` (seven repositories, 468 of 469 files checked): only
+  `game/time` has one, 34 of 38 parameters with no copy, 4 kept (`DateTime`'s `to_text` and
+  `month_name`, where a call can write a store).  The games' 185 files that check have none;
+  their other files are refused on their own code (a retired spelling, a parameter assigned,
+  an installed `graphics` 0.9.4), which is theirs to move.  Every kept copy is a conservative
+  keep — a cost, never a value — and no measured workload declines on one, so none is worked.
 - **Cells**: `rules/calls/F-ParamValue/` (the callee's write, by field, whole and `self`,
   over four argument kinds, and `&`; another route's write during the call); the
   `lost-write` guard in `tests/dead_code_lint.rs`.
@@ -949,7 +957,10 @@ what each held back:
 
 **Done on the branch that built the rulings** ([§ The re-run](#the-re-run-on-the-builds)):
 each cell that states a ruling turned right, none that was right turned, and the third
-column is crossed.  When the builds reach `main` the batch runs once more there.  The next
+column is crossed.  Run again at `960e00e1cf` (2026-12-16, after C13's loop and field-link
+steps): 159 of 159 on the interpreter with the store checks, `--native` and the store
+checker; `--width 32` the same four as ruled.  When the builds reach `main` the batch runs
+once more there.  The next
 pass — P17, by the owner's order of 2026-12-07 — may start.
 
 ## Not crossed
@@ -964,6 +975,9 @@ pass — P17, by the owner's order of 2026-12-07 — may start.
   the checker names the `V` the caller mints in its buffer before the call (`OpDatabase`) as
   released without its hook.  The callee never fills that buffer: it mints a store of its own,
   so the caller's record is empty and never written.  A false finding over a wasted mint; no
-  program in the suite has the shape.
+  program in the suite has the shape.  It holds where the callee answers a LOCAL and the answer
+  is only read (`len(mk().hs)`, `mk().hs[1].n`, in a loop too); a bound answer (`r = mk()`) and a
+  literal tail mint nothing and are silent.  Still so at `960e00e1cf`; the read position's
+  buffer is what loft#2917's read clause rewrites, so it is read again when that lands.
 - **Why the C compiler inlines an operator in one program and not in another**
   (P5-N1): read from the binaries' symbols, not from the compiler.
