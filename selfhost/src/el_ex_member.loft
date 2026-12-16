@@ -2457,7 +2457,8 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
     ka = el::def(e, d).attributes[k];
     kv = if ka == null { ir::NdNull } else { el_ir::unspan(ka!.value[0] ?? ir::NdNull) };
     khoist = match kv { NdCall { def_nr: hdn, args: hda } => len(hda) == 0 && starts_with(ir::def_label(el::def(e, hdn)), "n___dflt_"), _ => false };
-    if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist) {
+    kempty = ka != null && !ka!.hidden && kv is NdNull;
+    if !(kv is NdInt || kv is NdLong || kv is NdFloat || kv is NdSingle || kv is NdBoolean || kv is NdText || khoist || kempty) {
       return false;
     }
   }
@@ -2469,6 +2470,19 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];
       types += [if khc == null { ka.typedef[0] ?? ir::TyVoid } else { khc!.tp }];
+    } else if kv is NdNull {
+      kpt = ka.typedef[0] ?? ir::TyVoid;
+      if kpt is TyOptional {
+        list += [ir::NdNull];
+        types += [ir::TyNull];
+      } else {
+        if !e.first_pass {
+          el::diag_error(e, -1, "missing argument for parameter '{ka.name}' of `{el_dispatch::original_name(el::def(e, d).name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
+        }
+        kbt = el_types::without_deps(kpt);
+        list += [if el_convert::plain_scalar(kbt) { el_ex_object::to_default(e, kbt) } else { ir::NdNull }];
+        types += [kbt];
+      }
     } else {
       list += [ka.value[0]!];
       types += [ka.typedef[0] ?? ir::TyVoid];

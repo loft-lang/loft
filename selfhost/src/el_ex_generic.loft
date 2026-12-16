@@ -1354,3 +1354,45 @@ pub fn copy_returned_views_into(e: el::El, node: ir::Node, copy: integer, owned:
     _ => node
   }
 }
+
+pub fn overfilled_call(e: el::El, vars: el_vars::Vars, def: ir::Definition, given: vector<ir::Node>) -> boolean {
+  if def.def_type == el::DT_GENERIC {
+    vis = len([for ga in def.attributes if !ga.hidden { 1 }]);
+    return len(given) > vis;
+  }
+  attrs = def.attributes;
+  if len(given) > len(attrs) {
+    return true;
+  }
+  for g in given {
+    gi = g#index;
+    if attrs[gi]!.hidden {
+      ok_buf = match el_ir::unspan(g) {
+        NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && starts_with(el_vars::label(vars, bv), "__"),
+        NdBlock { block: bb } => len(bb) > 0 && bb[0].name == "default ref",
+        NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).name == "OpCreateStack",
+        _ => false
+      };
+      if !ok_buf {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+pub fn arity_error_result(e: el::El, def: ir::Definition, rtp0: ir::TypeT, tok: integer, msg: text) -> Ex {
+  if !e.first_pass {
+    el::diag_error(e, tok, msg);
+  }
+  rtp = el_types::without_deps(rtp0);
+  code = if el_convert::plain_scalar(rtp) { el_ex_object::to_default(e, rtp) } else { ir::NdNull };
+  ex(code, rtp)
+}
+
+pub fn caller_work_buf(vars: el_vars::Vars, def: ir::Definition, a_nr: integer) -> integer {
+  pt = el_types::without_deps(def.attributes[a_nr]!.typedef[0] ?? ir::TyVoid);
+  vr = el_vars::work_ref(vars, pt);
+  el_vars::mark_caller_hidden_buf(vars, vr, "add_defaults");
+  vr
+}

@@ -3257,6 +3257,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if def.def_type == el::DT_GENERIC && !(!e.first_pass && binds_to_itself(e, d, types)) {
     // (Rust predicts with the lexer past the call: a tuple record it closes is made there.)
     past = if vars.call_tok >= 0 { el::past_call(e, vars.call_tok) } else { -1 };
+    if el_ex_generic::overfilled_call(e, vars, def, given) {
+      p_ov = el_ex_generic::predict_template_return(e, d, types, at: past);
+      return el_ex_generic::arity_error_result(e, def, p_ov ?? ir::TyNever, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+    }
     if e.first_pass {
       p = el_ex_generic::predict_template_return(e, d, types, at: past);
       return el_ex_link::wrap_predicted_place_call(e, vars, d, ir::NdNull, p ?? ir::TyUnknown { n: 0 }, arg_tps: types);
@@ -3285,6 +3289,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     return call_args(e, vars, inst, given, types);
   }
   n = len(def.attributes);
+  if el_ex_generic::overfilled_call(e, vars, def, given) {
+    return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
+  }
   if e.first_pass && len(given) > 0 {
     el_head_cells::note_cursor_hand_on(e, vars, def.name, given);
     for gi in 0..len(given) {
@@ -3316,7 +3323,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       albl = own::attr_label(a);
       is_tbuf = a.hidden && (a.typedef[0] ?? ir::TyVoid) == ir::TyRefVar { inner: ir::TyText { dep: [] } };
       is_brk = a.hidden && starts_with(albl, "__brk_");
-      if !is_tbuf && !is_brk {
+      is_wbuf = a.hidden && a.work_buffer;
+      if !is_tbuf && !is_brk && !is_wbuf {
         bufs = false;
       }
     }
@@ -3349,6 +3357,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           ba_node = if has_ba { g2[bpidx]! } else { ir::NdNull };
           g2 += [el_head_cells::break_flag_arg(e, vars, has_ba, ba_node, el_dispatch::original_name(def.name), bpnm, call_site_tok)];
           t2 += [ir::TyRefVar { inner: ir::TyBoolean }];
+        } else if a.work_buffer {
+          wb_vr = el_ex_generic::caller_work_buf(vars, def, a#index);
+          g2 += [ir::NdVar { n: wb_vr }];
+          t2 += [el_types::with_deps(el_types::without_deps(a.typedef[0] ?? ir::TyVoid), [wb_vr])];
         } else {
           // Minted on both passes, as `add_defaults` mints it, so the buffers number alike.
           g2 += [el_expressions::default_text_ref(e, vars)];
@@ -3411,7 +3423,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           t2 += [hc!.tp];
           continue;
         }
-        if a.hidden || pt is TyRefVar || !default_in_place(e, el_ir::unspan(dv), n, g2) || (el_ir::is_null(dv) && !(pt is TyOptional)) {
+        if !a.hidden && el_ir::is_null(dv) && !(pt is TyOptional) && !(pt == ir::TyRefVar { inner: ir::TyText { dep: [] } }) {
+          return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "missing argument for parameter '{a.name}' of `{el_dispatch::original_name(def.name)}` — the call supplies too few arguments (add it, or give the parameter a default `= …`)");
+        }
+        if a.hidden || pt is TyRefVar || !default_in_place(e, el_ir::unspan(dv), n, g2) {
           el::refuse(e, "a call with defaulted or hidden parameters: {def.name}");
           return null;
         }
@@ -3615,7 +3630,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && ((plain_kind(at) && plain_kind(pt)) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  (Any other pair stays refused:

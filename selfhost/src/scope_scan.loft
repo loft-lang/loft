@@ -1454,6 +1454,18 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 // The `Value::Block` arm of `scan_inner`.
 #long "inherited"
 fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::Node {
+  if bl.name == "text_mirror" && len(bl.operators) == 1 {
+    mv = match scope_fn::unspan(bl.operators[0]!) {
+      NdCall { args: margs } => if len(margs) > 2 {
+        match scope_fn::unspan(margs[2]!) { NdVar { n: mvn } => mvn, _ => -1 }
+      } else { -1 },
+      _ => -1
+    };
+    if mv >= 0 && get(s.views_to_materialise, mv) >= 0 {
+      vp_census_view(s, f, mv);
+      return ir::NdNull;
+    }
+  }
   hoisted_ref = -1;
   k = len(bl.operators);
   if k > 0 {

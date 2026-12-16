@@ -1694,20 +1694,21 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           }
         }
       } else if nm == "OpClearKeyed" && len(args) == 2 {
-        // A null written into a tagged slot ends the view of its payload too: at the slot's
-        // own depth (`shake_payload_views`), through the view it lies in as well.  The slot's
-        // size and whether a value write follows (`value_write_clears`, which shakes one level
-        // deeper) are not read: the whole place, at the slot's depth.
-        q = arg_place(b, args, 0);
-        w.cause = RELEASED;
-        if q.v >= 0 {
-          shake_at(w, q.v, ANY, q.depth, false);
-          r = resolve(w, q.v, ANY);
-          if r.c != q.v {
-            shake_at(w, r.c, ANY, r.depth + q.depth, false);
+        // A null written into a tagged `__nullable<S>` slot ends the view of its payload too: at
+        // the slot's own depth (`shake_payload_views`), through the view it lies in as well.
+        kt_ck = int_arg(args, 1);
+        if kt_ck != null && kt_ck! >= 0 && kt_ck! < len(b.types) && b.types[kt_ck!]!.name.starts_with("__nullable<") {
+          q = arg_place(b, args, 0);
+          w.cause = RELEASED;
+          if q.v >= 0 {
+            shake_at(w, q.v, ANY, q.depth, false);
+            r = resolve(w, q.v, ANY);
+            if r.c != q.v {
+              shake_at(w, r.c, ANY, r.depth + q.depth, false);
+            }
           }
         }
-      } else if nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" {
+      } else if nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed" {
         p = arg_place(b, args, 0);
         p_arg = 0;
         w.cause = GROWN;
@@ -2512,7 +2513,8 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
     TyVector => true,
     _ => false
   };
-  if is_place_link(w.f, var) || scope_fn::is_keyed(t) {
+  text_pview = (scope_fn::base(t) is TyText) && scope_fn::fn_label(w.f, var).starts_with("_mv_");
+  if is_place_link(w.f, var) || scope_fn::is_keyed(t) || text_pview {
     viewish = true;
   }
   // A binding the loop ITERATES is not materialised (`Function::is_iteration_source`): the
@@ -2536,6 +2538,23 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   deepest = -1;
   places: vector<VPlace> = [];
   view_place_in(b, rhs, w.f, Env { vars: [], vals: [], steps: w.steps }, 0, places);
+  if len(places) == 0 && text_pview {
+    match scope_fn::unspan(rhs) {
+      NdCall { def_nr: tgd, args: tga } => if tgd >= 0 && tgd < len(b.data.definitions) && b.data.definitions[tgd]!.name == "OpGetText" && len(tga) == 2 {
+        tx = match scope_fn::unspan(tga[0]!) { NdVar { n: txn } => txn, _ => -1 };
+        toff = match scope_fn::unspan(tga[1]!) { NdInt { n: ton } => ton, _ => -1 };
+        if tx >= 0 && toff >= 0 && !scope_fn::is_compiler_generated(w.f, tx) {
+          places += [VPlace { v: tx, f: toff, depth: 0 }];
+        } else {
+          tvp = view_source_place_depth(b, tga[0]!);
+          if tvp != null && tvp!.v >= 0 && !scope_fn::is_compiler_generated(w.f, tvp!.v) {
+            places += [VPlace { v: tvp!.v, f: tvp!.f, depth: 0 }];
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   if len(places) == 0 {
     inherit_linked_view(w, b, var, idx, rhs);
     open_const_view(w, var, idx);

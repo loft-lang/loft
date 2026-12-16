@@ -1420,7 +1420,8 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
     vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
     fn_fit = mt is TyFunction && ht is TyFunction;
-    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || sen_fit || pen_fit || vec_fit || fn_fit;
+    iter_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyIterator && ht is TyIterator;
+    fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || rec_fit || sen_fit || pen_fit || vec_fit || fn_fit || iter_fit;
     item = items[m#index]!;
     if (m is TyOptional) && (ht is TyNull) {
       if mt is TyText {
@@ -1568,7 +1569,7 @@ pub fn slot_set_op(k: text) -> text {
 
 // The op a tuple member of this type is set through in its record.
 pub fn tuple_set_op(t: ir::TypeT) -> text {
-  match t {
+  match el_types::base(t) {
     TyInteger { spec: _ } => "OpSetInt",
     TyText { dep: _ } => "OpSetText",
     TyBoolean => "OpSetBoolean",

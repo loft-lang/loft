@@ -1248,6 +1248,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     in_sed = el_types::struct_enum_def(el_types::base(in_t));
+    if in_sed >= 0 && !(in_t is TyOptional) && el::def(e, in_sed).name == "JsonValue" && x.tp is TyNull {
+      jvd_v = el::variant_of(e, in_sed, "JNull");
+      if jvd_v >= 0 {
+        conv += [el_ex_name::unit_variant(e, vars, in_sed, jvd_v)];
+        continue;
+      }
+    }
     if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (in_sed >= 0 && (el_ex_deliver::variant_parent(e, x.tp) == in_sed || ((in_t is TyOptional) && el_types::struct_enum_def(x.tp) == in_sed))) {
       conv += [x];
       continue;

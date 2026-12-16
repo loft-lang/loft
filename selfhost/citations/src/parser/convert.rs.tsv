@@ -5,7 +5,6 @@ registered	@C130	A condition that answers nothing has no truth in the port's `co
 registered	@C170	The integer-to-enum cast hands `OpCastEnumFromInt` its one operand in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-B-Ref-Lvalue	A field, element or nullable slot handed to a `&` parameter is linked as a place in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@FR-B-View	A materialised slice leaf is typed as a view of the store it minted in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
-registered	@FR-D-Json	The port's `convert_store` reports a bare `null` into a dense `JsonValue` place and answers null, which its caller refuses by name; it builds no `JNull`.
 registered	@FR-E-Truthy-1	An untyped `[]` condition is a present vector in the port's `condition`.	selfhost/src/el_ex_pattern.loft
 registered	@FR-F-Order	A keyed cursor cast is taken on the first pass where the source's type is declared below, in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-F-ParamRef	An out-of-line field handed to a `&S` parameter gets a slot cell in the port's `link_argument`.	selfhost/src/el_ex_link.loft

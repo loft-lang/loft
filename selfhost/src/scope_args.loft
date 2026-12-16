@@ -2331,13 +2331,29 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     // `copy_written_vector_operands`: a vector operand of an element read that a later
     // operand may write is copied into a `__lift_N` first.
     cn = def_name(b, outer_call);
-    if !is_place && len(ls) >= 3 && (cn == "OpGetVector" || cn == "OpGetVectorNullable" || cn == "OpVectorRef" || cn == "OpVectorRefNullable") {
+    if !is_place && len(ls) >= 3 && env_variable("LOFT_NO_COPY_WRITTEN_VECTOR") == null && (cn == "OpGetVector" || cn == "OpGetVectorNullable" || cn == "OpVectorRef" || cn == "OpVectorRefNullable") {
       match scope_fn::unspan(ls[0]!) {
-        NdVar { n: x } => if vector_link(scope_fn::tp(f, x)) {
-          for later in ls[1..] {
-            if may_write_vector(b, later, x) {
-              scope_scan::refuse(s, "args::copy_written_vector_operands: a vector read beside an operand that may write it");
-            }
+        NdVar { n: x } => {
+          vtp0 = match scope_fn::tp(f, x) { TyRefVar { inner: rvi } => rvi, _ => scope_fn::tp(f, x) };
+          match scope_fn::base(vtp0) {
+            TyVector { inner: velem } => {
+              wrote = false;
+              for later in ls[1..] {
+                if writes_vector(b, later, x) {
+                  wrote = true;
+                }
+              }
+              if wrote {
+                ek = ir_fill_loop::vector_element_type(b, velem);
+                if ek >= 0 && ek != 65535 {
+                  vfield = copy_vector_into_lift(s, b, ir::NdVar { n: x }, velem, ir::NdInt { n: ek }, preamble, f);
+                  if vfield != null {
+                    ls[0] = vfield!;
+                  }
+                }
+              }
+            },
+            _ => {}
           }
         },
         _ => {}
