@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Fixed), the control: a guard that hands the subject to a `&` parameter.  Refused.
+enum Color { Red, Green, Blue }
+fn zap(x: &Color) -> boolean { x = Color.Blue; false }
+fn main() { c = Color.Red; r = match c { Red if zap(c) => "guarded", Red => "red", Green => "green", Blue => "blue" }; println(r); }
+// EXPECT: error: a match guard cannot change 'c'

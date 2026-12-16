@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// An arm that leaves the function: the match's value is the other arm's.
+enum Color { Red, Green, Blue }
+fn n(c: Color) -> integer { v = match c { Red => 5, _ => return -1 }; v }
+fn main() { println("{n(Color.Red)}"); }
+// EXPECT: 5

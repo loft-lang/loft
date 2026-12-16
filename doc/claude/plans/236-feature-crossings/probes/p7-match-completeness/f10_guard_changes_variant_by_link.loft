@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Fixed) on an enum with fields, by a link: the guard hands a link to the subject to a function that
+// makes it another variant.  Refused, naming the subject.
+enum Shape { Dot, Circle { r: integer } }
+fn zap(x: &Shape) -> boolean { x = Dot; false }
+fn main() { s: Shape = Circle { r: 7 }; l = &s; t = match s { Circle { r } if zap(l) => "guarded {r}", Circle { r } => "circle {r}", Dot => "dot" }; println(t); }
+// EXPECT: error: a match guard cannot change 's'

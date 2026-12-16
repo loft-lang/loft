@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A `..rest` is a fresh vector (P-Rest): the body clears the subject and the rest keeps its elements.
+fn main() { v = [1, 2, 3]; r = match v { [x, ..rest] => { v.clear(); "{len(rest)} {len(v)}" }, [] => "none" }; println(r); }
+// EXPECT: 2 0

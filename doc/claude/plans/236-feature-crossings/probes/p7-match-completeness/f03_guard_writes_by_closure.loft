@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Fixed) by a closure that captured the subject and writes it.
+enum Color { Red, Green, Blue }
+fn main() { c = Color.Red; z = fn() -> boolean { c = Color.Blue; false }; r = match c { Red if z() => "guarded", Red => "red", Green => "green", Blue => "blue" }; println(r); }
+// EXPECT: red
