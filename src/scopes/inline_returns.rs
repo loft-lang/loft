@@ -204,6 +204,12 @@ impl Scopes<'_> {
                     Type::Enum(d, true, _) => {
                         Some(Self::reopt(opt, Type::Enum(*d, true, Deps::none())))
                     }
+                    // `@FR-O-Opaque`'s vector exception: every function made a value answers a
+                    // vector in the buffer the call hands it, so the answer is the caller's,
+                    // and the lift is the owner the bound spelling `r = f(v)` already has.
+                    Type::Vector(e, _) if !crate::parser::vector_value_body_off() => {
+                        Some(Self::reopt(opt, Type::Vector(e.clone(), Deps::none())))
+                    }
                     _ => None,
                 };
             }

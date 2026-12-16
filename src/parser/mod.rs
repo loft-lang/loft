@@ -2490,6 +2490,14 @@ impl Default for Parser {
     }
 }
 
+/// `LOFT_NO_VECTOR_VALUE_BODY=1` — a function value answering a vector its parameter may hold
+/// keeps its body (no `variants::vector_forwarder`), and a call through a fn-typed parameter
+/// answering a vector reads as borrowing its arguments again (`@FR-O-Opaque`, loft#2922): the
+/// two go together, since the owned reading is right only while every value answers its buffer.
+pub(crate) fn vector_value_body_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VECTOR_VALUE_BODY").is_some())
+}
+
 pub(crate) fn is_op(name: &str) -> bool {
     name.len() >= 3 && name.starts_with("Op") && name.chars().nth(2).unwrap().is_uppercase()
 }

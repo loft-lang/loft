@@ -973,7 +973,17 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
 pub fn fill_value_bodies(data: &mut Data) {
     let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
     for (t, of) in std::mem::take(&mut data.value_bodies) {
-        if data.def(t).variables.done || data.def(of).variables.done {
+        if data.def(t).variables.done {
+            continue;
+        }
+        if answers_a_vector(data, t) && !crate::parser::vector_value_body_off() {
+            vector_forwarder(data, t, of);
+            if report {
+                eprintln!("value body {}: forwards a vector", data.def(of).name);
+            }
+            continue;
+        }
+        if data.def(of).variables.done {
             continue;
         }
         data.refill_ir_twin(
@@ -1005,6 +1015,23 @@ pub fn fill_value_bodies(data: &mut Data) {
         })
         .collect();
     for d in lambdas {
+        if answers_a_vector(data, d)
+            && returns_a_parameter(data, d)
+            && !crate::parser::vector_value_body_off()
+        {
+            let name = format!("{}@vo", data.def(d).name);
+            let origin = data.add_ir_twin(
+                d,
+                crate::twins::Assumption::Variant("value origin"),
+                &name,
+                "a lambda answering a vector its parameter may hold (@PLN239 P4 S7)",
+            );
+            vector_forwarder(data, d, origin);
+            if report {
+                eprintln!("value body {}: forwards a vector", data.def(d).name);
+            }
+            continue;
+        }
         let mask = value_mask(data, d);
         if let Ok(mask) = mask {
             copy_body(data, d, mask);
@@ -1022,6 +1049,74 @@ pub fn fill_value_bodies(data: &mut Data) {
             );
         }
     }
+}
+
+/// Does `f` answer a vector in a return buffer of its own?
+fn answers_a_vector(data: &Data, f: u32) -> bool {
+    matches!(data.def(f).returned().base(), Type::Vector(..)) && retbuf_var(data, f).is_some()
+}
+
+/// Does `f`'s return name a parameter its caller hands it (not a hidden buffer)?
+fn returns_a_parameter(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    def.returned().depend().iter().any(|&d| {
+        d != u16::MAX
+            && def
+                .attributes
+                .get(usize::from(d))
+                .is_some_and(|a| !a.hidden)
+    })
+}
+
+/// `@FR-O-Opaque`, `@PLN239` P4 S7 — the body of a function value whose VECTOR answer may be a
+/// parameter's store: it calls `callee` with a buffer of its own, copies the answer into its
+/// return buffer and answers that, so a call through the value always answers the buffer its
+/// caller made.  `callee` never sees the return buffer, so the copy never reads the store it
+/// writes; the own buffer is a local the scope pass frees whichever store the answer was.
+/// Nothing is decided at run time: one copy per call, on the values whose answer may borrow.
+fn vector_forwarder(data: &mut Data, f: u32, callee: u32) {
+    let clear = data.def_nr("OpClearVector");
+    let append = data.def_nr("OpAppendVector");
+    let Some(w) = retbuf_var(data, f) else {
+        return;
+    };
+    let def = &mut data.definitions[f as usize];
+    let Some(buf) = def.hidden_return_buffer_attr() else {
+        return;
+    };
+    let scope = match &def.code {
+        Value::Block(bl) => bl.scope,
+        _ => u16::MAX,
+    };
+    let tp = def.variables.tp(w).without_deps();
+    let own = def.variables.add_unique("vown", &tp, scope);
+    let args: Vec<Value> = (0..def.attributes.len())
+        .map(|i| {
+            if i == buf {
+                Value::Var(own)
+            } else {
+                Value::Var(def.variables.var(def.attributes[i].var_name()))
+            }
+        })
+        .collect();
+    let returned = def.returned.with_deps(&crate::data::Deps::attrs(vec![
+        u16::try_from(buf).unwrap_or(u16::MAX),
+    ]));
+    def.code = crate::data::v_block(
+        vec![
+            crate::data::v_set(own, Value::Null),
+            Value::Call(clear, vec![Value::Var(w)]),
+            Value::Call(
+                append,
+                vec![Value::Var(w), Value::Call(callee, args), Value::Int(0)],
+            ),
+            Value::Return(Box::new(Value::Var(w))),
+        ],
+        // The body's result names the buffer by its VARIABLE; the return, by its attribute.
+        returned.with_deps(&crate::data::Deps::frame1(w)),
+        "vector_value_body",
+    );
+    def.returned = returned;
 }
 
 /// The parameters `f`'s return names, as the mask of a copy body that copies every exit
