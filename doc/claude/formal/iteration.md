@@ -134,6 +134,17 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         element it lands on, and so every place inside that
                                         element.  A cursor made over c (I-Cursor) is that walk:
                                         rebinding the place that held c leaves the cursor on c.
+                                        A CALL that hands a callee c beside a place holding it
+                                        (`f(h.r.items, h)`, `f(v[1], v)`, links to `hs[i]` and
+                                        `hs[j]`), where the callee walks c or steps a cursor over
+                                        it and gives that place a new value meanwhile, is refused
+                                        at compile time: in the callee nothing ties the two
+                                        parameters, so its walk could not keep c.  Two elements
+                                        of one collection may be one place whatever their
+                                        indices.  A caller handing both its own parameters on is
+                                        judged at its callers; arguments proved apart (other
+                                        variables, other fields, a copy — a plain bind is one,
+                                        B-Copy) run.
   (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk's
                                         place is the ELEMENT it gave last, and it follows that
                                         element while v changes, whoever changes it (I-Write: the

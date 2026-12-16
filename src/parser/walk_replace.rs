@@ -24,7 +24,7 @@ pub(crate) use crate::variables::walk_replace::{
 };
 
 /// Parameter / capture slot and inner steps replaced by `=` inside a callee.
-type ReplacedMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
+pub(super) type ReplacedMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
 
 fn const_u16(v: Option<&Value>) -> Option<u16> {
     match v?.unspan() {
@@ -455,7 +455,8 @@ impl Parser {
         });
     }
 
-    /// `@FR-I-Replace` — post-pass-2 whole-program isolation and cross-argument cursor check.
+    /// `@FR-I-Replace` — post-pass-2 whole-program isolation and the cross-argument checks for
+    /// a cursor and for a walked parameter ([`Parser::report_walk_replace_cross_args`]).
     pub(crate) fn isolate_replaced_walk_sources(&mut self) {
         if self.default {
             return;
@@ -489,6 +490,7 @@ impl Parser {
             })
             .collect();
         let refused_calls = self.report_cursor_replace_cross_args(&replaced_params);
+        self.report_walk_replace_cross_args(&replaced_params, &refused_calls);
         if crate::env_once!(std::env::var_os("LOFT_NO_WALK_REPLACE_COPY").is_some()) {
             return;
         }
@@ -549,6 +551,10 @@ impl Parser {
         let Some(max_steps) = max_target_steps else {
             return out;
         };
+        // A callee's replace is also held against a walk in ANOTHER frame, at the place a
+        // caller's argument names (`f(h.r.items, h)`, [`Parser::report_walk_replace_cross_args`]):
+        // keep places as deep as an argument's place and a walk's source together.
+        let max_steps = max_steps + self.deepest_call_argument();
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                 continue;
@@ -604,7 +610,29 @@ impl Parser {
         out
     }
 
-    fn collect_call_replaced_places(
+    /// The most steps any call argument's place takes (`h.r.items` takes two), in the
+    /// functions this unit compiles.
+    fn deepest_call_argument(&self) -> usize {
+        let mut deepest = 0;
+        for d_nr in 0..self.data.definitions() {
+            let def = self.data.def(d_nr);
+            if !matches!(def.def_type, DefType::Function) || def.variables.done {
+                continue;
+            }
+            def.code.walk(&mut |node| {
+                if let Value::Call(_, args) = node {
+                    for a in args {
+                        if let Some(p) = self.replace_place_of(a) {
+                            deepest = deepest.max(p.steps.len());
+                        }
+                    }
+                }
+            });
+        }
+        deepest
+    }
+
+    pub(super) fn collect_call_replaced_places(
         &self,
         d_nr: u32,
         subtree: &Value,
@@ -1686,7 +1714,7 @@ pub(crate) fn is_walk_copy(rhs: &Value, vars: &Function) -> bool {
     matches!(rhs.unspan(), Value::Var(c) if vars.label(*c).starts_with("__walk_cp_"))
 }
 
-fn collect_local_view_aliases(
+pub(super) fn collect_local_view_aliases(
     code: &Value,
     vars: &Function,
     parser: &Parser,
@@ -1727,7 +1755,7 @@ type SwitchGuard = (usize, Option<HashMap<u16, Value>>, Value);
 
 /// A walk's or a cursor's source places with links resolved, and a bare view also read as
 /// the place its binding aliases.
-fn resolved_src_places(
+pub(super) fn resolved_src_places(
     places: &[ReplacePlace],
     links: &HashMap<u16, ReplacePlace>,
     view_aliases: &HashMap<u16, ReplacePlace>,
@@ -2284,7 +2312,7 @@ fn guard_finishes(node: &mut Value, map: &HashMap<u16, Value>, op_finish: u32) {
     }
 }
 
-fn find_walk_loop<'a>(code: &'a Value, rw: &WalkRewrite) -> Option<&'a Value> {
+pub(super) fn find_walk_loop<'a>(code: &'a Value, rw: &WalkRewrite) -> Option<&'a Value> {
     let anchor = match rw {
         WalkRewrite::Held { held_var, .. } => *held_var,
         WalkRewrite::Snapshot { scratch_var, .. } => *scratch_var,
