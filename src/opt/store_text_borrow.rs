@@ -681,7 +681,7 @@ pub(crate) fn frame_minted_locals(
             // it; the store it builds in is that buffer's own (a fresh one from a null slot),
             // so the local stays minted.  What the callee writes elsewhere is the writer
             // test's question (`callee_writes_only_its_buffer`).
-            let buffer_at = (!matches!(def.code(), Value::Null))
+            let buffer_at = (!data.is_native_callee(*d))
                 .then(|| def.hidden_return_buffer_attr())
                 .flatten();
             for (i, a) in args.iter().enumerate() {
@@ -734,8 +734,7 @@ fn minted_expr(e: &Value, data: &Data, minted: &HashSet<u16>) -> bool {
         // A user call that builds into its hidden return buffer answers that buffer: the
         // value is in whatever store the buffer argument names.
         Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && !matches!(data.def(*d).code(), Value::Null) =>
+            if (*d as usize) < data.definitions.len() && !data.is_native_callee(*d) =>
         {
             data.def(*d)
                 .hidden_return_buffer_attr()
@@ -1036,7 +1035,7 @@ pub(crate) fn foreign_store_writer(
             let def = data.def(*d);
             let name = def.name();
             // A placed callee is no native: its body is another file's (`Data::is_native`).
-            if !data.is_native(*d) {
+            if !data.is_native_callee(*d) {
                 if call_writes_store(*d, data, fx, None)
                     && !in_place_only_writer(*d, data, fx, None)
                     && !(vars.is_some()

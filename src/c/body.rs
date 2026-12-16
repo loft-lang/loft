@@ -892,7 +892,7 @@ fn apart_calls(
                         && apart(args)
                     {
                         let def = data.def(*g);
-                        if *def.code() != Value::Null && !def.name().starts_with("Op") {
+                        if !data.is_native_callee(*g) && !def.name().starts_with("Op") {
                             *n = Value::Insert(std::mem::take(args));
                         } else if matches!(def.name(), "OpFreeRef" | "OpFreeRefIfDistinct") {
                             // A release in a store apart from `r`'s frees nothing `r` names.

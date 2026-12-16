@@ -2306,8 +2306,7 @@ fn view_extent_verdict_inner(
                     // the place — `OpDatabaseNP(buf, tp)` mints into it, `OpNewRecord`, a
                     // copy into it, a free — so it is a rebind; a loft-bodied callee can only
                     // write in place (`(R-Callee)`).
-                    let native = matches!(data.def(*g).code(), Value::Null)
-                        || !data.def(*g).rust().is_empty();
+                    let native = data.is_native_callee(*g) || !data.def(*g).rust().is_empty();
                     // `OpCopyRecord(r, dst, tp)` has the view as its SOURCE: a read of r.
                     if on_r
                         && native

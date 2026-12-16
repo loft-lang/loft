@@ -9071,7 +9071,7 @@ fn answers_apart(data: &Data, rhs: &Value, group: &HashSet<u16>) -> bool {
     let def = data.def(*fn_nr);
     if def.returned_ref
         || def.name().starts_with("Op")
-        || *def.code() == Value::Null
+        || data.is_native_callee(*fn_nr)
         || !matches!(def.def_type, DefType::Function)
     {
         return false;
@@ -9156,7 +9156,7 @@ fn spread_taint(
                     if let Some(t) = crate::pure_reuse::write_target(name) {
                         reached.extend(args.get(t).map(|a| arg_roots(data, a)).unwrap_or_default());
                     } else if name.starts_with("Op") && crate::pure_reuse::reads_only(name) {
-                    } else if name.starts_with("Op") || *data.def(*c).code() == Value::Null {
+                    } else if name.starts_with("Op") || data.is_native_callee(*c) {
                         for a in args {
                             reached.extend(arg_roots(data, a));
                         }
@@ -9590,7 +9590,7 @@ impl PathLive<'_> {
         node.walk(&mut |n| {
             if let Value::Call(callee, args) = n
                 && !data.def(*callee).name().starts_with("Op")
-                && *data.def(*callee).code() != Value::Null
+                && !data.is_native_callee(*callee)
             {
                 let written = callee_written_params(data, *callee, params, &mut Vec::new());
                 for (i, arg) in args.iter().enumerate() {
@@ -11362,7 +11362,8 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
     }
     // A function or a METHOD (`s.first()` is `t_5State_first`): a builtin has no body, so the
     // `code` test is what leaves those out.
-    if !(def.name().starts_with("n_") || def.name().starts_with("t_")) || *def.code() == Value::Null
+    if !(def.name().starts_with("n_") || def.name().starts_with("t_"))
+        || data.is_native_callee(*fn_nr)
     {
         return None;
     }

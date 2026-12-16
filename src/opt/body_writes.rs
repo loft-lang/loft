@@ -666,7 +666,7 @@ pub(crate) fn body_writes(
                     return true;
                 };
                 set.own.insert(tp);
-            } else if matches!(def.code(), Value::Null) {
+            } else if data.is_native_callee(*d) {
                 if !native_op_is_store_free(def) {
                     ok = false;
                     trace_write_decline(n);

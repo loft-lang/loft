@@ -15607,15 +15607,6 @@ impl Data {
         self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
     }
 
-    /// Is `d` a native — a function answered from its declaration, with no loft body anywhere?
-    /// A function placed from a header has no code here either, but its body is another
-    /// file's: a walk that takes it for a native reads a native's answer ("writes nothing")
-    /// for a loft function, which the whole build, holding the body, does not (@PLN249 B10).
-    #[must_use]
-    pub fn is_native(&self, d: u32) -> bool {
-        matches!(self.def(d).code(), Value::Null) && !self.bodied_elsewhere.contains(&d)
-    }
-
     /// A placed function's parameter fact of `kind` ([`PARAMS_REASSIGNS`], …) as a vector of
     /// `n` flags, `None` when `d` is not placed.
     #[must_use]

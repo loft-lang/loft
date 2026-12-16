@@ -12806,7 +12806,7 @@ impl Parser {
             return None;
         };
         let def = self.data.def(*fn_nr);
-        if !def.name().starts_with("n_") || *def.code() == Value::Null {
+        if !def.name().starts_with("n_") || self.data.is_native_callee(*fn_nr) {
             return None;
         }
         // `@FR-N-Shape` — a nullable return keeps the copy, said so rather than left to a

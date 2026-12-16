@@ -700,7 +700,7 @@ fn call_bind_owns_store(
         return false;
     }
     let callee = data.def(*g);
-    let native = matches!(callee.code(), Value::Null) || !callee.rust().is_empty();
+    let native = data.is_native_callee(*g) || !callee.rust().is_empty();
     !native
         && !callee.returned_ref
         && !vars.is_argument(dst)
@@ -1047,8 +1047,7 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                     let name = data.def(*g).name();
                     let first =
                         matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == v);
-                    let native = matches!(data.def(*g).code(), Value::Null)
-                        || !data.def(*g).rust().is_empty();
+                    let native = data.is_native_callee(*g) || !data.def(*g).rust().is_empty();
                     // The REFILL clause: a vector field read in place as a native op's
                     // operated-on vector (`OpPushInt(OpGetField(v, off, tp), x)`, a length, an
                     // element read) names the record only for that op.
