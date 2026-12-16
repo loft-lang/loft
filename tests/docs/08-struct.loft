@@ -304,6 +304,15 @@ fn main() {
   sale = Product { price, ..apple };
   assert(sale.price == 90 && sale.name == "Apple" && sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
+  // What an update costs depends on whether the old value is still wanted. Stored back
+  // into its own base — 'apple = Product { stock: apple.stock - 1, ..apple }', or
+  // 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at
+  // that statement, so the named fields are written into the record in place and nothing
+  // is copied. Anywhere else the update copies the whole record, its vectors and children
+  // included, because the base is kept. To change a record a function is handed, give it
+  // the record by '&' and write its fields: that never copies.
+  apple = Product { stock: apple.stock - 1, ..apple };
+  assert(apple.stock == 48 && apple.price == 120, "written in place: {apple.stock} {apple.price}");
   // ## Comparing structs
   // '==' compares what two structs hold, field by field — a plain struct and a value
   // struct alike, with no 'OpEq' to write. To ask whether two names are the SAME
