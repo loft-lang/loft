@@ -377,6 +377,15 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   is the event on the place that view names.  With `w = t.left`, the write
                   `w.left = null` releases `t.left.left`, and ends a view `n = t.left.left`
                   exactly as `t.left.left = null` does.
+                  A REMOVAL or a GROWTH does not end a link to an element, or a walk's
+                  loop variable, where the compiler FOLLOWS the move: the place names its
+                  element after it (B-Ref-Reshape says which moves a link follows,
+                  iteration.md I-Position and I-Item which a walk follows; @C190, @C191,
+                  @C193), and where the removal takes that element itself it names a copy
+                  kept of it, whose changes land nowhere.  The events that end such a place
+                  are the others: a re-key or a reorder, a replacement of the container, an
+                  overwrite of the element, and a removal or a growth the compiler does not
+                  follow.
   (B-Ref-Reshape) DISTURBING a container while a `&` reference into it is still LIVE is
                   a COMPILE-TIME ERROR.  These are the shapes where B-Ref-Alias could
                   not hold, and declining them is what makes B-Ref-Alias unconditional
