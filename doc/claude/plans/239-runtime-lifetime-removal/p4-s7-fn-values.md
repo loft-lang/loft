@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built; steps 2–4 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); steps 3–4 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -71,11 +71,30 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    those programs and on the cell `F-Return/a-function-value-that-answers-its-parameter-…`.
    Lambdas are left to step 2: their body is only called through a value, so it is rewritten
    in place rather than twinned.
+   *Record (2026-12-16) — a leak in this step.*  The value's function type still named the
+   parameter, so the caller read the copy as a borrow and released nothing: 1000 calls through
+   `g = proj` held 1000 stores, which only a lowered ceiling shows (the cell now carries
+   `@STORE_LIMIT: 200`).  The type of a value whose body answers a copy names no written
+   parameter (`Parser::answers_its_buffer`, read by `published_ret_type` and
+   `fn_value_return`; the port's `el_ex_closure::lambda_value_type`).
 2. **Minting exits build into the buffer.**  In a value body, a call whose answer reaches an
    exit is handed `__retbuf` as its buffer (the rebind-as-buffer pass, `@FR-O-Buffer`), and a
    choice arm's temp is the buffer.  An exit that still answers another store after this
    copies, as a parameter exit does.  Measure first: the exits of every value body, by kind,
    over the corpus (`LOFT_LOG=static` lists lambda bodies, which `introspect` leaves out).
+   *Record (2026-12-16) — the census, and lambdas.*  A probe in `release_fnref_bufs` classed
+   each answer of a call through a value over the language suite on the interpreter: 55657
+   the caller's buffer, 30903 minted by the callee, 24 null, **2433 borrowed** — 2364 of them
+   from lambdas.  `fill_value_bodies` now copies a lambda's own body as it copies a value body
+   (the lambda's type publishes no parameter either), and the borrowed answers fell to 551.
+   What still borrows: lambdas whose answer is no record (a keyed or vector element, a
+   collection — the `fn(v) -> vector<…>` and keyed-accumulator shapes), and named functions
+   a value body does not take: a `&` parameter (`n_rkid`, `n_lkid`, `n_child`), a generic
+   instance answering its keyed accumulator (`n_addi`, `n_adds`, `n_addh`), and an element
+   read (`n_first`, `n_second`, `n_elem`).  `LOFT_VALUE_BODY=report` names the kept lambdas
+   (six over the corpus: five answer a parameter that is no record, one writes the
+   parameter's slot).  Each of these is closed before step 3, whose caller no longer asks the
+   run time.
 3. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
    result is freed plainly.  Then M11's interpreter half goes, then the C half, the `par`
