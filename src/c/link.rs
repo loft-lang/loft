@@ -6,9 +6,10 @@
 //! (`loft_tp_<ident>`, `loft_fnid_<name>`) that one unit, the link unit, defines.  The build that
 //! writes the link unit is the program file's, with every other file placed from its header, so
 //! it reaches only what the program's own file names.  It is handed what the other units name
-//! (`LOFT_C_LINK_SEED`, a file holding their `extern const` lines) and defines those too, with
-//! the dispatcher arms their function values need: a constant no unit of the link defines fails
-//! the link, loudly, never as a wrong number.
+//! (`LOFT_C_LINK_SEED`, a file holding their `extern const` lines and the prototypes of the
+//! dispatchers they call through) and defines those too: each type's constant and its row of the
+//! type table, each function value's number and dispatcher arm, each dispatcher.  A name no unit
+//! of the link defines fails the link, loudly, never as a wrong number.
 
 use super::{Cx, c_name};
 use crate::data::{Data, DefType};
@@ -20,6 +21,9 @@ use std::collections::HashMap;
 pub(crate) struct Seed {
     pub(crate) types: Vec<String>,
     pub(crate) fns: Vec<String>,
+    /// The codes of the dispatchers the units call (`loft_call_<code>`, `b` behind one that takes
+    /// the caller's record buffer).
+    pub(crate) calls: Vec<String>,
 }
 
 /// The `extern const` lines of `text`, sorted into the types and the function values they name.
@@ -31,13 +35,31 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.types.push(rest.trim_end_matches(';').to_string());
         } else if let Some(rest) = line.strip_prefix("extern const int64_t loft_fnid_") {
             seed.fns.push(rest.trim_end_matches(';').to_string());
+        } else if let Some(code) = dispatcher_code(line) {
+            seed.calls.push(code.to_string());
         }
     }
+    seed.calls.sort();
+    seed.calls.dedup();
     seed.types.sort();
     seed.types.dedup();
     seed.fns.sort();
     seed.fns.dedup();
     seed
+}
+
+/// The code of the dispatcher line `line` declares (`<result> loft_call_<code>(loft_cx *cx, …);`).
+#[must_use]
+pub fn dispatcher_code(line: &str) -> Option<&str> {
+    if !line.ends_with(");") || line.starts_with(' ') {
+        return None;
+    }
+    let at = line.find("loft_call_")?;
+    if !matches!(line[..at].chars().last(), Some(' ' | '*')) {
+        return None;
+    }
+    let rest = &line[at + "loft_call_".len()..];
+    rest.split_once("(loft_cx *cx").map(|(code, _)| code)
 }
 
 /// The seed this build was handed, read once.
@@ -78,7 +100,7 @@ pub(crate) fn seeded_functions(data: &Data) -> Vec<u32> {
 /// fails on it, naming it.
 pub(crate) fn seed_link(cx: &Cx) {
     let s = seed();
-    if s.types.is_empty() && s.fns.is_empty() {
+    if s.types.is_empty() && s.fns.is_empty() && s.calls.is_empty() {
         return;
     }
     let types = u16::try_from(cx.stores.types.len()).unwrap_or(u16::MAX);
@@ -86,9 +108,106 @@ pub(crate) fn seed_link(cx: &Cx) {
     for ident in &s.types {
         if let Some(&tp) = by_ident.get(ident) {
             cx.type_number(tp);
+            // A unit names a type by number to read its row of the type table: a copy, a free,
+            // a format of a value this build may never make.
+            cx.name_types();
+            cx.describe_type(tp);
         }
     }
     for d in seeded_functions(cx.data) {
         cx.fn_value(d);
+    }
+    for code in &s.calls {
+        // The result is one shape, so a `b` behind it is the buffer variant's mark (`0l_b`
+        // returns a boolean, `0l_zb` is `0l_z` with the caller's record buffer).
+        let read = |text: &str| {
+            Shapes {
+                cx,
+                text,
+                by_ident: &by_ident,
+            }
+            .signature()
+        };
+        let found = read(code).map(|s| (s, false)).or_else(|| {
+            code.strip_suffix('b')
+                .and_then(|c| read(c))
+                .map(|s| (s, true))
+        });
+        if let Some(((params, ret), buf)) = found {
+            let id = cx.fn_sig(params, ret);
+            if buf {
+                cx.fn_sigs_buf.borrow_mut().insert(id);
+            }
+        }
+    }
+}
+
+/// Reads a dispatcher's code back into its shapes ([`Cx::sig_code`]): each parameter's passing
+/// mode and shape, `_`, the result's shape.  A shape the code does not spell out (a returned
+/// `&` pointer, `p`) reads as nothing: that dispatcher is left out, and the link names it.
+struct Shapes<'a, 'b> {
+    cx: &'a Cx<'b>,
+    text: &'a str,
+    by_ident: &'a HashMap<String, u16>,
+}
+
+impl Shapes<'_, '_> {
+    fn signature(&mut self) -> Option<(Vec<(super::CType, u8)>, super::CType)> {
+        let mut params = Vec::new();
+        while !self.text.starts_with('_') {
+            let digits = self.text.chars().take_while(char::is_ascii_digit).count();
+            let mode: u8 = self.text[..digits].parse().ok()?;
+            self.text = &self.text[digits..];
+            params.push((self.shape()?, mode));
+        }
+        self.text = &self.text[1..];
+        let ret = self.shape()?;
+        self.text.is_empty().then_some((params, ret))
+    }
+
+    fn counted(&mut self) -> Option<&str> {
+        let digits = self.text.chars().take_while(char::is_ascii_digit).count();
+        let len: usize = self.text[..digits].parse().ok()?;
+        let body = self.text.get(digits..digits + len)?;
+        self.text = &self.text[digits + len..];
+        Some(body)
+    }
+
+    fn shape(&mut self) -> Option<super::CType> {
+        use super::CType;
+        let c = self.text.chars().next()?;
+        self.text = &self.text[1..];
+        Some(match c {
+            'l' => CType::Int,
+            'i' => CType::Int32,
+            'b' => CType::Bool,
+            't' => CType::Text,
+            'r' => CType::Ref,
+            'e' => CType::Enum,
+            'd' => CType::Float,
+            'f' => CType::Single,
+            'c' => CType::Char,
+            'n' => CType::Fn,
+            'v' => CType::TrVec,
+            'z' => CType::Void,
+            'T' => {
+                let inner = self.counted()?.to_string();
+                let mut sub = Shapes {
+                    cx: self.cx,
+                    text: &inner,
+                    by_ident: self.by_ident,
+                };
+                let mut members = Vec::new();
+                while !sub.text.is_empty() {
+                    members.push(sub.shape()?);
+                }
+                CType::Tuple(self.cx.tuple_id(members))
+            }
+            'R' => {
+                let ident = self.counted()?.to_string();
+                CType::Tr(*self.by_ident.get(&ident)?)
+            }
+            _ => return None,
+        })
     }
 }

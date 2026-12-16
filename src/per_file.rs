@@ -51,18 +51,32 @@ pub fn write_dir() -> Option<String> {
         .or_else(|| std::env::var("LOFT_WRITE_HEADERS").ok())
 }
 
-/// `LOFT_UNIT_USE=<id>=<file>[;…]`, set by the per-file build for the process that builds one
-/// library file: the root it parses says `use <id>;`, and the name is bound to that file
-/// whatever a search for it would find.
-#[must_use]
-pub fn unit_use(id: &str) -> Option<String> {
-    let map = crate::env_once!(@value HashMap<String, String>, {
+/// `LOFT_UNIT_USE=<id>=<label>=<file>[;…]`, set by the per-file build for the process that
+/// builds one library file: the root it parses says `use <id>;`, and the name is bound to that
+/// file whatever a search for it would find, and labelled as the program labels it, so its
+/// header and its types are named as every other build names them.
+fn unit_uses() -> &'static HashMap<String, (String, String)> {
+    crate::env_once!(@value HashMap<String, (String, String)>, {
         std::env::var("LOFT_UNIT_USE")
             .unwrap_or_default()
             .split(';')
-            .filter_map(|b| b.split_once('='))
-            .map(|(id, f)| (id.to_string(), f.to_string()))
+            .filter_map(|b| {
+                let (id, rest) = b.split_once('=')?;
+                let (label, file) = rest.split_once('=')?;
+                Some((id.to_string(), (label.to_string(), file.to_string())))
+            })
             .collect()
-    });
-    map.get(id).cloned()
+    })
+}
+
+/// The file `use <id>;` is bound to ([`unit_uses`]).
+#[must_use]
+pub fn unit_use(id: &str) -> Option<String> {
+    unit_uses().get(id).map(|(_, f)| f.clone())
+}
+
+/// The label of the file `use <id>;` is bound to ([`unit_uses`]).
+#[must_use]
+pub fn unit_label(id: &str) -> Option<String> {
+    unit_uses().get(id).map(|(l, _)| l.clone())
 }

@@ -26,6 +26,10 @@ use std::path::{Path, PathBuf};
 
 /// Where a program's per-file state lies.
 pub(crate) struct Prepared {
+    /// The program's roots as a library process is handed them (`LOFT_SOURCE_ROOTS`): a file is
+    /// named from them in a function's C name and an assert's text, so each process names it as
+    /// the program does.
+    roots: String,
     state: PathBuf,
     pub(crate) hdr: PathBuf,
     units: PathBuf,
@@ -121,7 +125,11 @@ fn state_dir(abs_file: &str) -> PathBuf {
 ///
 /// # Errors
 /// A library file that does not compile: its process's diagnostics.
-pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, String> {
+pub(crate) fn prepare(
+    abs_file: &str,
+    lib_flags: &[String],
+    std_dir: &str,
+) -> Result<Prepared, String> {
     let state = state_dir(abs_file);
     let hdr = state.join("hdr");
     let units = state.join("units");
@@ -129,6 +137,7 @@ pub(crate) fn prepare(abs_file: &str, lib_flags: &[String]) -> Result<Prepared, 
         fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
     let mut prepared = Prepared {
+        roots: format!("{}\n{std_dir}", loft::source_name::program_dir(abs_file)),
         state: state.clone(),
         hdr: hdr.clone(),
         units,
@@ -357,7 +366,7 @@ fn run_job(
     for (j, m) in members.iter().enumerate() {
         let id = format!("per_file_unit_{j}");
         text.push_str(&format!("use {id};\n"));
-        binds.push(format!("{id}={}", m.path));
+        binds.push(format!("{id}={}={}", m.label, m.path));
     }
     text.push_str("\nfn main() {\n}\n");
     fa::write(&root, text).map_err(|e| e.to_string())?;
@@ -374,6 +383,7 @@ fn run_job(
         .push_env("LOFT_C_UNITS", "1")
         .push_env("LOFT_UNIT_USE", binds.join(";"))
         .push_env("LOFT_PER_FILE", "0")
+        .push_env("LOFT_SOURCE_ROOTS", &prepared.roots)
         .push_env("LOFT_NO_CACHE", "1");
     if trace() {
         let names: Vec<&str> = members.iter().map(|m| m.path.as_str()).collect();
@@ -452,7 +462,9 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
             if let Ok(text) =
                 fa::read_to_string(prepared.units.join(e.file_name().unwrap_or_default()))
             {
-                for line in text.lines().filter(|l| l.starts_with("extern const ")) {
+                for line in text.lines().filter(|l| {
+                    l.starts_with("extern const ") || loft::c::dispatcher_code(l).is_some()
+                }) {
                     seed.push_str(line);
                     seed.push('\n');
                 }

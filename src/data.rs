@@ -8214,9 +8214,9 @@ impl Data {
             n
         });
         self.use_names.insert(short.to_string(), n);
-        self.source_labels
-            .entry(n)
-            .or_insert_with(|| short.to_string());
+        self.source_labels.entry(n).or_insert_with(|| {
+            crate::per_file::unit_label(short).unwrap_or_else(|| short.to_string())
+        });
         self.source = n;
     }
 

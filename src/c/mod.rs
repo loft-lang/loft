@@ -36,6 +36,7 @@ pub(crate) mod tls;
 mod unicode;
 mod units;
 pub use units::COPY_MARK;
+pub use link::dispatcher_code;
 mod wide_ledger;
 
 use crate::data::{Data, DefType, Type, Value};

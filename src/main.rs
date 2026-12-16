@@ -9783,6 +9783,11 @@ fn main() {
     } else {
         p.headers_dir = headers;
     }
+    // A per-file build's library process names files from the program's roots, as the
+    // program's own build does (`per_file_build`).
+    if std::env::var_os("LOFT_UNIT_USE").is_some() {
+        loft::source_name::adopt_roots_env();
+    }
     // @PLN249 B10d — a native program built file by file: the library files that moved are
     // built first, each in a process of its own, then this process parses the program's file
     // with every library placed from its header and links the units (`per_file_build`).
@@ -9803,7 +9808,7 @@ fn main() {
         && script_desugared.is_none()
         && c_driver::c_backend_selected())
     .then(
-        || match per_file_build::prepare(&abs_file, &flag_lib_dirs) {
+        || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
             Err(why) => {
                 eprintln!("{why}");
@@ -10637,8 +10642,11 @@ fn main() {
     // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     // A fault this run renders names its file from the program's roots, as the generated
     // binary's does (`source_name`, @PLN229) — named before a placed library's worker starts,
-    // which is handed them (`lib_placement::wire::serve`).
-    loft::source_name::set_program_roots(p.data.source_roots(None));
+    // which is handed them (`lib_placement::wire::serve`).  A per-file build's library process
+    // keeps the roots it was handed: its root file is not the program's.
+    if loft::source_name::program_roots().is_none() {
+        loft::source_name::set_program_roots(p.data.source_roots(None));
+    }
     #[cfg(unix)]
     if !placed_libs.is_empty() && !native_requested {
         let stdlib = std::path::PathBuf::from(&default_str);
