@@ -16,8 +16,8 @@
 //! `LOFT_NO_HEADER_SWEEP=1` turns the sweep off, the first step of a bisect.
 
 use super::Parser;
-use crate::lexer::{LexItem, Mode};
 use crate::lexer::Position;
+use crate::lexer::{LexItem, Mode};
 
 impl Parser {
     /// Does this walk make the definitions — pass 1, outside the body sweep?
@@ -35,21 +35,24 @@ impl Parser {
         self.header_sweep == 2
     }
 
-    fn sweep_key(at: &Position) -> (String, u32, u32) {
-        (at.file.to_string(), at.line, at.pos)
+    /// An item's key: its source and place.  By source, not by path: a program file reached
+    /// again through a `use` cycle is loaded a second time as a library of the same path, and
+    /// each copy keeps the source number the header sweep gave it.
+    fn sweep_key(&self, at: &Position) -> (u16, u32, u32) {
+        (self.data.source, at.line, at.pos)
     }
 
     /// The header sweep declared function `d_nr` for the `fn` at `at`.
     pub(super) fn note_swept_fn(&mut self, at: &Position, d_nr: u32) {
         if self.sweeping_headers() && d_nr != u32::MAX {
-            self.swept_fns.insert(Self::sweep_key(at), d_nr);
+            self.swept_fns.insert(self.sweep_key(at), d_nr);
         }
     }
 
     /// The function the header sweep declared for the `fn` at `at`.
     pub(super) fn swept_fn(&self, at: &Position) -> u32 {
         self.swept_fns
-            .get(&Self::sweep_key(at))
+            .get(&self.sweep_key(at))
             .copied()
             .unwrap_or(u32::MAX)
     }
@@ -113,7 +116,8 @@ impl Parser {
     pub(super) fn note_swept_item(&mut self, at: &Position) {
         if self.sweeping_headers() {
             let end = *self.lexer.peek_pos();
-            self.swept_items.insert(Self::sweep_key(at), (end.line, end.pos));
+            self.swept_items
+                .insert(self.sweep_key(at), (end.line, end.pos));
         }
     }
 
@@ -121,7 +125,7 @@ impl Parser {
     /// step to where its reading ended.  False when the header sweep read no item here.
     pub(super) fn step_over_item(&mut self) -> bool {
         let at = *self.lexer.peek_pos();
-        let Some(&end) = self.swept_items.get(&Self::sweep_key(&at)) else {
+        let Some(&end) = self.swept_items.get(&self.sweep_key(&at)) else {
             return false;
         };
         self.skip_tokens(Some(end));
@@ -178,15 +182,15 @@ impl Parser {
                 }
             }
             let outside = holes.is_empty();
-            if outside
-                && let Some(end) = to
-            {
+            if outside && let Some(end) = to {
                 let here = self.lexer.peek_pos();
                 if (here.line, here.pos) >= end {
                     return;
                 }
             }
-            if self.lexer.peek_token("(") || self.lexer.peek_token("[") || self.lexer.peek_token("{")
+            if self.lexer.peek_token("(")
+                || self.lexer.peek_token("[")
+                || self.lexer.peek_token("{")
             {
                 depth += 1;
             } else if self.lexer.peek_token(")")

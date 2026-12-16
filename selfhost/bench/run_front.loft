@@ -181,8 +181,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::first_pass_walks(e, tree ?? 0);
   el_definitions::resolve_adopted_stubs(e);
   el_definitions::reserve_late_return_buffers(e);
   e.first_pass = false;
@@ -601,8 +600,7 @@ fn main() {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::first_pass_walks(e, tree ?? 0);
   el_definitions::resolve_adopted_stubs(e);
   el_definitions::reserve_late_return_buffers(e);
   e.first_pass = false;

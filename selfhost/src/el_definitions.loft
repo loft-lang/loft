@@ -83,6 +83,38 @@ pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// `Parser::first_pass_walks` (`@FR-F-Order`, @PLN250): pass 1 over the program — the header
+// sweep, then the body sweep, each a whole walk of the files the program reaches; one walk for
+// the standard library or under `LOFT_NO_HEADER_SWEEP`.
+pub fn first_pass_walks(e: el::El, tree: integer) {
+  el::reset_uses(e);
+  if !e.default && env_variable("LOFT_NO_HEADER_SWEEP") == null {
+    e.header_sweep = 1;
+    e.swept_fns = [];
+    elab_file(e, tree);
+    // The same walk again: each `use` binds the source number the header sweep gave its file,
+    // and the imports are applied again as they are reached.
+    e.header_sweep = 2;
+    e.line = 0;
+    e.source = el::MAIN_SOURCE;
+    el::reset_uses(e);
+  }
+  elab_file(e, tree);
+  e.header_sweep = 0;
+}
+
+// The `swept_fns` key of the `fn` node `at` of the file being read: by source, not by path —
+// a program file reached again through a `use` cycle is loaded a second time as a library.
+fn sweep_key(e: el::El, at: integer) -> text {
+  "{e.source}\t{at}"
+}
+
+// The function the header sweep declared for the `fn` at node `at` (`Parser::swept_fn`).
+fn swept_fn(e: el::El, at: integer) -> integer {
+  f = e.swept_fns[sweep_key(e, at)];
+  if f == null { -1 } else { f.def }
+}
+
 pub fn elab_file(e: el::El, file: integer) {
   start_def = len(e.b.data.definitions);
   e.lambda_roots = [];
@@ -122,7 +154,9 @@ pub fn elab_file(e: el::El, file: integer) {
   } else {
     el_schema::fill_all(e, start_def);
   }
-  if !e.default {
+  // A dispatcher takes the hidden buffers its arms' bodies gave them: built after the body
+  // sweep, never after the header sweep.
+  if !e.default && e.header_sweep != 1 {
     el_dispatch::enum_fn(e);
   }
   // `check_key_is_text` / `check_key_is_value` (`@FR-Col-Key`), on the keys this pass's types
@@ -137,6 +171,11 @@ pub fn record_deferred_lambda_fields(e: el::El) {
 }
 
 fn top_item(e: el::El, it: integer) {
+  // `@FR-F-Order` — the body sweep reads function bodies; every other item was read whole by
+  // the header sweep.
+  if e.header_sweep == 2 && !(e.p.nodes[it] is SFn) {
+    return;
+  }
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
     SDirective { at } => at,
@@ -200,7 +239,7 @@ fn top_item(e: el::El, it: integer) {
           e.b.data.definitions[el::def_nr(e, key)].test_mark = true;
         }
       }
-      if e.first_pass && (key == "" || el::def_nr(e, key) < 0) {
+      if el::declares(e) && (key == "" || el::def_nr(e, key) < 0) {
         e.declined += [name];
       }
     },
@@ -2631,7 +2670,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             // The second pass takes the first pass's decision and signature, so a name declared
             // below the default reads the same either way (`@FR-F-Order`); a hidden attribute
             // is the minted function's return buffer, no parameter (`@FR-T-Syn`).
-            if !e.first_pass {
+            md = -1;
+            if !el::declares(e) {
               md = el::made_nr(e, "n_{dflt_nm}");
               // A default inside a method may be a method too: a miss on the plain key asks
               // the key `fn_key` gives it (loft#1086).
@@ -2663,7 +2703,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
                 }
               }
             }
-            hoisted_default(e, dflt_nm, tp!, init!, pre_args: used_args, call_args: call_args)
+            // `@FR-F-Order` — the body sweep reads a signature the header sweep declared: the
+            // default it minted is a call of that function, whose body is read already.
+            if e.header_sweep == 2 && md >= 0 { ir::NdCall { def_nr: md, args: call_args } } else { hoisted_default(e, dflt_nm, tp!, init!, pre_args: used_args, call_args: call_args) }
           } else {
             param_default(e, init!, t!, arguments, fn_nm: name)
           };
@@ -2774,7 +2816,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // `@FR-Disp-Key`: a definition of a name that is (or now becomes) an overload set is keyed by
   // its full parameter spelling.
-  if !std_op {
+  // `@FR-F-Order` — the body sweep reads a function the header sweep declared: its definition
+  // and key are that one's, and nothing about the name is decided again.
+  swept = if e.header_sweep == 2 && !made && !std_op { swept_fn(e, at) } else { -1 };
+  if swept >= 0 {
+    key = el::def(e, swept).name;
+  } else if !std_op {
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
     if !made {
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
@@ -2785,6 +2832,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   if std_op {
     e.context = if e.first_pass { add_op(e, name, arguments, el::pos_at(e, after)) } else { el::def_nr(e, name) };
+  } else if swept >= 0 {
+    e.context = swept;
   } else if e.first_pass {
     if !made && !is_op && !e.default {
       one_body_per_receiver(e, name, arguments, after);
@@ -2797,6 +2846,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       return "";
     }
     e.context = if made { add_made_fn(e, key, name, arguments, el::pos_at(e, after)) } else { add_fn(e, key, name, arguments, el::pos_at(e, after)) };
+    if e.header_sweep == 1 && !made && e.context >= 0 {
+      e.swept_fns += [el::SweptFn { key: sweep_key(e, at), def: e.context }];
+    }
     // (A made function joins no overload set: Rust's `add_made_fn` finds no incumbent.)
     if e.context >= 0 && !made {
       el_dispatch::join(e, name, e.context);
@@ -2897,7 +2949,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if infers && !e.first_pass {
     rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
   }
-  if e.first_pass {
+  if el::declares(e) {
     // (Read against no declared result, so the body's own answer shows.)
     el::set_returned(e, e.context, if infers { ir::TyUnknown { n: 0 } } else { rt });
     // `@FR-Const-Foreign` (@C139): `-> const T` hands out value-const data.
@@ -2931,6 +2983,24 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el::set_returned(e, e.context, rt);
   } else if !e.first_pass && el_types::type_has_unresolved(entry_rt) && !el_types::type_has_unresolved(rt) {
     el::set_returned(e, e.context, rt);
+  }
+  rp = match rt { TyOptional { inner } => inner, _ => rt };
+  takes_buffer = !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && (starts_with(name, "__lambda_") || starts_with(name, "__dflt_")));
+  // `@FR-F-Order` — the header sweep reads the signature and steps over the body (`skip_body`,
+  // `end_swept_header`); its return buffer is a fact of the signature, there before any body.
+  if e.header_sweep == 1 && body != null && !made {
+    if takes_buffer {
+      a = el::attribute("__retbuf", el_types::without_deps(rp));
+      a.hidden = true;
+      a.name_made = true;
+      e.b.data.definitions[e.context].attributes += [a];
+    }
+    if len(annots) > 0 && !apply_annotations(e, e.context, annots, true) {
+      e.context = -1;
+      return "";
+    }
+    e.context = -1;
+    return key;
   }
   if body != null {
     for a in arguments {
@@ -2998,13 +3068,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // reserves none.
     // A `τ?` result is delivered as `τ`'s is (`ret_promo_base` peels the `?` for the buffer,
     // loft#938; `buffered_payload`); a nullable vector's delivery is not carried: refused by name.
-    rp = match rt { TyOptional { inner } => inner, _ => rt };
-    if e.first_pass && !ret_amp && takes_ret_buffer(e, rp) && !mentions_type_var(e, rt) && !(made && (starts_with(name, "__lambda_") || starts_with(name, "__dflt_"))) {
+    if e.first_pass && takes_buffer {
       d = e.context;
-      a = el::attribute("__retbuf", el_types::without_deps(rp));
-      a.hidden = true;
-      a.name_made = true;
-      e.b.data.definitions[d].attributes += [a];
+      if swept < 0 {
+        a = el::attribute("__retbuf", el_types::without_deps(rp));
+        a.hidden = true;
+        a.name_made = true;
+        e.b.data.definitions[d].attributes += [a];
+      }
       rb = el_vars::add_variable(vars, "__retbuf", el_types::without_deps(rp), el_vars::Made);
       el_vars::become_argument(vars, rb);
     }
