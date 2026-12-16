@@ -1151,7 +1151,8 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     // (`@FR-B-Copy`), and a fresh call result has no borrow to take (P5-D7).
     hpt = (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid;
     hcopies = match el_types::base(hpt) { TyReference { n: hvn } => e.value_structs.contains(hvn), _ => false };
-    if !hcopies && len(el_types::deps(tp)) > 0 {
+    hobj_lit = match el_ir::unspan(val) { NdBlock { block: hbl } => hbl[0].name == "Object", _ => false };
+    if !hcopies && !hobj_lit && len(el_types::deps(tp)) > 0 {
       hpt = el_types::with_deps(hpt, el_types::deps(tp));
     }
     // Named for the hole's site, not by a counter: the first pass mints no subject for a hole

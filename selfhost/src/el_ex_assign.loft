@@ -2909,7 +2909,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     view = el_ir::unspan(x.code);
     bare_var = match view { NdVar { n: rv } => rv != v, _ => false };
-    if !bare_var && !amp_rhs_is_place(e, view) {
+    is_place = if e.first_pass && (view is NdNull) { amp_rhs_syntax_is_place(e, vars, v, rhs!) } else { bare_var || amp_rhs_is_place(e, view) };
+    if !is_place {
       // (`parse_object_inner`, @PLN87 P2.2: a record literal written through the link is handed
       // to the link's referent — its owner frees it — so its own buffer is never freed here.)
       if !e.first_pass && e.p.nodes[rhs!] is SStructLit {
@@ -3400,6 +3401,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       el_vars::set_amp_link(vars, v);
     }
   }
+  if amp_place_rhs && !e.first_pass && v >= 0 && calls(e, el_ir::unspan(x.code), "OpGetRecord") && !vars.keyed_links.contains(v) {
+    vars.keyed_links += [v];
+  }
   if el_ex_place::promotes_text_param(e, vars, v) {
     // (`change_var_type`'s `depend_all` runs on the parameter itself, the variable the bind
     // names, before the bind moves to its shadow: it borrows what the value borrows.)
@@ -3867,14 +3871,20 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // A local bound by `&` of a vector is that vector's link (`vec_links`).
   if match e.p.nodes[rhs!] { SUnary { op: vo } => vo == "&", _ => false } && el_types::base(x.tp) is TyVector && !(x.tp is TyRefVar) {
-    if !vars.vec_links.contains(v) {
-      vars.vec_links += [v];
-    }
-    match el_ir::unspan(x.code) {
-      NdVar { n: vl_src } => {
-        vars.vec_link_pairs += [el_vars::VecLink { a: v, b: vl_src }, el_vars::VecLink { a: vl_src, b: v }];
-      },
-      _ => {}
+    if !e.first_pass {
+      if !vars.vec_links.contains(v) {
+        vars.vec_links += [v];
+      }
+      el_vars::set_amp_link(vars, v);
+      match el_ir::unspan(x.code) {
+        NdVar { n: vl_src } => {
+          if !vars.vec_links.contains(vl_src) {
+            vars.vec_links += [vl_src];
+          }
+          vars.vec_link_pairs += [el_vars::VecLink { a: v, b: vl_src }, el_vars::VecLink { a: vl_src, b: v }];
+        },
+        _ => {}
+      }
     }
   }
   // `bind_text_link_kind`: a local bound to a text link records its kind — the store kind for
@@ -4171,18 +4181,39 @@ fn group_respell(e: el::El, n: ir::Node, b: integer, subj: ir::Node, kt: integer
   }
 }
 
+fn has_child_rec_read(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  if calls(e, u, "OpRefFromChildRec") {
+    return true;
+  }
+  for c in el_ir::children(u) {
+    if has_child_rec_read(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::amp_rhs_is_place` (`@FR-B-Copy`, `@FR-B-Ref-Write`): whether a `&` write-through's
 // right-hand side reads a field or element of another record (`OpGetField`, `OpGetVector`,
-// `OpGetVectorNullable`), bare or inside an `"ncr"` `!` block.
+// `OpGetVectorNullable`, `OpVectorRef`, `OpGetRecord`), bare, inside an `"ncr"`/`"ncc"` block, or
+// inside a variant-guarded inline optional read.
 fn amp_rhs_is_place(e: el::El, view: ir::Node) -> boolean {
   cur = el_ir::unspan(view);
-  #ends "each round steps into the first operator of an `ncr` block: the IR is a finite tree, so another node breaks or returns"
+  #ends "each round steps into the first operator of an `ncr`/`ncc` block or the true branch of an inline guarded read: the IR is a finite tree"
   while true {
     match cur {
       NdBlock { block } => {
-        if block[0].name == "ncr" && len(block[0].operators) > 0 {
+        if (block[0].name == "ncr" || block[0].name == "ncc") && len(block[0].operators) > 0 {
           op0 = el_ir::unspan(block[0].operators[0]!);
           cur = match op0 { NdSet { inner } => el_ir::unspan(inner), _ => op0 };
+        } else {
+          return false;
+        }
+      },
+      NdIf { t: true_br, f: false_br } => {
+        if calls(e, el_ir::unspan(false_br), "OpNullRefSentinel") && !has_child_rec_read(e, true_br) {
+          cur = el_ir::unspan(true_br);
         } else {
           return false;
         }
@@ -4190,7 +4221,101 @@ fn amp_rhs_is_place(e: el::El, view: ir::Node) -> boolean {
       _ => { break; }
     }
   }
-  calls(e, cur, "OpGetField") || calls(e, cur, "OpGetVector") || calls(e, cur, "OpGetVectorNullable")
+  calls(e, cur, "OpGetField") || calls(e, cur, "OpGetVector") || calls(e, cur, "OpGetVectorNullable") || calls(e, cur, "OpVectorRef") || calls(e, cur, "OpGetRecord")
+}
+
+fn amp_rhs_syntax_is_place(e: el::El, vars: el_vars::Vars, v: integer, node: integer) -> boolean {
+  cur = node;
+  #ends "each step peels one syntax wrapper (paren, postfix `!`, or `??` left arm) down a finite AST"
+  while cur >= 0 {
+    match e.p.nodes[cur] {
+      SParen { e: inner } => { cur = inner ?? -1; },
+      SPostfix { op: pop, e: inner } => {
+        if pop == "!" {
+          cur = inner ?? -1;
+        } else {
+          break;
+        }
+      },
+      SBin { op: bop, l: left } => {
+        if bop == "??" {
+          cur = left;
+        } else {
+          break;
+        }
+      },
+      _ => { break; }
+    }
+  }
+  if cur < 0 {
+    return false;
+  }
+  match e.p.nodes[cur] {
+    SIndex => true,
+    SMember { e: recv, call: mc } => !mc && recv != null && match e.p.nodes[recv!] { SName => true, SIndex => true, SMember => true, SPostfix => true, SParen => true, _ => false },
+    SName { name: sn, member: sm } => sm == "" && el_vars::var(vars, sn) >= 0 && el_vars::var(vars, sn) != v,
+    _ => false
+  }
+}
+
+fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, copy: ir::Node) -> ir::Node {
+  d = struct_ref(e, vb);
+  if d < 0 {
+    return copy;
+  }
+  def = el::def(e, d);
+  keys: vector<integer> = [];
+  for a in def.attributes {
+    if !a.mutable && !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRoutine) {
+      keys += [a#index];
+    }
+  }
+  for dep in el_types::deps(el_vars::tp(vars, v)) {
+    if dep < 0 || dep >= len(vars.vars) || dep == el_types::MARKER || dep == v {
+      continue;
+    }
+    names: vector<text> = match el_types::base(el_vars::tp(vars, dep)) {
+      TySorted { n: cn, keys: sk } => if cn == d { [for k in sk { k.name }] } else { [] },
+      TyIndex { n: cn, keys: sk } => if cn == d { [for k in sk { k.name }] } else { [] },
+      TyTrie { n: cn, key: tk } => if cn == d { [tk] } else { [] },
+      TyHash { n: cn, names: hn } => if cn == d { [for k in hn { k.name }] } else { [] },
+      TyRadix { n: cn, names: rn } => if cn == d { [for k in rn { k.name }] } else { [] },
+      _ => []
+    };
+    for knm in names {
+      ka = attr_nr(def, knm);
+      if ka >= 0 && !keys.contains(ka) {
+        keys += [ka];
+      }
+    }
+  }
+  if len(keys) == 0 {
+    return copy;
+  }
+  w = el_vars::work_ref_p2(vars, el_types::without_deps(vb));
+  kt = def.known_type;
+  ops: vector<ir::Node> = [
+    el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", [])),
+    el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }])
+  ];
+  for ka1 in keys {
+    rd1 = el_ex_base::field_get(e, d, ka1, ir::NdVar { n: v });
+    if rd1 != null {
+      ops += [el_ex_object::set_field(e, d, ka1, ir::NdVar { n: w }, rd1!)];
+    }
+  }
+  ops += [copy];
+  for ka2 in keys {
+    rd2 = el_ex_base::field_get(e, d, ka2, ir::NdVar { n: w });
+    if rd2 != null {
+      ops += [el_ex_object::set_field(e, d, ka2, ir::NdVar { n: v }, rd2!)];
+    }
+  }
+  ops += [
+    el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]),
+    el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))
+  ];
+  el_ir::v_block(ops, ir::TyVoid, "keyed_link_write")
 }
 
 fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, rhs: integer) -> Ex? {
@@ -4234,7 +4359,20 @@ fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
         return ex(ir::NdInsert { items: cp + uw! }, ir::TyVoid);
       }
     }
-    wx = expression(e, vars, rhs);
+    plain_lit_fields = if !e.first_pass && el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) {
+      match e.p.nodes[rhs] {
+        SStructLit { fields: pfs, base: pb } => if pb == null { pfs } else { null },
+        _ => null
+      }
+    } else {
+      null
+    };
+    wx = if plain_lit_fields != null {
+      el_ex_literal::name_fields(e, struct_ref(e, vb), plain_lit_fields!);
+      el_ex_object::object_fresh(e, vars, struct_ref(e, vb), plain_lit_fields!, el_types::without_deps(vb), rebind_dest: v)
+    } else {
+      expression(e, vars, rhs)
+    };
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -4243,7 +4381,11 @@ fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, 
       // (An update literal is a literal: its record is a work reference this frame frees, as
       // `call_return_frees_source` answers for any value that is no call.)
       lit = e.p.nodes[rhs] is SStructLit && (el_ex_base::literal_matches_struct(e, rhs, struct_ref(e, vb)) || upd != null);
-      return ex(el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]), ir::TyVoid);
+      cp_node = el::cl(e, "OpCopyRecord", [wx.code, ir::NdVar { n: v }, ir::NdInt { n: kt + (if !lit && el_ex_link::gives_away_its_store(e, wx.code) { 32768 } else { 0 }) }]);
+      if vars.keyed_links.contains(v) && env_variable("LOFT_NO_KEYED_LINK_WRITE") == null {
+        return ex(keyed_link_write(e, vars, v, vb, cp_node), ir::TyVoid);
+      }
+      return ex(cp_node, ir::TyVoid);
     }
     el::refuse(e, "a whole-value write through a `&` link to a record place");
     return ex(ir::NdNull, ir::TyVoid);
@@ -4294,7 +4436,15 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
 // (`@FR-B-Ref-Write`; loft#1836 — it re-pointed the link at a copy).
 #long "inherited"
 fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
-  if e.p.nodes[rhs] is SVecLit && !el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+  reads_vec_place = el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v));
+  if !reads_vec_place {
+    for vlp in vars.vec_link_pairs {
+      if vlp.a == v && el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, vlp.b)) {
+        reads_vec_place = true;
+      }
+    }
+  }
+  if e.p.nodes[rhs] is SVecLit && !reads_vec_place && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
     el_vars::drop_use(vars, v);
     app = el_ex_literal::vector_append(e, vars, v, rhs);
     if e.first_pass {

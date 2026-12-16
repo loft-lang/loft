@@ -473,6 +473,9 @@ pub struct Vars {
   pub last_closure_body: integer = -1,
   // The tuple locals declared with a narrow integer member (a write to one is range-checked).
   pub narrow_tuples: vector<integer> = [],
+  // Locals bound as `&` links to keyed collection elements (`OpGetRecord`), whose whole-record
+  // writes preserve the element's key fields (`keyed_link_write`).
+  pub keyed_links: vector<integer> = [],
   // The slot variable of a `&` link to a child record (`_slot_<name>_N`), per link, in step.
   pub slot_vars: vector<integer> = [],
   pub slot_of: vector<integer> = [],
@@ -1589,6 +1592,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.sign_vals = [];
   v.present = [];
   v.bounded = [];
+  v.vec_links = [];
   v.vec_link_pairs = [];
   v.work_ctext = 0;
   v.work_tp2 = 0;

@@ -19,6 +19,7 @@ use own;
 use binds;
 use opt_length;
 use opt_vr_shape;
+use opt_vr_layout;
 use opt_vr_leaves;
 use opt_vr_fnvalue;
 
@@ -684,7 +685,7 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
       }
       if nm == "OpHashRemove" && len(args) > 0 {
         p = named_place(b, args[0]!);
-        if p.v >= 0 && p.f == ANY && p.depth == 0 && is_keyed_type(vars.variables[p.v]!.type_def[0] ?? ir::TyVoid) {
+        if p.v >= 0 && p.depth == 0 && (p.f != ANY || is_keyed_type(opt_vr_layout::peel_link(vars.variables[p.v]!.type_def[0] ?? ir::TyVoid))) {
           add(out, p, REMOVED);
         }
       }
