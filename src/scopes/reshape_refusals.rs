@@ -520,9 +520,37 @@ fn param_dead_at_disturbance(
         let want = format!("{},{}:{param}", place.0, place.1);
         return fact.is_some_and(|f| f.split(' ').any(|t| t == want));
     }
+    dead_params(data, callee, place, &[param], removed, disturbed, database).contains(&param)
+}
+
+/// Can a parameter of type `ptype` name an element of a container?  What the call check
+/// asks of a parameter before it asks [`param_dead_at_disturbance`]: a record or
+/// struct-enum (`τ?` peeled), or a `&` to a scalar or a text, which links the element itself.
+fn may_name_element(ptype: &Type) -> bool {
+    match ptype.base() {
+        Type::RefVar(inner) => {
+            matches!(inner.base(), Type::Text(_))
+                || crate::data::is_scalar(inner)
+                || inner.heap_def_nr().is_some()
+        }
+        tp => tp.heap_def_nr().is_some(),
+    }
+}
+
+/// Of `params`, those [`param_dead_at_disturbance`] answers yes for at `place` in `callee`:
+/// the walk without seeds is taken once for all of them.
+fn dead_params(
+    data: &Data,
+    callee: u32,
+    place: ParamPlace,
+    params: &[u16],
+    removed: &RemovedParams,
+    disturbed: Option<&DisturbedParams>,
+    database: &crate::database::Stores,
+) -> Vec<u16> {
     let cdef = data.def(callee);
-    if matches!(cdef.code, Value::Null) {
-        return false;
+    if matches!(cdef.code, Value::Null) || params.is_empty() {
+        return Vec::new();
     }
     // @C187 — a place a closure CAPTURED is a variable of the rewritten body
     // (`capture_view`), so the walk is seeded on that body as it is on a parameter's.
@@ -530,7 +558,7 @@ fn param_dead_at_disturbance(
         None
     } else {
         let Some(view) = super::disturbance::capture_view(data, callee) else {
-            return false;
+            return Vec::new();
         };
         let Some(cv) = view
             .slot_of_var
@@ -538,7 +566,7 @@ fn param_dead_at_disturbance(
             .find(|(_, s)| **s == place.0)
             .map(|(v, _)| *v)
         else {
-            return false;
+            return Vec::new();
         };
         Some((view, cv))
     };
@@ -560,10 +588,16 @@ fn param_dead_at_disturbance(
         )
     };
     let (plain, _, _, _) = walk(&[]);
-    let (seeded, reached, _, _) = walk(&[(param, place.0, place.1)]);
-    reached.contains(&param)
-        && !seeded.contains_key(&param)
-        && seeded.keys().all(|v| plain.contains_key(v))
+    params
+        .iter()
+        .copied()
+        .filter(|&param| {
+            let (seeded, reached, _, _) = walk(&[(param, place.0, place.1)]);
+            reached.contains(&param)
+                && !seeded.contains_key(&param)
+                && seeded.keys().all(|v| plain.contains_key(v))
+        })
+        .collect()
 }
 
 /// @PLN249 B10 — [`param_dead_at_disturbance`]'s answers for every loft function, which a
@@ -591,22 +625,29 @@ pub(super) fn dead_at_facts(
         }
         places.sort_unstable();
         places.dedup();
-        let arity = u16::try_from(data.def(d).attributes.len()).unwrap_or(u16::MAX);
+        // Only the parameters the call check asks about: one that can name an element, and
+        // not the place's own.
+        let asked: Vec<u16> = data
+            .def(d)
+            .attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| may_name_element(&a.typedef))
+            .filter_map(|(j, _)| u16::try_from(j).ok())
+            .collect();
         let mut dead = Vec::new();
         for &place in &places {
-            for j in 0..arity {
-                if param_dead_at_disturbance(
-                    data,
-                    d,
-                    place,
-                    j,
-                    &removed,
-                    disturbed.as_ref(),
-                    database,
-                ) {
-                    dead.push(format!("{},{}:{j}", place.0, place.1));
-                }
-            }
+            let params: Vec<u16> = asked.iter().copied().filter(|&j| j != place.0).collect();
+            let found = dead_params(
+                data,
+                d,
+                place,
+                &params,
+                &removed,
+                disturbed.as_ref(),
+                database,
+            );
+            dead.extend(found.iter().map(|j| format!("{},{}:{j}", place.0, place.1)));
         }
         if !dead.is_empty() {
             out.insert(d, dead.join(" "));

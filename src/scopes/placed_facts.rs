@@ -82,11 +82,15 @@ fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> O
 }
 
 /// What one header write computes once for every function it asks: the whole-program
-/// summaries, each function's answer as text, by fact name.
+/// summaries, each function's answer as text, by fact name.  It holds `data` shared, so the
+/// callee facts every fact asks (what a function writes through, its ownership answers) are
+/// computed once for the program, as the lints have them (loft#2620): lazily, on the first
+/// read, through the spans it holds open.
 pub(crate) struct FactCx<'a> {
     pub data: &'a Data,
     pub stores: &'a Stores,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
+    _spans: [crate::data::ScopedSpan; 3],
 }
 
 impl<'a> FactCx<'a> {
@@ -96,6 +100,11 @@ impl<'a> FactCx<'a> {
             data,
             stores,
             all: std::collections::HashMap::new(),
+            _spans: [
+                crate::parser::param_writes_summary_lazy(data),
+                crate::use_analysis::written_params_summary_lazy(data),
+                crate::use_analysis::ownership_memo_scope(data),
+            ],
         }
     }
 }
