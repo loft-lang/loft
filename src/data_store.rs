@@ -247,6 +247,7 @@ pub(crate) const ATTR_VALUE_CONST: u32 = 51; // C124 — a value-const field, or
 pub(crate) const ATTR_WORK_BUFFER: u32 = 52; // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
 pub(crate) const ATTR_PUB_FIELD: u32 = 53; // @PLN187 — a field declared `pub`
 pub(crate) const ATTR_NAME_MADE: u32 = 54; // C23-R7 — the compiler made this parameter
+pub(crate) const ATTR_LEXEME: u32 = 55; // @PLN35 — a token variant's `#lexeme` field
 pub(crate) const ATTR_ALIAS_D_NR: u32 = 0;
 pub(crate) const ATTR_ASSIGNED_LAMBDA_D_NR: u32 = 8;
 
@@ -1780,6 +1781,7 @@ mod tests {
         assert_eq!(pos(ids.attribute, "work_buffer"), ATTR_WORK_BUFFER);
         assert_eq!(pos(ids.attribute, "pub_field"), ATTR_PUB_FIELD);
         assert_eq!(pos(ids.attribute, "name_made"), ATTR_NAME_MADE);
+        assert_eq!(pos(ids.attribute, "lexeme"), ATTR_LEXEME);
         assert_eq!(pos(ids.attribute, "alias_d_nr"), ATTR_ALIAS_D_NR);
         assert_eq!(
             pos(ids.attribute, "assigned_lambda_d_nr"),

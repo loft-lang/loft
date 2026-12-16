@@ -190,6 +190,7 @@ pub struct Attribute {
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
   pub pub_field: boolean, // @C140 — a field declared `pub`
   pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
+  pub lexeme: boolean, // @PLN35 — a token variant's field a text literal in a slice pattern matches
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,

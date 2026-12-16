@@ -10,8 +10,8 @@ every file's header and the split C.  Then, for each library the headers name, a
 only uses it (`use <label>;` and an empty `main`) is built with that library's header held
 back, so the library is parsed and everything it uses is placed.  Prints, per library, the
 length of its unit in both builds and how many lines differ; `--show N` prints the first N.
-`--reuse` keeps a WORK the last run left (its whole build and headers).  Exit 1 when any
-unit differs.
+`--reuse` keeps a WORK the last run left (its whole build and headers).  A file refused when
+built alone is reported and counted as a difference.  Exit 1 when any unit differs.
 """
 import difflib
 import os
@@ -44,8 +44,12 @@ def emit(loft, libs, program, out, env, cwd):
     with open(out + ".err", "w", encoding="utf-8") as f:
         f.write(r.stderr)
     if r.returncode != 0:
-        sys.exit(f"{' '.join(cmd)} failed:\n{r.stderr[-3000:]}")
+        raise Refused(f"{' '.join(cmd)} failed:\n{r.stderr[-3000:]}")
     return r.stderr
+
+
+class Refused(Exception):
+    """A build that did not compile."""
 
 
 def labels(hdr):
@@ -109,7 +113,10 @@ def main():
     if not (reuse and os.path.isfile(whole) and os.path.isdir(hdr)):
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(hdr)
-        emit(loft, libs, program, whole, {"LOFT_WRITE_HEADERS": hdr}, work)
+        try:
+            emit(loft, libs, program, whole, {"LOFT_WRITE_HEADERS": hdr}, work)
+        except Refused as e:
+            sys.exit(str(e))
     cut = units(whole)
     differ = 0
     for file, (label, header) in sorted(labels(hdr).items()):
@@ -132,6 +139,13 @@ def main():
         alone = os.path.join(work, f"alone-{label.replace('::', '.')}.c")
         try:
             emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
+        except Refused as e:
+            # A file its own header's users compile but that is refused alone: a header
+            # misses what its build needs.  Counted as a difference; the walk goes on.
+            first = next((l for l in str(e).splitlines() if l.startswith("error")), "")
+            print(f"{label}: refused alone: {first}")
+            differ += 1
+            continue
         finally:
             os.remove(root)
         mine = units(alone).get(f"file {file}", [])

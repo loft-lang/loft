@@ -659,6 +659,8 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
 /// excepted: it agrees there).
 /// @falsified-at: 927370b35b — by hand: `callee_return_places` not reading the carried
 /// `return_places` → `const-place-return` fails (the placed build refuses `replace` once more).
+/// @falsified-at: 8bf4483b37 — the IR store without `Attribute::lexeme`: `lexeme-pattern`'s
+/// placed build refuses the slice pattern ("LxTok has no `#lexeme` field").
 #[cfg(feature = "mmap")]
 #[test]
 fn a_placed_callee_answers_its_callers_as_its_body_does() {

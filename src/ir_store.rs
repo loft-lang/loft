@@ -262,6 +262,7 @@ fn write_attribute(stores: &mut Stores, r: &Record, a: &Attribute) {
     r.set_field_bool(stores, ds::ATTR_WORK_BUFFER, a.work_buffer);
     r.set_field_bool(stores, ds::ATTR_PUB_FIELD, a.pub_field);
     r.set_field_bool(stores, ds::ATTR_NAME_MADE, a.name_made);
+    r.set_field_bool(stores, ds::ATTR_LEXEME, a.lexeme);
     node_child(stores, r, ds::ATTR_VALUE, &a.value);
     node_child(stores, r, ds::ATTR_CHECK, &a.check);
     node_child(stores, r, ds::ATTR_CHECK_MESSAGE, &a.check_message);

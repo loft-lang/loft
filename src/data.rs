@@ -4651,10 +4651,9 @@ pub struct Attribute {
     pub links: Vec<String>,
     /// @PLN35 — the field marked `#lexeme` on a token-enum variant carries the token's surface
     /// text, so a bare literal in a slice pattern (`[ "fn", … ]`) matches against it (see
-    /// `parse_vector_match`'s literal-element path).  A PARSE-TIME marker only — set while
-    /// parsing the enum, consumed when a pattern desugars; it is not written to the IR store
-    /// (a round-trip defaults it to `false`, which is fine: patterns compile in-session, after
-    /// the enum is parsed and before any store handoff).
+    /// `parse_vector_match`'s literal-element path).  Set while parsing the enum, read when a
+    /// pattern desugars — in another file too, whose enum is placed from a header, so the IR
+    /// store carries it (@PLN249 B10).
     pub lexeme: bool,
 }
 

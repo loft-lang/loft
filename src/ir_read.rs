@@ -903,6 +903,7 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
         name_made: r.field_bool(stores, ds::ATTR_NAME_MADE),
         work_buffer: r.field_bool(stores, ds::ATTR_WORK_BUFFER),
         pub_field: r.field_bool(stores, ds::ATTR_PUB_FIELD),
+        lexeme: r.field_bool(stores, ds::ATTR_LEXEME),
         value: read_node_child(stores, r.field_vec(ds::ATTR_VALUE)),
         check: read_node_child(stores, r.field_vec(ds::ATTR_CHECK)),
         check_message: read_node_child(stores, r.field_vec(ds::ATTR_CHECK_MESSAGE)),
@@ -915,8 +916,6 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
             .split_whitespace()
             .map(str::to_string)
             .collect(),
-        // @PLN35 — `#lexeme` is a parse-time-only marker, not stored; defaults to false.
-        lexeme: false,
     }
 }
 
