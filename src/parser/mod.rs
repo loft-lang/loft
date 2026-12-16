@@ -1708,10 +1708,10 @@ pub struct Parser {
     header_sweep: u8,
     /// The function the header sweep declared for each `fn`, by the file, line and column of
     /// its keyword: the body sweep reads that body into it.
-    swept_fns: HashMap<(String, u32, u32), u32>,
+    swept_fns: HashMap<(u16, u32, u32), u32>,
     /// Where the header sweep's reading of each other item ended, by where it started: the
     /// body sweep steps over the item to there.
-    swept_items: HashMap<(String, u32, u32), (u32, u32)>,
+    swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -2498,6 +2498,7 @@ mod forward_links;
 mod generic_writes;
 mod generics;
 mod head_cells;
+mod header_sweep;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
@@ -2516,7 +2517,6 @@ mod parallel;
 mod passes;
 mod place_values;
 mod places;
-mod header_sweep;
 mod qualifier_reach;
 mod read_values;
 mod sandbox;

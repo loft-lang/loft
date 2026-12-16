@@ -109,6 +109,12 @@ pub struct UseSource {
   pub source: integer
 }
 
+// `Parser::swept_fns`'s entry: `key` is the source and the `fn` node, `def` the definition.
+pub struct SweptFn {
+  pub key: text,
+  pub def: integer
+}
+
 // `@FR-F-Reach` — a qualifier the second pass resolved to a library: the file it is written in,
 // the qualifier, the library and where (`Parser::qualifier_reach`).
 pub struct QualNote {
@@ -408,6 +414,12 @@ pub struct El {
   // `Data::source`: 0 the standard library, 1 the program
   pub source: integer,
   pub first_pass: boolean,
+  // `Parser::header_sweep` (`@FR-F-Order`, @PLN250): pass 1 walks the program twice — 1 the
+  // header sweep, which declares every item and steps over each function body; 2 the body
+  // sweep, which reads each body into the definition the header sweep made; 0 otherwise.
+  pub header_sweep: integer = 0,
+  // `Parser::swept_fns`: the function the header sweep declared for each `fn`, by file and node.
+  pub swept_fns: hash<SweptFn[key]>,
   // `Parser`'s step lowering (C23-R9): `c#next` reaches the step a written `next(c)` would, and
   // only the written call is refused (`el_ex_null::refuse_step_by_name`).
   pub stepping: boolean,
@@ -742,6 +754,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     names: [],
     source: if default { STD_SOURCE } else { MAIN_SOURCE },
     first_pass: true,
+    swept_fns: [],
     stepping: false,
     default: default,
     context: -1,
@@ -1213,6 +1226,11 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
 
 fn sf_not_main(k: text) -> boolean {
   !k.starts_with("1\t")
+}
+
+// Does this walk make the definitions — pass 1, outside the body sweep (`Parser::declares`)?
+pub fn declares(el: El) -> boolean {
+  el.first_pass && el.header_sweep != 2
 }
 
 pub fn reset_uses(el: El) {

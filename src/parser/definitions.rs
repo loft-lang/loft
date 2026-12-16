@@ -4142,8 +4142,7 @@ impl Parser {
                     .clone();
                 // The body sweep reads a body into the signature the header sweep declared,
                 // which holds the buffer already; only its variable is this walk's.
-                if !self.sweeping_bodies()
-                    || self.data.attr(self.context, "__retbuf") == usize::MAX
+                if !self.sweeping_bodies() || self.data.attr(self.context, "__retbuf") == usize::MAX
                 {
                     let a = self.data.add_attribute(
                         &mut self.lexer,
@@ -9525,7 +9524,11 @@ impl Parser {
             const_pos: (0, 0),
             name_made: false,
         };
-        let params = if reads_record { std::slice::from_ref(&record) } else { &[] };
+        let params = if reads_record {
+            std::slice::from_ref(&record)
+        } else {
+            &[]
+        };
         // As a parameter's default: the walk that declares the field decides, and every later
         // reading follows it — finding the function that walk minted under the key its
         // parameters gave it.  Decided again, the readings disagree both ways: a name declared

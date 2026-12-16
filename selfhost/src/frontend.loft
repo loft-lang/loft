@@ -55,8 +55,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
   }
   e.first_pass = true;
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree!);
+  el_definitions::first_pass_walks(e, tree!);
   el_definitions::between_passes(e);
   // A first pass that met an error reads no bodies: they would be read against definitions
   // the error left unsettled, and answer for it a second time (`parse_file`'s level check).
