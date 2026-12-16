@@ -1099,6 +1099,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   // `@FR-Col-Insert` (`@FR-Col-Insert`, loft#1159): `o.h += vec_expr` fills a keyed field from a
   // vector of its element record via `OpFillKeyed(parent, vec, knr, struct_kt, field_nr)`.
+  if op == "+=" && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && keyed_kind(el_types::base(el_types::peel_link(x.tp))) && !(el_types::base(el_types::peel_link(x.tp)) is TyVector) {
+    if !e.first_pass {
+      dest_nm = el_convert::source_type_name(e, el_types::without_deps(el_types::base(pt)));
+      elem_nm = el::def(e, el_types::keyed_elem(el_types::base(pt))).name;
+      el::diag_error(e, e.at, "cannot append a whole `{dest_nm}` to another — a keyed collection's `+=` takes one `{elem_nm}` element written `[…]`, or a `vector<{elem_nm}>` of them");
+    }
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  }
   if op == "+=" && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") {
     kxelem = match el_types::base(x.tp) { TyVector { inner: kxi } => kxi, _ => ir::TyVoid };
     if struct_ref(e, el_types::base(kxelem)) >= 0 && el_types::keyed_elem(el_types::base(pt)) == struct_ref(e, el_types::base(kxelem)) {
@@ -1197,6 +1205,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // A keyed FIELD may share its records with linked siblings (`keyed_group_remove`, every sibling
   // unlinked first): refused by name.  The record taken out releases the generator frames it
   // holds (`@FR-G-Hold`) and nothing else (`@FR-H-Drop-Not`).
+  if op == "=" && x.tp is TyNull && el_ir::unspan(p.code) is NdIter {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "Cannot assign null to a partial-key lookup — provide all key fields to remove a single entry");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if op == "=" && x.tp is TyNull && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
     gr = el_ir::unspan(p.code);
     match gr {
@@ -1530,6 +1544,20 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         return ex(ir::NdNull, ir::TyVoid);
       }
       return ex(el::cl(e, "OpCopyRecord", [x.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type + (if fresh { 32768 } else { 0 }) }]), ir::TyVoid);
+    }
+  }
+  if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyNull) && el::def(e, sed).name == "JsonValue" && senum_place_ok {
+    if !e.first_pass {
+      jnm = el_convert::source_type_name(e, el_types::base(pt));
+      el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into the assignment target of the non-null type `{jnm}` — the slot takes `{jnm}`'s default, as `?` gives it; declare it `{jnm}?` to make that explicit");
+    }
+    jvd_p = el::variant_of(e, sed, "JNull");
+    if jvd_p >= 0 {
+      juv = el_ex_name::unit_variant(e, vars, sed, jvd_p);
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return ex(el::cl(e, "OpCopyRecord", [juv.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type }]), ir::TyVoid);
     }
   }
   // `@FR-N-Store`, @C163 — a nullable struct-enum or variant value written into a dense
@@ -3358,12 +3386,22 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // `Insert` of its own.  (Rust's `0x8000` give-away bit — `call_gives_away_its_store` — is not
   // carried: a call answering into this frame's `__ref_N` gives nothing away.)  Pass 1 emits
   // nothing.
-  if bin == "+" && keyed_kind(vt) && !(vt is TyOptional) && match el_types::base(x.tp) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(el_types::base(vt)), _ => false } && !(el_ir::unspan(x.code) is NdInsert) {
+  kvt = el_types::peel_link(vt);
+  if bin == "+" && keyed_kind(el_types::base(kvt)) && !(el_types::base(kvt) is TyVector) && !(kvt is TyOptional) && keyed_kind(el_types::base(el_types::peel_link(x.tp))) && !(el_types::base(el_types::peel_link(x.tp)) is TyVector) {
+    el_vars::drop_use(vars, v);
+    if !e.first_pass {
+      dest_nm2 = el_convert::source_type_name(e, el_types::without_deps(el_types::base(kvt)));
+      elem_nm2 = el::def(e, el_types::keyed_elem(el_types::base(kvt))).name;
+      el::diag_error(e, e.at, "cannot append a whole `{dest_nm2}` to another — a keyed collection's `+=` takes one `{elem_nm2}` element written `[…]`, or a `vector<{elem_nm2}>` of them");
+    }
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  }
+  if bin == "+" && keyed_kind(kvt) && !(kvt is TyOptional) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(el_types::base(kvt)), _ => false } && !(el_ir::unspan(x.code) is NdInsert) {
     el_vars::drop_use(vars, v);
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(vt)));
+    kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(kvt)));
     return ex(ir::NdInsert { items: [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
   }
   if !el_ex_call::scalar(sv) || sv is TyVoid {

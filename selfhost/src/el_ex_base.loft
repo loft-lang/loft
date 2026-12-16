@@ -1503,6 +1503,8 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
           TyFloat => "OpGetFloat",
           TySingle => "OpGetSingle",
           TyCharacter => "OpGetCharacter",
+          TyIterator { step: _ } => "OpGetDbRef",
+          TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
           _ => ""
         };
         match mt {
@@ -1536,12 +1538,26 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
               return null;
             }
           },
-          _ => {
-            if mop == "" {
+          TyTuple { elems: sub_e } => {
+            sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);
+            sub_rd = if sub_td >= 0 { nested_tuple_read_at(e, r, base + field_position(e, td, ta.name), sub_td) } else { null };
+            if sub_rd == null {
               el::refuse(e, "a tuple field with a member that is no plain scalar or text");
               return null;
             }
-            items += [el::cl(e, mop, [r, mpos])];
+            items += [sub_rd!];
+          },
+          _ => {
+            if keyed_kind(mt) && !(ta.typedef[0] is TyOptional) {
+              items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
+            } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
+              items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
+            } else if mop == "" {
+              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+              return null;
+            } else {
+              items += [el::cl(e, mop, [r, mpos])];
+            }
           }
         }
       }
@@ -1593,6 +1609,34 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       el::cl(e, op, [r, pos])
     }
   }
+}
+
+fn nested_tuple_read_at(e: el::El, r: ir::Node, base_off: integer, td: integer) -> ir::Node? {
+  items: vector<ir::Node> = [];
+  for ta in el::def(e, td).attributes {
+    off = base_off + field_position(e, td, ta.name);
+    mpos = ir::NdInt { n: off };
+    mt = el_types::base(ta.typedef[0]);
+    match mt {
+      TyInteger { spec: ms } => {
+        msl = int_slot(e, ms, ta.alias_d_nr, ta.nullable);
+        items += [if slot_takes_min(msl.kind) { el::cl(e, "OpGet{msl.kind}", [r, mpos, ir::NdInt { n: msl.min }]) } else { el::cl(e, "OpGet{msl.kind}", [r, mpos]) }];
+      },
+      TyText { dep: _ } => { items += [el::cl(e, "OpGetText", [r, mpos])]; },
+      TyBoolean => { items += [el::cl(e, "OpGetBoolean", [r, mpos])]; },
+      TyFloat => { items += [el::cl(e, "OpGetFloat", [r, mpos])]; },
+      TySingle => { items += [el::cl(e, "OpGetSingle", [r, mpos])]; },
+      TyCharacter => { items += [el::cl(e, "OpGetCharacter", [r, mpos])]; },
+      TyTuple { elems: sub_e } => {
+        sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);
+        sub_rd = if sub_td >= 0 { nested_tuple_read_at(e, r, off, sub_td) } else { null };
+        if sub_rd == null { return null; }
+        items += [sub_rd!];
+      },
+      _ => { return null; }
+    }
+  }
+  ir::NdTuple { items: items }
 }
 
 // The constant argument a domain check reads, or null.

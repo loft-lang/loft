@@ -1630,7 +1630,12 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             pos = ir::NdInt { n: field_position(e, d, fname) };
             kt = ir::NdInt { n: el::def(e, sed).known_type };
             if x.tp is TyNull {
-              list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
+              if !(at is TyOptional) && el::def(e, sed).name == "JsonValue" {
+                jvd_f = el::variant_of(e, sed, "JNull");
+                list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [el_ex_name::unit_variant(e, vars, sed, jvd_f).code, el::cl(e, "OpGetField", [r, pos, kt]), kt])];
+              } else {
+                list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }])];
+              }
             } else if el_ex_match::struct_enum_of(e, el_types::base(x.tp)) == sed {
               list += [el::cl(e, "OpSetInt4", [r, pos, ir::NdInt { n: 0 }]), el::cl(e, "OpCopyRecord", [x.code, el::cl(e, "OpGetField", [r, pos, kt]), kt])];
             } else {
@@ -3075,9 +3080,9 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     z = el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]);
     return [z, z];
   }
-  // An omitted `vector<T>?` field defaults to null: its handle primed, then marked absent — as
-  // the mentioned `null` marks it, since zero is the empty vector (loft#917).
-  if ft is TyOptional && el_types::base(ft) is TyVector {
+  // An omitted nullable collection field (`vector<T>?`, `hash<…>?`, `index<…>?`, `sorted<…>?`)
+  // defaults to null: its handle primed, then marked absent (`@FR-L-Null`, loft#917).
+  if ft is TyOptional && el_types::is_collection(el_types::base(ft)) {
     return [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]), el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: -1 }])];
   }
   match ft {
@@ -3168,6 +3173,10 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
   val = ir::NdNull;
   if !((at.value[0] ?? ir::NdNull) is NdNull) {
     val = el_ir::replace_var(at.value[0]!, 0, r);
+  } else if !(ft is TyOptional) && match ft { TyEnum { n: jen0, is_ref: jr0 } => jr0 && el::def(e, jen0).name == "JsonValue", _ => false } {
+    jen_d = match ft { TyEnum { n: jen1 } => jen1, _ => -1 };
+    jvd_d = el::variant_of(e, jen_d, "JNull");
+    val = el_ex_name::unit_variant(e, vars, jen_d, jvd_d).code;
   } else {
     val = el_ex_object::to_default(e, ft);
   }

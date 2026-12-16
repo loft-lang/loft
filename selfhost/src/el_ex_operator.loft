@@ -39,6 +39,7 @@ use el_ex_iter_attr;
 use el_ex_proof;
 use el_ex_link;
 use el_ex_null;
+use el_ex_tuple;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -230,7 +231,7 @@ pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a:
 
 // `coalesce_not_null`'s tuple arm (`operators.rs:4063`, `@FR-T-Absent`): a stack tuple in `tv` is
 // present when ANY member is non-null, folded from the last member back (`if m_0 true else …`).
-fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir::TypeT>) -> ir::Node? {
+pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir::TypeT>) -> ir::Node? {
   pre: vector<ir::Node> = [];
   acc: ir::Node? = null;
   for k in rev(0..len(elems)) {
@@ -241,6 +242,9 @@ fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir:
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_inner", et);
         el_vars::set_defined(vars, inner);
+        if !e.first_pass {
+          el_vars::set_var_type(vars, inner, et);
+        }
         pre += [el_ir::v_set(inner, get)];
         m = tuple_not_null(e, vars, inner, sub);
       },
@@ -270,8 +274,9 @@ fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir:
   if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc tuple members") }
 }
 
-fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
+pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
   attrs = el::def(e, td).attributes;
+  pre: vector<ir::Node> = [];
   acc: ir::Node? = null;
   for k in rev(0..len(attrs)) {
     et = el_types::base(attrs[k]!.typedef[0] ?? ir::TyVoid);
@@ -279,26 +284,41 @@ fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: intege
     if get == null {
       return null;
     }
-    m: ir::Node? = if el_types::is_collection(et) {
-      el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [get!])])
-    } else if et is TyReference {
-      el::cl(e, "OpConvBoolFromRef", [get!])
-    } else if el_types::struct_enum_def(et) >= 0 {
-      ent = el_ex_null::enum_null_test(e, vars, get!, et);
-      if ent == null { null } else { el::cl(e, "OpNot", [ent!]) }
-    } else if et is TyBoolean {
-      el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
-    } else if et is TyText {
-      el::cl(e, "OpConvBoolFromText", [get!])
-    } else {
-      el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
-    };
+    m: ir::Node? = null;
+    match et {
+      TyTuple { elems: sub } => {
+        inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
+        el_vars::set_defined(vars, inner);
+        if !e.first_pass {
+          el_vars::set_var_type(vars, inner, et);
+        }
+        pre += [el_ir::v_set(inner, get!)];
+        m = tuple_not_null(e, vars, inner, sub);
+      },
+      _ => {
+        m = if el_types::is_collection(et) {
+          el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [get!])])
+        } else if et is TyReference {
+          el::cl(e, "OpConvBoolFromRef", [get!])
+        } else if el_types::struct_enum_def(et) >= 0 {
+          ent = el_ex_null::enum_null_test(e, vars, get!, et);
+          if ent == null { null } else { el::cl(e, "OpNot", [ent!]) }
+        } else if et is TyBoolean {
+          el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
+        } else if et is TyText {
+          el::cl(e, "OpConvBoolFromText", [get!])
+        } else {
+          el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
+        };
+      }
+    }
     if m == null {
       return null;
     }
     acc = if acc == null { m! } else { el_ir::v_if(m!, ir::NdBoolean { b: true }, acc!) };
   }
-  el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false })
+  cond = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false });
+  if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc record tuple members") }
 }
 
 // `spelled`: the operator as written, which a refusal names (`+=` for a compound step, `>` for
@@ -329,20 +349,40 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     // (`coalesce_not_null`, negated).
     if tuple_shape(e, v.tp) {
       if v.tp is TyOptional {
-        if e.first_pass {
-          return ex(if op == "==" { el::cl(e, "OpNot", [v.code]) } else { v.code }, ir::TyBoolean);
-        }
         te = match vb { TyTuple { elems } => elems, _ => [] };
         rtd = match vb { TyReference { n: rtn } => if starts_with(el::def(e, rtn).name, "__tuple<") { rtn } else { -1 }, _ => -1 };
+        vc = v.code;
+        vtp = vb;
+        vec_elem = calls(e, el_ir::unspan(vc), "OpGetVector") || calls(e, el_ir::unspan(vc), "OpGetVectorNullable") || calls(e, el_ir::unspan(vc), "OpVectorRef") || calls(e, el_ir::unspan(vc), "OpVectorRefNullable");
+        if rtd < 0 && len(te) > 0 && vec_elem {
+          utd = el_types::tuple_def_of(e, [for tm_u in te { el_types::without_deps(tm_u) }]);
+          if utd >= 0 {
+            ub = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(vc), utd, te, force_p1: true);
+            if ub != null {
+              vc = el_ir::respan(vc, ub!.code);
+              vtp = ub!.tp;
+            }
+          }
+        }
+        if e.first_pass {
+          th_p1 = if !(el_ir::unspan(vc) is NdVar) && (len(te) > 0 || rtd >= 0) {
+            el_vars::create_unique(vars, "nulltest_t", vtp)
+          } else {
+            match el_ir::unspan(vc) { NdVar { n } => n, _ => 0 }
+          };
+          _ = if rtd >= 0 { record_tuple_not_null(e, vars, th_p1, rtd) } else if len(te) > 0 { tuple_not_null(e, vars, th_p1, te) } else { null };
+          return ex(if op == "==" { el::cl(e, "OpNot", [vc]) } else { vc }, ir::TyBoolean);
+        }
         if len(te) > 0 || rtd >= 0 {
-          tv = match el_ir::unspan(v.code) { NdVar { n } => n, _ => -1 };
-          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", el_types::without_deps(vb)) };
+          tv = match el_ir::unspan(vc) { NdVar { n } => n, _ => -1 };
+          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", vtp) };
           if tv < 0 {
             el_vars::set_defined(vars, holder);
+            el_vars::set_var_type(vars, holder, vtp);
           }
           nn = if rtd >= 0 { record_tuple_not_null(e, vars, holder, rtd) } else { tuple_not_null(e, vars, holder, te) };
           if nn != null {
-            not_null = if tv >= 0 { nn! } else { el_ir::v_block([el_ir::v_set(holder, v.code), nn!], ir::TyBoolean, "tuple null-test bind") };
+            not_null = if tv >= 0 { nn! } else { el_ir::v_block([el_ir::v_set(holder, vc), nn!], ir::TyBoolean, "tuple null-test bind") };
             is_null = el::cl(e, "OpNot", [not_null]);
             return ex(if op == "==" { is_null } else { el::cl(e, "OpNot", [is_null]) }, ir::TyBoolean);
           }

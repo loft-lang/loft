@@ -1436,7 +1436,13 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     }
     // An enum member by its enum's name (`(integer, En)`), as `Type::name` spells it.
     if m == "" {
-      m = match t { TyEnum { n: sen } => if sen >= 0 { el::def(e, sen).name } else { "" }, _ => "" };
+      m = match t {
+        TyEnum { n: sen } => if sen >= 0 {
+          enm = el::def(e, sen).name;
+          if starts_with(enm, "__nullable<") && ends_with(enm, ">") { "{enm[11..enm.size() - 1]}?" } else { enm }
+        } else { "" },
+        _ => ""
+      };
     }
     // A nullable member by its inner spelling followed by `?`.
     if m == "" {
@@ -1445,6 +1451,10 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     // A vector member as its type is named (`vector<integer>`).
     if m == "" {
       m = match t { TyVector { inner: vi } => { vn = elem_name(e, vi); if vn == "" { "" } else { "vector<{vn}>" } }, _ => "" };
+    }
+    // A generator handle member (`iterator<integer>`).
+    if m == "" {
+      m = match t { TyIterator { step: _ } => key_name(e, t), _ => "" };
     }
     if m == "" {
       return "";

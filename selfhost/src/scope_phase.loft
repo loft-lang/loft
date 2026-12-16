@@ -226,14 +226,19 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // before the bind frees them (`Scopes::materialise_buffers`).
   for v in 0..scope_fn::count(function) {
     if scope_scan::get(s.views_to_materialise, v) >= 0 {
-      match scope_fn::base(scope_fn::tp(function, v)) {
+      vtp_m = scope_fn::tp(function, v);
+      match scope_fn::base(vtp_m) {
         TyVector { inner } => {
           mb_tp = ir::TyVector { inner: inner, dep: [] };
           mb = scope_scan::new_buffer_var(s, function, mb_tp);
           scope_scan::set_scope_of(s, mb, 1);
           scope_scan::put(s.materialise_buffers, v, mb);
         },
-        _ => {}
+        _ => if scope_fn::is_keyed(vtp_m) && !function.variables[v]!.amp_link && len(scope_fn::deps(function, v)) > 0 {
+          mb = scope_scan::new_buffer_var(s, function, scope_fn::without_deps(vtp_m));
+          scope_scan::set_scope_of(s, mb, 1);
+          scope_scan::put(s.materialise_buffers, v, mb);
+        }
       }
     }
   }
@@ -637,23 +642,15 @@ fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
 // The analyses `run_scan_phase` runs before the scan that change the body or the table there:
 // each refuses where its Rust gate can fire.
 fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
-  // `collect_views_to_materialise` — a `text` payload view a disturbance materialises
-  // (`text_mirror`); a record or collection view refuses where it is bound.
-  if has_block(code, "text_mirror") {
-    scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a text payload view");
-  }
   // `mixed_handle_views` — a handle local given a member's handle and one of its own: its
   // per-path flag (`mint_handoff_flag`) and the tagged leaves are not transcribed.
   if len(scope_handles::mixed_handle_views(b, code, f)) > 0 {
     scope_scan::refuse(s, "handles::mixed_handle_views: a handle view of a member and of its own (handle_views)");
   }
-  // `collect_views_to_materialise` — a keyed view (`keyed_payload_view` reads parser-only flags)
-  // and a group-write view (`group_write_views` is not in the image) refuse where materialised.
+  // `collect_views_to_materialise` — a group-write view (`group_write_views` is not in the image)
+  // refuses where materialised.
   for v in 0..scope_fn::count(f) {
     if scope_scan::get(s.views_to_materialise, v) >= 0 {
-      if scope_fn::is_keyed(scope_fn::tp(f, v)) {
-        scope_scan::refuse(s, "view_walk::collect_views_to_materialise: a keyed collection view (keyed_payload_view)");
-      }
       if scope_fn::fn_label(f, v).starts_with("_mv_") && (scope_fn::base(scope_fn::tp(f, v)) is TyVector) && has_group_write_for(b, code, f, v) {
         scope_scan::refuse(s, "scan::respelled_group_write: a materialised group-member vector view");
       }

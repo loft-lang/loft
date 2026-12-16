@@ -44,6 +44,7 @@ use el_ex_link;
 use el_ex_operator;
 use el_ex_if;
 use el_head_cells;
+use el_ex_tuple;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct link as the referent borrowing the
@@ -308,6 +309,55 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // so a call default gets a home in this frame (`join-arm-owner`), freed at scope exit.
     kd = if len(el_types::deps(kt)) > 0 { el_ex_if::own_join_arm(e, vars, d.code, kt) } else { d.code };
     return ex(el_ir::v_if(kp, x.code, kd), kt);
+  }
+  // `@FR-T-Absent`: a tuple subject (stack `TyTuple`, or an element read unboxed to one) is
+  // present when ANY member is non-null (`tuple_not_null`).
+  if lhs is TyTuple {
+    te = match lhs { TyTuple { elems } => elems, _ => [] };
+    xc = x.code;
+    xtp = lhs;
+    vec_elem = calls(e, el_ir::unspan(xc), "OpGetVector") || calls(e, el_ir::unspan(xc), "OpGetVectorNullable") || calls(e, el_ir::unspan(xc), "OpVectorRef") || calls(e, el_ir::unspan(xc), "OpVectorRefNullable");
+    if len(te) > 0 && vec_elem {
+      utd = el_types::tuple_def_of(e, [for m in te { el_types::without_deps(m) }]);
+      if utd >= 0 {
+        ub = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(xc), utd, te, force_p1: true);
+        if ub != null {
+          xc = el_ir::respan(xc, ub!.code);
+          xtp = ub!.tp;
+        }
+      }
+    }
+    dc_t = if d.tp is TyNever { ex_node(d.code) } else { el_convert::convert_admitting(e, vars, d.code, d.tp, lhs) };
+    if dc_t == null {
+      el::refuse(e, "a `??` default of another type: {type_kind(d.tp)} for {type_kind(lhs)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    rt_t = if fallback_nullable { ir::TyOptional { inner: xtp } } else { xtp };
+    tv_t = match el_ir::unspan(xc) { NdVar { n } => n, _ => -1 };
+    held_t = -1;
+    no_h = vars.p1_no_holder;
+    vars.p1_no_holder = false;
+    if tv_t < 0 && !(e.first_pass && no_h) {
+      held_t = el_vars::create_unique(vars, "_ncc", xtp);
+      if !e.first_pass {
+        el_vars::set_var_type(vars, held_t, xtp);
+      }
+    }
+    use_tv = if held_t >= 0 { held_t } else { tv_t };
+    if e.first_pass {
+      _ = el_ex_operator::tuple_not_null(e, vars, use_tv, te);
+      return ex(ir::NdNull, rt_t);
+    }
+    tcheck = el_ex_operator::tuple_not_null(e, vars, use_tv, te);
+    if tcheck == null {
+      el::refuse(e, "a `??` on this type: {type_kind(lhs)}");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    tpick = el_ir::v_if(tcheck!, ir::NdVar { n: use_tv }, dc_t!);
+    if held_t < 0 {
+      return ex(tpick, rt_t);
+    }
+    return ex(el_ir::v_block([el_ir::v_set(held_t, xc), tpick], xtp, "ncc"), rt_t);
   }
   // A plain enum's value is a scalar here: its null is the zero ordinal (`OpConvBoolFromEnum`).
   if !el_convert::plain_scalar(lhs) && !el_convert::plain_enum(lhs) {
@@ -1023,6 +1073,33 @@ pub fn tuple_subject_is_held(e: el::El, code: ir::Node) -> boolean {
   }
 }
 
+fn tuple_default_node(e: el::El, t: ir::TypeT) -> ir::Node? {
+  if el_convert::plain_scalar(t) {
+    return scalar_default(e, t);
+  }
+  if t is TyText {
+    return ir::NdText { s: "" };
+  }
+  match t {
+    TyEnum { n: pen, is_ref: per } => if !per && pen >= 0 {
+      return ir::NdEnum { ord: 1, tp: el::def(e, pen).known_type };
+    },
+    TyTuple { elems } => {
+      items: vector<ir::Node> = [];
+      for m in elems {
+        md = tuple_default_node(e, m);
+        if md == null {
+          return null;
+        }
+        items += [md!];
+      }
+      return ir::NdTuple { items: items };
+    },
+    _ => {}
+  }
+  null
+}
+
 // The postfix discharges of a nullable scalar (`handle_default_fallback`, `handle_present`):
 // `x?` is `x ?? <the type's default>` — the default of the SUBJECT's type (`@FR-N-Default`,
 // @PLN116), not of the type the chain the `?` continues is read against
@@ -1178,6 +1255,12 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       }
       if first >= 0 {
         return el_ex_call::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
+      }
+    }
+    if b is TyTuple {
+      td_def = tuple_default_node(e, b);
+      if td_def != null {
+        return coalesce_with(e, vars, x, ex(td_def!, b));
       }
     }
     if !el_convert::plain_scalar(b) {
