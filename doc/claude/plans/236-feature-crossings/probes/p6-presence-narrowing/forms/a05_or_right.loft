@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// the right operand of `v == null || …`.
+// EXPECT: false true
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn t(v: integer?) -> boolean { v == null || f(v) > 6 }
+fn main() { println("{t(get(true))} {t(get(false))}"); }

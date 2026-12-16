@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// `if !v { return }`: falsity is absence, so 0 is present.
+// EXPECT: 1 -1
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn z(b: boolean) -> integer? { if b { 0 } else { null } }
+fn t(v: integer?) -> integer { if !v { return -1; } f(v) }
+fn main() { println("{t(z(true))} {t(z(false))}"); }

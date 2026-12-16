@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// the then side of `if a != null && b != null`.
+// EXPECT: 12 -1
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn t(a: integer?, b: integer?) -> integer { if a != null && b != null { f(a) + f(b) } else { -1 } }
+fn main() { println("{t(get(true), get(true))} {t(get(false), get(true))}"); }

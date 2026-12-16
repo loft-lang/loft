@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F129: `x!` on an element, on a local, and chained `v[i]!.f`.
+// EXPECT: 36 5 Ada
+// WARNS: 0
+
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn f(x: integer) -> integer { x + 1 }
+struct Row { name: text, age: integer }
+fn main() {
+  rows = [Row { name: "Ada", age: 36 }];
+  i = 0;
+  r = rows[0]!;
+  x = get(true);
+  println("{r.age} {x!} {rows[i]!.name}");
+}
