@@ -40,6 +40,14 @@ hand-computed and measured on both backends (`1 2 0 0 0 | 11 22 33 44 55`, `2 3 
   - an arm of a choice that mints into its own temp (`pick`'s second arm, `__ref_1`, released
     after by `OpFreeRefIfDistinct(__ref_1, __ret_1)`).
 
+## How many
+
+Over the corpus (`scripts/corpus_files.sh`, `introspect`), the functions named as a value
+without a closure, one per program and definition: 535 answer a scalar, 56 a text, 16 a text
+that borrows a parameter, 222 a heap value that borrows nothing, and **66 a heap value that
+borrows a parameter (32 programs)** — the value bodies step 1 adds.  The function type of the
+value carries the borrow (`reference(909, deps { items: [0] })`), so the count reads it there.
+
 ## The build
 
 1. **The value body.**  A definition taken as a value is compiled, for that use, as the
@@ -47,6 +55,10 @@ hand-computed and measured on both backends (`1 2 0 0 0 | 11 22 33 44 55`, `2 3 
    names (P4 S5's `Assumption::Copied`, registry key `(def, mask)`), so a parameter exit copies
    into `__retbuf`.  `FnRef` names that twin; a direct call keeps the shared body.  A function
    whose return names no parameter is its own value body.
+   The site is `Parser::fn_value_def` (`src/parser/place_values.rs`), which already names a
+   twin for a value of a place-returning function (`__pv_<name>`); the copy body is a second
+   twin kind there.  `copy_variant` runs on the IR after parsing, so the parser names the
+   twin and the variant pass gives it its body.
 2. **Minting exits build into the buffer.**  In a value body, a call whose answer reaches an
    exit is handed `__retbuf` as its buffer (the rebind-as-buffer pass, `@FR-O-Buffer`), and a
    choice arm's temp is the buffer.  An exit that still answers another store after this
