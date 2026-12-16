@@ -50,15 +50,37 @@ impl Parser {
     }
 
     /// A statement list: each operator is a full expression; the last carries the block's type.
+    /// A last operator that yields the block's value is left whole: the value flows out to
+    /// whoever holds the block, and a holder declared around it would end with its release,
+    /// after the value (a function's tail lowering reads that release as the answer, so
+    /// `fn f() -> integer { mk(9).k }` answered 0).  What it reads is released where the value
+    /// lands, as before.  A statement or a `Void` tail is wrapped as any statement is.
     fn rv_list(&mut self, ops: &mut [Value], result: &Type) {
         let n = ops.len();
+        let yields = !matches!(result.base(), Type::Void | Type::Never);
         for (i, op) in ops.iter_mut().enumerate() {
-            let tp = if i + 1 == n {
-                result.clone()
-            } else {
-                Type::Void
-            };
-            self.rv_node(op, &tp);
+            if i + 1 == n && yields {
+                self.rv_value_tail(op);
+                continue;
+            }
+            self.rv_node(op, &Type::Void);
+        }
+    }
+
+    /// The value a block yields: a nested statement list or an `if` is walked for the
+    /// statements inside it, the value itself is not wrapped.
+    fn rv_value_tail(&mut self, op: &mut Value) {
+        match op.unspan_mut() {
+            Value::Block(bl) if is_statement_list(bl.name) && bl.name != "For block" => {
+                let result = bl.result.clone();
+                self.rv_list(&mut bl.operators, &result);
+            }
+            Value::If(cond, then, other) => {
+                self.rv_wrap(cond, &Type::Boolean, false);
+                self.rv_arm(then);
+                self.rv_arm(other);
+            }
+            _ => {}
         }
     }
 
