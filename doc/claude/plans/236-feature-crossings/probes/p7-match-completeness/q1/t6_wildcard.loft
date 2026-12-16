@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// A rest arm and `_`: the absent vector and the empty one both reach `_`, under every alternative.
+fn pick(k: integer) -> vector<integer>? { if k == 0 { null } else if k == 1 { [] } else { [7, 8] } }
+fn say(v: vector<integer>?) -> text { match v { [x, ..rest] => "has {x}+{len(rest)}", _ => "none" } }
+fn main() { println("{say(pick(0))} | {say(pick(1))} | {say(pick(2))}"); }
+// EXPECT: none | none | has 7+1

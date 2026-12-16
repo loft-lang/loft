@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// The twin for an `integer?`: null under a `0` arm.  It does not take it.
+fn pick(k: integer) -> integer? { if k == 0 { null } else { k - 1 } }
+fn say(n: integer?) -> text { match n { 0 => "zero", _ => "other" } }
+fn main() { println("{say(pick(0))} | {say(pick(1))} | {say(pick(2))}"); }
+// EXPECT: other | zero | other

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// The `null` arm on an enum subject: it takes the absent value and no other.
+enum Color { Red, Green, Blue }
+fn n(c: Color?) -> text { match c { null => "absent", Red => "red", Green => "green", Blue => "blue" } }
+fn main() { c: Color? = null; d: Color? = Color.Green; println("{n(c)} | {n(d)}"); }
+// EXPECT: absent | green

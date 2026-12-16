@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// The twin for a `text?`: null under a `""` arm.  It does not take it.
+fn pick(k: integer) -> text? { if k == 0 { null } else if k == 1 { "" } else { "ab" } }
+fn say(t: text?) -> text { match t { "" => "empty", _ => "other" } }
+fn main() { println("{say(pick(0))} | {say(pick(1))} | {say(pick(2))}"); }
+// EXPECT: other | empty | other
