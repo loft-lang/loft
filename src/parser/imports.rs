@@ -749,6 +749,8 @@ impl Parser {
             self.source_loaded_from(f)
         };
         if let Some(lib_source) = existing {
+            // `@FR-F-Reach` — any spelling of a `use` reaches the module.
+            self.data.note_reach_edge(self.data.source, lib_source);
             if bare_use {
                 self.data
                     .record_bare_use(self.data.source, module, lib_source);
@@ -787,6 +789,7 @@ impl Parser {
         let into = self.data.source;
         self.todo_files.push((cur, into));
         self.use_add_file(&key, f);
+        self.data.note_reach_edge(into, self.data.source);
         if bare_use {
             self.data.record_bare_use(into, module, self.data.source);
         }

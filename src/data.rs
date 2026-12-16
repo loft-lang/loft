@@ -6598,9 +6598,11 @@ pub struct Data {
     /// packages' modules can share a short name, and the name then answers for whichever
     /// bound it last — which blamed the wrong package for a name it never used.
     bare_uses: Vec<(u16, String, u16)>,
-    /// `@FR-F-Reach` — each library a file that writes no `use` had loaded for a qualifier it
-    /// names (`Disp-Trigger`'s qualifier half): `(into_source, lib_source)`.
-    auto_qualified: Vec<(u16, u16)>,
+    /// `@FR-F-Reach` — each library a file reaches directly, as `(into_source, lib_source)`:
+    /// every `use` it writes, in any spelling (bare, `as m`, `::(…)`, `::*`), and each library a
+    /// file that writes no `use` had loaded for a qualifier it names (`Disp-Trigger`'s
+    /// qualifier half).
+    reach_edges: Vec<(u16, u16)>,
     /// Names a plain `use` bound in a source, as `source → key → (the def it bound, the
     /// library the import read it from)`: they
     /// serve that source only and are not passed on to whoever imports it; a `pub use`
@@ -7640,7 +7642,7 @@ impl Data {
             wide_instances: std::collections::BTreeSet::new(),
             applied: Vec::new(),
             bare_uses: Vec::new(),
-            auto_qualified: Vec::new(),
+            reach_edges: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
             package_files: HashSet::new(),
@@ -15845,11 +15847,11 @@ impl Data {
         out
     }
 
-    /// `@FR-F-Reach` — a file that writes no `use` had `lib_source` loaded for a qualifier it
-    /// names: the library is that file's reach, as a `use` of it would be.
-    pub fn note_auto_qualified(&mut self, into_source: u16, lib_source: u16) {
-        if !self.auto_qualified.contains(&(into_source, lib_source)) {
-            self.auto_qualified.push((into_source, lib_source));
+    /// `@FR-F-Reach` — file `into_source` reaches `lib_source` directly: it wrote a `use` of
+    /// it, or, writing none, had it loaded for a qualifier it names.
+    pub fn note_reach_edge(&mut self, into_source: u16, lib_source: u16) {
+        if !self.reach_edges.contains(&(into_source, lib_source)) {
+            self.reach_edges.push((into_source, lib_source));
         }
     }
 
@@ -15861,7 +15863,7 @@ impl Data {
         let mut todo = vec![source];
         while let Some(s) = todo.pop() {
             let auto = self
-                .auto_qualified
+                .reach_edges
                 .iter()
                 .filter(|&&(into, _)| into == s)
                 .map(|&(_, lib)| lib);
