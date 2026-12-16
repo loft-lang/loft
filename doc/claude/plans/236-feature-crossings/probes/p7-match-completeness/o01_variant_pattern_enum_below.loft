@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (F-Order): a slice match with a variant element pattern over a local annotated `vector<Tok>`, the enum
+// declared BELOW the function.  With the enum above (`d09`) it answers 7.
+fn main() { v: vector<Tok> = [Kw { k: 7 }, End]; r = match v { [Kw { k }, ..] => k, _ => -1 }; println("{r}"); }
+enum Tok { Kw { k: integer }, End }
+// EXPECT: 7
+// TODAY: refused, `Expect token }` at the pattern — P7-D6.  The same vector answered by a function compiles.
