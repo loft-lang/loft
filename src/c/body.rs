@@ -1167,6 +1167,7 @@ impl<'a> FnWriter<'a> {
             param_decls: std::collections::HashMap::new(),
         };
         cx.facts.borrow_mut().enter_fn(cx.data, d);
+        crate::opt::range::enter_home(cx.data, d);
         w
     }
 }
@@ -1198,6 +1199,7 @@ fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16>
 impl Drop for FnWriter<'_> {
     fn drop(&mut self) {
         self.cx.facts.borrow_mut().leave_fn();
+        crate::opt::range::leave_home(self.cx.data);
     }
 }
 
