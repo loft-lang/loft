@@ -462,10 +462,13 @@ function it defines is one of two kinds:
   fill function).  Written once, in this unit, with external linkage, under a name that is a
   function of its key (README `Q10`).
 - **copied:** a function whose body is the same in every unit that writes it — a
-  standard-library function, an instance, a twin of a callee in the same file.  Written as a
-  weak definition in each unit that calls it; the link keeps one.  The driver compares the
-  copies' text at the link and refuses two that differ, naming the function and both units:
-  a copy that is not the same everywhere is a whole-program fact this list missed.
+  standard-library function, an instance, a twin.  Written as a `static` definition in each
+  unit that reaches it (`units::copies_for`), opened by a `/*@LOFT_COPY <name>*/` line.  Not
+  a weak one: a static copy links the same under every object format, the C compiler inlines
+  it, and no loft value compares the address of a C function (a function value is a number).
+  The driver compares the copies' text at the link and refuses two that differ, naming the
+  function and both units: a copy that is not the same everywhere is a whole-program fact
+  this list missed.
 
 Everything else is a fact of the whole program and belongs to the link unit (B9): the type
 table and its `loft_tp_<type>` constants, the function numbers, the dispatchers, the
@@ -473,13 +476,17 @@ store-load tables, the upgrade drain, `main`'s glue.
 
 ### B9 — the link unit from headers (M) — README `P5`
 
-The shared unit written by a build that parses no body: every file placed from its header, and
-the program's `main` placed with them.  Its input is the headers and what each file's unit
-NAMES of it.  A unit already says that in its C: an `extern` per type constant and function
-number, a prototype per dispatcher.  The link build reads those lines from every unit and
-seeds the writer's collections with them (`Cx::tp_ids`, `Cx::fn_ids`, the dispatcher shapes)
-before it writes the shared part; the upgrade drain and the store-load tables come from the
-headers' `@loads`.
+The shared unit is written by the program file's build, every other file placed from its
+header: that build runs whenever the program's file or a header it reads moves, and its own
+unit is the program's.  Its input is the headers and what each other file's unit NAMES of it.
+A unit already says that in its C: an `extern const` line per type constant and function
+number.  The driver hands the link build those lines (`LOFT_C_LINK_SEED`, a file; `c::link`),
+which makes each named type's constant and each named function value's number and dispatcher
+arm, the function a root so it is declared; the upgrade drain and the store-load tables come
+from the headers' `@loads`.  Measured on a three-file program (a library's closure called
+through another's function value, a type only a library mints, a standard-library call and a
+generic instance only a library makes): linked from three builds, it answers as the one-unit
+build.
 
 - **Guard:** the linked program's output equals the one-unit build's over the suite's multi-file
   programs, and a unit that names a constant the link unit does not define fails the link

@@ -20,7 +20,7 @@
 //! compiled with `LOFT_SPLIT_OWN`, every other with `LOFT_SPLIT_USE`.  A file-scope variable a
 //! body moved out (a work-text slot) keeps its `static`: it belongs to its function's unit.
 
-use super::{SPLIT_FN, SPLIT_FN_END, SPLIT_PLACED, SPLIT_SHARED, SPLIT_UNIT};
+use super::{SPLIT_COPY, SPLIT_FN, SPLIT_FN_END, SPLIT_PLACED, SPLIT_SHARED, SPLIT_UNIT};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -489,11 +489,56 @@ fn table_linkage(text: &str, declare: bool) -> String {
     out
 }
 
-/// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns and each file's
-/// functions, in the order the writer wrote them.
-fn by_file(rest: &str) -> (String, BTreeMap<String, String>) {
+/// Opens each copy a unit holds (@PLN249 B10c), followed by the name of the function it defines:
+/// the driver reads them to check that every unit's copy of a function is the same text.
+pub const COPY_MARK: &str = "/*@LOFT_COPY ";
+
+/// One function no file owns, as the writer wrote it (`SPLIT_COPY`): the functions its text
+/// defines, and the text.
+struct Copy {
+    defines: Vec<String>,
+    text: String,
+}
+
+/// The functions `text` defines: each column-0 definition head's name.
+fn defined_names(text: &str) -> Vec<String> {
+    text.lines()
+        .map(without_storage)
+        .filter(|l| is_definition(l))
+        .filter_map(function_name)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The copies `body` reaches, and those they reach in turn, in the order the writer wrote them,
+/// each opened by [`COPY_MARK`].  A copy keeps its storage: each unit's is its own, and the C
+/// compiler inlines it and drops what nothing calls.
+fn copies_for(body: &str, copies: &[Copy], by_name: &HashMap<&str, usize>) -> String {
+    let mut taken = vec![false; copies.len()];
+    let mut todo: Vec<String> = identifiers(body).into_iter().map(str::to_string).collect();
+    while let Some(n) = todo.pop() {
+        if let Some(&i) = by_name.get(n.as_str())
+            && !taken[i]
+        {
+            taken[i] = true;
+            todo.extend(identifiers(&copies[i].text).into_iter().map(str::to_string));
+        }
+    }
+    let mut out = String::new();
+    for (copy, _) in copies.iter().zip(&taken).filter(|(_, t)| **t) {
+        let name = copy.defines.first().map_or("", String::as_str);
+        let _ = writeln!(out, "{COPY_MARK}{name}*/");
+        out.push_str(&copy.text);
+    }
+    out
+}
+
+/// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns, each file's
+/// functions and the copies (`SPLIT_COPY`), in the order the writer wrote them.
+fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     let mut shared = String::new();
     let mut files: BTreeMap<String, String> = BTreeMap::new();
+    let mut copies: Vec<Copy> = Vec::new();
     let mut cursor = rest;
     while let Some(open) = cursor.find(SPLIT_FN) {
         shared.push_str(&cursor[..open]);
@@ -506,14 +551,19 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>) {
         let Some(close) = body_start.find(SPLIT_FN_END) else {
             break;
         };
-        files
-            .entry(file)
-            .or_default()
-            .push_str(&body_start[..close]);
+        let text = &body_start[..close];
+        if file == SPLIT_COPY {
+            copies.push(Copy {
+                defines: defined_names(text),
+                text: text.to_string(),
+            });
+        } else {
+            files.entry(file).or_default().push_str(text);
+        }
         cursor = &body_start[close + SPLIT_FN_END.len()..];
     }
     shared.push_str(cursor);
-    (shared, files)
+    (shared, files, copies)
 }
 
 /// The unit each function of `bodies` is defined in, and the first line of its definition.  A
@@ -650,10 +700,20 @@ pub(crate) fn into_units_exporting(
     };
     let head = &unit[..at];
     let rest = &unit[at + SPLIT_SHARED.len()..];
-    let (shared, files) = by_file(rest);
-    // The functions each unit defines, and which unit that is.
+    let (shared, files, copies) = by_file(rest);
+    // The functions each unit defines, and which unit that is.  A copy is no unit's: each unit
+    // that reaches it holds its own (@PLN249 B10c).
     let bodies: Vec<&String> = std::iter::once(&shared).chain(files.values()).collect();
     let (definer, heads) = definers(&bodies);
+    let by_name: HashMap<&str, usize> = copies
+        .iter()
+        .enumerate()
+        .flat_map(|(i, c)| c.defines.iter().map(move |n| (n.as_str(), i)))
+        .collect();
+    let held: Vec<String> = bodies
+        .iter()
+        .map(|b| format!("{b}{}", copies_for(b, &copies, &by_name)))
+        .collect();
     let runtime_at = head.find(runtime_end).map_or(0, |a| a + runtime_end.len());
     let (hot, cold, callbacks) = split_runtime(&head[..runtime_at]);
     // The prototypes of the units' functions leave the head: each unit gets those its body names,
@@ -693,7 +753,8 @@ pub(crate) fn into_units_exporting(
     // A function needs external linkage only when something outside its own unit names it: the
     // head, or another unit.  Every other keeps its storage, so the C compiler still inlines it
     // and drops what nothing calls, as in the one-unit build.
-    let mut exported = exported_fns(&bodies, &definer, &head_names, &callbacks);
+    let held_refs: Vec<&String> = held.iter().collect();
+    let mut exported = exported_fns(&held_refs, &definer, &head_names, &callbacks);
     exported.extend(
         called_elsewhere
             .iter()
@@ -754,10 +815,10 @@ pub(crate) fn into_units_exporting(
         out.push_str(&protos);
         out.push_str(&body);
     };
-    put("shared", &format!("{called_back}{shared}"), true);
+    put("shared", &format!("{called_back}{}", held[0]), true);
     // A file's unit is named by its file, so a build that reaches fewer files (one placed from
     // headers, @PLN249 B8) names the units it shares with a whole build alike.
-    for (file, body) in &files {
+    for (file, body) in files.keys().zip(&held[1..]) {
         put(&format!("file {file}"), body, false);
     }
     // The cold runtime, alone: it names nothing the program wrote.

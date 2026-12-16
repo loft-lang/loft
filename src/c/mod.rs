@@ -23,6 +23,7 @@ mod deliver;
 mod eq;
 mod files;
 mod fnval;
+mod link;
 pub mod hosted;
 mod parse;
 mod reflect;
@@ -2475,7 +2476,15 @@ fn write_twins(
             why,
         })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
-        let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
+        // @PLN249 B10c — a twin is a copy in a per-file build: its callers' units each hold one.
+        if cx.split_units.get() && cx.data.per_file {
+            let _ = write!(
+                bodies,
+                "\n{SPLIT_FN}{SPLIT_COPY}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n"
+            );
+        } else {
+            let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
+        }
     }
     Ok(())
 }
@@ -2679,6 +2688,9 @@ fn emit_unit_with(
     let split =
         split_units_asked(hosted.is_some() || shape.browser || shape.wasm || shape.fragment);
     cx.split_units.set(split);
+    if split {
+        link::seed_link(&cx);
+    }
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;
@@ -2710,7 +2722,7 @@ fn emit_unit_with(
             let _ = write!(
                 bodies,
                 "\n{SPLIT_FN}{}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n",
-                data.def(d).position.file.as_str()
+                split_file(data, d)
             );
         } else {
             let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
@@ -2893,6 +2905,22 @@ pub(crate) const SPLIT_FN: &str = "/*@LOFT_SPLIT_FN ";
 /// header (@PLN249): the function is that file's unit's, which this build does not write.
 pub(crate) const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
 pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
+/// The file a function's body is marked with when no one file owns it (@PLN249 B10c): the cut
+/// gives every unit that calls it a copy of its own (`units::into_units`).
+pub(crate) const SPLIT_COPY: &str = "@copy";
+
+/// The file whose unit a split build writes `d`'s body in.  In a per-file build a function no
+/// one file owns — a standard-library function, a generic's instance — is copied into each unit
+/// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
+/// function cannot be one other unit's.
+fn split_file(data: &Data, d: u32) -> &str {
+    let def = data.def(d);
+    if data.per_file && (def.is_stdlib() || def.is_instance()) {
+        SPLIT_COPY
+    } else {
+        def.position.file.as_str()
+    }
+}
 /// The line each unit of a split build starts with, as the C driver reads it (`c_driver`).
 pub const SPLIT_UNIT: &str = "/*@LOFT_UNIT ";
 
@@ -3849,6 +3877,8 @@ fn emit_program_counted(
         let callable = per_file_roots(data, main);
         keep.extend(callable.iter().map(|&d| c_name(data, d)));
         roots.extend(callable);
+        // @PLN249 B9 — the function values the other units of the link name.
+        roots.extend(link::seeded_functions(data));
     }
     let mut out = emit_unit_shaped(data, stores, &roots, shape)?;
     let ledger = ledger_table(data, &mut out);
@@ -6285,7 +6315,7 @@ fn framed(
         let _ = write!(
             cx.gen_bodies.borrow_mut(),
             "\n{SPLIT_FN}{}*/\n{text}{SPLIT_FN_END}\n",
-            def.position.file.as_str()
+            split_file(cx.data, d)
         );
     } else {
         let _ = write!(cx.gen_bodies.borrow_mut(), "\n{text}");
