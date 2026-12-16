@@ -365,8 +365,8 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
         let Some(name) = e.file_name() else {
             continue;
         };
-        let path = hdr.join(&name);
-        if path.extension().is_some_and(|x| x == "hdr") && !known.contains(&path) {
+        let path = hdr.join(name);
+        if fa::extension(&path).is_some_and(|x| x == "hdr") && !known.contains(&path) {
             for p in [with_ext(&path, "keys"), with_ext(&path, "dschema"), path] {
                 let _ = fa::remove_file(&p);
             }
