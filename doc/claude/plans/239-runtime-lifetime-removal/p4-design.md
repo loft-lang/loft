@@ -863,6 +863,10 @@ The sub-steps, each gated alone:
   position (`lib/loft_vm/src/native_names.loft`); nothing calls them.  `(H-Free)`'s prose states
   the discipline the compiler enforces; the marker's text is in `formal/heap-history.md`.
 - **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
+  Built with S6e (#2865): the sentence stands in `formal/calls.md`, and the cells are
+  `F-ParamHeap/a-whole-write-through-a-ref-parameter-is-seen-by-a-sibling-given-the-same-place`
+  (the record and vector cells), `B-Ref-Reshape/an-element-of-a-ref-record-handed-beside-it-…`
+  (q3c) and the `F-ParamText` cells (q14, q16).
 
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
 writes it whole changed the caller's record (@C188 read the hand-on as no write); refused now,
@@ -951,6 +955,7 @@ any definition taken as a value).  A call through a value then adopts its buffer
 closure that returns its own captured state (`return_borrows_closure`, `free_vars.rs:71`).
 Compare: the gate; the loft#1186 and @PLN150 cells.  Red: a store a call through a value
 returned owned by nobody, or freed by two frames.
+The design, measured: [p4-s7-fn-values.md](p4-s7-fn-values.md).
 
 **S8 — the reuse caches, one per sub-step (S each), under D4's gate
 ([d4-reuse-caches.md](d4-reuse-caches.md)).** (a) fn-ref buffer park (`c/body.rs:5757`/`:5774`)
