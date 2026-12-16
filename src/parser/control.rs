@@ -4549,7 +4549,7 @@ impl Parser {
             return None;
         }
         let mut roots = Vec::new();
-        self.keyed_field_leaves_copy_out(tail, &t.without_deps(), &mut roots);
+        self.keyed_field_leaves_copy_out(tail, &t.without_deps(), &mut roots, &mut Vec::new());
         if roots.is_empty() {
             return None;
         }
@@ -4558,34 +4558,56 @@ impl Parser {
         Some(ls)
     }
 
-    fn keyed_field_leaves_copy_out(&mut self, tail: &mut Value, t: &Type, roots: &mut Vec<u16>) {
+    fn keyed_field_leaves_copy_out(
+        &mut self,
+        tail: &mut Value,
+        t: &Type,
+        roots: &mut Vec<u16>,
+        copies: &mut Vec<u16>,
+    ) {
         match tail {
             Value::Return(inner) | Value::Drop(inner) => {
-                self.keyed_field_leaves_copy_out(inner, t, roots);
+                self.keyed_field_leaves_copy_out(inner, t, roots, copies);
             }
-            Value::Span(b) => self.keyed_field_leaves_copy_out(&mut b.1, t, roots),
+            Value::Span(b) => self.keyed_field_leaves_copy_out(&mut b.1, t, roots, copies),
             Value::If(_, a, b) => {
-                self.keyed_field_leaves_copy_out(a, t, roots);
-                self.keyed_field_leaves_copy_out(b, t, roots);
+                self.keyed_field_leaves_copy_out(a, t, roots, copies);
+                self.keyed_field_leaves_copy_out(b, t, roots, copies);
             }
             Value::Block(bl) => {
+                let (r0, c0) = (roots.len(), copies.len());
                 if let Some(last) = bl.operators.last_mut() {
-                    self.keyed_field_leaves_copy_out(last, t, roots);
+                    self.keyed_field_leaves_copy_out(last, t, roots, copies);
+                }
+                // A copy made inside the block is the block's value: the block names it in
+                // place of the source it was copied out of, so the block hands the copy up to
+                // the frame instead of releasing it on its way out (a `match` arm, a `??` arm;
+                // `@FR-H-Free`).
+                if copies.len() > c0
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_NAMES_COPY").is_some())
+                {
+                    let mut ds = bl.result.depend();
+                    ds.retain(|d| !roots[r0..].contains(d));
+                    ds.extend(copies[c0..].iter().copied());
+                    bl.result = bl.result.with_deps(&Deps::frame(ds));
                 }
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last_mut() {
-                    self.keyed_field_leaves_copy_out(last, t, roots);
+                    self.keyed_field_leaves_copy_out(last, t, roots, copies);
                 }
             }
             leaf => {
                 // A CAPTURE the lambda answers (`{ cap }` reads `OpGetDbRef(__closure, k)`, a
-                // field of a captured record `OpGetField` over it) is the closure's store, not
-                // the caller's argument: copied, so a call through the value answers a store
-                // the caller owns, as a record capture's `materialized_view_return` does.
+                // field of a captured record `OpGetField` over it, a local the read is bound
+                // to, as a `??` binds its subject) is the closure's store, not the caller's
+                // argument: copied, so a call through the value answers a store the caller
+                // owns, as a record capture's `materialized_view_return` does.
                 if let Some(root) = self.capture_read_root(leaf) {
-                    if self.materialize_collection_value(leaf, t) != u16::MAX {
+                    let tmp = self.materialize_collection_value(leaf, t);
+                    if tmp != u16::MAX {
                         roots.push(root);
+                        copies.push(tmp);
                     }
                     return;
                 }
@@ -4598,8 +4620,10 @@ impl Parser {
                     Some((root, _)) => root,
                     None => u16::MAX,
                 };
-                if self.materialize_collection_value(leaf, t) != u16::MAX {
+                let tmp = self.materialize_collection_value(leaf, t);
+                if tmp != u16::MAX {
                     roots.push(root);
+                    copies.push(tmp);
                 }
             }
         }
@@ -4617,6 +4641,12 @@ impl Parser {
         let mut stepped = false;
         loop {
             match at {
+                // A local bound to a capture read carries the closure in its deps (`??`
+                // binds its subject to `__ncc_N` before testing it).
+                Value::Var(x) if !stepped && *x != self.closure_param => {
+                    let named = self.vars.tp(*x).depend().contains(&self.closure_param);
+                    return named.then_some(self.closure_param);
+                }
                 Value::Var(x) => return (stepped && *x == self.closure_param).then_some(*x),
                 Value::Call(d, args)
                     if matches!(self.data.def(*d).name(), "OpGetDbRef" | "OpGetField") =>
