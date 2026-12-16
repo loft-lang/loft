@@ -6420,7 +6420,15 @@ impl Function {
         // that has one.  Leaving it set says "borrows, needs no store" to
         // `gen_set_first_vector_null`, and the callee then receives `DbRef::NULL` where
         // its return buffer belongs (loft#1082).
+        //
+        // `inline_ref` and `caller_hidden_buf` carry the same way, and each site that wants
+        // one marks it after this mint.  A slice's subject named on pass 1 (`inline_ref`: it
+        // borrows) left that mark on the pass-2 return buffer of the same name, a nullable
+        // vector one nothing then minted: the callee wrote into no store and the call
+        // answered null (`b: vector<integer>? = later(k); b![1..]`, `@FR-R-WorkBuffer`).
         self.variables[v as usize].skip_free = false;
+        self.variables[v as usize].caller_hidden_buf = false;
+        self.inline_ref_vars.remove(&v);
         self.trace_work_ref(v, tp);
         self.work_refs.insert(v);
         v
