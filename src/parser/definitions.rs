@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 use super::{
-    Argument, DefType, Function, HashMap, HashSet, IntegerSpec, Level, Link, Parser, Position,
-    ToString, Type, Value, complete_definition, diagnostic_format, is_camel, is_lower, is_op,
-    is_upper, rename, v_block, v_if,
+    Argument, DefType, FieldTable, Function, HashMap, HashSet, IntegerSpec, Level, Link, Parser,
+    Position, ToString, Type, Value, complete_definition, diagnostic_format, is_camel, is_lower,
+    is_op, is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
 use crate::variables::VarName;
@@ -8821,16 +8821,38 @@ impl Parser {
     /// where `Var(0)` stays the record `$` reads: a construction site re-homes them
     /// ([`Self::rehome_variant_default`]), so the number is the field's alone and reads the
     /// same whichever functions were parsed before it, or were placed from a header instead.
+    ///
+    /// The table is built when the field first reads an expression (a default, an `init`, a
+    /// computed value or a check), never for a field that has none, which is most of them.
     pub(crate) fn parse_field(&mut self, d_nr: u32, a_name: &String) {
+        let around = std::mem::replace(&mut self.field_table, FieldTable::Pending);
+        let declared = self.vars.count();
+        self.parse_field_in(d_nr, a_name);
+        match std::mem::replace(&mut self.field_table, around) {
+            FieldTable::Built(outer) => self.vars = *outer,
+            // A field that read no expression declared no variable: one that did reached its
+            // expression without `enter_field_table`, and numbered it in the table around it.
+            _ => debug_assert_eq!(
+                self.vars.count(),
+                declared,
+                "field {a_name} declared a variable outside a table of its own"
+            ),
+        }
+    }
+
+    /// Give the field being parsed its own table, `Var(0)` the record `$` reads, before its
+    /// first expression: each clause that reads one calls this once its keyword matched.
+    fn enter_field_table(&mut self, d_nr: u32, a_name: &str) {
+        if !matches!(self.field_table, FieldTable::Pending) {
+            return;
+        }
         let mut table = Function::new(a_name, self.lexer.pos().file.as_str());
         table.add_unique(
             "record",
             &Type::Reference(d_nr, crate::data::Deps::none()),
             0,
         );
-        let outer = std::mem::replace(&mut self.vars, table);
-        self.parse_field_in(d_nr, a_name);
-        self.vars = outer;
+        self.field_table = FieldTable::Built(Box::new(std::mem::replace(&mut self.vars, table)));
     }
 
     // <field> ::= { <field_limit> | 'not' 'null' | <field_default> | 'check' '(' <expr> ')' | <type-id> [ '[' ['-'] <field> { ',' ['-'] <field> } ']' ] } }
@@ -8876,10 +8898,11 @@ impl Parser {
                 is_computed |= comp;
                 is_init |= init;
             }
-            if self.parse_field_assert(&mut check, &mut check_message) {
+            if self.parse_field_assert(d_nr, a_name, &mut check, &mut check_message) {
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "CHECK" {
                     // Legacy CHECK syntax — parse and discard for backward compat
+                    self.enter_field_table(d_nr, a_name);
                     self.lexer.token("(");
                     let mut p = Value::Null;
                     self.expression(&mut p);
@@ -8943,7 +8966,7 @@ impl Parser {
                 self.parse_stored_default(d_nr, a_name, &mut a_type, &mut value);
                 // @PLN86 P6.4 — links after a vector/generic/tuple field type.
                 self.parse_field_links(d_nr, a_name, &a_type.clone());
-                self.parse_field_assert(&mut check, &mut check_message);
+                self.parse_field_assert(d_nr, a_name, &mut check, &mut check_message);
                 break;
             } else {
                 break;
@@ -9186,10 +9209,17 @@ impl Parser {
         }
     }
 
-    pub(crate) fn parse_field_assert(&mut self, check: &mut Value, message: &mut Value) -> bool {
+    pub(crate) fn parse_field_assert(
+        &mut self,
+        d_nr: u32,
+        a_name: &str,
+        check: &mut Value,
+        message: &mut Value,
+    ) -> bool {
         if !self.lexer.has_token("assert") {
             return false;
         }
+        self.enter_field_table(d_nr, a_name);
         self.lexer.token("(");
         self.expression(check);
         if self.lexer.has_token(",") {
@@ -9238,6 +9268,7 @@ impl Parser {
         if !self.lexer.has_token("=") {
             return false;
         }
+        self.enter_field_table(d_nr, a_name);
         // #91: enable dep tracking so $.field accesses are recorded
         // for circular-init detection (same as init(expr) path).
         self.init_field_tracking = true;
@@ -9378,13 +9409,14 @@ impl Parser {
         &mut self,
         value: &mut Value,
         a_type: &mut Type,
-        _d_nr: u32,
-        _a_name: &String,
+        d_nr: u32,
+        a_name: &str,
         defined: &mut bool,
     ) -> (bool, bool) {
         let mut is_computed = false;
         let mut is_init = false;
         if self.lexer.has_keyword("computed") || self.lexer.has_keyword("virtual") {
+            self.enter_field_table(d_nr, a_name);
             is_computed = true;
             // Computed field: calculate on every access, no store space.
             self.lexer.token("(");
@@ -9398,6 +9430,7 @@ impl Parser {
             self.lexer.token(")");
         }
         if self.lexer.has_keyword("init") {
+            self.enter_field_table(d_nr, a_name);
             is_init = true;
             // L7: init(expr) — stored at creation, writable after. $ allowed.
             // #91: enable dep tracking for circular-init detection.
@@ -9416,6 +9449,7 @@ impl Parser {
             self.init_field_tracking = false;
         }
         if self.lexer.has_keyword("default") {
+            self.enter_field_table(d_nr, a_name);
             diagnostic!(
                 self.lexer,
                 Level::Error,

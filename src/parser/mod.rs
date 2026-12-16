@@ -83,6 +83,18 @@ pub(crate) enum Sign {
     Unknown,
 }
 
+/// Where a struct field's own variable table stands (`Parser::parse_field`): a field's
+/// default, `init`, computed value and check number their variables in a table of the
+/// field's own, built only once the field reads one of them.
+pub(crate) enum FieldTable {
+    /// Not inside a field.
+    Idle,
+    /// Inside a field that has read no expression yet, so it has no table.
+    Pending,
+    /// Inside a field whose table is installed; this holds the table it replaced.
+    Built(Box<Function>),
+}
+
 /// `@FR-F-Ends` — a `for` over a collection whose body hands the collection to a call, kept
 /// until every body exists so the callee's growth can be read (`Parser::decide_loop_walks`).
 struct LoopWalk {
@@ -1959,6 +1971,10 @@ pub struct Parser {
     /// complete — to diagnose a mutated scalar captured by more than
     /// one closure (GOALS.md § "Stability trumps features").
     pub(crate) fn_lambdas: std::collections::HashMap<u32, Vec<u32>>,
+    /// The field being parsed, while it has no table of its own yet: `Pending` from the
+    /// field's start until its first expression (`Parser::enter_field_table`), then `Built`
+    /// holding the table the field's own replaced.  `Idle` outside a field.
+    pub(crate) field_table: FieldTable,
     /// #91: when > 0, record $.<field> accesses for circular-init detection.
     /// Decremented after each init(expr) is parsed.
     pub(crate) init_field_tracking: bool,
@@ -2912,6 +2928,7 @@ impl Parser {
             referenced_assigned: crate::fxhash::FxHashSet::default(),
             mid_return_renames: HashMap::new(),
             mixed_mid_return_locals: HashSet::new(),
+            field_table: FieldTable::Idle,
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),
