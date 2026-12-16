@@ -732,6 +732,13 @@ branch.  So each is a gate difference in the whole build's favour, and none may 
 fact (as B5 carries what a caller asks of a body) or, for a callee of another file, takes the
 branch a placed one takes — the whole build's `body_seen` (B8) applied to the walk.
 
+Closed so far, each by one of the two answers:
+- **a header fact** — `returns_non_sentinel` (`opt::non_sentinel`), so a non-null twin keyed on
+  a callee's answer is the same alone (`opt_vr_fnvalue`);
+- **out of reach** — the range proof (`range::call_range` with the writer's `enter_home`) and
+  the moved and copy variants (`variants::in_reach`, `lower` and `opt_decode_view`): a callee
+  of another file has its body in a unit compiled apart, so the per-file build reads none of it.
+
 ### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
 
 The per-file table (B10d: each file's front-end and C-compile time and peak memory) names the
