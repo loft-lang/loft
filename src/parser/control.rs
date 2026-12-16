@@ -435,8 +435,8 @@ pub(super) fn is_block_divergent(ops: &[Value]) -> bool {
 }
 
 /// Is `v` a call of a builtin that HALTS — `exit` or `panic`, the defaults `??` already reads
-/// as never returning (`operators.rs`, `(C-Never)`)?  One list for both readers, so a guard
-/// and a coalesce cannot disagree about which calls end the program.
+/// as never returning (`operators.rs`, `(C-Never)`, `@FR-F-Exit`)?  One list for both readers,
+/// so a guard and a coalesce cannot disagree about which calls end the program.
 pub(crate) fn is_halt_call(data: &crate::data::Data, v: &Value) -> bool {
     matches!(v.unspan(), Value::Call(d, _) if matches!(data.def(*d).name(), "n_exit" | "n_panic"))
 }

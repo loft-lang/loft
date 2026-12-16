@@ -271,3 +271,29 @@ helpers), `Parser::parse_main` (`src/parser/passes.rs`, run once when the progra
 ends), `unused_texts` (`src/c/body.rs`); formal/operational.md (E-Assert), formal/types.md
 (N-Guard), NATIVE.md § Optimisation tiers, STDLIB.md; guards `tests/panic_halts_both_backends.rs`
 (`a_shipped_build_carries_no_assertion`, `a_shipped_build_keeps_the_effect_of_an_assertion`).
+
+## C208 — `exit(n)` ends the program at the call: what was written is out, no program code runs after it
+
+**Decision.** `exit(n)` ends the program where it is called, in every build: the output and the
+files written before it are out in order, the status is `n` modulo 256, and no program code
+runs after it — no statement, and no `operator drop` in any frame, `par` worker or generator.
+Under `loft test` it ends the test as a failure naming the code.  `panic` and a failed `assert`
+end the same way where they halt; `--production` demotes them (@C66), never `exit`.  The rule
+is `formal/calls.md` `(F-Exit)`.
+**Why.** A program that calls `exit` has given its verdict, and every real call in the tree is a
+command-line tool giving up with `exit(1)` or `exit(2)` (45 calls over 21 library and consumer
+repositories).  Unwinding to run the release hooks (Python's `sys.exit`) needs a path through
+every frame on both backends and a way to stop `par` workers, for hooks whose only effect — a
+window or a device closed — the process's end gives anyway; no hook in the tree has an effect
+that outlives the process.  Rust's `process::exit`, Go's `os.Exit`, Java's `System.exit` (no
+`finally`) and C++'s `std::exit` (no stack destructors) end the same way, and each flushes what
+was printed.
+**Revisit when.** A library needs an effect at the program's end that the process does not give
+back — a terminal mode restored, a temporary or lock file removed: then an end-of-program hook
+(C's `atexit`, Java's shutdown hooks) is added on top, run by `exit` and by a normal end alike.
+Decided 2026-12-16 — [record](DESIGN_DECISIONS-history.md#c208--exitn-ends-the-program-at-the-call-what-was-written-is-out-no-program-code-runs-after-it).
+**Holds at:** `@C208` — `n_exit` (`src/native.rs`), `RuntimeError::exit` and `exit_program`
+(`src/runtime_error.rs`), `loft_exit` (`src/c/loft_rt.h`), `is_halt_call`
+(`src/parser/control.rs`); formal/calls.md (F-Exit), STDLIB_RUNTIME.md § `exit`; guards
+`tests/exit_codes.rs` (`an_exit_ends_the_program_where_it_is_called_on_both_backends`,
+`an_exit_in_a_test_names_its_code_on_both_backends`) and `loft-suite/rules/calls/F-Exit/`.

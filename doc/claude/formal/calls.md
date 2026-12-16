@@ -708,6 +708,43 @@ callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-it
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
 
 
+### `exit(n)` ends the program where it is called
+
+```
+  (F-Exit) `exit(n)` ends the program at the call, in every build.  What the program wrote
+           before it — its standard output, its standard error and its files — is written, in
+           the order it was written.  The process's exit status is `n` modulo 256 (`exit(300)`
+           is 44, `exit(-1)` is 255): the program's own verdict (@C200).  No program code runs
+           after the call: no statement after it, and no `operator drop` of any frame, `par`
+           worker or generator.  The program's memory and handles go back with the process.
+           The call ends the program from any depth: a callee, a closure, a generator's body,
+           a `par` worker (its siblings end with it), a release hook (the hooks still to run
+           are skipped).
+           `exit(n)` never returns, so as the right of `??` or the arm of a null test it narrows
+           as `return` does (C-Never, E-Coalesce).
+           Under `loft test` it ends the TEST, as a failure that names the code (`exit(n)`); the
+           run goes on with the next test, and what the ended test made is released (@C196).
+           In a sandboxed script it is refused at admission.
+           `panic` and a failed `assert` end the program the same way where they halt it: an
+           abrupt end runs no program code, a normal end runs every release (H-Drop).  Under
+           `--production` they log and go on (@C66, E-Assert); `exit` is not demoted (@C208).
+```
+
+**In words.** `exit` is a shell's `exit`: the program has said its last word, and the status
+is that word.  Nothing the program wrote is lost, and nothing the program would still do runs —
+a release hook is the program's code, so it is skipped like a statement after the call.  A hook
+whose effect outlives the process (a temporary file, a lock file, a terminal's mode) is
+therefore not run by `exit`; such a program ends with `return` from `main` instead.
+
+*Anchors:* DESIGN_DECISIONS @C208; `n_exit` (`src/native.rs`) and `RuntimeError::exit`
+(`src/runtime_error.rs`), which halt the interpreter's dispatch and leave through
+`exit_program`; `loft_exit` (`src/c/loft_rt.h`), which flushes and exits, or ends the test;
+`is_halt_call` (`src/parser/control.rs`), the never-returning reading `??` and a null test
+share.  Guards: `tests/exit_codes.rs` (`an_exit_ends_the_program_where_it_is_called_on_both_backends`,
+the process: status, output, files, hooks, every depth;
+`an_exit_in_a_test_names_its_code_on_both_backends`, the test runner) and
+`loft-suite/rules/calls/F-Exit/`.
+
 ---
 
 ## Deviations
@@ -726,6 +763,9 @@ measurement that closed it — is the companion [calls-history.md](calls-history
 
 ## Conformance
 
+- **Exit (`F-Exit`)** — `println("a"); print("b"); exit(300); println("c")` writes `a\nb`,
+  exits with status 44 and runs no `operator drop`; under `loft test` the test fails as
+  `exit(300)` and the next test runs.
 - **Arg order (`F-Args`)** — `add(tag("A"), tag("B"))` prints `AB` before returning.
 - **A block yields its tail (`F-Block`)** — `fn f() -> integer { { 5 } }` is `5`, at any
   nesting depth, for every tail kind (a literal, a local, an operator expression, a call, a
