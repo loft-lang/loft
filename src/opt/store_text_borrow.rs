@@ -1035,7 +1035,8 @@ pub(crate) fn foreign_store_writer(
             }
             let def = data.def(*d);
             let name = def.name();
-            if !matches!(def.code(), Value::Null) {
+            // A placed callee is no native: its body is another file's (`Data::is_native`).
+            if !data.is_native(*d) {
                 if call_writes_store(*d, data, fx, None)
                     && !in_place_only_writer(*d, data, fx, None)
                     && !(vars.is_some()

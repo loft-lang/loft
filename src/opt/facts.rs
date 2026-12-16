@@ -348,6 +348,9 @@ impl<'m> Facts<'m> {
         ctx: Option<&K::Ctx>,
     ) -> K::Fact {
         if (d as usize) >= data.definitions.len() || self.out_of_sight(data, d) {
+            if std::env::var_os("LOFT_PROBE_ASK").is_some() && (d as usize) < data.definitions.len() {
+                eprintln!("ask {} {} OutOfSight file={}", std::any::type_name::<K>().rsplit("::").next().unwrap_or(""), data.def(d).name, data.def(d).position.file);
+            }
             return k.unknown();
         }
         if let Some(f) = k.memo(self).get(&k.key(d)) {
@@ -364,6 +367,9 @@ impl<'m> Facts<'m> {
             (Origin::Body, f)
         };
         k.observe(&fact);
+        if std::env::var_os("LOFT_PROBE_ASK").is_some() {
+            eprintln!("ask {} {} {:?} file={}", std::any::type_name::<K>().rsplit("::").next().unwrap_or(""), def.name, origin, def.position.file);
+        }
         if k.keep(origin, &fact, ctx) {
             k.memo(self).insert(k.key(d), fact.clone());
         }
