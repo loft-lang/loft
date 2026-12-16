@@ -961,7 +961,8 @@ that a rule states becomes a refusal cell; a claim no rule states needs the rule
 claim that is stale goes, and the feature it denied is recorded as shipped.
 
 **A first probe** ([p13-cannot-claims.md](p13-cannot-claims.md)): 278 claim lines in the ten
-user docs, 28 run, 22 hold and 6 are stale; the lint and the ratchet are not built.
+user docs, 28 run, 22 hold and 6 are stale; one defect by a route round a refusal (P13-D1: an
+append through a link is not given by the walk); the lint and the ratchet are not built.
 
 ## Passes
 

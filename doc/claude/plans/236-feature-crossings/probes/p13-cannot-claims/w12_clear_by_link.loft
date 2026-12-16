@@ -1,0 +1,6 @@
+// @PLN236 P13 — a route round a refusal that holds: a write to a vector while a walk runs over it
+// (p13-cannot-claims.md § Routes).  (I-Position): the walk follows the element it gave last, whoever
+// changes the vector; an element appended ahead is given in its turn.
+// OPERATION: round 1 clears the vector through the link.  Nothing is ahead: 1 round.
+fn main() { v = [1, 2, 3]; w = &v; n = 0; for e in v { n += 1; if n == 1 { w.clear(); } } println("{len(v)} {n}"); }
+// EXPECT: 0 1
