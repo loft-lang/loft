@@ -3685,6 +3685,8 @@ impl Parser {
                     }
                     if self.data.use_exists(&id) {
                         let lib_source = self.data.get_source(&id);
+                        // `@FR-F-Reach` — any spelling of a `use` reaches the library.
+                        self.data.note_reach_edge(self.data.source, lib_source);
                         if bare_use {
                             self.data.record_bare_use(self.data.source, &id, lib_source);
                         }
@@ -3900,7 +3902,7 @@ impl Parser {
                     // `@FR-F-Reach` — loaded for this file's qualifier (on the first pass, or
                     // by another file first): this file reaches it.
                     let lib = self.data.get_source(&name);
-                    self.data.note_auto_qualified(self.data.source, lib);
+                    self.data.note_reach_edge(self.data.source, lib);
                     continue;
                 }
                 if self.data.def_nr(&name) != u32::MAX {
