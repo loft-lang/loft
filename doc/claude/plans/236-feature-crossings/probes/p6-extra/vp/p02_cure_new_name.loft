@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// The message's first cure: a name of its own.
+// EXPECT: 1
+// WARNS: 0
+fn pad(x: integer?) -> integer { y = x ?? 0; y + 1 }
+fn main() { println("{pad(null)}"); }

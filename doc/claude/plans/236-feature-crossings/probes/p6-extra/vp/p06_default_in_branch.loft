@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// The other spelling of the idiom, `if x == null { x = 0; }`.  Refused (VP-R1).
+// EXPECT: error: `x` is a parameter and is not assigned
+fn pad(x: integer?) -> integer { if x == null { x = 0; } x + 1 }
+fn main() { println("{pad(null)}"); }

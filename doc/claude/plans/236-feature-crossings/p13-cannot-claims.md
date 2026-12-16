@@ -16,6 +16,12 @@ built.**  The pass is defined in
 This file was written on `laptop-superinstructions`, whose docs are older than the build that
 was measured.  Every line number below is the doc's at `84317bd51`.
 
+**Run again on `15f252548`**, the same evening, with that tree's own `default/`: the same 53 of
+57 right, the same four cells P13-D1, the same answer under `LOFT_NO_WALK_PLAIN=1`.  The first
+runs of the `w` and `x` cells used the binary of `84317bd51` beside this branch's older
+`default/` (a `loft` binary reads the standard library next to it), so this second run is the
+receipt.
+
 ## What ran
 
 | instrument | cells | interpreter | `--native` | `--native --ship` | store records |

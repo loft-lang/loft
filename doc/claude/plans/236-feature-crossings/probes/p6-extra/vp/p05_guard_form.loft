@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// loft's own form of the idiom: a guard that leaves.
+// EXPECT: 1
+// WARNS: 0
+fn pad(x: integer?) -> integer { if x == null { return 1; } x + 1 }
+fn main() { println("{pad(null)}"); }
