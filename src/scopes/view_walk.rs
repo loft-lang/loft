@@ -1016,7 +1016,12 @@ impl ViewWalk<'_> {
         let mut left = Vec::new();
         for (view, shaken, out) in links {
             let now = self.shaken.get(&view).copied();
-            if now == shaken || !now.is_some_and(|d| d.cause == ViewCause::Grown && d.via.is_none())
+            // A growth, or a removal or an insert by position (`Reshaped`), the body's walk
+            // follows at its statement where it can, and shakes there where it cannot.
+            if now == shaken
+                || !now.is_some_and(|d| {
+                    matches!(d.cause, ViewCause::Grown | ViewCause::Reshaped) && d.via.is_none()
+                })
             {
                 continue;
             }
@@ -2358,27 +2363,30 @@ impl ViewWalk<'_> {
             Value::Var(c) => Some(self.function.tp(*c)),
             _ => None,
         };
-        let mut out: Vec<(u16, super::link_reaim::Keep)> = r
-            .binds
-            .iter()
-            .filter(|(e, bind)| {
-                !named.contains(*e)
-                    && !self.shaken.contains_key(*e)
+        let links: HashSet<u16> = r.binds.keys().chain(r.moved.keys()).copied().collect();
+        let mut out: Vec<(u16, super::link_reaim::Keep)> = links
+            .into_iter()
+            .filter_map(|e| r.followable_bind(e).map(|(bind, moved)| (e, bind, moved)))
+            .filter(|(e, bind, _)| {
+                !named.contains(e)
+                    && !self.shaken.contains_key(e)
                     && bind.saved.is_empty()
-                    && r.same_block_at(bind, stmt)
+                    && r.under_bind(bind, stmt)
                     && super::link_reaim::element_container(&bind.rhs, self.data)
                         .is_some_and(|c| c.unspan() == container.unspan())
             })
-            .filter_map(|(e, bind)| {
+            .filter_map(|(e, bind, moved)| {
+                let first = !moved && r.same_block_at(bind, stmt);
                 super::link_reaim::follows_move(
                     self.function,
-                    *e,
+                    e,
                     &bind.rhs,
                     container_tp,
                     self.data,
                     takes,
+                    first,
                 )
-                .map(|k| (*e, k))
+                .map(|k| (e, k))
             })
             .collect();
         out.sort_unstable_by_key(|(e, _)| *e);
