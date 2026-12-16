@@ -196,6 +196,35 @@ closure that only reads is admitted — it holds values taken at its build.  Tha
 capturing closure as a direct function argument (`p08`) is wider than this and stays as
 decided.  The cells expect the refusal the direct form gets.
 
+### The build (P17-D6)
+
+**The invariant.**  No closure that writes a captured name, or writes into a captured
+value, runs in a `par` worker or a `parallel` arm, whatever route brings it there.
+The compiler decides this; nothing is checked at run time.
+
+**The fact, computed in one place.**  `closure_writes_capture(lambda)`
+(`src/scopes/par_writes.rs`) asks whether the lambda writes a capture.  It runs the
+worker write walk over the lambda's body, with the closure record as the tainted root,
+so it follows the calls the body makes as the worker check does.  The lambda's
+`mutated_captures` list cannot answer this: it is syntactic.  Probed with a write
+through a callee (`bump(r)`) and through a nested lambda, the outer lambda's list was
+empty for both.
+
+**Three sites ask it, one per route:**
+
+| Route | Site | Cells |
+|---|---|---|
+| a worker builds a writing closure over state it was handed | the worker write walk: a closure BUILT from tainted state, whose lambda writes the capture filled from it, is a write of that state.  The same rule, applied inside a lambda, covers a nested lambda | `p15` |
+| a struct or variant argument carries the closure, directly or through a library's function | `closure_flow.rs`, after every body is final: a worker argument whose value carries a writing closure is refused at the `par` site, and a call argument that does is refused at the call when the callee hands that parameter to a worker, directly or through a further call (the fixpoint the keep check already runs) | `p13`, `p13b`, `p14`, `l08` |
+| a `parallel` arm calls or hands on a closure made outside it | the arm check in `parallel.rs`: the closure's written captures are enclosing writes | `p16`, `p17` |
+
+A value carries a writing closure when the function writes such a lambda into a field
+or payload rooted at it: `OpSetInt4(x…, pos, FnRefDnr(t))`, with `t` set to the
+lambda's number.  A variable it was assigned from carries the same closure.
+
+**What stays admitted.**  A closure that only reads (`p05`, `l08b`).  A closure a
+worker makes over its own locals (`p02`).  A closure an arm makes (`p06`).
+
 ## A lambda that answers a generic's type
 
 `make_adder` with the type a parameter:
