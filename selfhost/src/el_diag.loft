@@ -1446,6 +1446,10 @@ fn walk_fn_syn_diags(
     SPostfix { e: pe } => {
       if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, st); }
     }
+    // A tuple member read (`u.1#next`) reads the tuple.
+    STupleGet { e: tge } => {
+      if tge != null { walk_fn_syn_diags(cx, b, def, tge!, is_gen, false, st); }
+    }
     SString { parts } => {
       for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, st); }
     }

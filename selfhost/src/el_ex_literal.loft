@@ -1958,7 +1958,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // (A four-byte member — `i32`, `u32` — is written at its width too, `OpSetInt4`: the
         // eight-byte `OpSetInt` spilled over the members packed behind it.)
         narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0 || ns.forced_size == 4, _ => false };
-        if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+        // (A generator handle member is its 12-byte `DbRef`, `OpSetDbRef` through the field write.)
+        if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_types::base(mt_el) is TyIterator || keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
           ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
         } else {
           ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];

@@ -363,6 +363,16 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
     _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
+  // A generator local given a member's handle on one path and a frame of its own on another
+  // (`@FR-G-Hold`, `handle_views`): no longer a view the scope never frees, but a local whose
+  // per-path flag says whether what it holds now is its own.
+  for hv in scope_handles::mixed_handle_views(b, orig_code, function) {
+    function.variables[hv].skip_free = false;
+    _ = scope_handoff::mint_handoff_flag(s, function, hv);
+    if !scope_fn::has(s.handle_views, hv) {
+      s.handle_views += [hv];
+    }
+  }
   // D-heap-23 — the store behind a collection the function owns, whose elements a
   // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
   for backing in scope_handoff::collection_handoffs(s, b, orig_code, function) {
@@ -652,11 +662,6 @@ fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
 // The analyses `run_scan_phase` runs before the scan that change the body or the table there:
 // each refuses where its Rust gate can fire.
 fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
-  // `mixed_handle_views` — a handle local given a member's handle and one of its own: its
-  // per-path flag (`mint_handoff_flag`) and the tagged leaves are not transcribed.
-  if len(scope_handles::mixed_handle_views(b, code, f)) > 0 {
-    scope_scan::refuse(s, "handles::mixed_handle_views: a handle view of a member and of its own (handle_views)");
-  }
   // `collect_views_to_materialise` — a group-write view (`group_write_views` is not in the image)
   // refuses where materialised.
   for v in 0..scope_fn::count(f) {

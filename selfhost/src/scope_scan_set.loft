@@ -95,6 +95,16 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       rebuilt_value = true;
     }
   }
+  // A handle view given a member's handle on one path and a frame of its own on another
+  // (`handle_views`): each path sets the flag to what it delivers (`tag_handle_leaves`).
+  hv_flag = scope_scan::get(s.handed_off, v);
+  if scope_fn::has(s.handle_views, v) && hv_flag >= 0 {
+    hk = scope_handles::handle_rhs_kinds(b, value);
+    if hk[0]! && hk[1]! {
+      value = scope_handles::tag_handle_leaves(b, value, hv_flag);
+      rebuilt_value = true;
+    }
+  }
   // A scope copy of a witnessed local is the same binding under a new id: it keeps the witness
   // and the never-free mark.
   if v != ov {
@@ -348,7 +358,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   handoff_disarm: vector<ir::Node> = [];
   // Where the hand-off IS taken and the binding's type carries a hook, the work-ref stops naming
   // the store, so the binding is its one claimant (loft#1513).
-  // A handle view's flag (`handle_views`) is empty.
+  // A handle view's flag says what it holds NOW (`@FR-O-Latest`): a view of a member's handle,
+  // or a frame of its own.
+  if scope_fn::has(s.handle_views, v) && scope_scan::get(s.handed_off, v) >= 0 {
+    dk = scope_handles::handle_rhs_kinds(b, value);
+    if dk[0]! != dk[1]! {
+      handoff_disarm += [scope_fn::v_set(scope_scan::get(s.handed_off, v), ir::NdBoolean { b: dk[0]! })];
+    }
+  }
   w = scope_backings::delivered_work_ref(b, value, f);
   if w >= 0 && w != v && !scope_fn::proxy_says_owned(f, v) {
     scope_scan::vlist_set(s.construction_backing, v, [w]);
