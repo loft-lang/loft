@@ -71,6 +71,9 @@ pub(crate) const FACT_WRITES_BUFFER: &str = "writes_buffer";
 /// The function parameters a function keeps or yields, closed over calls
 /// (`parser::closure_flow::closure_keeps`): `k<p>` and `y<p>`.
 pub(crate) const FACT_KEEPS_CLOSURE: &str = "keeps_closure";
+/// The function's answer is never the null sentinel
+/// (`opt::non_sentinel::callee_returns_non_sentinel`): present when it is not.
+pub(crate) const FACT_RETURNS_NON_SENTINEL: &str = "returns_non_sentinel";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
@@ -237,6 +240,14 @@ pub(crate) const FACTS: &[Fact] = &[
         name: FACT_KEEPS_OFFERED,
         compute: Compute::One(|cx, d| {
             buffer_where(cx, d, crate::place_result::callee_keeps_an_offered_record)
+        }),
+    },
+    Fact {
+        name: FACT_RETURNS_NON_SENTINEL,
+        compute: Compute::One(|cx, d| {
+            flag(crate::opt::non_sentinel::callee_returns_non_sentinel(
+                cx.data, d,
+            ))
         }),
     },
     Fact {
