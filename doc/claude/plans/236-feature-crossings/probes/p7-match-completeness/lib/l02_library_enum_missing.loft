@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A library's enum with a variant left out.  Refused, naming it.
+// Run: loft --lib libs l02_library_enum_missing.loft
+use shapes7::*;
+fn tone(t: Tone) -> integer { match t { Low => 1, Mid => 2 } }
+fn main() { println("{tone(Low)}"); }
+// EXPECT: error: match on Tone is not exhaustive

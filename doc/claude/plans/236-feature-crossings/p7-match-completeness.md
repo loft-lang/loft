@@ -5,15 +5,19 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # P7 — match completeness
 
-**Status: analysis, 2026-12-16, on `tuxedo-loft2` at `15f252548` (a release build in a cloud
-session, with that tree's `default/`).  Two batches: 67 hand cells (53 right), 15 cells for
-the question and a generated matrix of 36 (29 as ruled today).  Five defects: an absent
-`boolean?` takes the last arm and a `null` arm takes `false` (P7-D1, silent), an absent enum's
-null leaves a complete match unreported (P7-D2, silent), a rest in a generic slice match
-crashes or is refused by the C backend (P7-D3), a pattern capture reads released storage or
-another value when its subject is written (P7-D4), a `null` arm after the complete slice arms
-is refused (P7-D5).  One gap (P7-G1).  One question, ruled (P7-R1: an absent subject matches
-`null` and `_` only), not built.  The catalogue's claims hold.  Nothing in loft was changed.**
+**Status: the analysis is finished, 2026-12-17, on `tuxedo-loft2` at `15f252548` (a release
+build in a cloud session, with that tree's `default/`); the pass is not, while what it found is
+open.  181 cells: 92 by hand (74 right), 15 for the question, two generated matrices (36 for
+the absent subject, 29 as ruled today; 34 for present values, 33 right), 4 through a library.
+Every cell run again with `main` above what it uses, and at 32 bits.  Seven defects: an absent
+`boolean?` takes the last arm and a `null` arm takes `false` (P7-D1, silent); an absent enum's
+null leaves a complete match unreported (P7-D2, silent); a rest in a generic slice match
+crashes or is refused by the C backend (P7-D3); a pattern capture reads released storage or
+another value when its subject is written (P7-D4); the slice arms' cover is seen only when the
+last arm completes it (P7-D5); two programs depend on where a type is declared (P7-D6); a
+float literal pattern is refused at 32 bits (P7-D7).  One gap (P7-G1).  One question, ruled
+(P7-R1), not built.  The catalogue's claims hold; two of the user doc's are stale.  Nothing in
+loft was changed.**
 
 The pass is defined in [README.md § The families](README.md#the-families-in-risk-order):
 `[]` and `[x, ..rest]` complete a match; a scalar `match` with a hole says so.  Rules:
@@ -32,6 +36,11 @@ that is not right carries its answer of today on a `// TODAY:` line.
 | `k` — a capture's boundary | 7 | P7-D4 by the kind of capture: a slice element, the record's own fields, the capture handed on, `whole:`, `is not`, a capture taken from a loop variable | 4 right; `k04`, `k05`, `k07` (P7-D4) |
 | `c` — the catalogue | 10 | each claim of @F29 its example does not run (§ The docs check) | 10 right |
 | `b` — below the top | 4 | an absent `boolean?` as a tuple element, a field, a slice element; a `null` arm after the complete slice arms | 2 right; `b03` (P7-G1), `b04` (P7-D5) |
+| `d` — the user doc, claim by claim | 12 | `LOFT_CONTROL.md`'s match section: what a binding gives by element type, a rename in `is` and in `match`, the limit on multi-pattern slice arms, an element after a rest, a nested element, guards and cover, arm types | 10 right; `d02`, `d08` are stale claims (§ The docs check) |
+| `u` — cursor matches | 9 | `(P-Cursor)`, `(P-Rule)`, `(P-Atomic)`: a prefix read from `pos`, the commit's write, a failed arm, two matches in turn, a guard refused, the cursor by a link and in a callee, a rule element that answers and one that fails | 9 right |
+| `o` — declaration order | 4 | the two programs the order twins found, each with its control | 2 right; `o01`, `o03` (P7-D6) |
+| `lib/` — through a library | 4 | a library's enum covered and with a variant missing, its types named by the qualifier, a capture of its variant's field | 4 right |
+| `present/` — generated | 34 | nine sets of arms over eight kinds of subject, every rotation of the arms, the answers worked out by `(M-Match)` in `present_matrix.py` | 33 right; the other is P7-D5 |
 | `absent/` — generated | 36 | P7-R1: six kinds of subject by six forms of the arms, the answers worked out from the ruling by `absent_matrix.py` | 29 as ruled today (§ P7-R1's matrix) |
 
 ## What holds
@@ -152,6 +161,37 @@ a link to an element.  A capture, a proof and a walk want the same answer.
 two slice arms cover every length wherever the third arm stands; the check reads the LAST arm.
 Under P7-R1 a `null` arm is the spelling a `vector?` match needs, so this is in its way.
 
+**The same from the other side** (`present/n_vector_rest_1`): `[x, ..rest] => …, [] => …,
+[..init, last] if last > 6 => …` is refused the same way, and compiles with the guarded arm
+first or second.  The two covering arms are there in every order; a third arm after them —
+a `null` arm, or a guarded one — unmakes the cover, where an arm after a complete set is at
+most unreachable.  The check asks the last arm.
+
+## P7-D6 — two programs depend on where a type is declared
+
+`(F-Order)`: a program means the same whatever order its items are declared in.  Every hand
+cell was run again with `fn main` moved above everything it uses: 83 twins, 80 with the same
+verdict on the three configurations.  The three that differ are two defects, each refused only
+with the type declared BELOW the function:
+
+| Cell | The program | Declared above | Declared below |
+|---|---|---|---|
+| `o01` | `v: vector<Tok> = [Kw { k: 7 }, End]; match v { [Kw { k }, ..] => … }` | `7` | refused: *"Expect token }"* at the pattern |
+| `o03` | `v = [Box { n: 7 }, Box { n: 1 }]; l = &v; len(l)` | `2` | refused: *"Variable 'l' cannot change type from &Box to vector<Box>"* |
+
+`o01` needs both halves: the vector answered by a function (`o02`), or a plain enum subject,
+compiles with the enum below.  `o03` is no match at all — a link to a vector literal of a
+struct declared later — and was found only because the order twins ran `k01`.
+
+## P7-D7 — a float literal pattern at 32 bits
+
+All 177 cells were run with `--width 32`.  170 answer as at 64 bits.  The six `float?` cells
+of the absent matrix are refused: `match v { 0.0 => … }` over a `float` subject says *"cannot
+match single against pattern of type float"*.  At 32 bits a plain `float` is a `single`, and
+a literal in an expression follows; a literal in a PATTERN stays 64-bit, so a program that
+matches a float against a literal compiles at one width and not at the other (the same with a
+non-null `float`).  The seventh difference is a message that names `vector<i32>`.
+
 ## P7-G1 — a boolean literal is no slice element
 
 `match v { [true] => …, [false] => …, _ => … }` over a `vector<boolean?>` is a parse error,
@@ -160,6 +200,26 @@ is not, and the message names neither the literal nor a cure.
 
 ## The docs check
 
+**The user doc, `LOFT_CONTROL.md` § Match, claim by claim** (`d01`–`d12`).  Ten hold: a struct
+element's binding is a view and a text element's a copy; a text PAYLOAD of a variant is a
+view; a `..rest` is fresh; `is Circle { radius: r }` is refused with the advice to use `match`,
+and `match` binds it so; an element after a rest; a nested element; guards do not cover; the
+arms' types agree.  Two are stale:
+
+| Cell | The doc says | The build |
+|---|---|---|
+| `d02` | the example `match ns { [n, ..] => { n = 77; }, _ => { } }` shows a scalar element is a copy | refused: *"`n` is a pattern capture and is not assigned"* (VP-R1).  The doc's own example no longer compiles |
+| `d08` | *"One limit worth knowing.  A multi-pattern arm … does not accept slice patterns"* | `[], [_] => "short"` is accepted and answers `short`: the limit is lifted |
+
+**Cursor matches hold** (`u01`–`u09`): a slice pattern reads a prefix from `pos` and the
+committing arm writes it; an arm that fails after its first element, and a rule element that
+answers null, leave `pos` where it was; a guard on a cursor arm is refused with its reason; a
+cursor matched through a link or in a callee moves for its owner.
+
+**Through a library** (`lib/`): a library's enum is covered and refused as in one file, its
+types are named by the qualifier in a pattern, and a scalar capture of its variant's field
+keeps its value.
+
 @F29's first example is run by the feature tests; the other claims of the page were run here,
 and all ten hold (`c01`–`c10`): a hole returned into a declared `text` warns and one bound to
 a local does not; a `null` arm first on an integer leaves zero to its own arm; `|` on scalars
@@ -167,8 +227,8 @@ and `,` on variants; an alternation over a tuple in either order, and inside a f
 only some options bind is nullable; `whole:` is a view a write reaches the original through; a
 bare name with a guard; a tuple pattern that binds.  @F99's claims are each a worked example
 the repository already runs (`tests/scripts/35h`–`35j`, @FTR-050 to @FTR-054); not run again.
-`LOFT_CONTROL.md`'s match section and the `loft-write` skill were read for the cells' syntax
-and not checked claim by claim.
+The `loft-write` skill's match section says two things, both true (`d12`, and the arm
+separator its error table names).
 
 ## P7-Q1 — an absent vector as a match subject: the alternatives, each run
 
@@ -266,11 +326,10 @@ the second makes `(M-Exhaust)`'s *"can never fall through to nothing"* true for 
 
 ## Not run
 
-`#width 32`, `--html`, through a library; a cursor match (`P-Cursor`, `P-Rule`); a match in a
-`par` worker or a generator; nested patterns beyond one level (C8 covers their totality);
-`P-Opt` and `P-Rep` groups beyond the repository's worked examples; a `match` over a `sorted`
-or `hash` element; declaration order beyond `a17`; a generated matrix of pattern kind against
-subject kind for the PRESENT values (the one here is the absent subject's).
+`--html`: the browser build was not made in this session.  A match in a `par` worker or a
+generator.  A `match` over an element of a `sorted` or `hash`.  `P-Opt` and `P-Rep` groups
+beyond the repository's worked examples (@FTR-050 to @FTR-054).  Nested patterns below one
+level (C8 covers their totality).
 
 ## For the builder stream
 
@@ -279,7 +338,9 @@ subject kind for the PRESENT values (the one here is the absent subject's).
    tests absence, not "not true"; `a11`, `a11b`, `q1/c2`, the matrix's three `boolean` cells.
 3. P7-D2: the null a complete match over `E?` answers reported at a return; `a14b`.
 4. P7-D3: the rest's element type in a generic; `g03`–`g05` on both backends.
-5. P7-D5 (`b04`) and P7-G1 (`b03`).
+5. P7-D5 (`b04`, `present/n_vector_rest_1`), P7-D6 (`o01`, `o03`), P7-D7 (the absent matrix's
+   float cells at `--width 32`) and P7-G1 (`b03`).
+7. The two stale claims of `LOFT_CONTROL.md` (`d02`, `d08`).
 6. P7-R1 (ruled C): `[]` does not take an absent vector; `q1/t1` then answers null for it and
    `q1/t7`'s `null` arm is live; `matching.md`'s sentence on an absent subject says every kind.
    `q1/c2` is P7-D1's.  The choice inside C waits on the owner.

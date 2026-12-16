@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The form that advice names: `match` binds a field under another name.
+enum S { Dot, Circle { radius: integer } }
+fn main() { s: S = Circle { radius: 3 }; t = match s { Circle { radius: r } => r, Dot => 0 }; println("{t}"); }
+// EXPECT: 3

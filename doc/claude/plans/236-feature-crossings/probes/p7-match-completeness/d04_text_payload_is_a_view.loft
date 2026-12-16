@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A text PAYLOAD of a variant is a view: `+=` through it reaches the value.
+enum N { None, Name { s: text } }
+fn main() { n: N = Name { s: "hi" }; match n { Name { s } => { s += "!"; }, None => { } } match n { Name { s } => { println(s); }, None => { } } }
+// EXPECT: hi!

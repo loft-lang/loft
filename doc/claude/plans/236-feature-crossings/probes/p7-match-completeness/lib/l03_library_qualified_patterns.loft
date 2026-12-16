@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (P-Point): a library's types named by the qualifier after a bare `use`.
+// Run: loft --lib libs l03_library_qualified_patterns.loft
+use shapes7;
+fn main() { p = shapes7::Pt { x: 2, y: 3 }; a = match p { shapes7::Pt { x, y } => x + y }; s: shapes7::Shape = shapes7::Rect { w: 3, h: 4 }; b = match s { shapes7::Rect { w, h } => w * h, _ => 0 }; println("{a} {b}"); }
+// EXPECT: 5 12
