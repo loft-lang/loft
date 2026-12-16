@@ -6818,13 +6818,7 @@ impl Parser {
         let demote = if direct_demote() {
             let d = self.cl(
                 "OpDemoteRec",
-                &[
-                    Value::Var(h),
-                    Value::Int(off),
-                    Value::Int(tp),
-                    Value::Int(i32::from(u16::MAX)),
-                    Value::Int(i32::from(u16::MAX)),
-                ],
+                &[Value::Var(h), Value::Int(off), Value::Int(tp)],
             );
             v_block(vec![d], Type::Void, "demote")
         } else {

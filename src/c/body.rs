@@ -1727,8 +1727,7 @@ impl FnWriter<'_> {
         // @PLN219 — a `&S` parameter whose `S` is held out of line points at a slot cell, which
         // may name a field: read through the test.  Written only by `link_rebind`.
         if self.links[v as usize] && self.cx.data.slot_link_def(self.vars.tp(v)).is_some() {
-            let pp = crate::data::Data::NO_SLOT_TAG_ROWS.1;
-            format!("loft_slot_read(cx, *{name}, {pp})")
+            format!("loft_slot_read(cx, *{name})")
         } else if self.links[v as usize] || self.vr_ptr[v as usize] {
             format!("(*{name})")
         } else {
@@ -7057,13 +7056,12 @@ impl FnWriter<'_> {
             && let Some(src) = self.cx.data.slot_self_step(x, var)
         {
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let e = self.expr(&src, ind)?;
             let name = var_name(self.vars.name(var), var);
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_move(cx, loft_types, {tp_c}, {wkt}, {pp}, {name}, {});",
+                    "loft_slot_move(cx, loft_types, {tp_c}, {name}, {});",
                     as_ref(e)?,
                     tp_c = self.cx.type_number(tp),
                 ),
@@ -7074,13 +7072,12 @@ impl FnWriter<'_> {
         if let Some(d) = self.cx.data.slot_link_def(self.vars.tp(var)) {
             let raw = format!("(*{})", var_name(self.vars.name(var), var));
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {raw};"));
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_write(cx, loft_types, {tp_c}, {wkt}, {pp}, &{raw}, {r}, {});",
+                    "loft_slot_write(cx, loft_types, {tp_c}, &{raw}, {r}, {});",
                     u8::from(owned),
                     tp_c = self.cx.type_number(tp),
                 ),

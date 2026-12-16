@@ -298,23 +298,12 @@ impl Cx<'_> {
                 && let Parts::ChildRec(c) = self.stores.types[f.content as usize].parts
                 && self.stores.child_rec_is_value(c)
             {
-                // `@C182`, C18 step 5b — a LINKED tagged child continues the chain at its
-                // payload when its tag says present.
-                if let Some((payload_tp, pp)) = self.tagged_child_payload(c) {
-                    let psx = self.table_suffix(payload_tp);
-                    let _ = writeln!(
-                        out,
-                        "    loft_show_tail_tagged(cx, s, loft_show1_{psx}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), {pp}, ind + 1);",
-                        f.position
-                    );
-                } else {
-                    let csx = self.table_suffix(c);
-                    let _ = writeln!(
-                        out,
-                        "    loft_show_tail(cx, s, loft_show1_{csx}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), ind + 1);",
-                        f.position
-                    );
-                }
+                let csx = self.table_suffix(c);
+                let _ = writeln!(
+                    out,
+                    "    loft_show_tail(cx, s, loft_show1_{csx}, loft_ref_from_child_rec(cx, loft_field(cx, r, {})), ind + 1);",
+                    f.position
+                );
                 continue;
             }
             if self.is_reference_field(f) {
@@ -416,27 +405,6 @@ impl Cx<'_> {
             }
             _ => out.push_str("    (void) fmt; (void) ind;\n    loft_show_child(cx, s, r);\n"),
         }
-    }
-
-    /// `@C182`, C18 step 5b — the payload type and position of a tagged `__nullable<S>` child
-    /// type `c`; `None` for any other.
-    fn tagged_child_payload(&self, c: u16) -> Option<(u16, u16)> {
-        let t = &self.stores.types[c as usize];
-        if !t.name.starts_with("__nullable<") {
-            return None;
-        }
-        let Parts::Enum(vals) = &t.parts else {
-            return None;
-        };
-        vals.iter().find_map(|(vtp, _)| {
-            match self.stores.types.get(*vtp as usize).map(|t| &t.parts) {
-                Some(Parts::EnumValue(_, st)) => st
-                    .iter()
-                    .find(|f| f.name == "payload")
-                    .map(|pf| (pf.content, pf.position)),
-                _ => None,
-            }
-        })
     }
 
     /// An enum: its variant's name (and fields), or for a `__nullable<S>` the dense value
