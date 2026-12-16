@@ -998,7 +998,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         vars.lambda_node = it;
         vars.lambda_hint = el_types::base(item_want);
       }
+      // (`tuple_hint_type`: a tuple literal item reads the declared element as its expected
+      // type, so an empty `[]` member knows the vector it builds — `[(1, [])]`.)
+      keep_ien = vars.expect_node;
+      keep_iex = ex(ir::NdNull, vars.expect);
+      if el_types::base(item_want) is TyTuple && e.p.nodes[it] is STupleLit {
+        vars.expect_node = it;
+        vars.expect = el_types::base(item_want);
+      }
       xs += [el_ex_assign::expression(e, vars, it)];
+      vars.expect_node = keep_ien;
+      vars.expect = keep_iex.tp;
       vars.enum_hint = keep_hint;
       vars.wide_lit_ok = keep_it_wlo;
       vars.lambda_node = keep_ln;

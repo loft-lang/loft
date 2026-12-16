@@ -119,7 +119,15 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     if n#index < len(want_elems) {
       vars.enum_hint = el_types::enum_context(e, want_elems[n#index]!);
     }
-    x = el_ex_assign::expression(e, vars, n);
+    // (`seeds_tuple_member_hint`: an empty `[]` member against a declared vector member is
+    // that vector, empty — `convert` of the untyped literal, as a declared local's `[]` is.)
+    empty_vec_want = if n#index < len(want_elems) && !(want_elems[n#index]! is TyOptional) && el_types::base(want_elems[n#index]!) is TyVector && match e.p.nodes[n] { SVecLit { items: evi } => len(evi) == 0, _ => false } { el_types::without_deps(el_types::base(want_elems[n#index]!)) } else { ir::TyVoid };
+    x = if empty_vec_want is TyVector {
+      evc = el_ex_literal::empty_literal_to(e, vars, empty_vec_want, lit: n);
+      ex(evc, match evc { NdBlock { block: evb } => if len(evb) > 0 && len(evb[0]!.result) > 0 { evb[0]!.result[0]! } else { empty_vec_want }, _ => empty_vec_want })
+    } else {
+      el_ex_assign::expression(e, vars, n)
+    };
     vars.enum_hint = saved_mhint;
     if !(n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!)) && is_nullable_wrapper(e, x.tp) {
       kept_tdeps = el_types::deps(x.tp);
