@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A tail call inside a user loop continues the function's loop.  Three zeros hopped.
+fn hops(v: vector<integer>, from: integer, n: integer) -> integer { for i in from..len(v) { if v[i] == 0 { return hops(v, i + 1, n + 1); } } n }
+fn main() { println("{hops([0, 1, 0, 1, 0], 0, 0)}"); }
+// EXPECT: 3

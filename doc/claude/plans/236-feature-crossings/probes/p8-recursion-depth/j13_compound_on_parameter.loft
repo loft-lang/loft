@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A parameter written by `-=` before the tail call hands it on.
+fn f(n: integer, acc: integer) -> integer { n -= 1; if n < 0 { acc } else { f(n, acc + 1) } }
+fn main() { println("{f(100000, 0)}"); }
+// EXPECT: 100000

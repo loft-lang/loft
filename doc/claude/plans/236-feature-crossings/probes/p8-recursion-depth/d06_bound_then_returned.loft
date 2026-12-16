@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// `r = f(n - 1); r` is a call (F-Rec).  20 000 deep.
+fn up(n: integer) -> integer { if n == 0 { return 0; } r = up(n - 1); r + 1 }
+fn main() { println("{up(20000)}"); }
+// EXPECT: 20000
+// TODAY: as documented — `error: call stack overflow — exceeded 10000 stack frames` on the interpreter and
+// `--native`; the answer on `--ship`.

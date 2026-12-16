@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// An argument that reads a parameter another argument replaces.
+fn fib(n: integer, a: integer, b: integer) -> integer { if n == 0 { a } else { fib(n - 1, b, a + b) } }
+fn main() { println("{fib(50, 0, 1)}"); }
+// EXPECT: 12586269025

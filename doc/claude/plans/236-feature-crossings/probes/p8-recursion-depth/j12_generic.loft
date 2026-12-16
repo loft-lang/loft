@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// GENERICS: a jump in a function over `vector<T>`.
+fn cnt<T>(v: vector<T>, i: integer, acc: integer) -> integer { if i >= len(v) { acc } else { cnt(v, i + 1, acc + 1) } }
+fn main() { v = [for i in 0..100000 { i }]; println("{cnt(v, 0, 0)}"); }
+// EXPECT: 100000

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// PRESENCE (P6): the tail call as what `?? return` answers.  50 000 odd numbers.
+fn half(n: integer) -> integer? { if n % 2 == 0 { n / 2 } else { null } }
+fn skip(n: integer, acc: integer) -> integer { if n == 0 { return acc; } k = half(n) ?? return skip(n - 1, acc + 1); skip(n - 1, acc + k - k) }
+fn main() { println("{skip(100000, 0)}"); }
+// EXPECT: 50000
