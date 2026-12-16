@@ -895,6 +895,10 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     }
     data.bodied_elsewhere
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
+    for &d in placed {
+        let source = data.def(d).source;
+        data.placed_sources.insert(source);
+    }
     for (i, w) in &header.writes {
         data.written_elsewhere
             .insert(placed[*i as usize], w.iter().copied().collect());
@@ -1227,6 +1231,8 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
                     rows: Some(&rows),
                 },
             );
+            // The file's number is this build's: every declaration here is the file's own.
+            d.source = 0;
             let json = crate::ir_schema::definition_to_json(&comparable(d));
             (key, without_lines(&json))
         })
@@ -2112,7 +2118,9 @@ pub fn check_all(data: &Data, stores: &Stores) -> Vec<String> {
         // A key's `::` is no part of a file name on every system.
         let label = files.of(data, source);
         let file = label.replace("::", ".");
-        if let Some(dir) = &write_dir {
+        if let Some(dir) = &write_dir
+            && !data.placed_sources.contains(&source)
+        {
             let path = format!("{dir}/{file}.hdr");
             if let Err(e) = save(&write_with(&mut cx, source), &path) {
                 out.push(format!("header {label}: not written: {e}"));

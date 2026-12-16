@@ -6436,6 +6436,9 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: HashSet<u32>,
+    /// @PLN249 B10d — the files this program placed from their headers: their header is the
+    /// one it read, never one it writes, as the facts of their bodies are not here.
+    pub placed_sources: HashSet<u16>,
     /// @PLN249 — the parameters each of [`Self::bodied_elsewhere`]'s functions writes through,
     /// from its header (`headers::Header::writes`); absent is none.
     pub written_elsewhere: HashMap<u32, HashSet<u16>>,
@@ -7600,6 +7603,7 @@ impl Data {
             open_world: false,
             per_file: false,
             bodied_elsewhere: HashSet::new(),
+            placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
             returns_elsewhere: HashMap::new(),
             params_elsewhere: HashMap::new(),
