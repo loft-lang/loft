@@ -456,6 +456,13 @@ what the cycle's merges moved.  Three groups of cells had gone stale and were re
   field, and is still addressed at the library's line.
 - `docs/` holds, 18 of 18.
 
+**P17-D6 fixed on this branch.**  Every route is refused at compile time: `p13`, `p13b`,
+`p14`, `p15`, `p16`, `p17` and `l08`, plus probes that write through a callee, through a
+nested lambda, and through a captured record, and one that passes through two functions.
+`p01`, `p02`, `p05`, `p06` and `l08b` are unchanged.  Two cells stay admitted beside them:
+a worker closure that counts its own local over a record parameter (`202;204;206;208`), and
+a reading closure in the same field type as a writing one (`1028`).
+
 **Found on the way — P17-N1.**  `(L-FieldCall)` names its cure: match the field
 `f: _` and call it on the matched value.  That cure draws `variant-field-unchecked`:
 `match c { Call { f: _ } => c.f() … }` does not narrow `c` to `Call` inside the arm.
@@ -471,7 +478,7 @@ what the cycle's merges moved.  Three groups of cells had gone stale and were re
 | P17-D3 | Defect (the run stops) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the static checker reports it.  The same enum written by a closure built on each pass of a loop frees twice in the interpreter only, and the static checker is silent | `cross/x07`; 3 matrix cells; `own_matrix.py enum loop-count` | the compiler: `(L-CapRebind)`, `(L-CapOwn)`; the checker |
 | P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08` | the compiler: `(E-Record)`, P4-D2's form |
 | P17-D5 | Defect (silent) | a closure's whole write to a record that was absent at the build does not reach the outer name | `cross/x04` | the compiler; `(L-CapHeap)` shares nothing when there is no record |
-| P17-D6 | **Defect (silent on the compiled build)** | **a closure that writes its capture runs in a parallel worker**, by five routes the compile-time check does not follow.  The interpreter stops on a run-time lock with a Rust panic; `--native` runs and loses updates — 400,000 counted as 190,306 | `par/p13`–`p17`, `library/l08` | the compiler: @C93; [§](#a-writing-closure-in-a-parallel-worker) |
+| P17-D6 | **Defect (silent on the compiled build)** | **a closure that writes its capture runs in a parallel worker**, by five routes the compile-time check does not follow.  The interpreter stops on a run-time lock with a Rust panic; `--native` runs and loses updates — 400,000 counted as 190,306 | `par/p13`–`p17`, `library/l08` | **fixed** (`8ff3285c9e`, `36b9dca3aa`): [§ The build](#the-build-p17-d6); suite cells `C-Det/a-closure-that-writes-its-capture-reaches-no-par-worker`, `C-Arms/an-arm-running-a-closure-that-writes-enclosing-state-is-refused` |
 | P17-D7 | Defect (crash; and silent) | in a generic function, a lambda that answers a `T` it captured crashed the interpreter for a scalar, a text, a tuple and a plain enum, and `--native` refused it: fixed (d7de684c5e), the lambda's return now reads its type variables off the return type.  Open: a lambda that answers a record `T` answers the argument itself and the record is freed twice, a vector `T` is freed twice, and a lambda that WRITES a captured `T` (`t09`) writes into the constant store | `generic/t05`, `t06`, `t08`, `t09`, `t10`, `t11`; `generic_matrix.py`, 43 of 48 | the compiler: `(G-Mono)`, `(B-Copy)` |
 | P17-D8 | Defect (leak) | a generator dropped before its end does not release what a closure in its frame adopted; the static checker is silent | `gen/g10`, `g11` | the compiler: `(L-CapOwn)`; the checker |
 | P17-D9 | Defect (silent) | a function value written inside a closure is the closure's own | 6 matrix cells | the compiler; settled by P17-R1 |
