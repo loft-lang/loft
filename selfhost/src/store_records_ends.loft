@@ -331,6 +331,11 @@ pub fn guard_witness_pts(r: Run, st: State, w: integer?, arg: ir::Node?) -> Val 
   if arg != null {
     match binds::unspan_node(arg!) {
       NdCall { def_nr: g, args: gargs } => {
+        if g == r.ops.fnref_closure && !env_on("LOFT_RECORDS_NO_CLOSURE_WITNESS") {
+          // A fn-ref's closure record (a join capture's witness, loft#2925).
+          cv = first_var(gargs, 0);
+          return Val { pts: if cv != null { state_pts(st, cv!) } else { [] }, corr: [] };
+        }
         if g == r.ops.get_dbref {
           rv = first_var(gargs, 0);
           field_slot = rv != null && vpts_has(st.field_captures, rv!);

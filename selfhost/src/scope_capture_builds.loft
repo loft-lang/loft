@@ -610,6 +610,17 @@ fn backing_chain(f: ir::Function, start: integer) -> vector<integer> {
   chain
 }
 
+// The store captured local `c` holds, as a store operand: a fn-ref's closure half
+// (`OpFnRefClosure(c)`), any other capture itself.  A fn-ref is no store reference, so
+// `join_capture_witness`'s release compares against its closure.
+// `LOFT_NO_CAPTURE_STORE_CLOSURE=1` passes the fn-ref itself.
+pub fn capture_store(b: ir::Bundle, f: ir::Function, c: integer) -> ir::Node {
+  if scope_fn::base(scope_fn::tp(f, c)) is TyFunction && env_variable("LOFT_NO_CAPTURE_STORE_CLOSURE") == null {
+    return ir::NdCall { def_nr: scope_fn::def_nr(b, "OpFnRefClosure"), args: [ir::NdVar { n: c }] };
+  }
+  ir::NdVar { n: c }
+}
+
 // The capture whose value may be `v`'s store
 // among others (a join) when its record adopts it: `v` is then released by store identity
 // against that capture (loft#1721).  -1 for none.

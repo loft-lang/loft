@@ -35,6 +35,7 @@ rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-
 rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft	LOFT_NO_TUPLE_PARAM_COPY	MISS
 rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
+rules/closures/L-CapHeap/a-captured-fn-local-chosen-by-a-branch-is-compared-by-its-closure.loft	LOFT_NO_CAPTURE_STORE_CLOSURE	STATIC
 rules/closures/L-CapHeap/a-projection-bound-into-a-captured-local-is-a-copy-the-frame-releases-once.loft	LOFT_NO_CAPTURED_ELEMENT_COPY	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
