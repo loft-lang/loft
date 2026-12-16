@@ -3615,7 +3615,10 @@ impl FnWriter<'_> {
         match v.unspan() {
             Value::Call(d, _) => {
                 (*d as usize) < self.cx.data.definitions.len()
-                    && matches!(self.cx.data.def(*d).returned.base(), crate::data::Type::Void)
+                    && matches!(
+                        self.cx.data.def(*d).returned.base(),
+                        crate::data::Type::Void
+                    )
             }
             Value::If(_, t, e) => {
                 matches!(e.unspan(), Value::Null)
