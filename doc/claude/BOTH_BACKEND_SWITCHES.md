@@ -534,9 +534,11 @@ and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
 backends, parser rewrite):** a `&` element link bound by a pure projection is bound again by
 that projection after an append the view walk can follow (`scopes::link_reaim`).
 **`LOFT_NO_LINK_REAIM=1`** writes no re-bind and no fix-up, so `e = &v[1]; v += [x]; e.n = 20`
-is refused again, and so are the same link across `v.insert(0, x)` and `v.remove(0)`.  It is
-the first bisect step for a link that names the wrong element after an append, an insert or a
-removal, or a refusal across one that the rule says is followed.  Guards
+is refused again, and so are the same link across `v.insert(0, x)` and `v.remove(0)`, a link to
+a vector or text field of an element or to a text element, and every move in a loop under the
+bind.  It is the first bisect step for a link that names the wrong element after an append, an
+insert or a removal, a kept copy that took a write meant for the vector or the other way round,
+or a refusal across one that the rule says is followed.  Guards
 `loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`
 and `…/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft`.
 
