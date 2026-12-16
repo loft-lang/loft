@@ -3605,6 +3605,29 @@ impl FnWriter<'_> {
         crate::op_sets::is_release_statement(self.cx.data, v)
     }
 
+    /// Does `v` yield no value — an operator declared with none (`OpClearVector`, the release
+    /// a vector local's scope end ends with), or a guarded run of such statements and binds
+    /// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value
+    /// block's value is never one, so the releases after it may be any of these.  A user
+    /// call is answered by its declared result too; anything else is taken as a value, which
+    /// is the shape every block had before.
+    fn yields_nothing(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => {
+                (*d as usize) < self.cx.data.definitions.len()
+                    && matches!(self.cx.data.def(*d).returned, crate::data::Type::Void)
+            }
+            Value::If(_, t, e) => {
+                matches!(e.unspan(), Value::Null)
+                    && (self.yields_nothing(t) || matches!(t.unspan(), Value::Set(..)))
+            }
+            Value::Insert(items) => items.iter().all(|i| {
+                matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)
+            }),
+            _ => false,
+        }
+    }
+
     /// `ops` for their effect, returning the value a `tail_capture` names.
     fn ops_stmt(&mut self, ops: &[Value], ind: usize) -> Result<(), String> {
         let Some((at, ret)) = self.tail_capture(ops) else {
@@ -8511,7 +8534,9 @@ impl FnWriter<'_> {
         let at = ops
             .iter()
             .rposition(|o| {
-                !matches!(o.unspan(), Value::Line(_) | Value::Set(..)) && !self.is_free(o)
+                !matches!(o.unspan(), Value::Line(_) | Value::Set(..))
+                    && !self.is_free(o)
+                    && !self.yields_nothing(o)
             })
             .ok_or("a value block with no value")?;
         // The statements before the value are a statement list like any other, walked by the
