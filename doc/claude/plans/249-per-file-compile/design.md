@@ -691,6 +691,22 @@ empty cache the build is the whole run: `hex_ground`'s guide, seven units, 48 s 
   the guard switched on reuses the unit built without it; a build stopped by the bound names
   its phase.  Measured: the `hex_ground` guide cold, against the 4 s of an interpreted run.
 
+### B15 — a function's text does not depend on the order files load (M) — the lil gate
+
+A file of a `use` cycle is parsed by the first pass while the file that used it is suspended at
+that `use`, so its bodies are read before the other file has declared anything; the second
+pass has every declaration.  What the first pass made from that missing knowledge stays: a
+temp it created (`w.wstate = [for …]` with the field's type still unknown) keeps its number
+though the second pass never uses it, and a closure's record keeps the capture fields the first
+pass gave it.  So the same function compiles to different text by the order `main` names its
+`use`s, and a file built alone, its partner placed from a header before any body, gives the
+text of the other order.  Probe: `probes/use_cycle/run.sh LOFT` (two files, both orders, the C diffed: `sum_in`'s
+closure record differs; empty output once B15 holds).
+
+The invariant: the result of the second pass is a function of the program's declarations, not
+of what the first pass happened to see.  The cure is at the pass boundary: what the first pass
+made and the second did not re-make is dropped before anything is numbered or laid out.
+
 ### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
 
 The per-file table (B10d: each file's front-end and C-compile time and peak memory) names the

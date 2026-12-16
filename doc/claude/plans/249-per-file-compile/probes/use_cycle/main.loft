@@ -1,0 +1,8 @@
+use cyc_w;
+use cyc_s;
+
+fn main() {
+  w = cyc_w::make();
+  w.wstate = [1, 5, 9];
+  println("{cyc_s::fill(w, 4)} {cyc_s::sum_in(w, 2)}");
+}

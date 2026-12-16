@@ -1,0 +1,27 @@
+use cyc_w;
+
+pub fn count() -> integer {
+  3
+}
+
+pub fn fill(w: cyc_w::Writes, k: integer) -> integer {
+  if len(w.wstate) == 0 {
+    w.wstate = [for _ in 0..k { 0 }];
+  }
+  flags = [for _ in 0..k { false }];
+  len(w.wstate) + len(flags)
+}
+
+pub fn walk(xs: vector<integer>, f: fn(integer)) {
+  for x in xs { f(x); }
+}
+
+pub fn sum_in(w: cyc_w::Writes, d: integer) -> integer {
+  ok = [0];
+  walk(w.wstate, fn(n: integer) {
+    if n > d && len(w.wstate) > 0 {
+      ok[0] = ok[0]! + n;
+    }
+  });
+  ok[0]!
+}
