@@ -8404,8 +8404,7 @@ impl Data {
         why: &'static str,
     ) {
         let old = &self.definitions[into as usize];
-        let (name, source, position, made) =
-            (old.name.clone(), old.source, old.position, old.made);
+        let (name, source, position, made) = (old.name.clone(), old.source, old.position, old.made);
         let mut def = self.twin_image(of, &name, why);
         def.source = source;
         def.position = position;

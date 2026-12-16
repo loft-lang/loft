@@ -825,6 +825,7 @@ impl Parser {
         // place the callee knows it is handing back its own store, so the borrow reading is
         // now the right one for both arms.  See `formal/closures-history.md` D-clo-13, @PLN150.
         let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
+        let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep
             .as_attr_indices()
             .iter()
@@ -834,8 +835,9 @@ impl Parser {
                 Some(at) if at.hidden => false,
                 // The caller's own record — a borrow, but only where the tail READS it.
                 Some(at) if at.label() == "__closure" => place_tail,
-                // A visible parameter: the caller maps it through its own argument.
-                Some(_) => true,
+                // A visible parameter: the caller maps it through its own argument — unless
+                // the body is a value body, which answers a copy of it.
+                Some(_) => !copies,
                 // Past the attribute list: the same closure question in a grown spelling.
                 None => place_tail,
             })
@@ -844,6 +846,24 @@ impl Parser {
             return ret;
         }
         ret.with_deps(&crate::data::Deps::attrs(kept))
+    }
+
+    /// `@PLN239` P4 S7 — does `d_nr` answer, through a function value, a record the caller owns
+    /// rather than a parameter it borrows?  A value body (`Parser::fn_value_def`) and a lambda
+    /// answering a record into its return buffer do: `variants::fill_value_bodies` copies each
+    /// exit that answered a parameter.  The value's type then names no parameter, so the
+    /// caller owns and releases what it gets.  Where a lambda's exits cannot all be copied the
+    /// run time still tells a borrowed answer (`State::release_fnref_bufs`), as it does for a
+    /// call through a parameter declared `fn(P) -> P`, whose type names no parameter either.
+    pub(super) fn answers_its_buffer(&self, d_nr: u32) -> bool {
+        let def = self.data.def(d_nr);
+        if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
+            return false;
+        }
+        def.synthetic() == Some("value_body")
+            || def.name.starts_with("n___lambda")
+                && def.hidden_return_buffer_attr().is_some()
+                && matches!(def.returned().base(), Type::Reference(..))
     }
 
     /// Is this body's tail a PLACE — a slot, or a field / element / capture read out of one?
