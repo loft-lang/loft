@@ -60,7 +60,10 @@ import json
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FAULTS = [
-    ("leak", re.compile(r"store\(s\) not freed at exit|stores not freed at program exit")),
+    # A leak that grows per call and is released at exit crosses a cell's `@STORE_LIMIT`
+    # ceiling (armed below, as the suite runner arms it) before the exit report can see it.
+    ("leak", re.compile(r"store\(s\) not freed at exit|stores not freed at program exit"
+                        r"|store table exhausted")),
     # A read through a freed store: named by strict stores, or caught by the poisoned
     # record number (`LOFT_POISON` fills a freed record, so its reference reads as corrupt).
     # The strict child-record check (`Stores::ref_from_child_rec`) is the same fault reached
@@ -123,6 +126,8 @@ def matched(faults, red_kinds):
         fs.remove("wrong")
     return all(ANSWERS.get(f, set()) & rk for f in fs)
 ARMED = re.compile(r"@ARMED:(.*)")
+# A cell's `// @STORE_LIMIT: n`: the store ceiling its leak crosses (`loft-suite run` arms it).
+STORE_LIMIT = re.compile(r"^\s*//\s*@STORE_LIMIT:\s*(\d+)", re.M)
 # The checker mode: the store records (`check-records`, with the scope check).
 ORACLE = ["check-records"]
 # `--wrong`: a failed test is a run-time fault of kind `wrong`.
@@ -176,8 +181,12 @@ def run(loft, cell, switch, timeout):
     env["LOFT_FAULT_LOG"] = fault_log
     try:
         with open(cell, encoding="utf-8", errors="replace") as fh:
-            for line in ARMED.findall(fh.read()):
-                env.update(ARMED_SWITCH.findall(line))
+            src = fh.read()
+        for line in ARMED.findall(src):
+            env.update(ARMED_SWITCH.findall(line))
+        limit = STORE_LIMIT.search(src)
+        if limit:
+            env["LOFT_STORE_LIMIT"] = limit.group(1)
     except OSError:
         pass
     # `LOFT_NO_A+LOFT_NO_B`: a pairing that names two cures (`catches_records.py`) sets both.

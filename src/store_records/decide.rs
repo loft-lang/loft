@@ -321,9 +321,12 @@ impl Run<'_> {
     pub(super) fn only_call_answers(&self, st: &State, x: u16) -> bool {
         let stores = Self::stores_of(&Self::pts(st, x));
         !stores.is_empty()
-            && stores
-                .iter()
-                .all(|k| matches!(self.sites[k.site as usize].origin, Some(Origin::Call(_))))
+            && stores.iter().all(|k| {
+                matches!(
+                    self.sites[k.site as usize].origin,
+                    Some(Origin::Call(_) | Origin::ValueCall(_))
+                )
+            })
     }
 
     /// `OpRefIsNull(x)`, as (null arm, store arm).  Where `x` is null, a store `x` points

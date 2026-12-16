@@ -938,6 +938,42 @@ impl Run<'_> {
     pub(super) fn answer_with(&mut self, s: &State, pts: &Pts) {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
+        self.capture_answer(pts);
+    }
+
+    /// `@FR-H-Free`, @PLN239 P4 S7 — a lambda whose answer is a keyed collection answers a
+    /// store of its own or one of its arguments', never one its closure record holds: a call
+    /// through the value frees what it answers unless that is an argument's
+    /// (`use_analysis::value_call_witnesses`), and the closure's capture would then be freed
+    /// once there and again with the closure.  `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` stays silent.
+    fn capture_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        if !crate::parser::vectors::is_keyed(def.returned.base())
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CAPTURE_ANSWER").is_some())
+        {
+            return;
+        }
+        let Some(c) = self
+            .params
+            .iter()
+            .copied()
+            .find(|&v| def.variables.label(v) == "__closure")
+        else {
+            return;
+        };
+        if pts
+            .iter()
+            .any(|p| matches!(p, Pt::Param(i) | Pt::Slot(i, _) if *i == c))
+        {
+            let site = self.note_site();
+            self.find(
+                "wrong-end",
+                site,
+                "the lambda answers a keyed collection its closure captured: a call through the \
+                 value frees it, and the closure frees it again"
+                    .to_string(),
+            );
+        }
     }
 
     /// The stores a call's answer `x` names holds for its callee (`held_by_answer`).

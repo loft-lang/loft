@@ -70,6 +70,13 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
   record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
   one borrowing the other's store, are distinct.
+- **Call through a value, keyed** — a call through a function value whose answer is a keyed
+  collection answers a store of its own or one of its arguments' stores (@PLN239 P4 S7): a
+  caller that copies the answer and frees nothing leaves that store live at its exit, a leak.
+  The callee's half: a lambda answering a keyed collection its closure captured is a
+  `wrong-end` finding, since the caller frees the answer and the closure frees it again.
+  `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
+  is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
 - **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
   every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
   call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is

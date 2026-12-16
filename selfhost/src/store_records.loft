@@ -1141,6 +1141,7 @@ fn run_fn(
     value = ev!.val;
     r.answer = summary_join(r.answer, summary_of(r, value.pts));
     r.answer_holds = r.answer_holds || holds_own(s, value.pts);
+    capture_answer(r, value.pts);
     check_leaving(r, s, value, tail_var(body));
     hand_on(s, value);
     check_exit(r, s, "the end of the function");
@@ -1390,6 +1391,9 @@ fn site_label(r: Run, site: integer) -> text {
       }
       return "[a store the answer of `{fnm}(…)` holds{at}] ";
     }
+    if rec.origin_kind == OR_VALUE_CALL {
+      return "[the store a call through `{var_name(r, rec.origin_nr)}` answers{at}] ";
+    }
     return "";
   }
   if rec.origin_kind == OR_MINT || rec.origin_kind == OR_MINT_INTO {
@@ -1416,6 +1420,9 @@ fn site_label(r: Run, site: integer) -> text {
       "?"
     };
     return "[store #{site}, held by the answer of {fnm}] ";
+  }
+  if rec.origin_kind == OR_VALUE_CALL {
+    return "[store #{site}, answered through {var_name(r, rec.origin_nr)}] ";
   }
   ""
 }
