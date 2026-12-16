@@ -305,6 +305,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
       return ir::NdBlock { block: [bl] };
     }
+    // (A slice `match` tail none of whose captures took the buffer copied every arm into the
+    // buffer itself, `buffer_arms`: the body answers it.)
+    if rb >= 0 && match tail { NdBlock { block: vmb0 } => vmb0[0].name == "vector_match" && el_types::deps(vmb0[0].result[0] ?? ir::TyVoid).contains(rb), _ => false } {
+      bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb])];
+      return ir::NdBlock { block: [bl] };
+    }
     // The buffer renamed onto the tail local on the first pass: the body answers the vector the
     // caller handed in, and opens by clearing it.  A local bound from a call (which Rust hands
     // the buffer itself) is refused by name.
@@ -943,6 +949,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
             el_trace::retpromo(e, vars, vmd, "Bind");
           }
         }
+      } else if mcap < 0 && ba >= 0 && !(ret is TyOptional) && match tail { NdBlock { block: vmb1 } => vmb1[0].name == "vector_match", _ => false } && !el_types::deps(ret).contains(ba) {
+        // (A slice `match` tail none of whose captures takes the buffer copies every arm into
+        // the buffer itself on the second pass, `buffer_arms`: the result borrows it.)
+        e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
       }
       // `classify_vector_delivery`'s `Rename`: a tail call of a function that builds into the
       // buffer it is handed (a body, no foreign store forwarded) takes the caller's — the
