@@ -20,16 +20,8 @@ if sys.argv[1:2] in (["-h"], ["--help"]):
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import link_matrix as m
-what = sys.argv[1] if len(sys.argv) > 1 else ""
-if what == "starts":
-    m.HEAD = m.HEAD + "enum E {{ Empty, Wrap {{ n: integer, head: L? }} }}\n"
-    m.STARTS = {
-      "variant": ("wr = Wrap { n: 7, head: mk() }; ", "wr.head", "", "an `L?` field of an enum variant held in a local"),
-      "tuple":   ("t = (7, L { v: 0, next: mk() }); ", "t.1.next", "", "a child field of a record that is a tuple member"),
-      "velemq":  ("vs: vector<L?> = [mk(), null]; ", "vs[0]", "", "an element of a `vector<L?>`"),
-    }
-    m.SHOW.update({"variant": "wr.head", "tuple": "t.1.next", "velemq": "vs[0]"})
-elif what == "tree":
+def tree_variant():
+    """The six starts on a node with a SECOND child (`other`): the model carries it along."""
     m.HEAD = m.HEAD.replace("struct L {{ v: integer, next: L? }}", "struct L {{ v: integer, next: L?, other: L? }}") \
         .replace('fn show(l: L?) -> text {{ if l == null {{ return "."; }} "{{l.v}},{{show(l.next)}}" }}',
                  'fn ov(l: L?) -> text {{ if l == null {{ return ""; }} "[{{l.v}}]" }}\n'
@@ -55,11 +47,27 @@ elif what == "tree":
             xs[depth:] = [(8, ""), (9, "")]
         return f"{got} " + "".join(f"{v}{o}," for v, o in xs) + "."
     m.model = model
-elif what == "w32":
-    m.HEAD = m.HEAD.replace("struct L {{", "#width 32\nstruct L {{", 1)
-    assert "#width 32" in m.HEAD
-else:
-    print(__doc__); sys.exit(2)
-pick = m.arg(sys.argv, "--cells")
-pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
-sys.exit(m.run("--native" in sys.argv, "-v" in sys.argv, None, None, pick))
+
+def main():
+  what = sys.argv[1] if len(sys.argv) > 1 else ""
+  if what == "starts":
+      m.HEAD = m.HEAD + "enum E {{ Empty, Wrap {{ n: integer, head: L? }} }}\n"
+      m.STARTS = {
+        "variant": ("wr = Wrap { n: 7, head: mk() }; ", "wr.head", "", "an `L?` field of an enum variant held in a local"),
+        "tuple":   ("t = (7, L { v: 0, next: mk() }); ", "t.1.next", "", "a child field of a record that is a tuple member"),
+        "velemq":  ("vs: vector<L?> = [mk(), null]; ", "vs[0]", "", "an element of a `vector<L?>`"),
+      }
+      m.SHOW.update({"variant": "wr.head", "tuple": "t.1.next", "velemq": "vs[0]"})
+  elif what == "tree":
+      tree_variant()
+  elif what == "w32":
+      m.HEAD = m.HEAD.replace("struct L {{", "#width 32\nstruct L {{", 1)
+      assert "#width 32" in m.HEAD
+  else:
+      print(__doc__); sys.exit(2)
+  pick = m.arg(sys.argv, "--cells")
+  pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
+  sys.exit(m.run("--native" in sys.argv, "-v" in sys.argv, None, None, pick))
+
+if __name__ == "__main__":
+    main()

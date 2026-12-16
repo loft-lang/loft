@@ -878,8 +878,10 @@ The second and third batches (2026-12-03: three more start places, a library, a 
 
 ## What is still not crossed
 
-Of this family's list, nothing.  Not run: the two-child matrix through a library and in a
-browser.  Owed from
+Of this family's list, nothing.  The two-child matrix through a library and in a browser
+was run on 2026-12-16 at `8696417b01` (`link_matrix_cfg.py lib tree`, with and without
+`--native`, and `html tree` in headless Chromium): 600 of 600 cells right in each, as in one
+file.  Owed from
 P0 as before: the rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes
 and are the gathering stream's.
 
