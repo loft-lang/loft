@@ -1326,6 +1326,15 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         return ex(wt!, ir::TyVoid);
       }
     }
+    // A plain enum into its `τ?` field or element is written as its byte, a `null` as the
+    // enum's own null byte (`OpConvEnumFromNull`, `@FR-L-Null`).
+    if op == "=" && el_convert::plain_enum(pb) && (x.tp is TyNull || (el_convert::plain_enum(el_types::base(x.tp)) && type_def_nr(e, el_types::base(x.tp)) == type_def_nr(e, pb))) && (field_place || elem_nullable) {
+      enl = if x.tp is TyNull { el_convert::null_of(e, pb) } else { x.code };
+      we = if enl == null { null } else { place_write(e, rd_place, enl!) };
+      if we != null {
+        return ex(we!, ir::TyVoid);
+      }
+    }
     // `@FR-L-Null` on a nullable FIELD: a struct enum's absence is tag 0 at the field
     // (`OpSetInt4(owner, pos, 0)`); a vector's is its header `-1`, the elements released first
     // (`OpClearVector`).  (A variant literal into such a field — built in place on Rust's first

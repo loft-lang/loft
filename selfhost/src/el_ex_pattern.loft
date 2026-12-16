@@ -865,7 +865,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   }
   // The arm that wins advances the cursor past the run and its tail.
   if len(cur) > 0 {
-    binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end })];
+    binds += el_ex_match::cursor_advance(e, cur, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end });
   }
   el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
@@ -1054,6 +1054,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   if e.first_pass && pd > 0 && el::def(e, pd).def_type == el::DT_UNKNOWN {
     match e.p.nodes[pn] {
       PWild => { return r; },
+      PNull => { return r; },
       PName { name, member, fields: _ } => {
         if (if member == "" { name } else { member }) != el::def(e, pd).name {
           el::refuse(e, "a struct pattern of another type than the subject");
@@ -1069,6 +1070,9 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   }
   match e.p.nodes[pn] {
     PWild => {},
+    // `@FR-N-Match`: a nullable record subject's `null` arm asks its store pointer
+    // (`OpRefIsNull`) and names no field.
+    PNull => { r.conds += [el::cl(e, "OpRefIsNull", [x.code])]; },
     PName { name, member, fields } => {
       if !struct_pattern_names(e, pd, name, member) {
         return null;
