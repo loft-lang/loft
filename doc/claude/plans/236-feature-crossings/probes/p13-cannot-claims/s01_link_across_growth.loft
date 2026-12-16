@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DATA.md § Write `&`: "growing it" ends a place and the program is refused.  STALE.
+// A link follows its element (@PLN236 C13, @C191): the write lands.
+struct P { n: integer }
+fn main() { v = [P { n: 1 }, P { n: 2 }, P { n: 3 }]; c = &v[0]; v += [P { n: 9 }]; c.n = 5; println("{v[0].n} {len(v)}"); }
+// EXPECT: 5 4

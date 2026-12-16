@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: `&` on one side only of `==` is refused.  HOLDS.
+struct P { n: integer }
+fn main() { a = P { n: 1 }; b = P { n: 1 }; println("{&a == b}"); }
+// EXPECT: error: `&` on one side of `==` asks nothing
