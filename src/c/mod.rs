@@ -2110,10 +2110,13 @@ impl Cx<'_> {
         }
         // @PLN249 B10 — in a per-file build a function another file can call may be called
         // from that file's loops, which a unit built apart cannot see: it is taken as reached
-        // from one, so a function's storage class is a fact of its own file.
+        // from one, so a function's storage class is a fact of its own file.  So is a copy
+        // (`split_file`): every unit that calls it holds one, and which other file's loop calls
+        // it is no fact of the unit that holds the copy.
         if self.data.per_file {
             for d in 0..self.data.definitions() {
-                if self.data.callable_elsewhere(d) {
+                let def = self.data.def(d);
+                if self.data.callable_elsewhere(d) || def.is_stdlib() || def.is_instance() {
                     if cands.contains(&d) {
                         hot.insert(d);
                     }
