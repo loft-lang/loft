@@ -1,0 +1,14 @@
+diff --git a/src/parser/walk_replace_args.rs b/src/parser/walk_replace_args.rs
+index 939b98740c..d13571e665 100644
+--- a/src/parser/walk_replace_args.rs
++++ b/src/parser/walk_replace_args.rs
+@@ -56,7 +56,8 @@ fn local_binds(code: &Value, vars: &Function, parser: &Parser) -> HashMap<u16, V
+             && (matches!(vars.tp(*lhs).base(), Type::RefVar(_))
+                 || vars.is_amp_link(*lhs)
+                 || vars.is_amp_container_link(*lhs)
+-                || vars.is_place_argument_link(*lhs))
++                || vars.is_place_argument_link(*lhs)
++                || !vars.tp(*lhs).depend().is_empty())
+             && !matches!(rhs.unspan(), Value::Null)
+             && !is_walk_copy(rhs, vars)
+             && let Some(target) = parser.replace_place_of(rhs)
