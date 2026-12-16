@@ -869,7 +869,14 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         &name,
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
-    let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    copy_body(data, v, mask);
+    v
+}
+
+/// Rewrite `v`'s body so each exit answering a parameter in `mask` as itself answers a copy
+/// of it in the return buffer, and its return names those parameters no more.
+fn copy_body(data: &mut Data, v: u32, mask: u64) {
+    let w = retbuf_var(data, v).expect("a copy body answers in its return buffer");
     let masked = masked_params(data, v, mask);
     // `@FR-O-Move`: a struct-enum answer is a record too, so an exit answering a view of a
     // copied parameter (`return c.shape`) is copied as a record answer's is; left as it was,
@@ -957,7 +964,69 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     }
     def.code = code;
     def.returned = new_returned;
-    v
+}
+
+/// `@PLN239` P4 S7 — give each value body the parser named (`Parser::fn_value_def`) its
+/// origin's body, every exit that answered a parameter answering a copy of it in the return
+/// buffer instead (P4 S5's copy body).  A call through a function value then gets an answer
+/// its caller owns.  A body whose exits cannot all be copied keeps its origin's body
+/// unchanged, as the function value called before; `LOFT_VALUE_BODY=report` names each body
+/// and its answer.  Runs on the parser's final bodies, before any rewrite of the scope pass.
+pub fn fill_value_bodies(data: &mut Data) {
+    let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
+    for (t, of) in std::mem::take(&mut data.value_bodies) {
+        if data.def(t).variables.done || data.def(of).variables.done {
+            continue;
+        }
+        data.refill_ir_twin(
+            of,
+            t,
+            crate::twins::Assumption::Variant("value body"),
+            "a function value answers in its return buffer (@PLN239 P4 S7)",
+        );
+        let mask = value_mask(data, t);
+        if let Ok(mask) = mask {
+            copy_body(data, t, mask);
+        }
+        if report {
+            eprintln!(
+                "value body {}: {}",
+                data.def(of).name,
+                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+            );
+        }
+    }
+}
+
+/// The parameters `f`'s return names, as the mask of a copy body that copies every exit
+/// answering one of them — or why such a body cannot be made.
+fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
+    if crate::keys::copy_variant_off() {
+        return Err("LOFT_NO_COPY_VARIANT");
+    }
+    if retbuf_var(data, f).is_none() {
+        return Err("no return buffer");
+    }
+    let attrs = data.def(f).attributes();
+    let mut mask = 0u64;
+    for d in data.def(f).returned().depend() {
+        if d == u16::MAX || attrs.get(usize::from(d)).is_none_or(|a| a.hidden) {
+            continue;
+        }
+        if d >= 64 || copied_record(&attrs[usize::from(d)].typedef).is_none() {
+            return Err("the answered parameter is not a record");
+        }
+        mask |= 1u64 << d;
+    }
+    if mask == 0 {
+        return Err("the return names no parameter");
+    }
+    for i in 0..64 {
+        if mask & (1u64 << i) != 0 {
+            answers_params_whole(data, f, i, mask, true)?;
+        }
+    }
+    Ok(mask)
 }
 
 /// The variable of `f`'s hidden return buffer, when it has one.

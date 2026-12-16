@@ -1835,6 +1835,13 @@ fn kept_deps(t: ir::TypeT, mask: integer) -> ir::TypeT {
 // exit answering one of them answers a copy of it in the return buffer.
 fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> integer {
   v = add_twin(b, g, "{def_name(b, g)}@cp{mask}", "a parameter answered by a copy (@PLN239 P4 S5)");
+  copy_body(b, v, mask);
+  v
+}
+
+// `v`'s body rewritten so each exit answering a parameter in `mask` as itself answers a copy of
+// it in the return buffer, and its return names those parameters no more.
+fn copy_body(b: ir::Bundle, v: integer, mask: integer) {
   w = retbuf_var(b, v);
   masked = masked_params(b, v, mask);
   vars = b.data.definitions[v]!.variables;
@@ -1891,7 +1898,102 @@ fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> inte
   }
   b.data.definitions[v].code = [code];
   b.data.definitions[v].returned = [new_returned];
-  v
+}
+
+// ---- S7: the value bodies ------------------------------------------------------------------
+
+const VALUE_BODY = "value_body";
+const VALUE_BODY_PREFIX = "__vb_";
+
+// `@PLN239` P4 S7 — each value body the parser named (`__vb_<origin>`, synthetic `value_body`)
+// is given its origin's body, every exit that answered a parameter answering a copy of it in
+// the return buffer.  A body whose exits cannot all be copied keeps its origin's body.  The
+// image carries no list of them, so the name is what finds the origin.
+// `LOFT_VALUE_BODY=report` prints the line Rust prints per body.
+pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
+  ops = own::ops_of(b);
+  rep = (env_variable("LOFT_VALUE_BODY") ?? "") == "report";
+  for t in from..len(b.data.definitions) {
+    name = b.data.definitions[t]!.name;
+    if b.data.definitions[t]!.synthetic != VALUE_BODY || !name.starts_with(VALUE_BODY_PREFIX) {
+      continue;
+    }
+    of = scope_fn::def_nr(b, name[len(VALUE_BODY_PREFIX)..]);
+    if of < from {
+      continue;
+    }
+    refill_twin(b, of, t, "a function value answers in its return buffer (@PLN239 P4 S7)");
+    why = value_mask_why(b, ops, t);
+    if why == "" {
+      copy_body(b, t, value_mask(b, t));
+    }
+    if rep {
+      answer = if why == "" { "copies @cp{value_mask(b, t)}" } else { "kept, {why}" };
+      eprintln("value body {def_name(b, of)}: {answer}");
+    }
+  }
+}
+
+// Give definition `t` a copy of `g`'s, as `add_twin` makes a new one; `t` keeps its name, file
+// and position.  The position is rebuilt from its fields: a record field read into a local is
+// a view of it, which the copy below would overwrite.
+fn refill_twin(b: ir::Bundle, g: integer, t: integer, why: text) {
+  name = b.data.definitions[t]!.name;
+  source = b.data.definitions[t]!.source;
+  at = b.data.definitions[t]!.position;
+  position = ir::Position { file: at.file, line: at.line, pos: at.pos };
+  b.data.definitions[t] = b.data.definitions[g]!;
+  b.data.definitions[t].name = name;
+  b.data.definitions[t].variables.name = name;
+  b.data.definitions[t].source = source;
+  b.data.definitions[t].position = position;
+  b.data.definitions[t].parent = 4294967295;
+  b.data.definitions[t].pub_visible = false;
+  b.data.definitions[t].synthetic = why;
+}
+
+// The visible parameters `g`'s return names, as a mask.
+fn value_mask(b: ir::Bundle, g: integer) -> integer {
+  attrs = b.data.definitions[g]!.attributes;
+  mask = 0;
+  for d in depend(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    if d != NONE && d < len(attrs) && !attrs[d]!.hidden && d <= MAX_BIT {
+      mask = mask | bit(d);
+    }
+  }
+  mask
+}
+
+// Why `g` cannot be given a copy body over the parameters its return names; "" when it can.
+fn value_mask_why(b: ir::Bundle, ops: own::Ops, g: integer) -> text {
+  if copy_variant_off() {
+    return "LOFT_NO_COPY_VARIANT";
+  }
+  if retbuf_var(b, g) < 0 {
+    return "no return buffer";
+  }
+  attrs = b.data.definitions[g]!.attributes;
+  for d in depend(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    if d == NONE || d >= len(attrs) || attrs[d]!.hidden {
+      continue;
+    }
+    if d > MAX_BIT || copied_record(attrs[d]!.typedef[0] ?? ir::TyVoid) < 0 {
+      return "the answered parameter is not a record";
+    }
+  }
+  mask = value_mask(b, g);
+  if mask == 0 {
+    return "the return names no parameter";
+  }
+  for a in attrs {
+    if has_bit(mask, a#index) {
+      why = answers_params_whole(b, ops, g, a#index, mask, true);
+      if why != "" {
+        return why;
+      }
+    }
+  }
+  ""
 }
 
 // ---- S4: the moved variant -----------------------------------------------------------------

@@ -6681,6 +6681,11 @@ pub struct Data {
     /// their origin definitions.  A twin runs its origin's code, so parse-time designations
     /// (sandbox profiles, loft#2158) carry over through [`crate::twins::Twins::origin_of`].
     pub twins: crate::twins::Twins,
+    /// `@PLN239` P4 S7 — the value bodies the parser named (`Parser::fn_value_def`): each a
+    /// definition that, for now, calls its origin, paired with that origin.  Drained before
+    /// the scope pass ([`crate::variants::fill_value_bodies`]), which gives each the origin's
+    /// body with every exit answering in the return buffer.
+    pub value_bodies: Vec<(u32, u32)>,
     /// Current source file
     pub source: u16,
     /// @PLN101 — struct def_nrs declared `value struct`: a value (copy) type stored inline
@@ -7675,6 +7680,7 @@ impl Data {
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
             twins: crate::twins::Twins::default(),
+            value_bodies: Vec::new(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             stored_ref_targets: HashSet::new(),
@@ -8466,13 +8472,45 @@ impl Data {
         why: &'static str,
     ) -> u32 {
         let rec = self.definitions();
-        let mut def = self.definitions[of as usize].clone();
+        let def = self.twin_image(of, name, why);
         let key = made_key(name, def.made);
         assert!(
             !self.def_names.contains(&key, def.source),
             "Dual definition of {name}"
         );
         self.def_names.insert(&key, def.source, rec);
+        self.definitions.push(def);
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
+        rec
+    }
+
+    /// Give the definition `into`, which a pass named before `of` had its final body, a copy
+    /// of `of`'s IR, as [`Self::add_ir_twin`] gives a new one.  `into` keeps the name, file and
+    /// position it was declared with, so every lookup that found it still does.
+    pub fn refill_ir_twin(
+        &mut self,
+        of: u32,
+        into: u32,
+        assumption: crate::twins::Assumption,
+        why: &'static str,
+    ) {
+        let old = &self.definitions[into as usize];
+        let (name, source, position, made) =
+            (old.name.clone(), old.source, old.position, old.made);
+        let mut def = self.twin_image(of, &name, why);
+        def.source = source;
+        def.position = position;
+        def.made = made;
+        self.definitions[into as usize] = def;
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), into);
+    }
+
+    /// `of`'s definition, renamed `name` and detached from where `of` sits: no parent or
+    /// children, no compiled code, not public.
+    fn twin_image(&self, of: u32, name: &str, why: &'static str) -> Definition {
+        let mut def = self.definitions[of as usize].clone();
         def.name = name.to_string();
         def.variables.name = name.to_string();
         def.parent = u32::MAX;
@@ -8482,10 +8520,7 @@ impl Data {
         def.code_length = 0;
         def.pub_visible = false;
         def.synthetic = Some(why);
-        self.definitions.push(def);
-        self.twins
-            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
-        rec
+        def
     }
 
     /// Mark a definition as synthesised by the compiler with a

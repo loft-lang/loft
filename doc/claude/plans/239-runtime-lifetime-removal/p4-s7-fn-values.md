@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: design, not built.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built; steps 2–4 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -59,6 +59,18 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    twin for a value of a place-returning function (`__pv_<name>`); the copy body is a second
    twin kind there.  `copy_variant` runs on the IR after parsing, so the parser names the
    twin and the variant pass gives it its body.
+   *Record (2026-12-16) — built.*  The parser names `__vb_<name>` (a body calling the origin)
+   for a function that is not a lambda, has no `&` parameter, was not compiled by another
+   load, and answers a record whose deps name a visible parameter;
+   `variants::fill_value_bodies` refills it with the origin's body and `copy_body` before the
+   scope pass (`LOFT_NO_VALUE_BODY=1` names none; `LOFT_VALUE_BODY=report` prints each).  The
+   port mirrors it in `scope_variants::fill_value_bodies`, finding the origin by the name.
+   The runtime half (M11) still stands: the caller copies the answer from its own buffer.
+   Measured: the language suite on both backends (4684 runs), the scope gate on the 25
+   programs with a borrowing value (no new difference against the switch off), lil_check on
+   those programs and on the cell `F-Return/a-function-value-that-answers-its-parameter-…`.
+   Lambdas are left to step 2: their body is only called through a value, so it is rewritten
+   in place rather than twinned.
 2. **Minting exits build into the buffer.**  In a value body, a call whose answer reaches an
    exit is handed `__retbuf` as its buffer (the rebind-as-buffer pass, `@FR-O-Buffer`), and a
    choice arm's temp is the buffer.  An exit that still answers another store after this

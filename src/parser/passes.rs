@@ -1746,12 +1746,16 @@ impl Parser {
                     || label.starts_with("__par_nullable_w_")
                     || label.starts_with("__par_linked_w_")
                     || label.starts_with("__par_narrow_w_"));
-            // The ninth: a function VALUE's twin of an out-of-line place return
-            // (`Parser::fn_value_def`, `__pv_<fn>`) — pass-2-only by design: whether the callee
-            // hands back a child's slot is decided where its body is parsed, which pass 1 may
-            // not have reached at the value's site.  Name-keyed, idempotent, at the end.
+            // The ninth: a function VALUE's twin (`Parser::fn_value_def`) — of an out-of-line
+            // place return (`__pv_<fn>`), or the value body of a borrowing return (`__vb_<fn>`).
+            // Pass-2-only by design: whether the callee hands back a child's slot, or borrows a
+            // parameter, is decided where its body is parsed, which pass 1 may not have reached
+            // at the value's site.  Name-keyed, idempotent, at the end.
             let lazy_place_value_twin = matches!(dt, DefType::Function)
-                && self.data.def(d as u32).synthetic() == Some("place_value_twin");
+                && matches!(
+                    self.data.def(d as u32).synthetic(),
+                    Some("place_value_twin" | "value_body")
+                );
             // The tenth: the tagged `__nullable<τ>` of a struct INSTANCE (and its variants) —
             // minted where the instance's `τ?` fields are laid out (`@C182`: a recursive
             // instance links one), which is pass 2 for an instance that is itself lazy.
