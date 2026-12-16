@@ -851,7 +851,7 @@ browser, and 200 of 200 matrix cells — **and break at every root a walk starts
 variable, a holder's field, a keyed element's field, 171 of 400 cells.
 
 **A second batch** ran the list the first did not cross
-([p3-field-links.md § The second batch](p3-field-links.md#the-second-batch-the-list-the-first-did-not-cross-2026-12-03)):
+([p3-field-links-history.md § The second batch](p3-field-links-history.md#the-second-batch-the-list-the-first-did-not-cross-2026-12-03)):
 three more start places (300 cells, 139 not ok, both backends alike), a two-child node and
 a `#width 32` file (the same 171 cells each, on both backends), `par`, a generator, an `index` collection,
 an enum's variants, and the hand probes on `main`'s three configurations.  It raised no
@@ -859,7 +859,7 @@ new design question; it found one defect (P3-D17) and showed four recorded class
 reaching further (P3-X1).
 
 **A third batch** closed the list
-([p3-field-links.md § The third batch](p3-field-links.md#the-third-batch-a-library-a-browser-and-what-par-workers-share-2026-12-03)):
+([p3-field-links-history.md § The third batch](p3-field-links-history.md#the-third-batch-a-library-a-browser-and-what-par-workers-share-2026-12-03)):
 the matrix through a library and in a browser (the same cells as in one file), and a link
 under `par` into what the workers share (25 programs).  No new design question; two
 defects that are not in the link itself (P3-D18, P3-D19) and one more reach of C18

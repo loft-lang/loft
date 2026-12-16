@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — D21's control — the same replacement in a callee, through the parameter the walk reads.
+// EXPECT: 60 9
+struct R { items: vector<integer>, n: integer }
+struct Hold { r: R }
+fn f(h: Hold) -> integer {
+  t = 0;
+  for x in h.r.items { if t == 0 { h.r = R { items: [7], n: 9 }; } t += x; }
+  t
+}
+fn main() {
+  h = Hold { r: R { items: [10, 20, 30], n: 2 } };
+  print("{f(h)} {h.r.n}");
+}
