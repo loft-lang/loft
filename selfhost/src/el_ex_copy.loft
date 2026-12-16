@@ -1432,7 +1432,18 @@ pub fn match_tail_capture(vars: el_vars::Vars, n: ir::Node) -> integer {
 fn first_arm_var(vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdIf { cond: _, t, f: _ } => first_arm_var(vars, el_ir::unspan(t)),
-    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { first_arm_var(vars, el_ir::unspan(block[0].operators[-1])) },
+    NdBlock { block } => {
+      if len(block[0].operators) == 0 {
+        return -1;
+      }
+      fv = first_arm_var(vars, el_ir::unspan(block[0].operators[-1]));
+      // (A capture of the whole subject, `whole => whole`, is a second name for it, no store
+      // of its own: the buffer is not renamed onto it.)
+      for fo in block[0].operators {
+        match el_ir::unspan(fo) { NdSet { var: fsv, inner: fsi } => { if fsv == fv && el_ir::unspan(fsi) is NdVar { return -1; } }, _ => {} }
+      }
+      fv
+    },
     NdVar { n: v } => if el_vars::name_of(vars, v).contains("#") { v } else { -1 },
     _ => -1
   }
