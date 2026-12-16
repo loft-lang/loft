@@ -422,9 +422,8 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   an append made inline by a statement that does not name the link, a
                   loop's appends included; an integer index written after the bind is
                   read from a copy taken at the bind.  A REMOVAL by position made by a
-                  statement of its own in the bind's block — or in an arm of an `if`
-                  or a block of its own under it, which runs at most once each time
-                  the bind runs; never in a loop under it — from the vector the link
+                  statement of its own in the bind's block — or in an arm of an `if`,
+                  a block of its own or a loop under it — from the vector the link
                   names an element of, a record field of one at a constant position,
                   or a vector or text field of the element itself, is honoured too:
                   the compiler moves the link's position beside it, and where it
@@ -440,8 +439,13 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   position made the same way is honoured likewise: the compiler moves
                   the link's position one up where the insert lay at or before it, and
                   an insert outside the vector, which inserts nothing, moves nothing.
-                  The link's bind ends at the removal or the insert, and after an `if`
-                  where one arm moved.  A link bound by a LITERAL KEY follows an add to
+                  Every such move after the bind is followed, two in a row and a loop's
+                  every turn alike: the position, and whether the link's element is
+                  gone, are one state the compiler writes beside the bind and moves at
+                  each move, and once the element is gone the link stays on its copy.
+                  The constant positions that let a droppable's link follow are those
+                  of the first move made once after the bind.  A GROWTH after a
+                  followed move keeps the refusal.  A link bound by a LITERAL KEY follows an add to
                   its keyed collection likewise, bound again once the add is filed,
                   where the add writes a key literal other than the link's; an add
                   under the link's own key replaces its element and stays refused.
