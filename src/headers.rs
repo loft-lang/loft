@@ -2110,6 +2110,7 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
 
 /// Can another file reach a declaration of `source`?  The program's own file with `main` and
 /// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
+#[cfg(feature = "mmap")]
 fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
     source != crate::data::MAIN_SOURCE
         || (0..data.definitions())

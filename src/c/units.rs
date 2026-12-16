@@ -687,6 +687,33 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     into_units_exporting(unit, runtime_end, &HashSet::new())
 }
 
+/// The prototypes of the units' functions, by name, taken out of the head `past_runtime`, and
+/// what remains of it: each unit gets the prototypes its body names, so a unit's text changes
+/// only with what it calls.  One the head's own code names (a table naming a function) is put
+/// back by the caller, for every unit.
+fn take_prototypes<V>(
+    past_runtime: &str,
+    definer: &HashMap<String, V>,
+) -> (Vec<(String, String)>, String) {
+    let mut moved: Vec<(String, String)> = Vec::new();
+    let mut kept = String::with_capacity(past_runtime.len());
+    for line in past_runtime.split_inclusive('\n') {
+        let bare = without_storage(line);
+        let proto = !is_definition(bare)
+            && bare.trim_end().ends_with(';')
+            && function_name(bare).is_some_and(|n| definer.contains_key(n));
+        if proto {
+            moved.push((
+                function_name(bare).unwrap_or_default().to_string(),
+                line.to_string(),
+            ));
+        } else {
+            kept.push_str(line);
+        }
+    }
+    (moved, kept)
+}
+
 /// [`into_units`], with the functions named in `called_elsewhere` given external linkage
 /// whether or not another unit here names them: a per-file build's unit is called from units
 /// other builds write (@PLN249 B10a).
@@ -710,31 +737,13 @@ pub(crate) fn into_units_exporting(
         .enumerate()
         .flat_map(|(i, c)| c.defines.iter().map(move |n| (n.as_str(), i)))
         .collect();
-    let held: Vec<String> = bodies
+    let with_copies: Vec<String> = bodies
         .iter()
         .map(|b| format!("{b}{}", copies_for(b, &copies, &by_name)))
         .collect();
     let runtime_at = head.find(runtime_end).map_or(0, |a| a + runtime_end.len());
     let (hot, cold, callbacks) = split_runtime(&head[..runtime_at]);
-    // The prototypes of the units' functions leave the head: each unit gets those its body names,
-    // so a unit's text changes only with what it calls.  One the head's own code names (a table
-    // naming a function) stays in the head, for every unit.
-    let mut moved: Vec<(String, String)> = Vec::new();
-    let mut kept = String::with_capacity(head.len() - runtime_at);
-    for line in head[runtime_at..].split_inclusive('\n') {
-        let bare = without_storage(line);
-        let proto = !is_definition(bare)
-            && bare.trim_end().ends_with(';')
-            && function_name(bare).is_some_and(|n| definer.contains_key(n));
-        if proto {
-            moved.push((
-                function_name(bare).unwrap_or_default().to_string(),
-                line.to_string(),
-            ));
-        } else {
-            kept.push_str(line);
-        }
-    }
+    let (mut moved, kept) = take_prototypes(&head[runtime_at..], &definer);
     // A callback the head defines (`loft_init`) is called by the cold runtime: its definition is
     // the shared unit's, with external linkage, and every other unit gets its prototype.
     let (mut kept, called_back) = take_callbacks(&kept, &callbacks);
@@ -753,7 +762,7 @@ pub(crate) fn into_units_exporting(
     // A function needs external linkage only when something outside its own unit names it: the
     // head, or another unit.  Every other keeps its storage, so the C compiler still inlines it
     // and drops what nothing calls, as in the one-unit build.
-    let held_refs: Vec<&String> = held.iter().collect();
+    let held_refs: Vec<&String> = with_copies.iter().collect();
     let mut exported = exported_fns(&held_refs, &definer, &head_names, &callbacks);
     exported.extend(
         called_elsewhere
@@ -815,10 +824,10 @@ pub(crate) fn into_units_exporting(
         out.push_str(&protos);
         out.push_str(&body);
     };
-    put("shared", &format!("{called_back}{}", held[0]), true);
+    put("shared", &format!("{called_back}{}", with_copies[0]), true);
     // A file's unit is named by its file, so a build that reaches fewer files (one placed from
     // headers, @PLN249 B8) names the units it shares with a whole build alike.
-    for (file, body) in files.keys().zip(&held[1..]) {
+    for (file, body) in files.keys().zip(&with_copies[1..]) {
         put(&format!("file {file}"), body, false);
     }
     // The cold runtime, alone: it names nothing the program wrote.

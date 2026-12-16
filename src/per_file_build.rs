@@ -162,35 +162,7 @@ pub(crate) fn prepare(
         .filter(|&i| !fresh(&hdr, &libs[i]))
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
-    let mut level_of: Vec<usize> = vec![0; groups.len()];
-    let group_of: HashMap<usize, usize> = groups
-        .iter()
-        .enumerate()
-        .flat_map(|(g, m)| m.iter().map(move |&i| (i, g)))
-        .collect();
-    let index: HashMap<&str, usize> = libs
-        .iter()
-        .enumerate()
-        .map(|(i, l)| (l.path.as_str(), i))
-        .collect();
-    let deps = |i: usize| -> Vec<usize> {
-        libs[i].keys.as_ref().map_or_else(Vec::new, |k| {
-            k.uses
-                .iter()
-                .filter_map(|(_, p)| index.get(p.as_str()).copied())
-                .collect()
-        })
-    };
-    for (g, members) in groups.iter().enumerate() {
-        for &i in members {
-            for d in deps(i) {
-                let dg = group_of[&d];
-                if dg != g {
-                    level_of[g] = level_of[g].max(level_of[dg] + 1);
-                }
-            }
-        }
-    }
+    let level_of = levels_of(&libs, &groups);
     let levels = level_of.iter().copied().max().map_or(0, |m| m + 1);
     for level in 0..levels {
         let jobs: Vec<usize> = (0..groups.len())
@@ -218,30 +190,7 @@ pub(crate) fn prepare(
                 remove_header(&hdr, &libs[i].label);
             }
         }
-        let width = crate::c_driver::units_jobs().max(1);
-        for batch in jobs.chunks(width) {
-            let results: Vec<Result<(), String>> = std::thread::scope(|s| {
-                let handles: Vec<_> = batch
-                    .iter()
-                    .map(|&g| {
-                        let members: Vec<&Lib> = groups[g].iter().map(|&i| &libs[i]).collect();
-                        let prepared = &prepared;
-                        s.spawn(move || run_job(prepared, abs_file, lib_flags, g, &members))
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| {
-                        h.join()
-                            .unwrap_or_else(|_| Err("a build thread panicked".into()))
-                    })
-                    .collect()
-            });
-            for r in results {
-                r?;
-            }
-            prepared.front_ends += batch.len();
-        }
+        prepared.front_ends += run_level(&prepared, abs_file, lib_flags, &groups, &libs, &jobs)?;
         // A header whose `@api` moved rebuilds the files that use it.
         for (&i, old) in &before {
             let label = libs[i].label.clone();
@@ -271,6 +220,78 @@ pub(crate) fn prepare(
 /// (NATIVE.md § The per-file build).
 pub(crate) fn trace() -> bool {
     std::env::var_os("LOFT_TRACE_PER_FILE").is_some()
+}
+
+/// The level of each group of [`ordered_groups`]: one past the highest level of a group it uses,
+/// so the groups of one level use none of each other and are built side by side.
+fn levels_of(libs: &[Lib], groups: &[Vec<usize>]) -> Vec<usize> {
+    let mut level_of: Vec<usize> = vec![0; groups.len()];
+    let group_of: HashMap<usize, usize> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(g, m)| m.iter().map(move |&i| (i, g)))
+        .collect();
+    let index: HashMap<&str, usize> = libs
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.path.as_str(), i))
+        .collect();
+    let deps = |i: usize| -> Vec<usize> {
+        libs[i].keys.as_ref().map_or_else(Vec::new, |k| {
+            k.uses
+                .iter()
+                .filter_map(|(_, p)| index.get(p.as_str()).copied())
+                .collect()
+        })
+    };
+    for (g, members) in groups.iter().enumerate() {
+        for &i in members {
+            for d in deps(i) {
+                let dg = group_of[&d];
+                if dg != g {
+                    level_of[g] = level_of[g].max(level_of[dg] + 1);
+                }
+            }
+        }
+    }
+    level_of
+}
+
+/// Build the groups `jobs` of one level, `LOFT_C_UNITS_JOBS` processes at a time; how many ran.
+///
+/// # Errors
+/// The first group that does not compile: its process's diagnostics.
+fn run_level(
+    prepared: &Prepared,
+    abs_file: &str,
+    lib_flags: &[String],
+    groups: &[Vec<usize>],
+    libs: &[Lib],
+    jobs: &[usize],
+) -> Result<usize, String> {
+    let width = crate::c_driver::units_jobs().max(1);
+    for batch in jobs.chunks(width) {
+        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|&g| {
+                    let members: Vec<&Lib> = groups[g].iter().map(|&i| &libs[i]).collect();
+                    s.spawn(move || run_job(prepared, abs_file, lib_flags, g, &members))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err("a build thread panicked".into()))
+                })
+                .collect()
+        });
+        for r in results {
+            r?;
+        }
+    }
+    Ok(jobs.len())
 }
 
 fn with_ext(p: &Path, ext: &str) -> PathBuf {

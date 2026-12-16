@@ -661,7 +661,12 @@ pub(super) fn dead_at_facts(
                     ) else {
                         return true;
                     };
-                    crate::opt::hoist::type_reaches(data, holder, rec, &mut Default::default())
+                    crate::opt::hoist::type_reaches(
+                        data,
+                        holder,
+                        rec,
+                        &mut std::collections::HashSet::default(),
+                    )
                 })
                 .collect();
             let found = dead_params(

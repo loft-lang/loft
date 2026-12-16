@@ -518,6 +518,53 @@ fn captured_param_viewed_by(
     None
 }
 
+/// The taint `callee_def` starts with when called with `args` from `current_fn` under `taint`:
+/// each parameter that may alias a store an argument tainted, as a bit of the write mask and of
+/// the closure mask.
+fn callee_taint(
+    callee_def: &crate::data::Definition,
+    args: &[Value],
+    data: &Data,
+    current_fn: u32,
+    taint: (u64, u64),
+    links: &RefVarLinks,
+) -> (u64, u64) {
+    let (write_taint, closure_taint) = taint;
+    if current_fn != u32::MAX
+        && (current_fn as usize) < data.definitions.len()
+        && !callee_def.attributes.is_empty()
+    {
+        let from_def = &data.definitions[current_fn as usize];
+        let mut w_mask = 0u64;
+        let mut c_mask = 0u64;
+        for (i, attr) in callee_def.attributes.iter().enumerate() {
+            if !attr.hidden
+                && !attr.label().starts_with("__")
+                && param_can_alias_store(&attr.typedef)
+            {
+                if args
+                    .get(i)
+                    .is_some_and(|a| arg_may_alias_tainted(a, from_def, links, data, write_taint))
+                {
+                    w_mask |= 1u64 << i.min(63);
+                }
+                if args
+                    .get(i)
+                    .is_some_and(|a| arg_may_alias_tainted(a, from_def, links, data, closure_taint))
+                {
+                    c_mask |= 1u64 << i.min(63);
+                }
+            }
+        }
+        (w_mask, c_mask)
+    } else if args.is_empty() && callee_def.attributes.is_empty() {
+        // Synthetic test definitions without attributes inherit the caller's taint.
+        taint
+    } else {
+        (0, 0)
+    }
+}
+
 fn call_deep_parent_write(
     callee: u32,
     args: &[Value],
@@ -527,7 +574,7 @@ fn call_deep_parent_write(
     links: &RefVarLinks,
     visited: &mut DeepWalk,
 ) -> Option<String> {
-    let (write_taint, closure_taint) = taint;
+    let (write_taint, _) = taint;
     if callee == u32::MAX || (callee as usize) >= data.definitions.len() {
         return None;
     }
@@ -568,37 +615,7 @@ fn call_deep_parent_write(
             if placed.is_none() && matches!(callee_def.code, Value::Null) {
                 None
             } else {
-                let next_taint = if current_fn != u32::MAX
-                    && (current_fn as usize) < data.definitions.len()
-                    && !callee_def.attributes.is_empty()
-                {
-                    let from_def = &data.definitions[current_fn as usize];
-                    let mut w_mask = 0u64;
-                    let mut c_mask = 0u64;
-                    for (i, attr) in callee_def.attributes.iter().enumerate() {
-                        if !attr.hidden
-                            && !attr.label().starts_with("__")
-                            && param_can_alias_store(&attr.typedef)
-                        {
-                            if args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, from_def, links, data, write_taint)
-                            }) {
-                                w_mask |= 1u64 << i.min(63);
-                            }
-                            if args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, from_def, links, data, closure_taint)
-                            }) {
-                                c_mask |= 1u64 << i.min(63);
-                            }
-                        }
-                    }
-                    (w_mask, c_mask)
-                } else if args.is_empty() && callee_def.attributes.is_empty() {
-                    // Synthetic test definitions without attributes inherit the caller's taint.
-                    taint
-                } else {
-                    (0, 0)
-                };
+                let next_taint = callee_taint(callee_def, args, data, current_fn, taint, links);
                 let key = (callee, next_taint.0, next_taint.1);
                 if visited.reaches_none.contains(&key) {
                     None

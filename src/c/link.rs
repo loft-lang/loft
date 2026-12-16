@@ -128,11 +128,9 @@ pub(crate) fn seed_link(cx: &Cx) {
             }
             .signature()
         };
-        let found = read(code).map(|s| (s, false)).or_else(|| {
-            code.strip_suffix('b')
-                .and_then(|c| read(c))
-                .map(|s| (s, true))
-        });
+        let found = read(code)
+            .map(|s| (s, false))
+            .or_else(|| code.strip_suffix('b').and_then(read).map(|s| (s, true)));
         if let Some(((params, ret), buf)) = found {
             let id = cx.fn_sig(params, ret);
             if buf {
