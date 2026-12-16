@@ -20,13 +20,16 @@ impl Run<'_> {
     /// (`use_analysis::value_call_witnesses`).  Read so, a caller that binds or copies the
     /// answer and frees nothing leaves that store live at its exit, which is the leak.
     /// A call whose target is known (`use_analysis::callee_of`) is lowered from that target's
-    /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.
-    /// A VECTOR through a fn-typed PARAMETER (`@FR-O-Opaque`'s vector exception, loft#2922):
-    /// the buffer the call hands its target, a store of its own and never an argument's, since
-    /// every function made a value answers its vector there; so the caller frees it.  A place
-    /// return (`-> &…`) answers a place, and stays unknown, as does a call through a local or a
-    /// capture: there a target's answer may still be a store an inner call minted outside the
-    /// buffer, which only the run-time hand-up releases (`@PLN239` P4 S7 step 4).
+    /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.  (Its
+    /// vector answer bound into a local that also takes a borrow has no holder yet: the
+    /// run-time hand-up releases it, `@PLN239` P4 S7 step 4's caller adopting.)
+    /// A VECTOR through a function value (`@FR-O-Opaque`'s vector exception, loft#2922): the
+    /// buffer the call hands its target, a store of its own and never an argument's, since every
+    /// function made a value answers its vector there — a lambda forwarding another copies that
+    /// one's answer in (`@PLN239` P4 S7 step 4a) — so the caller frees it.  Read so whatever the
+    /// value's type says it borrows: with the cure on no function made a value publishes a
+    /// borrow of a parameter, and with it off (`LOFT_NO_VECTOR_VALUE_BODY`) the borrow it
+    /// publishes is the defect.  A place return (`-> &…`) answers a place, and stays unknown.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -64,7 +67,6 @@ impl Run<'_> {
     fn vector_value_call(&self, g: u16) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
         g < vars.count()
-            && vars.is_argument(g)
             && matches!(
                 vars.tp(g).base(),
                 crate::data::Type::Function(_, ret, _, consts)

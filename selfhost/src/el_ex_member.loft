@@ -725,7 +725,11 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
     el::refuse(e, "a call through a captured function value answering a record or a vector");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [e.closure_var]));
+  // Typed as the outer scope types the capture NOW (`@PLN239` P4 S7 step 4a): the placeholder was
+  // made on the first pass, when the captured lambda's answer could still name its parameter.
+  ctps = [for c in e.captures if c.name == cname && el_types::base(c.tp) is TyFunction { c.tp }];
+  cvt = if len(ctps) > 0 && !own::vector_value_body_off() { ctps[0]! } else { el_vars::tp(vars, v) };
+  _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(cvt), [e.closure_var]));
   r = call_ref_at(e, vars, v, args);
   cr = e.closure_rec;
   cl = ir::NdVar { n: e.closure_var };
