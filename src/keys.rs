@@ -3911,6 +3911,16 @@ pub fn capture_root_group() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_ROOT_GROUP"))
 }
 
+/// `LOFT_NO_ALIAS_HOLDER_STAND_DOWN=1` — a record that captured a fn local bound whole to
+/// another (`pick = fwd`) stands down only the captured local at the frame's end, so where the
+/// captured one was rebound the local it came from releases the closure the record holds as well
+/// (`@FR-L-CapKeep`).
+#[must_use]
+pub fn alias_holder_stand_down() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ALIAS_HOLDER_STAND_DOWN"))
+}
+
 /// `LOFT_NO_BACKED_CAPTURE_STAND_DOWN=1` — a captured local that only names its backings'
 /// stores keeps its own frame-end release beside theirs (`rebound_captures`): the last pass's
 /// store is then freed twice where the leaving record holds an earlier one.
