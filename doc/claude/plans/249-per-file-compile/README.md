@@ -19,13 +19,12 @@ answer as the one-unit build (`tests/per_file_build.rs`).
 
 Open, in order:
 
-1. **The lil gate.**  65 of lil's 126 files built alone differ from the whole build's cut,
-   most of it naming and order: hidden locals are numbered by the order the parse met them,
-   C locals by a counter, and helpers are written in the order a build reached them.  The
-   cure names a hidden local by its source site (as `match_subject` is, loft#2520), a C local
-   by its name plus a disambiguator, and orders emission by C name; the C-text tests are
-   re-pinned with it.  The difference left after it (about 9 % of the lines today) is traced
-   class by class, as [design.md](design.md) § B10 records the classes already cured.
+1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build.  The
+   differences are real, not naming: of the first 54 files measured, 20 differed in code
+   and none in names alone.  Classes cured so far are in [design.md](design.md) § B10.  The
+   class left in the files of a `use` cycle — a body the first pass read before its partner
+   file declared anything — is @PLN250's (§ B15), so **this gate waits on @PLN250 P1**.
+   Until then the other classes are fixed one by one.
 2. **The gate** over the suite and `lil_check`.
 3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
    `selfhost/bench/scratch.py::cached_tool` included.
@@ -340,6 +339,9 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 ## Cross-arc dependencies
 
+- **@PLN250** — depends on its P1, the header sweep: a file of a `use` cycle compiles to the
+  text of its declared-first order only once no body is read before every header (§ B15);
+  the lil gate (Status, open item 1) closes after it.
 - **@PLN229** — the split build (`src/c/units.rs`, `c_driver::split_build`) is what P1, P2 and
   P4 change; its guards are the ones extended.
 - **@PLN91, @PLN242** — every change is also made in loft-in-loft.  The header's schema is in

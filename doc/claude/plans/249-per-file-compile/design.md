@@ -703,9 +703,11 @@ pass gave it.  So the same function compiles to different text by the order `mai
 text of the other order.  Probe: `probes/use_cycle/run.sh LOFT` (two files, both orders, the C diffed: `sum_in`'s
 closure record differs; empty output once B15 holds).
 
-The invariant: the result of the second pass is a function of the program's declarations, not
-of what the first pass happened to see.  The cure is at the pass boundary: what the first pass
-made and the second did not re-make is dropped before anything is numbered or laid out.
+The cure is @PLN250's header sweep (its P1): no body is read before every item's header is
+declared, so a swept cycle and a placed one reach the body sweep in the same state.  A patch at
+the pass boundary (rebuilding the closure record in the second pass, dropping the unused
+temps) would cure two of the carried artefacts and leave every other read of an undeclared
+type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.
 
 ### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
 
