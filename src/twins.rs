@@ -57,6 +57,10 @@ pub enum Assumption {
     /// `@PLN239` P4 S5 (`@cp<mask>`): the record parameters in `mask` are never answered as
     /// themselves — each exit that answered one answers a copy of it in the return buffer.
     Copied(u64),
+    /// `@PLN236` C13 step 4 (`@wf<p>`, `@wfk<p>`): the vector parameter `p` is the vector a
+    /// caller walks, and the walk's index and cursor (and its keep and own flag) arrive by `&`
+    /// after the parameters: the body's removal from `p` moves them as the walk's own would.
+    WalkFollowed(u16),
     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
     Variant(&'static str),
 }
