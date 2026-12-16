@@ -185,6 +185,12 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
      origin and copies its answer into `__retbuf` (`OpCopyRecord` for a record, clear + append
      for a vector), which is right whatever the origin answered, at the price of one copy per
      call on exactly those bodies.
+   *The defect this closes* (loft#2922, `probes/p4s7/e2-vector-answer-in-a-loop.loft`): a
+   vector answered through a `fn(…)` parameter in a loop is held to the frame's return, one
+   store per call, and a 70000-call loop exhausts the store table on both backends (main @
+   c8527ba0e5).  A record does not, because its bind adopts.  A witness free on the bind
+   (`OpFreeRefIfDistinct(r, v)`, as the keyed answer has) would close it too, but it is a
+   run-time decider of its own; owned typing is the static form.
    Measured by: the B sentinel at 0 over the suite, the matrix `1327`/`1323`/`1328`/`2001`
    and `a1`–`a5` on both backends under `LOFT_POISON=1` and a 200-store ceiling, and a cell
    where the element-read lambda goes through a `fn(…)` parameter (red today if typed owned
