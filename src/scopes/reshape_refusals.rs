@@ -355,6 +355,37 @@ fn names_element_in(value: &Value, place: ParamPlace, function: &Function, data:
 /// argument names, where the argument reads that place itself: `f(c.teams[1].parts[1], c)` is
 /// `c`, two.  The temp a lifting preamble binds is read through its `Set`; a variable bound
 /// earlier is `None`, so nothing is spared on it.
+/// Does `arg` name an element of a keyed collection (a `hash`, an `index`, a `sorted`) — its
+/// element read, below any field steps, a lookup by key (`OpGetRecord`)?  The cure a refusal
+/// offers for such an element is its key.  Any other shape answers no, which keeps the
+/// position cure: the answer chooses words, never whether the call is refused.
+fn names_a_keyed_element(arg: &Value, data: &Data) -> bool {
+    let read = |v: &Value| {
+        let mut n = v.tail().unspan();
+        loop {
+            match n {
+                Value::Call(d, a) if data.def(*d).name() == "OpGetField" && !a.is_empty() => {
+                    n = a[0].tail().unspan();
+                }
+                Value::Call(d, _) => return data.def(*d).name() == "OpGetRecord",
+                _ => return false,
+            }
+        }
+    };
+    let Value::Var(t) = arg_target(arg, data) else {
+        return read(arg);
+    };
+    let mut found = false;
+    arg.walk(&mut |n| {
+        if let Value::Set(s, rhs) = n
+            && *s == *t
+        {
+            found = read(rhs);
+        }
+    });
+    found
+}
+
 fn arg_element_depth(arg: &Value, data: &Data) -> Option<(u16, u8)> {
     let read = |v: &Value| {
         crate::use_analysis::projection_place_depth(data, v).map(|((root, _), d)| (root, d))
@@ -1264,23 +1295,34 @@ pub(super) fn def_reshape_hazards(
                          does not live inside `{cname}` instead"
                     )
                 } else {
-                    let (does, why, after) = if cause == ViewCause::Grown {
-                        (
+                    // A keyed element is named again by its key, not a position.
+                    let keyed = names_a_keyed_element(arg, data);
+                    let (does, why, after) = match (cause == ViewCause::Grown, keyed) {
+                        (true, _) => (
                             "grows",
                             "and a container that outgrows its allocation moves every element",
                             "growth",
-                        )
-                    } else {
-                        (
+                        ),
+                        (false, true) => (
+                            "removes from",
+                            "which frees the record its key names",
+                            "removal",
+                        ),
+                        (false, false) => (
                             "removes from",
                             "which renumbers the remaining elements",
                             "removal",
-                        )
+                        ),
+                    };
+                    let (by, again) = if keyed {
+                        ("KEY", "look the element up again")
+                    } else {
+                        ("INDEX", "read the element again")
                     };
                     format!(
                         "{fname} {does} {cparam}, {why} while {vparam} still \
                          references one, so a write through {vparam} would be lost. Pass \
-                         the INDEX instead and read the element again after the {after}"
+                         the {by} instead and {again} after the {after}"
                     )
                 };
                 if let Some(c) = callee {
