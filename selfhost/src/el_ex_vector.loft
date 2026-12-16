@@ -1987,7 +1987,33 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     if !e.first_pass && amp_hv >= 0 && el_head_cells::var_head_cell(vars, amp_hv) > 0 {
       vars.unnarrow_head = amp_hv;
     }
-    a = el_ex_assign::expression(e, vars, n!);
+    // `@FR-B-Ref-Lvalue`: `x = &E!` links the place `E` and halts where it is absent (`amp_present`).
+    amp_bang_pe = match e.p.nodes[n!] { SPostfix { op: pop, e: bpe } => if pop == "!" { bpe ?? -1 } else { -1 }, _ => -1 };
+    amp_bang_at = match e.p.nodes[n!] { SPostfix { at: bpat } => bpat, _ => -1 };
+    a = if amp_bang_pe >= 0 { el_ex_assign::expression(e, vars, amp_bang_pe) } else { el_ex_assign::expression(e, vars, n!) };
+    if amp_bang_pe >= 0 {
+      ab_ok = e.first_pass || scalar_place(e, a.code) != null || text_place(e, a.code) != null || place_root(e, el_ir::unspan(a.code)) >= 0;
+      if ab_ok {
+        ab_base = el_types::base(a.tp);
+        ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
+        if !e.first_pass && ab_rec {
+          a = ex(el_ex_call::nullable_getter(e, a.code), a.tp);
+        } else if !e.first_pass && !(ab_base is TyVector || keyed_kind(ab_base)) {
+          a = ex(el_ex_base::nullable_arith(e, a.code, true), a.tp);
+        }
+        if (a.tp is TyOptional) || (ab_base is TyReference) {
+          if e.first_pass {
+            vars.amp_present = [ir::NdNull];
+          } else {
+            ab_shown = el_ex_null::source_between(e, el_ex_null::node_start(e, amp_bang_pe), amp_bang_at);
+            ab_pos = el::pos_at(e, amp_bang_at);
+            vars.amp_present = [el::cl(e, "n_panic", [ir::NdText { s: "{ab_shown} is null" }, ir::NdText { s: el::site_file(e, ab_pos.file) }, ir::NdInt { n: el_ex_null::el_line(e, amp_bang_at) }])];
+          }
+        }
+      } else {
+        a = el_ex_assign::expression(e, vars, n!);
+      }
+    }
     vars.unnarrow_head = prev_un;
     match el_ir::unspan(a.code) {
       NdBlock { block: prb } => {
@@ -2482,12 +2508,13 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   ok_first = fresh || slice_or_vec_block || built_in_dest || self_concat || match first {
     NdVar { n } => n != dest,
     NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
+    NdIf { cond: _ } => dest < 0 || !el_ir::reads_var(first, dest),
     // (…and so is a generic struct's field, the `tvfield` read each instance closes into that
-    // `OpGetField`.)
-    NdBlock { block: fb } => fb[0].name == "tvfield" && (dest < 0 || !el_ir::reads_var(first, dest)),
+    // `OpGetField`, or a `{ … }` block answering a vector view.)
+    NdBlock { block: fb } => (fb[0].name == "tvfield" || fb[0].name == "block") && (dest < 0 || !el_ir::reads_var(first, dest)),
     _ => false
   };
-  if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && !(elm is TyVector) && struct_ref(e, elm) < 0)) {
+  if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && !(elm is TyVector) && struct_ref(e, elm) < 0 && !el_convert::struct_enum(elm))) {
     el::refuse(e, "a vector concatenation of this shape: a first operand that is no other local, or elements that are no plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -2513,7 +2540,7 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   r = rows!;
   // (A narrow element appends through its content row — `byte`, `short`, `int<…>` — which its
   // name, `integer(0, 255)`, does not find.)
-  rec = if elm is TyVector { append_row(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if match elm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false } { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
+  rec = if elm is TyVector { append_row(e, elm) } else if struct_ref(e, elm) >= 0 { el::def(e, struct_ref(e, elm)).known_type } else if el_types::struct_enum_def(elm) >= 0 { el::def(e, el_types::struct_enum_def(elm)).known_type } else if match elm { TyInteger { spec: cs } => el_types::narrow_width(cs) > 0 || el_types::int4(cs) || el_types::uint4(cs), _ => false } { el_schema::content_type(e, elm) } else { el_schema::schema_type(e, nm) };
   if rec < 0 {
     el::refuse(e, "a vector concatenation of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

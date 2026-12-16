@@ -299,6 +299,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     TyIndex { n: _, keys: _, dep: _ } => "OpSetStackRef",
     TyRadix { n: _, names: _, dep: _ } => "OpSetStackRef",
     TyTrie { n: _, key: _, dep: _ } => "OpSetStackRef",
+    TyIterator { step: _, inner: _ } => "OpSetStackRef",
     _ => "",
   };
   if op == "" {
@@ -307,8 +308,10 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   }
   collection = op == "OpSetStackRef";
   owned_writeback = collection && (own::ownership_of(g.b, g.ops, g.d, value) is Owned);
-  displaces = (owned_writeback || own::heap_def_nr(tp) != null) && binds::link_write_releases(f, v);
-  if displaces {
+  releases = binds::link_write_releases(f, v);
+  iter_displaces = (tp is TyIterator) && releases;
+  displaces = (owned_writeback || own::heap_def_nr(tp) != null) && releases;
+  if displaces || iter_displaces {
     bgen::init_slot(g, v, "OpVarRef");
     bgen::add_op(g, "OpGetStackRef");
     bgen::put_u16(g.o, 0);
@@ -319,7 +322,7 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   // `@PLN219`: `slot = slot.f` through a slot cell MOVES the child (`OpMoveSlotRef`), whose
   // write-back releases the displaced store — not through a link to a plain parameter
   // (`link_write_releases`), which takes the plain write below.
-  if slot_def != null && binds::link_write_releases(f, v) {
+  if slot_def != null && releases {
     src = binds::slot_self_step(g.b, value, v);
     if src != null {
       bgen::init_slot(g, v, "OpVarRef");
@@ -334,7 +337,11 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
     }
   }
   bgen::init_slot(g, v, "OpVarRef");
-  _ = bgen::generate(g, value, false);
+  if (bgen::unspan(value) is NdNull) && collection {
+    bgen::push_sentinel(g);
+  } else {
+    _ = bgen::generate(g, value, false);
+  }
   if slot_def != null {
     bgen::add_op(g, "OpSetSlotRef");
     bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type | if owned_writeback { 32768 } else { 0 });
@@ -349,7 +356,9 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
       bgen::put_i32(g.o, link_sl!.min);
     }
   }
-  if displaces {
+  if iter_displaces {
+    bgen::add_op(g, "OpFreeRef");
+  } else if displaces {
     bgen::init_slot(g, v, "OpVarRef");
     bgen::add_op(g, "OpGetStackRef");
     bgen::put_u16(g.o, 0);

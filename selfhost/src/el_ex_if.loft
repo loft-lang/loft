@@ -523,7 +523,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     slot_c = if is_nullable_wrapper(e, t.tp) { t } else { f };
     ptr_c = if is_nullable_wrapper(e, t.tp) { f } else { t };
     payload = el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot_c.tp));
-    same_payload = match ptr_c.tp { TyOptional { inner: pi } => match pi { TyReference { n: pn } => pn == payload, _ => false }, _ => false };
+    same_payload = struct_ref(e, el_types::base(ptr_c.tp)) == payload;
     if same_payload {
       cpt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: el_types::deps(slot_c.tp) } };
       if e.first_pass {

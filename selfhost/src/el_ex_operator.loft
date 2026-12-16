@@ -452,25 +452,39 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
   // `content_eq_type`: two references of one struct compare by content (`OpEqContent`),
   // through every field — where the struct has no `OpEq` / `OpNe` method of its own.
   if op == "==" || op == "!=" {
-    ad = struct_ref(e, el_types::base(a.tp));
+    lhs = a;
+    rhs = b;
+    if is_nullable_wrapper(e, lhs.tp) {
+      ra = el_ex_into::read_through_tag(e, vars, lhs);
+      if ra != null {
+        lhs = ra!;
+      }
+    }
+    if is_nullable_wrapper(e, rhs.tp) {
+      rb = el_ex_into::read_through_tag(e, vars, rhs);
+      if rb != null {
+        rhs = rb!;
+      }
+    }
+    ad = struct_ref(e, el_types::base(lhs.tp));
     // (Two values of a `value struct` compare field by field in Rust's image — each field's
     // own test, a literal operand held in a `___veq_N` — not through `OpEqContent`: not
     // carried, refused by name.)
-    if ad >= 0 && ad == struct_ref(e, el_types::base(b.tp)) && e.value_structs.contains(ad) && !e.first_pass {
-      vse = value_struct_eq(e, vars, op, ad, a, b);
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) && !e.first_pass {
+      vse = value_struct_eq(e, vars, op, ad, lhs, rhs);
       if vse == null {
         el::refuse(e, "a comparison of two value structs (field by field)");
         return ex(ir::NdNull, ir::TyBoolean);
       }
       return vse!;
     }
-    if ad >= 0 && ad == struct_ref(e, el_types::base(b.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) {
-      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: el::def(e, ad).known_type }]), ir::TyBoolean);
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) {
+      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: el::def(e, ad).known_type }]), ir::TyBoolean);
     }
     // Two vectors of one element layout compare by content too, with the vector's own row
     // (`vector_of`); two layouts are compared pair by pair (`mixed_vector_eq`).
-    av = match a.tp { TyRefVar { inner } => inner, _ => a.tp };
-    bv = match b.tp { TyRefVar { inner } => inner, _ => b.tp };
+    av = match lhs.tp { TyRefVar { inner } => inner, _ => lhs.tp };
+    bv = match rhs.tp { TyRefVar { inner } => inner, _ => rhs.tp };
     // `content_eq_type`'s keyed arm: two keyed collections of one type by their records, at
     // the collection's own store type.
     if keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {
@@ -479,7 +493,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       }
       kt = el_schema::keyed_type(e, av);
       if kt >= 0 && kt != el::NO_TYPE {
-        return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: kt }]), ir::TyBoolean);
+        return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: kt }]), ir::TyBoolean);
       }
     }
     // Its struct-enum arm: two values of one struct enum (a variant counts as its enum) by
@@ -489,7 +503,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       return ex(ir::NdNull, ir::TyBoolean);
     }
     if ea >= 0 && ea == content_enum(e, bv) && el::def(e, ea).known_type != el::NO_TYPE {
-      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: el::def(e, ea).known_type }]), ir::TyBoolean);
+      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: el::def(e, ea).known_type }]), ir::TyBoolean);
     }
     match av {
       TyVector { inner: ea } => match bv {
@@ -503,7 +517,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
             if e.first_pass {
               return ex(ir::NdNull, ir::TyBoolean);
             }
-            mv = mixed_vector_eq(e, vars, op, a, b, ea, eb);
+            mv = mixed_vector_eq(e, vars, op, lhs, rhs, ea, eb);
             if mv == null {
               // (Null only for a pair that needs an `as`: the program's error.)
               el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_convert::source_type_name(e, ea)}> with those of a vector<{el_convert::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
@@ -519,7 +533,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
             el::refuse(e, "a comparison of vectors of this element type: {type_kind(ea)}");
             return ex(ir::NdNull, ir::TyBoolean);
           }
-          return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: row }]), ir::TyBoolean);
+          return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: row }]), ir::TyBoolean);
         },
         _ => {}
       },

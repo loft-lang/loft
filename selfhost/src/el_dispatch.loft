@@ -860,11 +860,13 @@ pub fn original_name(key: text) -> text {
       break;
     }
     if !k.starts_with("i_") {
-      return rest[1..];
+      r = rest[1..];
+      return if r.starts_with("#") { r[1..] } else { r };
     }
     k = rest[1..];
   }
-  if len(k) > 2 { k[2..] } else { k }
+  r = if len(k) > 2 { k[2..] } else { k };
+  if r.starts_with("#") { r[1..] } else { r }
 }
 
 // ── argument hints (`free_call_hint`, the method call's hint) ──

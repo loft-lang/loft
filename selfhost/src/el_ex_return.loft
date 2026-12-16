@@ -117,6 +117,26 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if el_types::base(result) is TyIterator {
       return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
     }
+    // `convert`'s tagged arm (`@FR-L-Null-Tag`, `@FR-L-Null-Which`) at a `return`, as at a body's
+    // tail: a `__nullable<S>` value leaving for a non-slot return (`-> S?`, `-> S`, `-> &S`) is
+    // read through its tag, absence the reference null sentinel (`return h.a;` with `a: R?`).
+    if is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
+      tagged = el_ex_into::read_through_tag(e, vars, v);
+      if tagged == null {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      v = tagged!;
+      if !e.first_pass && !el_ex_call::scalar(el_types::base(result)) {
+        _ = el_convert::n_store_violation(e, v.tp, result, "the return value", el_ex_null::node_start(e, x!));
+      }
+      // (Read where it lies — the record or the sentinel — it is answered as it is: a view
+      // of what the slot's record is a field of.)
+      if !e.first_pass && el_ir::unspan(v.code) is NdIf {
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      }
+    } else if (v.tp is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
+      v = ex(el_ex_into::enum_slot_read(e, v.code, v.tp, vars), v.tp);
+    }
     // `@FR-N-Store` — a returned record, collection or tuple is a store no conversion reports.
     if !el_ex_call::scalar(el_types::base(result)) && !el::def(e, e.context).returned_ref {
       _ = el_convert::n_store_violation(e, v.tp, result, "the return value", el_ex_null::node_start(e, x!));
@@ -125,21 +145,6 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) {
       el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
-    }
-    // `convert`'s tagged arm (`@FR-L-Null-Tag`) at a `return`, as at a body's tail: a
-    // `__nullable<S>` value of a `-> S?` function is read through its tag, absence the
-    // reference null sentinel (`return h.a;` with `a: R?`).
-    if !e.first_pass && !(el::def(e, e.context).returned_ref && !el::def(e, e.context).returned_const) && is_nullable_wrapper(e, v.tp) && result is TyOptional && struct_ref(e, el_types::base(result)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(v.tp)) {
-      tagged = el_ex_into::read_through_tag(e, vars, v);
-      if tagged == null {
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
-      v = tagged!;
-      // (Read where it lies — the record or the sentinel — it is answered as it is: a view
-      // of what the slot's record is a field of.)
-      if el_ir::unspan(v.code) is NdIf {
-        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
-      }
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
     if el::def(e, e.context).returned_ref {
@@ -569,6 +574,19 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // of scalar members, as the tail's tuple is: a literal member by member (`return (null, 3)`
     // into `(integer?, integer)` is `(OpConvIntFromNull(), 3)`), a tuple local or a call as it
     // is.  No buffer, no hold.
+    // `@FR-B-Ref-Uniform` (`1673`): a `&(…)` link returned as a stack tuple unboxes its `__tuple<…>` record.
+    match result {
+      TyTuple { elems: urte } => {
+        ubtd_r = match el_types::peel_link(v.tp) { TyReference { n: utn } => if starts_with(el::def(e, utn).name, "__tuple<") { utn } else { -1 }, _ => -1 };
+        if ubtd_r >= 0 && el_types::tuple_def_of(e, [for urm in urte { el_types::without_deps(urm) }]) == ubtd_r {
+          ub_r = el_ex_tuple::unbox_tuple_dbref(e, vars, v.code, ubtd_r, urte);
+          if ub_r != null {
+            return ex(ir::NdReturn { inner: ub_r!.code }, ir::TyNever);
+          }
+        }
+      },
+      _ => {}
+    }
     scalar_tuple = match result { TyTuple { elems: rte } => len(rte) > 0 && len([for rm in rte if !el_ex_call::scalar(el_types::base(rm)) { 1 }]) == 0, _ => false };
     if scalar_tuple && e.first_pass {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);

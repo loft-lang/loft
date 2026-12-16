@@ -755,7 +755,7 @@ pub fn string_end(e: el::El, last: integer) -> integer {
 pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
   match el_types::base(tp) {
     TyVector { inner } => {
-      nm = el_types::elem_name(e, inner);
+      nm = if inner is TyIterator { el_types::key_name(e, inner) } else { el_types::elem_name(e, inner) };
       // The row is made wherever the element has one (`database.vector`), whatever made the
       // definition before — a literal's, a parameter's; the definition only where it is missing.
       // A nullable scalar's (`vector<float?>`) is the plain scalar's definition (`vector<float>`).
@@ -934,7 +934,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     // A record or a vector renders through its store type (`OpFormatDatabase`, the default
     // format); a struct with an operator `to_text` of its own is refused by name.
     TyVector { inner } => {
-      nm = el_types::elem_name(e, inner);
+      nm = if inner is TyIterator { el_types::key_name(e, inner) } else { el_types::elem_name(e, inner) };
       vk = if nm == "" { -1 } else { vector_store(e, inner, nm) };
       // A 4-byte element (`vector<i32>`) is not carried; the 1- and 2-byte ones are.
       narrow = match inner {
@@ -1038,6 +1038,9 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     },
     TyTrie { n: _ } => {
       list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
+    },
+    TyIterator { step: _ } => {
+      list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];
     },
     TyUnknown { n: _ } => {},
     // A value already refused where its type was lost.

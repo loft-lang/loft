@@ -1374,7 +1374,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
     NdFnRef { var: fw } => if fw == 65535 { return true; },
     NdBlock { block } => {
       nm = block[0].name;
-      if nm == "tvfield" || nm == "tvslotfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "tvtupleelem" || nm == "tvcapture" || nm == "fn_ref_with_closure" || nm == "materialized_amp_field" {
+      if nm == "tvfield" || nm == "tvslotfield" || nm == "tvfieldset" || nm == "tvparamset" || nm == "tvobject" || nm == "tvtupleelem" || nm == "tvcapture" || nm == "tvreduce" || nm == "fn_ref_with_closure" || nm == "materialized_amp_field" {
         return true;
       }
     },
@@ -1617,6 +1617,15 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         if tes_out != null {
           return tes_out!;
         }
+      }
+      if bl.name == "tvreduce" && len(ops) == 3 {
+        r_tps = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyTuple { elems: rte } => [for rt0 in rte { el_ex_generic::substitute_var(rt0, h, bound) }], _ => [] };
+        if len(r_tps) == 3 && !el_types::any_names_type_var(e, r_tps) {
+          return el_ex_loop::lower_tv_reduce(e, vars, ops, r_tps);
+        }
+        bl.operators = ops;
+        bl.result = [ir::TyTuple { elems: r_tps }];
+        return ir::NdBlock { block: [bl] };
       }
       if bl.name == "tvfield" {
         bl.operators = ops;
@@ -3605,7 +3614,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // port: convert.rs unboxes_stored_tuple -> unbox_tuple_from_dbref
-    ubtd = match at { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
+    ubtd = match el_types::peel_link(at) { TyReference { n: btd } => if starts_with(el::def(e, btd).name, "__tuple<") { btd } else { -1 }, _ => -1 };
     if ubtd >= 0 && pt is TyTuple {
       dste = match pt { TyTuple { elems: dte } => dte, _ => [] };
       if el_types::tuple_def_of(e, [for m in dste { el_types::without_deps(m) }]) == ubtd {
@@ -4044,6 +4053,12 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   }
   if (op == "==" || op == "!=") && amp_operand(e, l) >= 0 && amp_operand(e, r) >= 0 {
     return identity_compare(e, vars, op, amp_operand(e, l), amp_operand(e, r));
+  }
+  if (op == "==" || op == "!=") && ((amp_operand(e, l) >= 0) != (amp_operand(e, r) >= 0)) {
+    if !e.first_pass {
+      el::diag_error(e, at, "`&` on one side of `{op}` asks nothing — `&a {op} &b` asks whether two names are one record, `a {op} b` compares what they hold; write `&` on both sides or on neither");
+    }
+    return ex(ir::NdNull, ir::TyBoolean);
   }
   // (A vector literal as the LEFT operand of `==` / `!=` has no context naming its element:
   // its element temp keeps the bare reference it was minted with, `unique_elm_var`.)

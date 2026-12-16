@@ -1306,7 +1306,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         TyTuple { elems: ube } => {
           ub = el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, ubtd, ube);
           if ub != null {
-            conv += [ex(ub!.code, in_t)];
+            conv += [ex(ub!.code, ub!.tp)];
             continue;
           }
         },

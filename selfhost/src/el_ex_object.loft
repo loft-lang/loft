@@ -1366,6 +1366,9 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     tv = match el_ir::unspan(val) { NdVar { n: lv } => lv, _ => -1 };
     if tv < 0 && (el_ir::unspan(val) is NdCall || el_ir::unspan(val) is NdCallRef || el_ir::unspan(val) is NdBlock || el_ir::unspan(val) is NdIf) {
       tv = el_vars::work_ref(vars, el_types::with_deps(vt, []));
+      if !e.first_pass {
+        el_vars::set_var_type(vars, tv, vt);
+      }
       ops += [el_ir::v_set(tv, val)];
     }
     if tv >= 0 {
@@ -1663,7 +1666,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       // (A vector member is copied out into the local's own store, as a whole-vector bind is
       // (`lower_vec_copy_bind`): `OpAppendVector(v, OpGetField(tmp, pos, vector), row)`.)
       bvec = bt is TyVector;
-      if bnm == "" || bnm == "_" || !(plain || bvec || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
+      biter = el_types::base(bt) is TyIterator;
+      if bnm == "" || bnm == "_" || !(plain || bvec || biter || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -1680,6 +1684,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       bpos = ir::NdInt { n: if e.first_pass { 0 } else { field_position(e, btd, ba.name) } };
       if plain {
         bsteps += [el_ir::v_set(bv, el::cl(e, read_op(bt), [ir::NdVar { n: btmp }, bpos]))];
+      } else if biter {
+        bsteps += [el_ir::v_set(bv, el::cl(e, "OpGetDbRef", [ir::NdVar { n: btmp }, bpos]))];
       } else if bvec {
         bvin = match bt { TyVector { inner: bvi } => bvi, _ => ir::TyVoid };
         bvnm = el_types::elem_name(e, bvin);
@@ -1724,9 +1730,9 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     et = elems[i] ?? ir::TyVoid;
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
     etb = el_types::base(et);
-    // (A fn member is bound as its read, `g = tmp.0`: the local owns the closure the call handed
-    // back, as `g = mkf()` does.)
-    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction) {
+    // (A fn or iterator member is bound as its read, `g = tmp.0`: the local owns the closure or
+    // handle the call handed back, as `g = mkf()` does.)
+    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction || etb is TyIterator) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
