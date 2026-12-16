@@ -1591,6 +1591,41 @@ fn closure_keep_handover(s: scope_scan::Scopes, b: ir::Bundle, v: integer, disp:
 
 // `@FR-L-CapKeep` at a rebind of an owning fn-ref local: the displaced value is copied aside before
 // the statement and released after it only where no other name of the frame holds the same store.
+// `release` unless a closure record that is there holds `closure` in a captured fn-ref's slot
+// (`@FR-L-CapKeep`): a record that captured an alias of the rebound local holds the displaced
+// closure there, and its cascade is its release.
+fn unless_a_slot_holds(s: scope_scan::Scopes, closure: ir::Node, release: ir::Node) -> ir::Node {
+  if env_variable("LOFT_NO_REBIND_SLOT_KEEP") != null {
+    return release;
+  }
+  k = s.closure_keep;
+  n = len(k.fn_slot_records);
+  if n == 0 {
+    return release;
+  }
+  held: ir::Node = ir::NdNull;
+  si = n - 1;
+  #decreases si
+  while si >= 0 {
+    big = k.fn_slot_records[si]!;
+    slot = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: big }, k.fn_slot_offsets[si]!] };
+    names_it = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [closure, slot] },
+      t: ir::NdBoolean { b: false },
+      f: ir::NdBoolean { b: true }
+    };
+    there = ir::NdIf {
+      cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: big }] },
+      t: ir::NdBoolean { b: false },
+      f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: big }] }
+    };
+    one = ir::NdIf { cond: there, t: names_it, f: ir::NdBoolean { b: false } };
+    held = if si == n - 1 { one } else { ir::NdIf { cond: one, t: ir::NdBoolean { b: true }, f: held } };
+    si -= 1;
+  }
+  ir::NdIf { cond: held, t: ir::NdNull, f: release }
+}
+
 pub fn closure_keep_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> scope_drops::PrePost {
   if !s.closure_keep.gated {
     return scope_drops::no_pre_post();
@@ -1629,7 +1664,8 @@ pub fn closure_keep_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node,
   closure_keep_handover(s, b, v, tmp, f, handover, track);
   post: vector<ir::Node> = handover;
   post += kl.pre;
-  post += [closure_keep_unless_shared(s, closure, holders, records, ir::NdInsert { items: release }, ir::NdNull)];
+  unless = closure_keep_unless_shared(s, closure, holders, records, ir::NdInsert { items: release }, ir::NdNull);
+  post += [unless_a_slot_holds(s, closure, unless)];
   post += kl.post;
   post += [scope_fn::v_set(tmp, ir::NdNull)];
   post += track;

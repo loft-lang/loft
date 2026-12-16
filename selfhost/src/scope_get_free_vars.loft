@@ -1128,15 +1128,27 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   // Every closure record a `fn` local is bound to anywhere in the body: a rebound fn-ref's
   // capture may hold any of them.
   all_fn_records: vector<scope_scan::VarList> = [];
+  // Every `fn` local each `fn` local is bound to whole (`pick = fwd`).
+  fn_sources: vector<scope_scan::VarList> = [];
   if rebound_fix {
     fn_records_walk(s.def_code, f, all_fn_records);
+    if env_variable("LOFT_NO_ALIAS_HOLDER_STAND_DOWN") == null {
+      fn_sources_walk(s.def_code, f, fn_sources);
+    }
   }
   adopted: vector<AdoptedRec> = [];
   for fs in sets {
     if !scope_fn::fn_label(f, fs.big).starts_with("___clos_") {
       continue;
     }
-    for r in scope_fn::deps(f, fs.h) + scope_scan::list_of(all_fn_records, fs.h) {
+    candidates: vector<integer> = [];
+    for x in bound_from(fn_sources, fs.h) {
+      if x < scope_fn::count(f) {
+        candidates += scope_fn::deps(f, x);
+      }
+      candidates += scope_scan::list_of(all_fn_records, x);
+    }
+    for r in candidates {
       if r != fs.big && r >= 0 && r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") {
         dup = false;
         for ad in adopted {
@@ -1166,17 +1178,21 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   holder_handovers: vector<AdoptedRec> = [];
   if rebound_fix {
     for fs in sets {
-      if scope_fn::fn_label(f, fs.big).starts_with("___clos_") && fs.h < scope_fn::count(f)
-        && scope_fn::base(scope_fn::tp(f, fs.h)) is TyFunction && plain_free_at(s, ls, fs.h) >= 0
-        && big_cascades(s, b, f, ls, confined, rebound_fix, fs.big) {
-        dup = false;
-        for hh in holder_handovers {
-          if hh.big == fs.big && hh.off == fs.off && hh.r == fs.h {
-            dup = true;
+      if !scope_fn::fn_label(f, fs.big).starts_with("___clos_") || fs.h >= scope_fn::count(f) {
+        continue;
+      }
+      for x in bound_from(fn_sources, fs.h) {
+        if x < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, x)) is TyFunction && plain_free_at(s, ls, x) >= 0
+          && big_cascades(s, b, f, ls, confined, rebound_fix, fs.big) {
+          dup = false;
+          for hh in holder_handovers {
+            if hh.big == fs.big && hh.off == fs.off && hh.r == x {
+              dup = true;
+            }
           }
-        }
-        if !dup {
-          holder_handovers += [AdoptedRec { big: fs.big, off: fs.off, r: fs.h }];
+          if !dup {
+            holder_handovers += [AdoptedRec { big: fs.big, off: fs.off, r: x }];
+          }
         }
       }
     }
@@ -1266,6 +1282,47 @@ fn big_cascades(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vecto
   }
   rebound_fix && rec >= 0 && scope_capture_adoption::closure_record_leaves_frame(s, b, f, big)
     && opt_names::drop_cascade_nr(b, rec) != opt_names::NONE
+}
+
+// `h`, and every `fn` local it was bound to whole, transitively: a record that captured `h`
+// holds in its slot the closure `h` held at the build, which a later rebind of `h` leaves with
+// the local it came from (`@FR-L-CapKeep`, decided by store identity).
+fn bound_from(sources: vector<scope_scan::VarList>, h: integer) -> vector<integer> {
+  names = [h];
+  // Each pass adds the sources of every name so far; a chain is at most one pass per entry.
+  for _ in 0..len(sources) {
+    grown = false;
+    for x in [for y in names { y }] {
+      for w in scope_scan::list_of(sources, x) {
+        if !scope_fn::has(names, w) {
+          names += [w];
+          grown = true;
+        }
+      }
+    }
+    if !grown {
+      break;
+    }
+  }
+  names
+}
+
+// The `fn` locals each `fn` local is bound to whole (`Set(f, Var(w))`), into `out`.
+fn fn_sources_walk(n: ir::Node, f: ir::Function, out: vector<scope_scan::VarList>) {
+  match scope_fn::unspan(n) {
+    NdSet { var: fv, inner } => if fv >= 0 && fv < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, fv)) is TyFunction {
+      match scope_fn::unspan(inner) {
+        NdVar { n: w } => if w != fv && w >= 0 && w < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, w)) is TyFunction {
+          scope_scan::list_add(out, fv, w);
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    fn_sources_walk(c, f, out);
+  }
 }
 
 // The closure records each `fn` local is bound to (`Set(f, …FnRef(_, r)…)`), into `out`.

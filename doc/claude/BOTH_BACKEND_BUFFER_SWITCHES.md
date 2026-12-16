@@ -146,6 +146,11 @@ capturing record's cascade adopts (**`LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1`**, o
 **`LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1`** to place each hand-over at the outer record's hook
 instead of innermost-first ahead of the captured record's release), and a captured
 vector local beside its `__vdb_N` backing (**`LOFT_NO_CAPTURED_VIEW_STAND_DOWN=1`**).
+A record that captured a fn local bound whole from another (`pick = fwd`) holds that local's
+closure in its slot after `pick` is rebound: `fwd` and `fwd`'s record local stand down by store
+identity as the captured local does (**`LOFT_NO_ALIAS_HOLDER_STAND_DOWN=1`** asks only the
+captured local), and a rebind of `fwd` keeps a closure a live record's slot holds
+(**`LOFT_NO_REBIND_SLOT_KEEP=1`** releases it at the rebind; `@FR-L-CapKeep`).
 
 **Adopt at first bind (@PLN164 B1, `@FR-O-Move`, default-ON, both backends, parse time):**
 a plain local first-bound from a callee that returns the local it promoted onto its buffer
