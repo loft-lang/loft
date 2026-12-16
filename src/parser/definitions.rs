@@ -3021,18 +3021,15 @@ impl Parser {
         // where the second asked for it.  Reported at each definition after the first.
         if ok
             && fn_name == "to_text"
-            && let (Type::Reference(d, _) | Type::Enum(d, _, _)) = visible[0].typedef.base()
+            && let Type::Reference(d, _) | Type::Enum(d, _, _) = visible[0].typedef.base()
         {
-            let key = self
-                .data
-                .method_key(*d, &crate::data::Data::op_key("to_text"), 1);
-            let ops: Vec<u32> = self
-                .data
-                .overload_routines(&key)
-                .into_iter()
-                .filter(|&r| self.data.def(r).operator_form())
-                .collect();
-            if ops.len() > 1 && ops.first() != Some(&self.context) {
+            // The type's key names the first definition; a later one is stored apart.
+            let first = self.data.def_nr(&self.data.method_key(
+                *d,
+                &crate::data::Data::op_key("to_text"),
+                1,
+            ));
+            if first != u32::MAX && first != self.context && self.data.def(first).operator_form() {
                 diagnostic!(
                     self.lexer,
                     Level::Error,

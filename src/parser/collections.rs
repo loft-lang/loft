@@ -4657,7 +4657,8 @@ use #count instead"
                 // concrete type's impl at instantiation time.
                 // `@C177`, `(F-Mode)` — the JSON radix is the DATA form: never the override.
                 if state.radix >= 0
-                    && let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec, &state.width)
+                    && let Some(text_call) =
+                        self.try_bound_to_text_call(d_nr, format, state.spec, &state.width)
                 {
                     self.append_user_text_unless_null(
                         list, start, var, format, &tp, text_call, state,

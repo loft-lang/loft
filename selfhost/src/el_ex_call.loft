@@ -1113,21 +1113,7 @@ fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
           pf.note = match a10 { NdBoolean { b: pn } => pn, _ => false };
           pf.float = match a11 { NdBoolean { b: pfl } => pfl, _ => false };
           pf.spec = match a12 { NdText { s: ps } => ps, _ => "" };
-          if pf.spec == "" && pf.radix != 10 && pf.radix >= 0 {
-            bb = el_types::base(bound);
-            match bb {
-              TyReference { n: fd } => if el::def(e, fd).def_type == el::DT_STRUCT {
-                fdn = el::def(e, fd).name;
-                m0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(fdn)}{fdn}_#to_text"), fd, -1);
-                m = if m0 >= 0 { m0 } else { el::def_nr(e, "t_{len(fdn)}{fdn}_to_text") };
-                if m >= 0 && el::def(e, m).operator_form {
-                  pf.spec = radix_letter(pf.radix);
-                  pf.radix = 10;
-                }
-              },
-              _ => {}
-            }
-          }
+          pf = el_ex_format::instance_spec(e, pf, bound);
           el_ex_format::check_concrete_format_spec(e, e.at, bound, pf);
           list: vector<ir::Node> = [];
           el_ex_format::append_spec(e, vars, list, wv, args[1]!, bound, el::def(e, def_nr).name == "OpFormatStackText", pf);
@@ -1482,6 +1468,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
             pf.float = match el_ir::unspan(a2[10]!) { NdBoolean { b: pfl } => pfl, _ => false };
             pf.spec = match el_ir::unspan(a2[11]!) { NdText { s: ps } => ps, _ => "" };
           }
+          pf = el_ex_format::instance_spec(e, pf, bound);
           el_ex_format::check_concrete_format_spec(e, e.at, el_types::base(bound), pf);
           list: vector<ir::Node> = [];
           el_ex_format::append_spec(e, vars, list, wv, a2[1]!, el_types::base(bound), nm == "OpFormatStackDatabase", pf);
