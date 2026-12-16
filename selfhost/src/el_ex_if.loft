@@ -263,8 +263,10 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       cap_nms = [for nc0 in neg_captures { nc0.name }].join(", ");
       el::diag_error(e, e.at, "field capture `{{ {cap_nms} }}` on `is not` requires an `else` branch or a diverging body (`return`, `break`, `continue`, or `panic`)");
     }
-    if !(t.tp is TyVoid) && !el_types::is_unknown(t.tp) {
-      el::refuse(e, "an `if` with a value and no `else`");
+    if !(t.tp is TyVoid) && !(t.tp is TyNever) && !el_types::is_unknown(t.tp) {
+      if !e.first_pass {
+        el::diag_error(e, e.at, "If-expression produces a value but has no else clause; add an else branch or make the body a statement");
+      }
     }
     return ex(el_ir::v_if(c.code, t.code, ir::NdNull), t.tp);
   }

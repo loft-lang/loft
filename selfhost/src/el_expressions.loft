@@ -813,7 +813,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if keyed_kind(el_types::base(result)) && len(el_types::deps(b.tp)) > 0 {
     kas: vector<integer> = [];
     for kpv in el_types::deps(b.tp) {
-      ka = if kpv >= 0 && kpv < len(vars.vars) && vars.vars[kpv].argument && !hidden_param(e, vars, kpv) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, kpv)) } else { -1 };
+      ka = if kpv >= 0 && kpv < len(vars.vars) && vars.vars[kpv].argument && (!hidden_param(e, vars, kpv) || kpv == e.closure_var) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, kpv)) } else { -1 };
       if ka < 0 {
         kas = [];
         break;
@@ -884,7 +884,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
     // A literal tail was built as the collection where it was read (`keyed_tail_literal`).
     klit = match body_tail(code) { NdBlock { block } => block[0].name == "Vector" && keyed_kind(block[0].result[0] ?? ir::TyVoid), _ => false };
-    if klit {
+    if klit || el::def(e, e.context).def_type == el::DT_GENERIC {
     } else if kv < 0 {
       el::refuse(e, "a function returning a keyed collection");
     } else {
@@ -1076,7 +1076,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       match el_ir::unspan(cbl.operators[-1]) {
         NdCall { def_nr: ctd, args: cta } => {
           cw = el_ex_base::hidden_ref_arg(vars, cta);
-          if cw >= 0 && cw != cbuf && !vars.vars[cw].argument && el_ex_base::returns_argument_view(el::def(e, ctd)) {
+          if cw >= 0 && cw != cbuf && !vars.vars[cw].argument && el_ex_base::returns_argument_view(el::def(e, ctd)) && !el_ir::reads_var(cbl.operators[-1]!, cbuf) {
             el_trace::retpromo(e, vars, cw, "Bind");
             el_vars::unregister_work_ref(vars, cw);
             cbl.operators[-1] = el_ex_base::rename_var(cbl.operators[-1]!, cw, cbuf);

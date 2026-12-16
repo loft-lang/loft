@@ -538,7 +538,8 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
   def = b.data.definitions[d]!;
   f = def.variables;
   g = ir::RunGen { def: d, zone2: 0, text_args: [], ref_args: [], text_locals: [], owned_locals: [], tuple_refs: [] };
-  // The arguments' byte offsets, each after the unstepped sizes of those before it.
+  // The arguments' byte offsets, each after the stepped sizes of those before it (`def_code` /
+  // `frame::position`).
   offset = 0;
   for a in def.attributes {
     t = a.typedef[0] ?? ir::TyVoid;
@@ -548,7 +549,7 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
     if own::is_dbref(bgen::base(t)) {
       g.ref_args += [offset];
     }
-    offset += frame::width(t, true);
+    offset += frame::stepped(frame::width(t, true));
   }
   // `zone2_size`: the locals' region, from past the arguments and the return slot to the
   // end of the highest local.

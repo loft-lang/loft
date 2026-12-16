@@ -79,6 +79,9 @@ pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
     vars.last_why = "looks one item ahead, and a tuple has no null to show the end";
     return null;
   }
+  if e.first_pass {
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
+  }
   // (A record looked at is a view of the one the cursor keeps: `peek`'s own rule.)
   seen_tp = match el_types::base(item) { TyReference { n: _ } => el_types::with_deps(item, [c]), TyEnum { is_ref } => if is_ref { el_types::with_deps(item, [c]) } else { item }, _ => item };
   // (One temporary per cursor, named by its variable number: two passes give it one type.)

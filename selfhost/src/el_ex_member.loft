@@ -320,6 +320,9 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if !el_ex_object::literal_def(e, d) {
+    if e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     tvd_f = el_types::type_var(e, el_types::base(rt));
     if tvd_f >= 0 {
       if !e.first_pass {
@@ -834,6 +837,11 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     x = el_ex_assign::expression(e, vars, ae!);
     vars.enum_hint = keep_ref_hint;
     vars.lambda_node = -1;
+    if el_ex_literal::is_empty_literal(x.code) && (lpt is TyVector || el_ex_base::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
+      eblk = el_ex_literal::empty_literal_to(e, vars, lpt);
+      etp = match el_ir::unspan(eblk) { NdBlock { block: ebb } => ebb[0].result[0] ?? el_types::without_deps(lpt), _ => el_types::without_deps(lpt) };
+      x = ex(eblk, etp);
+    }
     given += [x];
     if e.first_pass {
       pt_p1 = pts[len(given) - 1] ?? ir::TyVoid;
@@ -880,6 +888,12 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   {
     ds: vector<integer> = [];
     for a in el_types::deps(rt) {
+      if a >= len(pts) {
+        if !ds.contains(v) {
+          ds += [v];
+        }
+        continue;
+      }
       for x2 in el_types::deps((given[a] ?? ex(ir::NdNull, ir::TyVoid)).tp) {
         if !ds.contains(x2) {
           ds += [x2];
@@ -1122,6 +1136,17 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(ir::NdSpan { pos: el::pos_at(e, after_paren(e, at)), inner: rf.code }, rf.tp);
     }
     return rf;
+  }
+  if e.first_pass && source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::is_unknown(el_vars::tp(vars, el_vars::var(vars, name))) {
+    lv_unk = el_vars::var(vars, name);
+    el_vars::in_use(vars, lv_unk, true);
+    for ua in args {
+      match e.p.nodes[ua] {
+        SArg { e: uae } => if uae != null { _ = el_ex_assign::expression(e, vars, uae!); },
+        _ => { _ = el_ex_assign::expression(e, vars, ua); }
+      }
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // A call through a LINK to a function value (`pd: &fn(…)`, `pd()`): the function the link names
   // read into a `__fnlink_N`, then called through it (`fnlink`, `@FR-B-Ref-Uniform`).  Reading

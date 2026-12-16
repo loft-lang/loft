@@ -1505,8 +1505,8 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
       def = el::def(e, d);
       // (`published_ret_type`: the closure is a borrow only where the tail READS it — a place,
       // or a join with a place arm, `tail_is_a_place` / `tail_joins_with_a_place`.)
-      ptail = tail_place(e, def.code[0] ?? ir::NdNull);
-      kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && !def.attributes[x]!.hidden && (own::attr_label(def.attributes[x]!) != "__closure" || ptail)) { x }];
+      ptail = !(el_types::base(result) is TyText) && tail_place(e, def.code[0] ?? ir::NdNull);
+      kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && (!def.attributes[x]!.hidden || (own::attr_label(def.attributes[x]!) == "__closure" && ptail))) { x }];
       if len(kept) == len(el_types::deps(result)) {
         return t;
       }

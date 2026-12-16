@@ -810,10 +810,82 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
     }
     return ex(ir::NdInt { n: 0 }, count_type(e));
   }
-  if (attr == "index" || attr == "after") && arg == null && tp == null {
+  if attr == "index" && arg == null && tp == null {
+    cv = el_ex_iter_attr::named_cursor(e, vars, var);
+    if cv >= 0 {
+      el_vars::in_use(vars, cv, true);
+      cv_bt = el_types::base(el_types::peel_link(el_vars::tp(vars, cv)));
+      match cv_bt {
+        TyIterator { step: cstep, keeps: ckeeps } => {
+          if (ckeeps & 16) != 0 {
+            return ex(el::cl(e, "OpCursorIndex", [ir::NdVar { n: cv }]), count_type(e));
+          }
+          if !e.first_pass {
+            el::diag_error(e, at, "`{var}#index` reads the position `{var}` gave last, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps no position — make it `iterator<{el_convert::source_type_name(e, cstep)}[#index]>` over a vector, slice, or text");
+          }
+          return ex(ir::NdInt { n: 0 }, count_type(e));
+        },
+        _ => {
+          if !e.first_pass {
+            el::diag_error(e, at, "`{var}#index` is the position a cursor keeps, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps none");
+          }
+          return ex(ir::NdInt { n: 0 }, count_type(e));
+        }
+      }
+    }
     lv = el_vars::var(vars, var);
     if lv >= 0 {
-      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#{if attr == "after" { "next" } else { attr }}");
+      lcur = loop_cursor_of_var(vars, lv);
+      if lcur >= 0 && match el_types::base(el_types::peel_link(el_vars::tp(vars, lcur))) { TyIterator { keeps: lk } => (lk & 16) != 0, _ => false } {
+        return ex(el::cl(e, "OpCursorIndex", [ir::NdVar { n: lcur }]), count_type(e));
+      }
+      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#index");
+      if idx >= 0 && vars.positionless_loops.contains(idx) {
+        if !e.first_pass {
+          el::diag_error(e, at, "'{var}#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use '{var}#count' to number them");
+        }
+        return ex(ir::NdInt { n: 0 }, count_type(e));
+      }
+      if idx >= 0 {
+        el_vars::in_use(vars, idx, true);
+        return ex(ir::NdVar { n: idx }, count_type(e));
+      }
+    }
+  }
+  if attr == "after" && arg == null && tp == null {
+    cv = el_ex_iter_attr::named_cursor(e, vars, var);
+    if cv >= 0 {
+      el_vars::in_use(vars, cv, true);
+      cv_bt = el_types::base(el_types::peel_link(el_vars::tp(vars, cv)));
+      match cv_bt {
+        TyIterator { step: cstep, keeps: ckeeps } => {
+          if el_types::base(cstep) is TyCharacter && (ckeeps & 16) != 0 {
+            return ex(el::cl(e, "OpCursorNextPos", [ir::NdVar { n: cv }]), count_type(e));
+          }
+          if !e.first_pass {
+            if !(el_types::base(cstep) is TyCharacter) {
+              el::diag_error(e, at, "`{var}#after` is the byte offset past a text codepoint, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` is not a text cursor (`iterator<character[#index]>`)");
+            } else {
+              el::diag_error(e, at, "`{var}#after` reads the byte offset past the codepoint `{var}` gave last, and `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}` keeps no position — make it `iterator<character[#index]>`");
+            }
+          }
+          return ex(ir::NdInt { n: 0 }, count_type(e));
+        },
+        _ => {
+          if !e.first_pass {
+            el::diag_error(e, at, "`{var}#after` is only valid on a text loop variable or text cursor, got `{el_convert::source_type_name(e, el_vars::tp(vars, cv))}`");
+          }
+          return ex(ir::NdInt { n: 0 }, count_type(e));
+        }
+      }
+    }
+    lv = el_vars::var(vars, var);
+    if lv >= 0 {
+      lcur = loop_cursor_of_var(vars, lv);
+      if lcur >= 0 && match el_types::base(el_types::peel_link(el_vars::tp(vars, lcur))) { TyIterator { step: lstep, keeps: lk } => el_types::base(lstep) is TyCharacter && (lk & 16) != 0, _ => false } {
+        return ex(el::cl(e, "OpCursorNextPos", [ir::NdVar { n: lcur }]), count_type(e));
+      }
+      idx = el_vars::var(vars, "{el_vars::name_of(vars, lv)}#next");
       if idx >= 0 {
         el_vars::in_use(vars, idx, true);
         return ex(ir::NdVar { n: idx }, count_type(e));
@@ -884,6 +956,20 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
   }
   el::refuse(e, "a variable attribute: #{attr}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+fn loop_cursor_of_var(vars: el_vars::Vars, lv: integer) -> integer {
+  if lv < 0 {
+    return -1;
+  }
+  cli = len(vars.cursor_loop_vars) - 1;
+  while cli >= 0 {
+    if vars.cursor_loop_vars[cli] == lv {
+      return vars.cursor_loop_gens[cli] ?? -1;
+    }
+    cli -= 1;
+  }
+  -1
 }
 
 // A loop whose body asked for its `x#count`: the counter set to 0 at the head of its "For block"

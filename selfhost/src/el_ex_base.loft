@@ -769,13 +769,17 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       b.operators = [for x in b.operators { mid_deliver(e, vars, x, buf, row) }];
       ir::NdLoop { block: [b] }
     },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { mid_deliver(e, vars, x, buf, row) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { mid_deliver(e, vars, x, buf, row) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { mid_deliver(e, vars, x, buf, row) }] },
+    NdDrop { inner } => ir::NdDrop { inner: mid_deliver(e, vars, inner, buf, row) },
     _ => n
   }
 }
 
 // The store a vector literal or comprehension block is built in (its one `__vdb_N` dep), or -1.
 pub fn literal_backing_store(b: ir::Block) -> integer {
-  if b.name != "Vector" && b.name != "Vector comprehension" && b.name != "Const fill comprehension" {
+  if b.name != "Vector" && b.name != "Vector comprehension" && b.name != "Const fill comprehension" && b.name != "Append Vector" {
     return -1;
   }
   ds = el_types::deps(b.result[0] ?? ir::TyVoid);
@@ -4908,90 +4912,4 @@ pub fn settle_loop_write(e: el::El, vars: el_vars::Vars, next_stmt_expr: integer
   el::diag_warn(e, "loop-source-written", pw.at, "the loop read {pw.what} once, before its first round, so this write does not change what the loop walks — to loop until a condition changes, use `while`");
 }
 
-fn loop_source_root(e: el::El, n: ir::Node) -> integer {
-  cur = n;
-  for _ in 0..32 {
-    u = el_ir::unspan(cur);
-    match u {
-      NdVar { n: v } => { return v; },
-      NdCall { def_nr, args } => {
-        nm = el::def(e, def_nr).name;
-        if (nm.starts_with("OpGet") || nm == "OpVarRef") && len(args) > 0 {
-          cur = args[0]!;
-        } else {
-          return place_root(e, cur);
-        }
-      },
-      NdBlock { block } => {
-        if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) >= 3 {
-          cur = block[0]!.operators[2]!;
-        } else {
-          return place_root(e, cur);
-        }
-      },
-      _ => { return place_root(e, cur); }
-    }
-  }
-  place_root(e, cur)
-}
-
-// `@FR-I-For` (`expressions.rs:2073`): hold a `loop-source-written` notice when a loop body writes a place its loop's source read.
-pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: ir::Node, op: text, f_type: ir::TypeT) {
-  if e.first_pass || len(vars.loop_source_places) == 0 {
-    return;
-  }
-  ft_base = el_types::base(el_types::peel_link(f_type));
-  if op != "=" && (ft_base is TyVector || keyed_kind(ft_base)) {
-    return;
-  }
-  tgt = el_ir::unspan(to);
-  k = len(vars.active_loops) - 1;
-  #decreases k
-  while k >= 0 {
-    lv = vars.active_loops[k]!;
-    is_inner = k == len(vars.active_loops) - 1 && (vars.whiles == 0 || (vars.while_marks[-1] ?? 0) < len(vars.active_loops));
-    for lsp in vars.loop_source_places {
-      if lsp.lv != lv {
-        continue;
-      }
-      cur = lsp.place;
-      matched = false;
-      for _ in 0..32 {
-        cu = el_ir::unspan(cur);
-        if same_expression(cu, tgt) {
-          matched = true;
-          break;
-        }
-        match cu {
-          NdCall { args } => {
-            if len(args) > 0 {
-              cur = args[0]!;
-            } else {
-              break;
-            }
-          },
-          NdBlock { block } => {
-            if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) >= 3 {
-              cur = block[0]!.operators[2]!;
-            } else {
-              break;
-            }
-          },
-          _ => { break; }
-        }
-      }
-      if matched {
-        root = loop_source_root(e, lsp.place);
-        if root < 0 || root >= len(vars.vars) {
-          return;
-        }
-        rname = el_vars::written_name_of(vars, root);
-        what = if (el_ir::unspan(lsp.place) is NdVar) || vars.store_links.contains(root) { "`{rname}`" } else { "a field of `{rname}`" };
-        settle_loop_write(e, vars, -1);
-        vars.pending_loop_write = [el_vars::PendingLoopWrite { at: at, what: what, innermost: is_inner, block_depth: len(vars.block_path) }];
-        return;
-      }
-    }
-    k -= 1;
-  }
-}
+// `@FR-I-For` (`expressions.rs:2073`): `check_loop_source_write` lives in `el_ex_loop`.

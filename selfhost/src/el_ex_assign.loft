@@ -1198,8 +1198,11 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
     SStructLit { at: sla, name, member, via: slv, fields, base } => if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
-    } else if base == null && el_ex_object::forward_literal(e, vars, name, member, sla) {
+    } else if el_ex_object::forward_literal(e, vars, name, member, sla) {
       el_ex_into::defer_forward_literal_fields(e, vars, name, fields);
+      if base != null {
+        _ = el_ex_assign::expression(e, vars, base!);
+      }
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else {
       el_ex_object::object_expr(e, vars, name, member, fields, base, lit_at: sla, lit_node: n)
@@ -1584,7 +1587,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   first_bind = fb_known == -1 || (fb_known >= 0 && !el_vars::was_defined(vars, fb_known) && !vars.vars[fb_known].argument);
   if !e.first_pass && !first_bind && fb_known >= 0 {
     lsw_tp = if !vars.vars[fb_known].argument && vars.store_links.contains(fb_known) { ir::TyText { dep: [] } } else { el_vars::tp(vars, fb_known) };
-    check_loop_source_write(e, vars, at, ir::NdVar { n: fb_known }, op, lsw_tp);
+    el_ex_loop::check_loop_source_write(e, vars, at, ir::NdVar { n: fb_known }, op, lsw_tp);
     el_diag::check_iter_safety(e, vars, at, ir::NdVar { n: fb_known }, lsw_tp, op);
   }
   unresolved_mark = e.pass1_unresolved;

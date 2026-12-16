@@ -183,13 +183,13 @@ pub fn lazy_fault_native(self: state::State, h: integer) {
       self.lazy_n.remove(ix);
       self.lazy_why.remove(ix);
     }
+    self.put_stack_bool(ix >= 0);
     return;
   }
   if h == natives::N_STORE_LAZY_FAIL {
     why = self.get_stack_str() ?? "";
     coll = self.get_stack_dbref();
     if coll.rec == 0 || coll.store_nr == state::NULL_STORE {
-      self.put_stack_bool(false);
       return;
     }
     ix = self.find_lazy_slot(coll.store_nr, coll.rec, coll.pos);
@@ -205,7 +205,6 @@ pub fn lazy_fault_native(self: state::State, h: integer) {
       self.lazy_n += [1];
       self.lazy_why += [why];
     }
-    self.put_stack_bool(true);
     return;
   }
 }

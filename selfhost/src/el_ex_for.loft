@@ -175,6 +175,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     },
     _ => {}
   }
+  if hi_n != null && match e.p.nodes[hi_n!] { SAs { tp: ctp } => ctp != null && match e.p.nodes[ctp!] { STy { name: ctn } => ctn == "iterator", _ => false }, _ => false } {
+    return null;
+  }
   // (`lo..`, an open range, counts to the largest integer, inclusive — the walk stops at it rather
   // than stepping past it, `i#index == max` tested first: an inclusive range stops on the value it
   // yielded, never representing `till + 1`, `@FR-I-RangeIncl`.)

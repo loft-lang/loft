@@ -69,16 +69,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
   if kind == "return" {
     result = el::def(e, e.context).returned[0];
     if x == null {
-      // (A bare `return` from a function answering `τ?` answers `τ`'s null: `?? return` in a
-      // `-> integer?` is `return OpConvIntFromNull()`.)
-      if result is TyOptional {
-        rnl = el_convert::null_of(e, el_types::base(result));
-        if rnl != null {
-          return ex(ir::NdReturn { inner: rnl! }, ir::TyNever);
-        }
-      }
-      if !(result is TyVoid) {
-        el::refuse(e, "a `return` without a value from a function with one");
+      if !e.first_pass && !(result is TyVoid) && !(el_types::base(result) is TyIterator) {
+        el::diag_error(e, jump_at, "Expect expression after return");
       }
       return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
     }
@@ -121,6 +113,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if hinted {
       vars.expect_node = outer_expect_node;
       vars.expect = outer_expect.tp;
+    }
+    if el_types::base(result) is TyIterator {
+      return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
     }
     // `@FR-N-Store` — a returned record, collection or tuple is a store no conversion reports.
     if !el_ex_call::scalar(el_types::base(result)) && !el::def(e, e.context).returned_ref {
@@ -198,9 +193,18 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // (`return f(…)` of a call delivering into a buffer of its own, from a `vector<T>?` function:
     // the call is handed the function's buffer, `chain_site_set_shape`'s `{ buf = call; buf }`
     // typed as the declared result.)
-    if result is TyOptional && el_types::base(result) is TyVector && el_ex_call::buffered_loft_call(e, v.code) {
+    if el_types::base(result) is TyVector && el_ex_call::buffered_loft_call(e, v.code) {
+      if e.first_pass {
+        if !e.owed_buffer.contains(e.context) {
+          e.owed_buffer += [e.context];
+        }
+        return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      }
       obuf = vector_buffer(e, vars);
       oba = attr_nr(el::def(e, e.context), "__retbuf");
+      if oba < 0 && obuf >= 0 {
+        oba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, obuf));
+      }
       if obuf >= 0 && oba >= 0 {
         oret = el::def(e, e.context).returned[0];
         if !el_types::deps(oret).contains(oba) {
@@ -208,17 +212,25 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         }
         ocall = el_ir::unspan(v.code);
         oref = match ocall { NdCall { args: oca } => match el_ir::unspan(oca[-1] ?? ir::NdNull) { NdVar { n: orv } => orv, _ => -1 }, _ => -1 };
-        if oref >= 0 && oref != obuf {
-          ocall = rename_var(ocall, oref, obuf);
-          el_vars::unregister_work_ref(vars, oref);
+        if oref >= 0 && (oref == obuf || !el_ir::reads_var(ocall, obuf)) {
+          if oref != obuf {
+            ocall = rename_var(ocall, oref, obuf);
+            el_vars::unregister_work_ref(vars, oref);
+          }
+          return ex(ir::NdReturn { inner: buffer_chain(ocall, obuf, el::def(e, e.context).returned[0] ?? result) }, ir::TyNever);
         }
-        return ex(ir::NdReturn { inner: buffer_chain(ocall, obuf, el::def(e, e.context).returned[0] ?? result) }, ir::TyNever);
+        orow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: ori } => ori, _ => ir::TyVoid });
+        if oref >= 0 && orow >= 0 {
+          el_trace::retpromo(e, vars, oref, "Bind");
+          ob_nd = ir::NdVar { n: obuf };
+          return ex(ir::NdInsert { items: [ir::NdDrop { inner: ocall }, el::cl(e, "OpClearVector", [ob_nd]), el::cl(e, "OpAppendVector", [ob_nd, ir::NdVar { n: oref }, ir::NdInt { n: orow }]), ir::NdReturn { inner: ob_nd }] }, ir::TyNever);
+        }
       }
     }
     // (…and a vector local that owns its store, the tail delivery deciding where its store goes;
     // one viewing a local record of this frame — a match arm's vector field, loft#2486 — is
     // copied into the buffer at its `return` below.)
-    if result is TyOptional && el_types::base(result) is TyVector && match el_ir::unspan(v.code) { NdVar { n: olv } => !vars.vars[olv].argument && el_types::base(el_vars::tp(vars, olv)) is TyVector && !el_ex_copy::views_a_local(vars, olv), _ => false } {
+    if result is TyOptional && el_types::base(result) is TyVector && match el_ir::unspan(v.code) { NdVar { n: olv } => !vars.vars[olv].argument && (el_types::base(el_vars::tp(vars, olv)) is TyVector || (e.first_pass && el_types::is_unknown(el_vars::tp(vars, olv)))) && !el_ex_copy::views_a_local(vars, olv), _ => false } {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // (…while a vector PARAMETER — or a local viewing a local record — is copied into the buffer
@@ -380,6 +392,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             if !el_types::deps(rret2).contains(rba2) {
               e.b.data.definitions[rd2].returned = [el_types::with_deps(rret2, el_types::deps(rret2) + [rba2])];
             }
+          } else if !e.owed_buffer.contains(rd2) {
+            e.owed_buffer += [rd2];
           }
           return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
         }
@@ -406,7 +420,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
-      if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
+      if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (match e.p.nodes[x!] { SBin { op: bop } => bop == "+", _ => false }) || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
       match el_ir::unspan(v.code) {
@@ -455,7 +469,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             lb = ir::NdVar { n: lr1 };
             return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [lb]), el::cl(e, "OpAppendVector", [lb, v.code, ir::NdInt { n: lrow }]), ir::NdReturn { inner: lb }] }, ir::TyNever);
           }
-          if (!vars.vars[n].argument || e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && el_types::base(el_vars::tp(vars, n)) is TyVector {
+          if (!vars.vars[n].argument || e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (el_types::base(el_vars::tp(vars, n)) is TyVector || (e.first_pass && el_types::is_unknown(el_vars::tp(vars, n)))) {
             return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
           }
           // The local the first pass renamed the buffer onto answers itself.
@@ -499,7 +513,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
           if (rfn == "OpGetField" && froot >= 0 && !hidden_param(e, vars, froot)) || rfn == "OpConstRef" {
-            if e.first_pass {
+            if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
             fbuf = vector_buffer(e, vars);
@@ -649,6 +663,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
     }
     if e.first_pass && el_types::is_unknown(el_types::base(result)) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
+    if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (el_types::base(result) is TyVector || keyed_kind(el_types::base(result))) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {

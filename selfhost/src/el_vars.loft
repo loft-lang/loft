@@ -674,6 +674,7 @@ pub struct Vars {
   pub const_view_places: vector<text> = [],
   pub cursor_loop_vars: vector<integer> = [],
   pub cursor_loop_gens: vector<integer> = [],
+  pub positionless_loops: vector<integer> = [],
 }
 
 pub fn new_vars(name: text, file: text) -> Vars {
@@ -1299,7 +1300,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     }
     return true;
   }
-  if is_unknown(cur) {
+  if is_unknown(cur) || el_types::type_has_unresolved(cur) {
     set_type(v, nr, t);
     return true;
   }
