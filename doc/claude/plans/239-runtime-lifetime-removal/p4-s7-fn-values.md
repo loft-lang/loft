@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 designed (the owned parameter call); steps 4–5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); steps 4–5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -195,6 +195,22 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    and `a1`–`a5` on both backends under `LOFT_POISON=1` and a 200-store ceiling, and a cell
    where the element-read lambda goes through a `fn(…)` parameter (red today if typed owned
    without the forwarder).
+   *Built, for a VECTOR answer* (`LOFT_NO_VECTOR_VALUE_BODY=1` turns it all off): a value body
+   or a lambda whose vector answer may be a parameter's store forwards
+   (`variants::vector_forwarder`); the call through the parameter is owned, bound or lifted
+   (`callref_owned_return`); a function answering such a call as its tail copies it into its
+   own buffer (`tail_calls_through_a_parameter`, `Delivery::ForwardCopy`); the store records
+   read the answer as the call's own store, so the checker reports the leak with the cure off.
+   Guard: `O-Opaque/2922-…`.  B over the suite: 10945 → 8633.  What is left is step 4's:
+   - calls through a LOCAL (`1323` 3804, `2001` 3092, `1328` 1401): still read through the
+     target's published type, their buffer handed up;
+   - a lambda forwarding a CAPTURED value (`fwd = fn(q) { inner(q) }`, 300 in the 2922 cell):
+     the capture's type in the closure record still names `q` (the first pass's), so `fwd`
+     gets a forwarder and `inner`'s buffer is handed up through it.  The records read such a
+     call unknown, for that reason.
+   The record half (a record answer typed owned) was not needed for loft#2922: its bind adopts.
+   Cost: one clear + append per call on the forwarding bodies and the forwarded tails; not yet
+   priced on the tester laptop (`--ship`).
 4. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
    result is freed plainly.  Then M11's interpreter half goes, then the C half, the `par`

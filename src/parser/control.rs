@@ -4730,6 +4730,21 @@ impl Parser {
         })
     }
 
+    /// `@FR-O-Opaque`'s vector exception — does the tail call through a fn-typed PARAMETER for a
+    /// vector?  Such a call answers the buffer it hands its target (every function made a value
+    /// answers there), never this function's own `__retbuf`, so the tail delivers a store of its
+    /// own as a `#native` callee does and is copied in (`Delivery::ForwardCopy`).  Left as it
+    /// was, the answer was a store outside the buffer that only the run-time hand-up released.
+    /// Pass-stable: the call's shape and the parameter's type are the same on both passes.
+    fn tail_calls_through_a_parameter(&self, tail: &Value) -> bool {
+        !crate::parser::vector_value_body_off()
+            && matches!(tail.unspan(), Value::CallRef(v, _)
+                if self.vars.is_argument(*v)
+                    && matches!(Self::fn_slot_type(self.vars.tp(*v)),
+                        Type::Function(_, ret, _, consts)
+                            if matches!(ret.base(), Type::Vector(..)) && !consts.ret_ref()))
+    }
+
     fn classify_vector_delivery(&self, ls: &[u16], l: &[Value], context: &str) -> Delivery {
         if context == "return from block"
             && self.return_views_a_capture(ls, l)
@@ -4769,7 +4784,8 @@ impl Parser {
             // which is pass-stable (unlike its `returned` deps).
             let callee_forwards = matches!(last.unspan(), Value::Call(d, _)
                 if self.callee_forwards_foreign_store(*d));
-            let native_forwarder = Self::tail_forwards_own_store(last, &self.data);
+            let native_forwarder = Self::tail_forwards_own_store(last, &self.data)
+                || self.tail_calls_through_a_parameter(last);
             if !extra.is_empty() && !callee_forwards {
                 Delivery::Rename(extra)
             } else if native_forwarder {

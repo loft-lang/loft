@@ -1962,15 +1962,22 @@ fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
 // (`@FR-H-Free`, @PLN239 P4 S7): a store of its own, or one of the call's arguments' stores — a
 // keyed lambda copies any capture it answers, so the caller frees the answer unless it is an
 // argument's.  Read so, a caller that copies the answer and frees nothing leaves that store live
-// at its exit, which is the leak.  Anything else stays unknown.
+// at its exit, which is the leak.  A VECTOR through a fn-typed PARAMETER (`@FR-O-Opaque`'s vector
+// exception, loft#2922): the buffer the call hands its target, a store of its own and never an
+// argument's, so the caller frees it; a place return, or a call through a local or a capture,
+// stays unknown.  Anything else stays unknown.
 // `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
 pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: vector<Val>, st: State) -> Val {
-  if env_variable("LOFT_RECORDS_NO_VALUE_CALL_FRESH") != null || binds::keyed_value_call(r.b, r.d_nr, v) == null {
+  keyed = binds::keyed_value_call(r.b, r.d_nr, v) != null;
+  if env_variable("LOFT_RECORDS_NO_VALUE_CALL_FRESH") != null || !keyed && !vector_value_call(r, g) {
     return val_unknown();
   }
   site = add_site(r, nid, OR_VALUE_CALL, g);
   k = fresh_store(st, site);
   pts: vector<Pt> = [pt_store(k)];
+  if !keyed {
+    return Val { pts: pts, corr: [k] };
+  }
   for a in vals {
     for p in a.pts {
       if p.kind != PT_NULL {
@@ -1979,4 +1986,17 @@ pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: ve
     }
   }
   Val { pts: pts, corr: [k] }
+}
+
+// `Run::vector_value_call`: does a call through `g`, a fn-typed parameter, answer a vector in the
+// buffer it hands (no place return)?
+fn vector_value_call(r: Run, g: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if g < 0 || g >= len(f.variables) || !f.variables[g]!.argument {
+    return false;
+  }
+  match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
+    TyFunction { result, consts } => scope_fn::base(result) is TyVector && (consts & (1 << 32)) == 0,
+    _ => false
+  }
 }
