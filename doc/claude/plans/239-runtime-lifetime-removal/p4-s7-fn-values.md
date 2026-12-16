@@ -124,20 +124,21 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    all right with M11): a field view `q.m`, a nullable keyed parameter with its present and
    absent arm (`q ?? mk()`), a choice with a fresh arm on either side — each through a local
    value and through a `fn(…)` parameter (`a3-keyed-exits.loft`).
-   *A leak on main that this closes* (`a4-keyed-mint-through-a-parameter.loft`, main @
-   c8527ba0e5): a lambda that MINTS a keyed answer, called through a `fn(…)` parameter, is
-   never freed on the interpreter — the bind's source-free needs a witness for every argument
-   the answer may borrow, and `use_analysis::protectable_ref_args` cannot name an unresolved
-   callee, so it answers "incomplete" and the caller never frees.  Called through a local the
-   value's type says owned, the answer is lifted and freed.  The narrow cure — witnesses from
-   the call's own arguments — is unsound: a keyed lambda answers its CAPTURE uncopied
-   (`return OpGetDbRef(__closure, 0)`; a record lambda copies it, `materialized_view_return`),
-   and that store is no argument.  So the order is: (a) a value body for a named function
-   answering a keyed parameter view; (b) the keyed copy covering an exit rooted in a
-   parameter OR the closure; (c) the exact publish; (d) a call through a value answers a store
-   its caller owns, and the keyed bind frees it outright.  (d) is sound only when no keyed
-   body is left uncopied, so a body the walk cannot copy is a refusal of (d)'s premise and is
-   counted before (d) lands.
+   *The leak on main, closed* (`a4-keyed-mint-through-a-parameter.loft`, main @ c8527ba0e5):
+   a lambda that MINTS a keyed answer, called through a `fn(…)` parameter, was never freed on
+   the interpreter: `use_analysis::protectable_ref_args` could not name an unresolved callee,
+   answered "incomplete", and the caller never freed.  Built: a keyed lambda copies a CAPTURE
+   it answers (`Parser::capture_read_root` in the keyed exit copy, `LOFT_NO_KEYED_CAPTURE_COPY`),
+   so a function value's keyed answer can share only its arguments' stores; the caller then
+   takes the witnesses from the call's own arguments, by the value's declared parameter types
+   (`use_analysis::value_call_witnesses`, `LOFT_NO_VALUE_CALL_WITNESS`), and lifts the answer
+   — bound, inline, or as a `??` subject — with a free that spares an argument's store.  Cell
+   `rules/heap/H-Free/a-keyed-collection-a-function-value-mints-is-freed-by-its-caller.loft`.
+   Left, in order: (a) a value body for a named function answering a keyed parameter view;
+   (b) the keyed copy of an exit rooted in a PARAMETER; (c) the exact publish; (d) a call
+   through a value answers a store its caller owns, and the keyed bind frees it outright,
+   with no witness.  (d) is sound only when no keyed body is left uncopied, so a body the walk
+   cannot copy is a refusal of (d)'s premise and is counted before (d) lands.
 
 3. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
