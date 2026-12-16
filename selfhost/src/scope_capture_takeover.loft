@@ -150,7 +150,7 @@ fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
     return -1;
   }
   def = b.data.definitions[type_def]!;
-  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop"), type_def, opt_names::NONE);
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 
