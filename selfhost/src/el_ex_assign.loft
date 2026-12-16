@@ -1934,7 +1934,7 @@ fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::
     for ja in jarms {
       if el_ex_bind::struct_returning_call(e, ja) && binds::call_return_frees_source(e.b, jops, e.context, jdefs, ja) {
         jfree = true;
-        jw += binds::protectable_ref_args(e.b, jdefs, ja).slots;
+        jw += binds::protectable_ref_args(e.b, e.context, jdefs, ja).slots;
         continue;
       }
       jvs: vector<integer> = [];
@@ -4399,7 +4399,7 @@ fn assign_amp_keyed_replace(e: el::El, vars: el_vars::Vars, v: integer, kcur: ir
     for ja in jarms {
       if el_ex_bind::struct_returning_call(e, ja) && binds::call_return_frees_source(e.b, kops, e.context, kdefs, ja) {
         jfree = true;
-        jw += binds::protectable_ref_args(e.b, kdefs, ja).slots;
+        jw += binds::protectable_ref_args(e.b, e.context, kdefs, ja).slots;
         continue;
       }
       jvs: vector<integer> = [];

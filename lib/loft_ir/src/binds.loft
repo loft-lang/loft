@@ -1153,39 +1153,85 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 // `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
 // an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
 // loft#982): a set read as complete while protecting nothing frees a parameter's store.
-pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
+pub fn protectable_ref_args(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {
     NdSpan { pos: _, inner } => {
-      q = protectable_ref_args(b, defs, inner);
+      q = protectable_ref_args(b, d, defs, inner);
       return q;
     }
-    NdCall { def_nr: _, args } => protectable_args_of(b, defs, call, args, r),
-    NdCallRef { var: _, args } => protectable_args_of(b, defs, call, args, r),
+    NdCall { def_nr: _, args } => protectable_args_of(b, d, defs, call, args, r),
+    NdCallRef { var: _, args } => protectable_args_of(b, d, defs, call, args, r),
     _ => {}
   }
   r
 }
 
-fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
+// The parameters and the return a call declares: its callee's, or, where no definition behind a
+// function value is known, the value's own type (`value_call_signature`).
+pub struct CallSignature {
+  pub params: vector<ir::TypeT>,
+  pub ret: ir::TypeT,
+}
+
+// The parameters and return a call through a function value declares, when no definition behind
+// the value is known (a `fn(…)` parameter) and the answer is a keyed collection.  A function value
+// reaches a store only through its arguments, its captures and what it mints; a keyed lambda's
+// answered capture is copied, so the arguments are every store its answer can share and the
+// witness set they make is complete: the keyed bind frees a minted answer and spares an
+// argument's.  `LOFT_NO_VALUE_CALL_WITNESS=1` answers none.
+pub fn value_call_signature(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
+  if env_variable("LOFT_NO_VALUE_CALL_WITNESS") != null {
+    return null;
+  }
+  v = match unspan_node(call) { NdCallRef { var, args: _ } => var, _ => return null };
+  match base(tp(def(b, d).variables, v)) {
+    TyFunction { args, result, dep: _, consts: _ } => if is_keyed(result) { CallSignature { params: args, ret: result } } else { null },
+    _ => null,
+  }
+}
+
+// The witnesses a keyed answer of an unresolved value call is guarded by — the slots of its
+// arguments, every store it can share (`value_call_signature`) — or null where the call is no
+// such call or an argument names no slot.  Every keyed lift of such a call reads this.
+pub fn value_call_witnesses(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> vector<integer>? {
+  if value_call_signature(b, d, call) == null {
+    return null;
+  }
+  r = protectable_ref_args(b, d, defs, call);
+  if r.covers_all { r.slots } else { null }
+}
+
+fn call_signature(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> CallSignature? {
   fn_nr = callee_of(b, defs, call);
   if fn_nr == null {
+    return value_call_signature(b, d, call);
+  }
+  ps: vector<ir::TypeT> = [];
+  for a in def(b, fn_nr!).attributes {
+    ps += [a.typedef[0]!];
+  }
+  CallSignature { params: ps, ret: def(b, fn_nr!).returned[0] ?? ir::TyVoid }
+}
+
+fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
+  sig = call_signature(b, d, defs, call);
+  if sig == null {
     return;
   }
-  attrs = def(b, fn_nr).attributes;
+  params = sig!.params;
   r.covers_all = true;
   // A call answering a record: a scalar vector it is handed cannot be what it answers.
-  returns_record = match base(def(b, fn_nr).returned[0] ?? ir::TyVoid) {
+  returns_record = match base(sig!.ret) {
     TyReference { n, dep: _ } => !is_type_var_placeholder(b, n),
     TyEnum { n, is_ref, dep: _ } => is_ref && !is_type_var_placeholder(b, n),
     _ => false,
   };
   for arg in args {
-    at = attrs[arg#index];
-    if at == null {
+    if arg#index >= len(params) {
       continue;
     }
-    t = at.typedef[0]!;
+    t = params[arg#index]!;
     // A `&` link carries the store of what it links to; a `τ?` carries τ's.
     carried = match t { TyRefVar { inner } => inner, _ => t };
     link_target: ir::TypeT? = match t { TyRefVar { inner } => inner, _ => null };
@@ -2113,7 +2159,7 @@ pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: 
   if never_mints(b, ops, fn_nr!) {
     return false;
   }
-  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, defs, call).covers_all
+  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, d, defs, call).covers_all
 }
 
 // @PLN239 P4 S6a — `src/use_analysis.rs::bracketed_ref_args`: the reference arguments whose stores
@@ -2129,7 +2175,7 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
       return [];
     }
   }
-  protectable_ref_args(b, defs, call).slots
+  protectable_ref_args(b, d, defs, call).slots
 }
 
 // ── the first bind's adopt (src/use_analysis.rs) ──
