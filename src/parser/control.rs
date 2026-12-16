@@ -435,7 +435,7 @@ pub(super) fn is_block_divergent(ops: &[Value]) -> bool {
 }
 
 /// Is `v` a call of a builtin that HALTS — `exit` or `panic`, the defaults `??` already reads
-/// as never returning (`operators.rs`, `(C-Never)`, `@FR-F-Exit`)?  One list for both readers,
+/// as never returning (`operators.rs`, `(C-Never)`, `@FR-F-Exit`, @C208)?  One list for both readers,
 /// so a guard and a coalesce cannot disagree about which calls end the program.
 pub(crate) fn is_halt_call(data: &crate::data::Data, v: &Value) -> bool {
     matches!(v.unspan(), Value::Call(d, _) if matches!(data.def(*d).name(), "n_exit" | "n_panic"))
@@ -1572,6 +1572,8 @@ impl Parser {
                         self.prove_variant(subj, discs);
                     }
                 }
+                let test = test.clone();
+                self.end_proofs_written_in(&test);
             }
             let guard_capture_binds =
                 if let Some((caps, binds)) = self.pending_guard_captures.take() {
@@ -1617,6 +1619,7 @@ impl Parser {
                 if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
                     self.prove_variant(subj, discs);
                 }
+                self.end_proofs_written_in(&test);
             }
             // `@FR-I-Replace` — a statement that may replace an enclosing walk's source is
             // bracketed by two empty `walk replace` blocks, where the isolation puts the walk's

@@ -1272,7 +1272,7 @@ impl Parser {
                 // @PLN25 DN3 flow-narrowing: a read of a var PROVEN non-null by an enclosing
                 // guard types as the peeled base, not `τ?` (see `narrowed_non_null`).
                 if self.narrowed_non_null.contains(&v_nr) {
-                    t = t.base().clone();
+                    t = proven_present(&t);
                 }
                 self.var_usages(v_nr, true);
                 // `@FR-B-Copy`: a plain whole-value bind COPIES, so the destination is
@@ -1353,7 +1353,7 @@ impl Parser {
                 t = self.vars.tp(v_nr).depending(v_nr);
                 // @PLN25 DN3 flow-narrowing: proven non-null in this branch → peeled base.
                 if self.narrowed_non_null.contains(&v_nr) {
-                    t = t.base().clone();
+                    t = proven_present(&t);
                 }
                 self.var_usages(v_nr, true);
                 *code = Value::Var(v_nr);
@@ -7752,10 +7752,17 @@ impl Parser {
     fn open_literal(&mut self, open: u32, code: &mut Value) -> Type {
         let mut fields = vec![Value::Int(open as i32)];
         let mut base = None;
+        let facts_at_open = self.facts_snapshot();
+        let open_at = *self.lexer.peek_pos();
+        let ahead = (self.context, open_at.line, open_at.pos);
+        if !self.first_pass {
+            self.apply_writes_ahead(ahead);
+        }
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
             if self.lexer.has_token("..") {
-                base = Some(self.open_update_base(open));
+                // `(E-Record)` — the base is reduced before the field values written ahead of it.
+                base = Some(self.parse_as_at(&facts_at_open, ahead, |p| p.open_update_base(open)));
                 break;
             }
             let field_link = self.lexer.link();
@@ -8878,6 +8885,13 @@ impl Parser {
             .map(|p| p.0);
         let place_mode = staged && place_root.is_some();
         let link = self.lexer.link();
+        // `@FR-N-Guard` — the facts where the literal starts: its base is reduced there, and a
+        // parse begun again from `link` starts from them, not from what the first try wrote.
+        let facts_at_open = self.facts_snapshot();
+        let ahead = (self.context, literal_pos.line, literal_pos.pos);
+        if !self.first_pass {
+            self.apply_writes_ahead(ahead);
+        }
         let work = self.vars.work_ref();
         let work_p2 = self.vars.work_ref_p2();
         self.lexer.token("{");
@@ -9094,7 +9108,8 @@ impl Parser {
         }
         let base_pos = *self.lexer.peek_pos();
         let mut base = Value::Null;
-        let base_tp = self.expression(&mut base);
+        // `(E-Record)` — the base is reduced before the field values written ahead of it.
+        let base_tp = self.parse_as_at(&facts_at_open, ahead, |p| p.expression(&mut base));
         self.lexer.has_token(",");
         if !self.lexer.peek_token("}") {
             if !self.first_pass {
@@ -9143,6 +9158,7 @@ impl Parser {
             && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
         {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             self.update_staged_next = true;
             self.update_place = place;
@@ -9165,6 +9181,7 @@ impl Parser {
                 || self.stages_need_the_copy(&staged_values, &stage_temps, &roots)
             {
                 self.lexer.revert(link);
+                self.restore_facts(facts_at_open.clone());
                 self.abandon_work_refs(work, work_p2);
                 return self.parse_object_update(td_nr, code, None, literal_pos);
             }
@@ -9201,6 +9218,7 @@ impl Parser {
             && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
         {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             self.update_staged_next = true;
             return self.parse_object_update(td_nr, code, Some(dest), literal_pos);
@@ -9210,11 +9228,13 @@ impl Parser {
             && self.stages_need_the_copy(&staged_values, &stage_temps, &[dest])
         {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
         }
         if !fresh && (!ends_here || reads_dest || into_caller) {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
         }
@@ -10758,4 +10778,13 @@ pub(crate) fn collection_groups_of(
 /// five-op form it replaces.
 pub(crate) fn direct_demote() -> bool {
     !crate::env_once!(std::env::var("LOFT_NO_DIRECT_DEMOTE").is_ok_and(|v| v != "0"))
+}
+
+/// `@FR-N-Guard` — the type a read of a name proven present has: `τ?` reads as `τ`, and a `&`
+/// parameter or link `&τ?` as `&τ` (the `&` records the route, the proof is about the value).
+fn proven_present(t: &Type) -> Type {
+    match t.base() {
+        Type::RefVar(inner) => Type::RefVar(Box::new(inner.base().clone())),
+        other => other.clone(),
+    }
 }

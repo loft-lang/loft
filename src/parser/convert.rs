@@ -1924,13 +1924,18 @@ impl Parser {
             if let Value::Var(v) = code
                 && matches!(self.vars.tp(*v), Type::RefVar(vinner) if vinner.is_equal(ref_tp))
             {
+                // `@FR-N-Guard` — the callee may write the place: what was proven ends here.
+                let v = *v;
+                self.end_proofs_of(v);
                 return true;
             }
             if matches!(**ref_tp, Type::Text(_)) {
                 // Text → &text: use OpCreateStack for plain variables (write-back),
                 // allocate a work-text copy for complex expressions (read-only).
                 let orig = std::mem::replace(code, Value::Null);
-                if let Value::Var(_) = &orig {
+                if let Value::Var(v) = &orig {
+                    // `@FR-N-Guard` — handed to a `&` parameter: what was proven ends here.
+                    self.end_proofs_of(*v);
                     *code = self.cl("OpCreateStack", &[orig]);
                 } else if let Value::TupleGet(t, i) = orig.unspan() {
                     // `@FR-T-Record` / `@FR-B-Ref-Lvalue` — a tuple's text member is a place: the
@@ -1965,6 +1970,8 @@ impl Parser {
                     *code = linked;
                 } else if let Value::Var(v) = orig {
                     self.note_handed_local(v);
+                    // `@FR-N-Guard` — the callee may write the local: what was proven ends here.
+                    self.end_proofs_of(v);
                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
                     // field encoding from here on (`Variable::linked_narrow`).
                     self.vars.set_linked_narrow(v);

@@ -3848,7 +3848,7 @@ use #count instead"
         let mut visible = visible.into_iter();
         let mut args = Vec::new();
         for a in 0..self.data.attributes(d_nr) {
-            if matches!(self.data.attr_type(d_nr, a), Type::RefVar(_)) {
+            if matches!(self.data.attr_type(d_nr, a).base(), Type::RefVar(_)) {
                 let wv = self.vars.caller_text_buf(&mut self.lexer);
                 args.push(v_block(
                     vec![
@@ -4552,7 +4552,7 @@ use #count instead"
                 let value = self.cl("OpCastTextFromBool", std::slice::from_ref(format));
                 self.append_data_text(list, start, var, value, state);
             }
-            Type::Text(_) if state.float || matches!(state.width, Value::Float(_)) => {
+            Type::Text(_) if state.float || matches!(state.width.unspan(), Value::Float(_)) => {
                 self.append_cut_text(list, start, var, format, state);
             }
             Type::Text(_) => {
@@ -6188,8 +6188,12 @@ use #count instead"
             self.vars.clear_write_state();
             let spelling = self.loop_spelling.take();
             let facts = self.assume_range(&range_bounds, for_var);
+            // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven
+            // at its start, the range's own facts included.
+            let loop_writes = self.loop_writes_begin(&for_pos);
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_block("for", &mut block, &Type::Void);
+            self.loop_writes_end(loop_writes);
             // `@FR-F-Ends` — a body that is refused is not the program that would run: its walk
             // gets no verdict (the refusal names the cure).
             if let Some(walk) = collection_walk.take()
