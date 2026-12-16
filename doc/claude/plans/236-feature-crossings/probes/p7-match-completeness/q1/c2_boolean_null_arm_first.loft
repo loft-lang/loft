@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// The `null` arm on a `boolean?`, written first.  It must take the absent value and leave `false` to its arm.
+fn yn(w: boolean?) -> text { match w { null => "absent", true => "y", false => "n" } }
+fn main() { a: boolean? = null; b: boolean? = false; println("{yn(a)} | {yn(b)} | {yn(true)}"); }
+// EXPECT: absent | n | y
+// TODAY: absent | absent | y on every configuration — P7-D1: the `null` arm takes `false`.

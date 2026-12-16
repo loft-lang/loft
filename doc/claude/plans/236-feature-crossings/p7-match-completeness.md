@@ -6,7 +6,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 # P7 — match completeness
 
 **Status: analysis, 2026-12-16, on `tuxedo-loft2` at `15f252548` (a release build in a cloud
-session, with that tree's `default/`).  46 cells on four configurations; 37 right.  Four
+session, with that tree's `default/`).  46 cells on four configurations, 37 right; 15 more for
+the question, its alternatives each run.  Four
 defects: an absent `boolean?` takes the last arm (P7-D1, silent), an absent enum's null leaves
 a complete match unreported (P7-D2, silent), a rest in a generic slice match crashes or is
 refused by the C backend (P7-D3), and a pattern capture reads released storage when the
@@ -55,7 +56,8 @@ none the match answers null."*
 | `a11` | `match w { true => "y", false => "n" }` | null | **`n`** |
 | `a11b` | `match w { false => "n", true => "y" }` | null | **`y`** |
 
-An absent boolean answers `true`'s arm when that arm is written last.  No diagnostic, the same
+An absent boolean answers `true`'s arm when that arm is written last.  A `null` arm written
+FIRST takes `false` too (`q1/c2`, § P7-Q1): the two faces of one test, "not true".  No diagnostic, the same
 on every configuration, and the same when the function is typed `-> text`.  `(M-Bool)` made
 the last arm the fallback so a `boolean` match is not nullable; the subject's type is not
 asked, so a `boolean?` gets the same lowering.  `null == false` is `false` everywhere else in
@@ -119,17 +121,80 @@ P6-E1 (a proof and a write by a link), and this.  Each check asks "is this place
 by the name it knows; `(B-Disturb)` and C13 already answer "which names are this place?" for
 a link to an element.  A capture, a proof and a walk want the same answer.
 
-## P7-Q1 — an absent vector as a match subject
+## P7-Q1 — an absent vector as a match subject: the alternatives, each run
 
-`a08`: `v: vector<integer>? = null` under `[]` and `[x, ..rest]` takes the `[]` arm.  That
-follows `len` (an absent vector has length 0), and it gives no warning — where `len(v)` on the
-same value warns that a nullable is stored into a non-null parameter.  So a slice match is a
-way to read a `vector?` without discharging it.  Three kinds of absent subject, three
-answers: a vector is empty, an enum falls through to null, a boolean takes the last arm.  The
-rule states the enum's.  A: as now, and the rule says an absent vector is the empty one; B: a
-match on a `vector?` warns as `len` does; C: `[]` does not take an absent vector, and the two
-arms are no longer complete for a `vector?`.  They answer differently for a program, so it is
-the owner's.
+`v: vector<integer>? = null` under `[]` and `[x, ..rest]` takes the `[]` arm, with no
+diagnostic (`a08`).  Three kinds of absent subject give three answers: a vector is the empty
+one, an enum falls through to null, a boolean takes the last arm.  The rule states the enum's.
+Cells: [probes/p7-match-completeness/q1/](probes/p7-match-completeness/q1/), 15, the same on
+the interpreter, `--native` and `--ship`.
+
+**What the rest of the language says of the same value** — the neighbours a rule should agree
+with:
+
+| Read | Cell | Answers |
+|---|---|---|
+| `for x in v` | `n1` | refused: *"cannot iterate over vector<integer>? because it is NULLABLE … there is no implicit unwrap"* |
+| `len(v)` | `n2` | `0`, with the `(N-Store)` warning |
+| `v == e`, `e` the empty vector | `n3` | `false` — absent is not empty |
+| a `text?` under a `""` arm | `n4` | not taken: falls to `_` |
+| an `integer?` under a `0` arm | `n5` | not taken: falls to `_` |
+| an `E?` under an arm for every variant | `a14` | not taken: the match answers null |
+| **a `vector?` under a `[]` arm** | `t1` | **taken** |
+
+The slice match is the one read that takes an absent value for its type's default.
+
+**The alternatives.**  A: as now, and the rule says an absent vector is the empty one.  B: as
+now, and a `vector?` subject is warned as `len` warns it.  C: `[]` does not take an absent
+vector; it falls to a `null` arm or `_`, and where there is none the match answers null — the
+enum's sentence, for every kind.
+
+| Program | Cell | Today | A | B | C |
+|---|---|---|---|---|---|
+| `[]`, `[x, ..rest]` over absent, empty, two | `t1` | `empty \| empty \| has 7+1` | the same | the same, and a warning | absent takes no arm: the match answers null |
+| a `null` arm first | `t2` | `absent \| empty \| has 7+1` | the same | the same, no warning | the same |
+| a guard that leaves, then the match | `t3` | `absent \| empty \| has 7+1` | the same | the same, no warning | the same |
+| `match v ?? []`, `match v?` — absent MEANT as empty | `t4`, `t5` | `empty \| empty \| has 7+1` | the same | the same, no warning | the same |
+| a rest arm and `_` | `t6` | `none \| none \| has 7+1` | the same | the same | the same |
+| a `null` arm written after `[]` | `t7` | `empty \| …` — **the `null` arm is dead, silently** | stays dead | stays dead | `absent \| empty \| has 7+1` |
+
+Every spelling a program needs under B or C exists and runs today (`t2`–`t5`): nothing has to
+be built for the cure, only the default changes.
+
+**What each costs.**
+
+| | A | B | C |
+|---|---|---|---|
+| Agrees with `==` (`n3`) | no | no | yes |
+| Agrees with `for` and `len` (`n1`, `n2`) | no | yes | yes — a discharge or a `null` arm is asked for |
+| Agrees with a `text?`, an `integer?`, an `E?` (`n4`, `n5`, `a14`) | no | no | yes |
+| A written `null` arm is always live (`t7`) | no | no | yes |
+| One sentence for every kind of subject | no — three | no | yes: *an absent subject matches `null` and `_` only* |
+| Programs whose answer changes | none | none | a `vector?` under `[]` with no `null` arm, `_` or discharge |
+| Such programs found | — | — | 0: of 82 files with a slice arm (the compiler in loft, `lib/`, `tests/`, the user docs, eight library repos, tile-world-game) none matches a nullable vector |
+| Other languages, run | — | — | Python: `None` takes neither `[]` nor `[x, *rest]`.  Rust: `Some([])`, `Some([x, rest @ ..])` is refused, *"`None` not covered"* |
+
+Not in the census: the language suite and the games other than tile-world-game.
+
+**Recommended: C.**  It is the only one that agrees with every neighbour, and it makes the
+three kinds one rule.  That rule is also P7-D1's cure (an absent boolean matches `null` and
+`_` only) and gives P7-D2's its use (a match that answers null is reported where the null
+lands).  The premise was probed before this was written, and one half of it failed:
+
+| Cell | The premise | Answers |
+|---|---|---|
+| `c1` | a `null` arm on an `E?` takes the absent value and no other | holds: `absent \| green` |
+| `c3` | the same on a `boolean?`, the `null` arm last | holds: `absent \| n \| y` |
+| **`c2`** | **the same, the `null` arm FIRST** | **fails: `absent \| absent \| y` — the `null` arm takes `false`** |
+
+So P7-D1 is wider than its first two cells: on a `boolean?` a `null` arm written first takes
+`false` as well as the absent value, on every configuration, silently.  The `null` test of a
+boolean subject reads "not true".  C needs that fixed first; it is a defect under A and B too.
+
+One choice inside C is the owner's as well: a `vector?` or `E?` match with no `null` arm
+and no `_` either answers null and is reported by `(N-Store)` (the enum's sentence today), or
+is refused as incomplete, *"missing: null"*, as Rust refuses it.  The first changes no rule;
+the second makes `(M-Exhaust)`'s *"can never fall through to nothing"* true for a `τ?`.
 
 ## Not run
 
@@ -143,4 +208,4 @@ groups; a `match` over a `sorted` or `hash` element; the catalogue claims of @F2
 2. P7-D1: the `(M-Bool)` fallback asked only of a non-null `boolean`; `a11`, `a11b`.
 3. P7-D2: the null a complete match over `E?` answers reported at a return; `a14b`.
 4. P7-D3: the rest's element type in a generic; `g03`–`g05` on both backends.
-5. P7-Q1 waits on the owner.
+5. P7-Q1 waits on the owner; C is recommended (§ P7-Q1).  `q1/c2` is P7-D1's under any answer.
