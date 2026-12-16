@@ -326,6 +326,9 @@ struct RetPromoCtx<'a> {
     /// plain local — binding both would alias the outer call's destination
     /// with its own argument.
     site_value: Option<u16>,
+    /// The buffers the body hands to a call whose callee the body sweep has not read
+    /// (`Parser::body_unread`): none is renamed onto the return buffer on pass 1.
+    unread_call_buffers: &'a std::collections::HashSet<u16>,
     is_plain_fn: bool,
     newrecord_nr: u32,
     jo_arm_skip: &'a std::collections::HashSet<u16>,
@@ -12938,6 +12941,33 @@ impl Parser {
         ls.iter().any(|&v| self.var_views_an_argument(v))
     }
 
+    /// Every local the body passes as the hidden buffer of a call to a function the body
+    /// sweep has not read yet.  Empty outside the body sweep.
+    fn unread_call_buffers(&self, body: &[Value]) -> std::collections::HashSet<u16> {
+        let mut out = std::collections::HashSet::new();
+        if !self.sweeping_bodies() {
+            return out;
+        }
+        for op in body {
+            op.any_node(&mut |n| {
+                if let Value::Call(d, args) = n
+                    && self.body_unread(*d)
+                {
+                    let def = self.data.def(*d);
+                    for (a, attr) in def.attributes().iter().enumerate() {
+                        if attr.hidden
+                            && let Some(Value::Var(v)) = args.get(a).map(Value::unspan)
+                        {
+                            out.insert(*v);
+                        }
+                    }
+                }
+                false
+            });
+        }
+        out
+    }
+
     fn site_value_ref(&self, tail: &Value) -> Option<u16> {
         match tail.unspan() {
             Value::Var(v) => Some(*v),
@@ -14625,8 +14655,12 @@ impl Parser {
         // answer stores of their own, the renamed local was re-pointed at them, and the
         // caller's buffer answered a store the frame then released (loft#2912).  Not renamed
         // on pass 1, pass 2 decides it on the body it lowers.
-        let unresolved_bind =
-            self.first_pass && self.pass1_unresolved_binds.contains(&(self.context, v));
+        // The same holds for the buffer of a tail call to a function the body sweep has not
+        // read: on the single walk that call was one to a function declared below, which
+        // carried no buffer to rename.
+        let unresolved_bind = self.first_pass
+            && (self.pass1_unresolved_binds.contains(&(self.context, v))
+                || ctx.unread_call_buffers.contains(&v));
         let renamed_too_late = !self.first_pass
             && !self.vars.is_argument(v)
             && self
@@ -15071,6 +15105,7 @@ impl Parser {
             // carries two) must stay a plain local — binding both would
             // alias the outer call's destination with its own argument.
             let site_value = body.last().and_then(|t| self.site_value_ref(t));
+            let unread_call_buffers = self.unread_call_buffers(body);
             let is_plain_fn = !self.data.def(self.context).name().contains("__lambda")
                 && self.data.def_type(self.context) == crate::data::DefType::Function;
             // @PLN85 D-own-1 slice 3 — the per-var verdict sentinel (trace only):
@@ -15085,6 +15120,7 @@ impl Parser {
                 site,
                 ret: &ret,
                 site_value,
+                unread_call_buffers: &unread_call_buffers,
                 is_plain_fn,
                 newrecord_nr,
                 jo_arm_skip: &jo_arm_skip,

@@ -57,6 +57,18 @@ impl Parser {
             .unwrap_or(u32::MAX)
     }
 
+    /// `@FR-O-Borrow-Final` — on the body sweep, is `d` a function whose body this walk has
+    /// not read yet?  Its signature is declared, but what it returns is not: a caller read
+    /// before it meets the return a function declared below met on the single walk, which
+    /// is none.  A recursive call is excluded, as it was there: the function's own return
+    /// is the one being read.
+    pub(super) fn body_unread(&self, d: u32) -> bool {
+        self.sweeping_bodies()
+            && d != self.context
+            && !self.pass1_ended.contains(&d)
+            && self.swept_fns.values().any(|f| *f == d)
+    }
+
     /// Does `value` call a text-returning function whose body the header sweep stepped over?
     /// Such a callee may take a hidden buffer that only its body gives it, so a field default
     /// that calls it cannot be judged replayable in place yet: the declaring walk lowers it
