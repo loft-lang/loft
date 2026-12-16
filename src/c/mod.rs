@@ -1811,11 +1811,26 @@ impl<'a> Cx<'a> {
     /// definition number, which moves whenever a definition is added before it (@PLN229: a
     /// unit's text depends on the constants it reads, not on the others).  Two constants that
     /// share a name keep their number beside it, so no two C names collide.
+    /// @PLN249 B10b — a per-file build names a constant by its file's key and its name, as it
+    /// names a type (`type_ident`): whether another file defines a constant of the same name is
+    /// no fact a file's unit built apart can see, so a number beside a shared name would differ
+    /// between the whole build and the file built alone.
     fn const_ident(&self, d: u32) -> String {
         let all = self.const_idents.get_or_init(|| {
+            let keys = self
+                .data
+                .per_file
+                .then(|| crate::headers::FileKeys::new(self.data));
             let built: Vec<(u32, String)> = (0..self.data.definitions())
                 .filter(|&c| self.data.def(c).const_ref.is_some())
-                .map(|c| (c, c_ident(&self.data.def(c).name)))
+                .map(|c| {
+                    let def = self.data.def(c);
+                    let name = match &keys {
+                        Some(k) => format!("{}::{}", k.of(self.data, def.source), def.name),
+                        None => def.name.clone(),
+                    };
+                    (c, c_ident(&name))
+                })
                 .collect();
             let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for (_, n) in &built {
