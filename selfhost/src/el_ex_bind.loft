@@ -325,10 +325,6 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // (A constant's view is read whole as a bare variable is — `is_const_view` makes the verdict
   // `CopyVar`, not a field read: the first pass keeps the view's borrow and mints nothing.)
   field_read = owned_field || (!(el_ir::unspan(x.code) is NdVar) && !calls(e, el_ir::unspan(x.code), "OpConstRef") && !reads_a_capture_whole(e, x.code));
-  if vars.amp_vectors.contains(v) {
-    el::refuse(e, "a whole-vector rebind of a vector local a `&` links (refilled in place)");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   // A nullable local keeps its type and takes the whole-value replace, whatever the source.  A
   // visible parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a hidden or
   // compiler-made one is a buffer filled in place: refused.
@@ -386,9 +382,20 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // A vector local a `&` links that already owns its store (`v = a; g = &v; … v = b`) keeps it:
+  // the store is cleared and refilled in place, so the link goes on naming the vector `v` holds
+  // (`lower_vec_copy_bind`'s reassignment arm, where `vec_copy_needs_db` answers no).
+  kept: vector<integer> = [];
+  if vars.amp_vectors.contains(v) && !in_arm {
+    for kd in el_types::deps(el_vars::tp(vars, v)) {
+      if kd >= 0 && kd < len(vars.vars) && starts_with(el_vars::label(vars, kd), "__vdb_") && !el_types::deps(x.tp).contains(kd) {
+        kept += [kd];
+      }
+    }
+  }
   // The bind's read gives the local the source's borrow, which the copy then strips: the local
   // arrives owning nothing, so it is always given a store of its own.
-  el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+  el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), kept));
   nm = el_types::elem_name(e, elm);
   if nm == "" && el_ex_base::has_nullable_vec_elem(elm) {
     nm = el_ex_base::registration_name(e, elm);
@@ -406,7 +413,24 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     el::refuse(e, "a whole-vector copy bind of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  cel_tp = if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
+  if len(kept) > 0 {
+    kop = if opt_dest || opt_src { "OpReplaceVector" } else { "OpAppendVector" };
+    kstage: vector<ir::Node> = [];
+    ksrc = x.code;
+    // (A source that reads the local itself is copied aside before the clear.)
+    if el_ir::reads_var(x.code, v) {
+      krows = vector_rows(e, elm, 0, true);
+      if krows == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      ktmp = el_vars::create_unique(vars, "_vcopy_rhs", ir::TyVector { inner: elm, dep: [] });
+      el_vars::set_defined(vars, ktmp);
+      kstage = el_ex_literal::literal_store(e, vars, ktmp, krows!) + [el::cl(e, kop, [ir::NdVar { n: ktmp }, x.code, ir::NdInt { n: rec }])];
+      ksrc = ir::NdVar { n: ktmp };
+    }
+    return ex(ir::NdInsert { items: kstage + [el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, kop, [ir::NdVar { n: v }, ksrc, ir::NdInt { n: rec }])] }, ir::TyVoid);
+  }
+  cel_tp =if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
   cel = el_vars::create_unique(vars, "elm", cel_tp);
   ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_dest || opt_src);
   if ops == null {

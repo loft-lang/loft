@@ -41,6 +41,7 @@ use diagnostics;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_generic;
+use el_ex_tuple;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -1352,6 +1353,30 @@ pub fn fn_field_split(e: el::El, d: integer, name: text) -> boolean {
   ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE
 }
 
+// `Parser::value_is_plain_vector`: is the value written into a keyed member a plain VECTOR — a
+// local, a tuple local's member, a call's answer or a block's — rather than a keyed collection?
+pub fn plain_vector_value(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  tp = match el_ir::unspan(n) {
+    NdVar { n: pv } => if pv >= 0 && pv < len(vars.vars) { el_vars::tp(vars, pv) } else { ir::TyVoid },
+    NdTupleGet { var: pt, idx: pi } => if pt >= 0 && pt < len(vars.vars) { match el_types::base(el_vars::tp(vars, pt)) { TyTuple { elems: pes } => pes[pi] ?? ir::TyVoid, _ => ir::TyVoid } } else { ir::TyVoid },
+    NdCall { def_nr: pd } => if pd >= 0 && pd < len(e.b.data.definitions) { el::def(e, pd).returned[0] ?? ir::TyVoid } else { ir::TyVoid },
+    NdBlock { block: pb } => pb[0].result[0] ?? ir::TyVoid,
+    _ => ir::TyVoid
+  };
+  el_types::base(tp) is TyVector
+}
+
+// `Parser::keyed_member_write` (loft#1675, `@FR-T-Cons`): a whole value written into a keyed
+// member of a record.  A keyed source is copied (`OpReplaceKeyed`); a plain vector is inserted
+// record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the member
+// itself, field `u16::MAX`) — a vector read as the keyed type answered empty or unsorted.
+pub fn keyed_member_write(e: el::El, vars: el_vars::Vars, field_ref: ir::Node, value: ir::Node, kt: integer) -> ir::Node {
+  if !plain_vector_value(e, vars, value) {
+    return el::cl(e, "OpReplaceKeyed", [value, field_ref, ir::NdInt { n: kt }]);
+  }
+  ir::NdInsert { items: [el::cl(e, "OpClearKeyed", [field_ref, ir::NdInt { n: kt }]), el::cl(e, "OpFillKeyed", [field_ref, value, ir::NdInt { n: kt }, ir::NdInt { n: kt }, ir::NdInt { n: 65535 }])] }
+}
+
 // `emit_tuple_set_ops`: a tuple field written member by member, each at the field's position
 // plus its own in the `__tuple<…>` struct.  Null where the value is no tuple of the field's
 // shape, or a member is no plain scalar or text.
@@ -1426,7 +1451,9 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht);
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
     vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
-    key_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && keyed_kind(mt) && !(mt is TyVector) && ((ht is TyNull) || el_types::is_equal(e, el_types::without_deps(mt), el_types::without_deps(ht)));
+    // (A keyed member takes a vector of its records too, filled in by key: loft#1675.)
+    key_vec = keyed_kind(mt) && !(mt is TyVector) && match ht { TyVector { inner: khin } => el_types::is_unknown(khin) || struct_ref(e, el_types::base(khin)) == el_types::keyed_elem(mt), _ => false };
+    key_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && keyed_kind(mt) && !(mt is TyVector) && ((ht is TyNull) || key_vec || el_types::is_equal(e, el_types::without_deps(mt), el_types::without_deps(ht)));
     fn_fit = mt is TyFunction && ht is TyFunction;
     iter_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyIterator && ht is TyIterator;
     fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || ptr_fit || rec_fit || sen_fit || pen_fit || vec_fit || key_fit || fn_fit || iter_fit;
@@ -1454,6 +1481,12 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if mt is TyFloat && plain_int {
       item = el::cl(e, "OpConvFloatFromInt", [item]);
       fits = true;
+    } else if mt is TySingle && plain_int {
+      item = el::cl(e, "OpConvSingleFromInt", [item]);
+      fits = true;
+    } else if mt is TyFloat && ht is TySingle {
+      item = el::cl(e, "OpConvFloatFromSingle", [item]);
+      fits = true;
     }
     if !fits {
       return null;
@@ -1472,7 +1505,9 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
         NdInsert { items: kii } => len([for ko in kii if !(el_ir::unspan(ko) is NdNull) { 1 }]) == 0,
         _ => false
       };
-      ops += [if kempty { el::cl(e, "OpClearKeyed", [kfref, ir::NdInt { n: kkt }]) } else { el::cl(e, "OpReplaceKeyed", [item, kfref, ir::NdInt { n: kkt }]) }];
+      // (A vector member is read from its source, not from the frame-local copy a tuple literal
+      // wraps it in — loft#1109.)
+      ops += [if kempty { el::cl(e, "OpClearKeyed", [kfref, ir::NdInt { n: kkt }]) } else { keyed_member_write(e, vars, kfref, if key_vec { el_ex_tuple::tuple_member_copy_source(e, item) ?? item } else { item }, kkt) }];
     } else if vec_fit {
       mvin2 = match mt { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
       vkt = el_schema::vector_type(e, el_schema::content_type(e, mvin2));

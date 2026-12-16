@@ -2538,7 +2538,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // record parameter is built as the `__tuple<…>` record on the second — a work ref `__ref_N`,
   // the literal written member by member (`synthetic_tuple_return`), the local typed
   // `ref(__tuple<…>)["__ref_N"]`.
-  if op == "=" && !e.first_pass && rhs != null && e.p.nodes[rhs!] is STupleLit {
+  // (A stack tuple local copied in, `b = src`, is that literal of its members.)
+  rtup_var = rhs != null && match e.p.nodes[rhs!] { SName { name: rsn, member: rsm } => rsm == "" && el_vars::var(vars, rsn) >= 0 && el_vars::tp(vars, el_vars::var(vars, rsn)) is TyTuple, _ => false };
+  if op == "=" && !e.first_pass && rhs != null && (e.p.nodes[rhs!] is STupleLit || rtup_var) {
     rtl = match e.p.nodes[target] { SName { name: rtn, member: rtm } => if rtm == "" { rtn } else { "" }, _ => "" };
     if rtl != "" && len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == rtl { 1 }]) > 0 {
       rx = expression(e, vars, rhs!);
@@ -2845,6 +2847,23 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     vars.assign_target = v;
     x = expression(e, vars, rhs!);
     vars.assign_target = outer_rp_target;
+    // @C186, `@FR-B-Ref-Repoint`: a record link re-pointed at an element of a keyed collection
+    // (`p = &l; p = &h[k]`) names a place of another kind, which no link of a variable's kind
+    // can name: refused, where the bind's expression ends.
+    rk_cur = match el_vars::tp(vars, v) { TyRefVar { inner: rki } => el_types::base(rki), _ => ir::TyVoid };
+    if !e.first_pass && calls(e, el_ir::unspan(x.code), "OpGetRecord") && (rk_cur is TyReference || el_convert::struct_enum(rk_cur)) && env_variable("LOFT_NO_RECORD_LINK_KIND") == null {
+      rkp = el::pos_at(e, el_ex_for::statement_end(e, at));
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "record-link-kind", "`{el_vars::name_of(vars, v)}` links a record of another kind of place, so it cannot also link this one — a link to a variable and a link to an element of a keyed collection are different places to a link. Use a second link for it", rkp.file, rkp.line, rkp.pos);
+      // (`@FR-N-Decl`: a `&` parameter is a declared slot one link away, so the lookup's `?` is
+      // still asked against the record it links.)
+      if vars.vars[v].argument && !hidden_param(e, vars, v) && x.tp is TyOptional {
+        prev_rk = e.nstore_what;
+        e.nstore_what = "the parameter `{el_vars::written_name_of(vars, v)}`";
+        _ = el_convert::convert_store(e, vars, x.code, x.tp, rk_cur);
+        e.nstore_what = prev_rk;
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     rsp = try_repoint_slot_param(e, vars, v, x.code);
     if rsp != null {
       return rsp!;

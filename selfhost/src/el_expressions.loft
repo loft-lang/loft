@@ -127,6 +127,10 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
   }
   def = el::def(e, td);
   members: vector<ir::Node> = [];
+  // (The type each member is read at, where it can differ from the record's: a member that
+  // changes representation on the way in — `integer` into `float` — is converted, `@FR-C-Tuple`
+  // over `@FR-C-Num`.)
+  member_tps: vector<ir::TypeT> = [];
   stash_ops: vector<ir::Node> = [];
   from_var = n is NdVar;
   match el_ir::unspan(n) {
@@ -137,8 +141,17 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
           for m in elems {
             members += [ir::NdTupleGet { var: tv, idx: m#index }];
           }
+          member_tps = elems;
         },
         _ => {}
+      }
+      // A local holding another tuple's record (`a = mk(k); a`): its fields read one by one.
+      vtd = match el_types::base(el_vars::tp(vars, tv)) { TyReference { n: vrn } => if vrn >= 0 && vrn != td && starts_with(el::def(e, vrn).name, "__tuple<") { vrn } else { -1 }, _ => -1 };
+      if vtd >= 0 && !e.first_pass {
+        for va in el::def(e, vtd).attributes {
+          members += [el_ex_base::field_get(e, vtd, va#index, ir::NdVar { n: tv }) ?? ir::NdNull];
+          member_tps += [va.typedef[0] ?? ir::TyVoid];
+        }
       }
     },
     NdCallRef { var: fv, args: _ } => {
@@ -162,7 +175,7 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         }
       }
     },
-    NdCall { def_nr: scd, args: _ } => {
+    NdCall { def_nr: scd, args: sca } => {
       if !e.first_pass && scd >= 0 && scd < len(e.b.data.definitions) {
         match el_types::base(el::def(e, scd).returned[0] ?? ir::TyVoid) {
           TyTuple { elems } => {
@@ -172,6 +185,24 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
             stash_ops += [el_ir::v_set(tmp, n)];
             for m in elems {
               members += [ir::NdTupleGet { var: tmp, idx: m#index }];
+            }
+            member_tps = elems;
+          },
+          // A call answering ANOTHER tuple's record (`-> (text, float) { mk(k) }` over
+          // `mk -> (text, integer)`): held, viewing the buffer the call was handed when it
+          // was handed one, and read field by field.
+          TyReference { n: crd } => {
+            if crd >= 0 && crd != td && starts_with(el::def(e, crd).name, "__tuple<") {
+              cbuf = if len(sca) > 0 { match el_ir::unspan(sca[-1]!) { NdVar { n: cbn } => if starts_with(el_vars::label(vars, cbn), "__ref_") { cbn } else { -1 }, _ => -1 } } else { -1 };
+              cw = el_vars::work_ref_p2(vars, ir::TyReference { n: crd, dep: if cbuf >= 0 { [cbuf] } else { [] } });
+              if cbuf >= 0 {
+                el_vars::set_skip_free(vars, cw, "boxed_tail_into");
+              }
+              stash_ops += [el_ir::v_set(cw, n)];
+              for ca in el::def(e, crd).attributes {
+                members += [el_ex_base::field_get(e, crd, ca#index, ir::NdVar { n: cw }) ?? ir::NdNull];
+                member_tps += [ca.typedef[0] ?? ir::TyVoid];
+              }
             }
           },
           _ => {}
@@ -235,17 +266,13 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     // member read off a tuple variable is a place, copied into the record's own field
     // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
     // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the
-    // member itself, field `u16::MAX`).  (A call's keyed value is not carried here.)
-    vec_lit = match um2 { NdBlock { block: vlb } => len(vlb) > 0 && vlb[0].name == "Vector" && (el_types::base(vlb[0].result[0] ?? ir::TyVoid) is TyVector), _ => false };
-    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || um2 is NdBlock || um2 is NdVar) {
+    // member itself, field `u16::MAX`) — so is a vector local or a call's vector (loft#1675).
+    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || um2 is NdBlock || um2 is NdVar || um2 is NdCall) {
       kkt = el_schema::keyed_type(e, mt);
       if kkt >= 0 {
         kplace = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: kkt }]);
-        if vec_lit {
-          ops += [el::cl(e, "OpClearKeyed", [kplace, ir::NdInt { n: kkt }]), el::cl(e, "OpFillKeyed", [kplace, raw_m, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])];
-        } else {
-          ops += [el::cl(e, "OpReplaceKeyed", [raw_m, kplace, ir::NdInt { n: kkt }])];
-        }
+        kw = el_ex_object::keyed_member_write(e, vars, kplace, raw_m, kkt);
+        ops += match kw { NdInsert { items: kwi } => kwi, _ => [kw] };
         continue;
       }
     }
@@ -259,6 +286,14 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       return null;
     }
     mval = if um2 is NdNull { if mt is TyText { el::cl(e, "OpConvTextFromNull", []) } else { el_convert::null_of(e, mt) ?? raw_m } } else { raw_m };
+    src_mt = member_tps[m#index] ?? ir::TyVoid;
+    if !(um2 is NdNull) && !(src_mt is TyVoid) && !el_types::is_equal(e, el_types::without_deps(el_types::base(src_mt)), el_types::without_deps(mt)) {
+      mconv = el_convert::convert(e, vars, raw_m, src_mt, full, false);
+      if mconv == null {
+        return null;
+      }
+      mval = mconv!;
+    }
     ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, mval)];
   }
   ops += [ir::NdVar { n: w }];
@@ -593,7 +628,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (A tail CALL answering the same boxed tuple is delivered as a record's tail call is: the
   // buffer renamed onto the one handed to it, `ref_return`'s `Rename`.)
   btail_syn = el_ex_deliver::tail_syntax(e, vars.body);
-  boxed_call_tail = btd >= 0 && btail_syn >= 0 && e.p.nodes[btail_syn] is SCall && match body_tail(code) { NdCall { def_nr: bcd } => !starts_with(el::def(e, bcd).name, "Op"), _ => e.first_pass };
+  // (A call answering ANOTHER tuple's record — `-> (text, float) { mk(k) }` over `mk -> (text,
+  // integer)` — is no rename: its members are converted into this record, below.)
+  boxed_call_tail = btd >= 0 && btail_syn >= 0 && e.p.nodes[btail_syn] is SCall && match body_tail(code) {
+    NdCall { def_nr: bcd } => !starts_with(el::def(e, bcd).name, "Op") && match el_types::base(el::def(e, bcd).returned[0] ?? ir::TyVoid) {
+      TyReference { n: bcr } => bcr == btd || !starts_with(el::def(e, bcr).name, "__tuple<"),
+      _ => true
+    },
+    _ => e.first_pass
+  };
   if boxed_call_tail {
     btd = -1;
   }
