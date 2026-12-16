@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// FACT, the positive control: the divisor itself written.
+// EXPECT: null
+// WARNS: 1
+fn main() { d = 2; if d == 0 { return; } d = 0; q: integer = 10 / d; println("{q}"); }

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// The BODY of a `par` loop writes the proven context argument.  (C-Par): every worker runs before the
+// body, so each read the value of before the loop and the proof holds.
+// EXPECT: 8
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn add(a: integer, k: integer) -> integer { a + k }
+fn main() { k = get(true); if k == null { return; } for a in [1, 2, 3] par(b = add(a, k), 1) { println("{b}"); k = null; } }
