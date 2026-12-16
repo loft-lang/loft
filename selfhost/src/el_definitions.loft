@@ -242,6 +242,34 @@ pub fn finish_deferred_imports(e: el::El) {
 
 pub fn resolve_adopted_stubs(e: el::El) {
   finish_deferred_imports(e);
+  for fgs in e.forward_generic_sites {
+    if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
+      inst = el_types::instance_def(e, fgs.stub, fgs.args);
+      if inst >= 0 {
+        el_schema::lay_out_late(e, inst);
+        el_schema::lay_out_late_enum(e, inst);
+        target_t = el::def(e, inst).returned[0] ?? ir::TyUnknown { n: fgs.stub };
+        if fgs.attr_nr < 0 {
+          rr_fg = rewrite_unknown(el::def(e, fgs.fn_nr).returned[0] ?? ir::TyVoid, fgs.stub, target_t);
+          if rr_fg != null {
+            e.b.data.definitions[fgs.fn_nr].returned = [rr_fg!];
+          }
+        } else if fgs.attr_nr < len(el::def(e, fgs.fn_nr).attributes) {
+          ra_fg = rewrite_unknown(el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.typedef[0] ?? ir::TyVoid, fgs.stub, target_t);
+          if ra_fg != null {
+            e.b.data.definitions[fgs.fn_nr].attributes[fgs.attr_nr].typedef = [ra_fg!];
+          }
+          if fgs.attr_nr < len(el::def(e, fgs.fn_nr).variables.variables) {
+            rv_fg = rewrite_unknown(el::def(e, fgs.fn_nr).variables.variables[fgs.attr_nr]!.type_def[0] ?? ir::TyVoid, fgs.stub, target_t);
+            if rv_fg != null {
+              e.b.data.definitions[fgs.fn_nr].variables.variables[fgs.attr_nr].type_def = [rv_fg!];
+            }
+          }
+        }
+      }
+    }
+  }
+  e.forward_generic_sites = [];
   for st in e.adopted {
     target = el::def(e, st).returned[0] ?? ir::TyUnknown { n: st };
     if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
@@ -578,6 +606,9 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
     }
   }
   parse_fields(e, d, fields);
+  if !e.first_pass {
+    el_schema::lay_out_late(e, d);
+  }
 }
 
 // `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
@@ -650,6 +681,19 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           }
           for a in el::def(e, d).attributes {
             if a.name == fname {
+              if el_types::any_unresolved([a.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([t!]) {
+                tp2 = t!;
+                null2 = tp2 is TyOptional || el_types::is_pointer(tp2);
+                match tp2 {
+                  TyInteger { spec: sp2 } => {
+                    sp2.not_null = !null2;
+                    tp2 = ir::TyInteger { spec: sp2 };
+                  },
+                  _ => {}
+                }
+                e.b.data.definitions[d].attributes[a#index].typedef = [tp2];
+                e.b.data.definitions[d].attributes[a#index].nullable = null2;
+              }
               if cvx != null {
                 e.b.data.definitions[d].attributes[a#index].constant = true;
               }
@@ -2560,6 +2604,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     arguments += [Argument { name: sn, typedef: ht!, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
   }
+  saved_pps = e.pending_param_stubs;
+  e.pending_param_stubs = [];
   for pn in params {
     match e.p.nodes[pn] {
       SParam { name: an, amp, fixed, tp, init, cap: _ } => {
@@ -2567,11 +2613,16 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         // at each call (`@FR-Cap-Set`: the argument is the default or a granted lock) and
         // leaves the parameter itself as it is: nothing of it reaches the image.)
         if tp == null {
+          e.pending_param_stubs = saved_pps;
           el::refuse(e, "a parameter with a default, a capability or no type: no type");
           return "";
         }
+        prev_ipa = e.in_param_attr;
+        e.in_param_attr = len(arguments);
         t = el_types::parse_type(e, tp ?? 0);
+        e.in_param_attr = prev_ipa;
         if t == null {
+          e.pending_param_stubs = saved_pps;
           return "";
         }
         // `Parser::ref_var_type`: a `&T` parameter is a link to the caller's `T`.  A tuple
@@ -2584,6 +2635,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
             rtd = if rok { el_types::tuple_def_of(e, rel) } else { -1 };
             if rtd < 0 {
+              e.pending_param_stubs = saved_pps;
               el::refuse(e, "a `&` parameter of a tuple");
               return "";
             }
@@ -2592,6 +2644,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           t = ir::TyRefVar { inner: t! };
         }
         if an == "both" || (an == "self" && pn#index > 0) {
+          e.pending_param_stubs = saved_pps;
           el::refuse(e, "a method: {an}");
           return "";
         }
@@ -2705,6 +2758,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       _ => {}
     }
   }
+  local_pps = e.pending_param_stubs;
+  e.pending_param_stubs = saved_pps;
   // A standard-library operator (`OpAddInt`) is registered under its own name (`Data::add_op`),
   // not keyed as a function: the operator table (`possible`) finds it by that name.
   // `@FR-Op-Std` (C23-R6) — a program's `fn Op…` is refused for its capitals, told what to write.
@@ -2822,6 +2877,17 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if e.context < 0 {
     return "";
   }
+  if e.first_pass {
+    for pps in local_pps {
+      e.forward_generic_sites += [el::ForwardGenericSite { fn_nr: e.context, attr_nr: pps.attr_nr, stub: pps.stub, args: pps.args }];
+    }
+  } else {
+    for upa in arguments {
+      if upa#index < len(el::def(e, e.context).attributes) && el_types::any_unresolved([el::def(e, e.context).attributes[upa#index]!.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([upa.typedef]) {
+        e.b.data.definitions[e.context].attributes[upa#index].typedef = [upa.typedef];
+      }
+    }
+  }
   // Each bounded variable's method stubs, made once the function exists and before its result
   // type is read (`parse_function`'s I7/I8.1 step).
   for tv in e.type_vars {
@@ -2834,7 +2900,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // `add_fn`), so a definition it makes — a tuple's record, a vector's — follows the function's.
   declared: ir::TypeT = ir::TyVoid;
   if ret != null {
+    prev_irt = e.in_return_type;
+    e.in_return_type = true;
     t = el_types::parse_type(e, ret ?? 0);
+    e.in_return_type = prev_irt;
     if t == null {
       e.context = -1;
       return "";
@@ -3244,7 +3313,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_trace::fn_end(e, vars, e.context);
   }
   el_walk_replace::store(e, vars, e.context);
-  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made && len(tvars) == 0 {
+  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params);
   }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
@@ -4124,7 +4193,7 @@ pub fn reserve_late_return_buffers(e: el::El) {
   }
 }
 
-fn takes_ret_buffer(e: el::El, t: ir::TypeT) -> boolean {
+pub fn takes_ret_buffer(e: el::El, t: ir::TypeT) -> boolean {
   match t {
     // (A struct enum's VARIANT is a record result too — `-> Bin`, `-> Bin?` — as Rust's
     // `Type::Reference` arm takes it.)

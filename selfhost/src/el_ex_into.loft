@@ -1114,6 +1114,7 @@ pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
             NdTupleGet { var: st, idx: sk } => { stash_x = sx; stash_t = st; stash_k = sk; },
             _ => {}
           },
+          NdTupleGet { var: st, idx: sk } => { stash_t = st; stash_k = sk; },
           _ => {}
         }
       }
@@ -1127,7 +1128,7 @@ pub fn note_member_home(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   mk = -1;
   match u {
     NdTupleGet { var: tt, idx: tk } => { mt = tt; mk = tk; },
-    NdVar { n: vx } => if vx == stash_x { mt = stash_t; mk = stash_k; },
+    NdVar { n: vx } => if vx == stash_x || (stash_x < 0 && stash_t >= 0) { mt = stash_t; mk = stash_k; },
     _ => {}
   }
   if mt >= 0 && mt < len(vars.vars) && !vars.vars[mt].argument {
@@ -1559,6 +1560,12 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
               if vb == null && (vm == "" || el::use_exists(e, vn)) {
                 vd = el::qualified_def(e, vn, vm);
+                if (vd < 0 || el::def(e, vd).parent != sed) && el::def(e, sed).instance_of >= 0 {
+                  ivd = el::variant_of(e, sed, if vm == "" { vn } else { vm });
+                  if ivd >= 0 {
+                    vd = ivd;
+                  }
+                }
                 sub = vf;
               }
             },

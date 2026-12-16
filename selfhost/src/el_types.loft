@@ -5,6 +5,7 @@
 use ir;
 use syntax::*;
 use el;
+use el_schema;
 use narrow;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
@@ -524,8 +525,8 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
     TyFunction { args: _ } => key_name(e, t),
     TyTuple { elems } => {
-      td = tuple_def_of(e, elems);
-      if td >= 0 { el::def(e, td).name } else { "" }
+      tsp = tuple_spelling_e(e, elems, ", ");
+      if tsp != "" { "({tsp})" } else { "" }
     },
     _ => ""
   }
@@ -1105,13 +1106,40 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
           if len(ats) == len(args) {
             inst = instance_def(e, tpl, ats);
-            // Refused, but answered as Rust answers it — the instance's own type — so the sites
-            // around the type (a vector over it, a typed local, a field) register what Rust
-            // registers there (register, then refuse).
+            if !e.first_pass && inst >= 0 {
+              if is_open_instance(e, inst) {
+                el_schema::lay_out_open_instance(e, inst);
+              } else {
+                el_schema::lay_out_late(e, inst);
+                el_schema::lay_out_late_enum(e, inst);
+              }
+            }
             if inst >= 0 && len(keys) == 0 && assoc == "" {
               it = el::def(e, inst).returned[0] ?? ir::TyVoid;
               return if nullable { ir::TyOptional { inner: it } } else { it };
             }
+          }
+        } else if e.first_pass && member == "" && (tpl < 0 || el::def(e, tpl).def_type == el::DT_UNKNOWN) {
+          ats_f: vector<ir::TypeT> = [];
+          for af in args {
+            af_t = parse_type(e, af);
+            if af_t != null {
+              ats_f += [af_t!];
+            }
+          }
+          if len(ats_f) == len(args) {
+            if tpl < 0 {
+              tpl = el::add_def(e, name, el::pos_at(e, at), el::DT_UNKNOWN);
+            } else if e.speculative.contains(tpl) {
+              e.speculative = [for sp_d in e.speculative if sp_d != tpl { sp_d }];
+            }
+            if e.in_return_type && e.context >= 0 {
+              e.forward_generic_sites += [el::ForwardGenericSite { fn_nr: e.context, attr_nr: -1, stub: tpl, args: ats_f }];
+            } else if e.in_param_attr >= 0 {
+              e.pending_param_stubs += [el::ForwardGenericSite { fn_nr: -1, attr_nr: e.in_param_attr, stub: tpl, args: ats_f }];
+            }
+            ut = ir::TyUnknown { n: tpl };
+            return if nullable { ir::TyOptional { inner: ut } } else { ut };
           }
         }
       }
@@ -2090,6 +2118,18 @@ pub fn close_open(e: el::El, t: ir::TypeT, bindings: vector<TypeBinding>) -> ir:
             return match el::def(e, inst).returned[0] ?? ir::TyVoid { TyEnum { n: en, is_ref } => ir::TyEnum { n: en, is_ref: is_ref, dep: dep }, _ => ir::TyReference { n: inst, dep: dep } };
           }
         }
+      } else if is_open_instance(e, n) {
+        orig_ta = el::def(e, n).instance_args;
+        closed_ta = [for ta in orig_ta { without_deps(close_open(e, ta, bindings)) }];
+        if closed_ta != orig_ta {
+          tinst = tuple_def(e, closed_ta, ir::Position { ..el::def(e, n).position });
+          if tinst >= 0 {
+            if !e.first_pass && !is_open_instance(e, tinst) && el::def(e, tinst).known_type == el_schema::NO_TYPE {
+              el_schema::lay_out_late(e, tinst);
+            }
+            return ir::TyReference { n: tinst, dep: dep };
+          }
+        }
       }
       t
     },
@@ -2388,6 +2428,10 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     have = el::def_nr(e, name);
   }
   if have >= 0 {
+    if !e.first_pass && !is_open_instance(e, have) {
+      el_schema::lay_out_late(e, have);
+      el_schema::lay_out_late_enum(e, have);
+    }
     return have;
   }
   // `MAX_INSTANCE_NESTING`: deeper than this an instance's arguments stop being spelled.
@@ -2408,6 +2452,9 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   }
   if enum_mixed >= 0 {
     fill_enum_instance(e, template, d, bindings);
+    if !e.first_pass && !is_open_instance(e, d) {
+      el_schema::lay_out_late_enum(e, d);
+    }
     return d;
   }
   fi = 0;
@@ -2418,6 +2465,9 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
       copy_instance_field(e, d, el::def(e, template).attributes[fi]!, bindings);
     }
     fi += 1;
+  }
+  if !e.first_pass && !is_open_instance(e, d) {
+    el_schema::lay_out_late(e, d);
   }
   d
 }
@@ -2579,6 +2629,10 @@ pub fn refresh_instances(e: el::El, template: integer) {
       args = el::def(e, d).instance_args;
       bindings: vector<TypeBinding> = [for p in params { TypeBinding { holder: p, bound: args[p#index]! } }];
       catch_up_open_instance(e, template, d, bindings);
+      if !e.first_pass && !is_open_instance(e, d) {
+        el_schema::lay_out_late(e, d);
+        el_schema::lay_out_late_enum(e, d);
+      }
     }
     d += 1;
   }

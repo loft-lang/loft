@@ -637,7 +637,7 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   }
   ei = match el_types::base(xp) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
   if ei >= 0 && el::def(e, ei).instance_of == template && el_types::is_open_instance(e, ei) && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC) {
-    return -1;
+    ei = -1;
   }
   probe_vars = el_vars::Vars { ..vars };
   probe_vars.expect_node = -1;
@@ -1383,12 +1383,38 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
   if e.first_pass {
     return ir::NdNull;
   }
+  if td >= 0 && el_types::is_open_instance(e, td) {
+    return el_ir::v_block(if base != 0 { [r, val, ir::NdInt { n: base }] } else { [r, val] }, ir::TyTuple { elems: elems }, "tvtupleelem");
+  }
   if td < 0 || len(items) != len(elems) || len(vts) != len(elems) {
     return null;
   }
   for m in elems {
     mt = el_types::base(m);
     ht = el_types::base(vts[m#index]!);
+    ta = el::def(e, td).attributes[m#index]!;
+    mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
+    match m {
+      TyTuple { elems: sub_elems } => {
+        sub_blk = tuple_field_set(e, vars, sub_elems, r, base + field_position(e, td, ta.name), items[m#index]!, vts[m#index]!, "tuple_field_set");
+        if sub_blk == null {
+          return null;
+        }
+        match sub_blk! {
+          NdBlock { block: sbs } => { ops += sbs[0].operators; },
+          _ => { ops += [sub_blk!]; }
+        }
+        continue;
+      },
+      _ => {}
+    }
+    ta_tp = ta.typedef[0] ?? ir::TyVoid;
+    if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, m) {
+      nsyn = el_types::struct_enum_def(ta_tp);
+      nslot = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, nsyn).known_type }]);
+      ops += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
+      continue;
+    }
     rec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
     sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht);
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
@@ -1423,8 +1449,6 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if !fits {
       return null;
     }
-    ta = el::def(e, td).attributes[m#index]!;
-    mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
     if rec_fit || sen_fit {
       rkt_d = if rec_fit { struct_ref(e, mt) } else { el_types::struct_enum_def(mt) };
       rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
@@ -1469,8 +1493,15 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
 pub fn set_field(e: el::El, d: integer, a: integer, r: ir::Node, val: ir::Node) -> ir::Node {
   def = el::def(e, d);
   at = def.attributes[a]!;
-  if e.first_pass && el_types::is_unknown(at.typedef[0] ?? ir::TyVoid) {
+  if e.first_pass && el_types::is_unknown(el_types::base(at.typedef[0] ?? ir::TyVoid)) {
     return ir::NdNull;
+  }
+  if el_schema::out_of_line(e, d, a) {
+    fd = el_schema::out_of_line_content(e, el_types::base(at.typedef[0]));
+    kt = if e.first_pass || fd < 0 { 65535 } else { el::def(e, fd).known_type };
+    pos = ir::NdInt { n: field_position(e, d, at.name) };
+    val_c = if el_ir::unspan(val) is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { val };
+    return el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: kt }]), val_c, ir::NdInt { n: kt }]);
   }
   pos = ir::NdInt { n: field_position(e, d, at.name) };
   // `set_field_check`'s record arm: a struct field takes a copy of the value; a pointer field

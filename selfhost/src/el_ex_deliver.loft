@@ -3078,7 +3078,7 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
 pub fn lambda_ref_pass1(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) {
   d = e.context;
   dflt_fn = starts_with(ir::def_label(el::def(e, d)), "n___dflt_") || ir::def_label(el::def(e, d)).contains("___dflt_");
-  if !e.first_pass || (!starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
+  if !e.first_pass || el::def(e, d).def_type == el::DT_GENERIC || (!starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
     return;
   }
   bl = match code { NdBlock { block } => block[0], _ => return };

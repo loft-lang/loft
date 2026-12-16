@@ -127,7 +127,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       match a.typedef[0] {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && wrapper_def_of(e, inner, nm) < 0 {
+          if !(inner is TyTuple) && nm != "" && wrapper_def_of(e, inner, nm) < 0 {
             make_vector_def(e, inner, nm, eof, false, store: false);
           }
           // A tuple element (`vector_wrapper_name` of a tuple, `vector_def` with
@@ -625,7 +625,7 @@ fn synth_nullable_struct_fields(e: el::El) {
         continue;
       }
       // `@FR-L-OutOfLine`, @C182: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
-      if holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
+      if layout_blocked(e, sd, []) || holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
         continue;
       }
       syn = nullable_enum_for(e, sd);
@@ -757,13 +757,88 @@ pub fn lay_out_late(e: el::El, d: integer) {
   }
   // (Blocked by an unknown field only — not by `is_unknown`'s placeholder `Reference(0)`, which
   // a shared `vector<boolean>` capture is stored as: loft#2496.)
-  if len([for ba in el::def(e, d).attributes if (ba.typedef[0] ?? ir::TyVoid) is TyUnknown { 1 }]) > 0 {
+  if layout_blocked(e, d, []) || len([for ba in el::def(e, d).attributes if (ba.typedef[0] ?? ir::TyVoid) is TyUnknown { 1 }]) > 0 {
     return;
   }
+  before = len(e.b.types);
+  if el::def(e, d).synthetic == "" {
+    for na in el::def(e, d).attributes {
+      if !na.constant {
+        nsd = nullable_record_of(e, na.typedef[0] ?? ir::TyVoid);
+        if nsd >= 0 && !layout_blocked(e, nsd, []) && !holds_record(e, nsd, d, []) && !on_size_cycle(e, nsd) {
+          nsyn = nullable_enum_for(e, nsd);
+          if el::def(e, nsyn).known_type == NO_TYPE {
+            register_enum(e, nsyn);
+          }
+          for nvn in ["Null", "Some"] {
+            nv = el::variant_of(e, nsyn, nvn);
+            if nv >= 0 && len(el::def(e, nv).attributes) > 0 && el::def(e, nv).known_type == NO_TYPE {
+              fill_database(e, nv);
+            }
+          }
+          e.b.data.definitions[d].attributes[na#index].typedef = [ir::TyEnum { n: nsyn, is_ref: true, dep: [] }];
+        }
+      }
+    }
+  }
   fill_database(e, d);
-  kt = el::def(e, d).known_type;
-  if kt != NO_TYPE {
-    finish_type(e, kt);
+  for fk in before..len(e.b.types) {
+    finish_type(e, fk);
+  }
+}
+
+pub fn lay_out_open_instance(e: el::El, d: integer) {
+  if d < 0 || el::def(e, d).known_type != NO_TYPE || !el_types::is_open_instance(e, d) {
+    return;
+  }
+  if el::def(e, d).def_type == el::DT_ENUM {
+    lay_out_late_enum(e, d);
+    return;
+  }
+  if el::def(e, d).def_type == el::DT_STRUCT {
+    before = len(e.b.types);
+    fill_database(e, d);
+    for fk in before..len(e.b.types) {
+      finish_type(e, fk);
+    }
+  }
+}
+
+pub fn lay_out_late_enum(e: el::El, d: integer) {
+  if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_ENUM {
+    return;
+  }
+  if !el_types::is_open_instance(e, d) {
+    for cv in 0..len(e.b.data.definitions) {
+      if el::def(e, cv).def_type == el::DT_ENUM_VALUE && el::def(e, cv).parent == d && len(el::def(e, cv).attributes) > 0 && layout_blocked(e, cv, []) {
+        return;
+      }
+    }
+  }
+  before = len(e.b.types);
+  register_enum(e, d);
+  is_ref_en = el::def(e, d).returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
+  for v in 0..len(e.b.data.definitions) {
+    vdef = el::def(e, v);
+    if vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == d {
+      if is_ref_en && len(vdef.attributes) == 0 {
+        ord = 0;
+        for ea in el::def(e, d).attributes {
+          if ea.name == vdef.name {
+            ord = ea#index + 1;
+          }
+        }
+        disc = el::attribute("enum", ir::TyEnum { n: el::def_nr(e, "enumerate"), is_ref: false, dep: [] });
+        disc.value = [ir::NdEnum { ord: ord, tp: 65535 }];
+        e.b.data.definitions[v].attributes += [disc];
+      }
+      if len(el::def(e, v).attributes) > 0 && el::def(e, v).known_type == NO_TYPE {
+        fill_database(e, v);
+      }
+    }
+  }
+  for fk in before..len(e.b.types) {
+    finish_type(e, fk);
   }
 }
 
