@@ -1703,8 +1703,8 @@ impl Run<'_> {
             }
             return Ok(Some((s, Val::null())));
         }
-        // A lazy buffer's guarded `Set(v, Null)` is where its store is made (`set_var`).
-        if crate::bind_lowering::lazy_buffer_mints_at(function, x, val) {
+        // An owned vector's or a lazy buffer's later `Set(v, Null)` makes its store (`set_var`).
+        if crate::bind_lowering::vector_null_mints_at(function, x, val) {
             let mut st = st;
             let site = self.site(node, Origin::Mint);
             let k = Self::fresh(&mut st, site);

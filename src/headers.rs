@@ -1136,6 +1136,7 @@ fn uses_of(data: &Data, source: u16) -> Vec<(String, String)> {
 /// ([`Value::for_each_child`]); a call through a function value names nothing new, because the
 /// value was named where it was made.
 fn static_callees(v: &Value, out: &mut Vec<u32>) {
+    let v = v.unspan();
     match v {
         Value::Call(d, _) => out.push(*d),
         Value::FnRef(d, _, _) if *d >= 0 => out.push(*d as u32),

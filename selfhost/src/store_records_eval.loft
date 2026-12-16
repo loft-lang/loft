@@ -195,11 +195,19 @@ pub fn statement_like(r: Run, op: ir::Node) -> boolean {
   }
 }
 
-fn lazy_buffer_mints_at(f: ir::Function, x: integer, val: ir::Node) -> boolean {
-  if x < 0 || x >= len(f.variables) || !f.variables[x]!.lazy_buffer {
+// `bind_lowering::vector_null_mints_at`: a null written to an owned vector, or to a lazy buffer,
+// is a fresh store (loft#2919); a `vector<T>?`'s null and a borrowing vector's stay the sentinel.
+fn vector_null_mints_at(f: ir::Function, x: integer, val: ir::Node) -> boolean {
+  if x < 0 || x >= len(f.variables) || !(binds::unspan_node(val) is NdNull) {
     return false;
   }
-  binds::unspan_node(val) is NdNull
+  if !f.variables[x]!.lazy_buffer && !vector_null_mints(f, x) {
+    return false;
+  }
+  match f.variables[x]!.type_def[0] ?? ir::TyVoid {
+    TyVector { inner: _, dep } => len(dep) == 0,
+    _ => false
+  }
 }
 
 fn null_init_mints(arm: text, f: ir::Function, x: integer) -> boolean {
@@ -1117,7 +1125,7 @@ fn reassign_special(r: Run, node: ir::Node, node_nid: integer, x: integer, val: 
     }
     return SpecialRes { handled: true, out: StepOut { st: s, val: val_null() }, st: s };
   }
-  if lazy_buffer_mints_at(f, x, val) {
+  if vector_null_mints_at(f, x, val) {
     s = clone_state(st);
     site = add_site(r, unspan_nid(node, node_nid), OR_MINT, 0);
     nk = fresh_store(s, site);

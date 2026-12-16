@@ -2054,14 +2054,18 @@ pub fn keyed_null_mints(function: &Function, v: u16) -> bool {
     !(function.is_inline_ref(v) || function.is_overwritten_view(v))
 }
 
-/// `@FR-O-LazyBuffer` — is `v = value` a lazy buffer's MINT?  Its entry null init wrote only the
-/// sentinel (`vector_null_mints`), and the scope pass placed a later `Set(v, Null)` behind
-/// `OpRefIsNull(v)`: that one makes the store.  Never `vector<T>?` (`lazy_buffer_mints`
-/// declines those).  Read by the interpreter's code generator (`set_var`) and the store records.
+/// Is `v = value` a MINT — a fresh, empty store for a vector local?  A null written to a vector
+/// that owns its store makes one, on its first init (`vector_null_mints`) and on any later
+/// write alike, as the C writer lowers it: a rebind that takes the buffer's value aside first
+/// hands the callee that store (`Scopes::producer_owned_rebind`, loft#2919).  So does a lazy
+/// buffer's later `Set(v, Null)`, which the scope pass places behind `OpRefIsNull(v)`
+/// (`@FR-O-LazyBuffer`): its entry init wrote only the sentinel.  A borrowing or inline-ref
+/// vector keeps the sentinel, and so does a `vector<T>?`, whose null is a value.  Read by the
+/// interpreter's code generator (`set_var`) and the store records.
 #[must_use]
-pub fn lazy_buffer_mints_at(function: &Function, v: u16, value: &Value) -> bool {
+pub fn vector_null_mints_at(function: &Function, v: u16, value: &Value) -> bool {
     matches!(value.unspan(), Value::Null)
-        && function.is_lazy_buffer(v)
+        && (function.is_lazy_buffer(v) || vector_null_mints(function, v))
         && !matches!(function.tp(v), Type::Optional(_))
         && matches!(function.tp(v).base(), Type::Vector(_, dep) if dep.is_empty())
 }

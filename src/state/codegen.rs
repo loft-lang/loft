@@ -6327,10 +6327,9 @@ impl State {
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn set_var(&mut self, stack: &mut Stack, var: u16, value: &Value) {
-        // `@FR-O-LazyBuffer` — a lazy buffer's later `Set(v, Null)` is its MINT (the scopes
-        // pass places it behind `OpRefIsNull(v)`); its entry null-init wrote the sentinel.
-        // A lazy buffer is never `vector<T>?` (`lazy_buffer_mints` declines those).
-        if crate::bind_lowering::lazy_buffer_mints_at(&stack.function, var, value)
+        // A later `Set(v, Null)` of an owned vector, or of a lazy buffer (`@FR-O-LazyBuffer`,
+        // placed behind `OpRefIsNull(v)`), is a MINT: a fresh store, as on the C backend.
+        if crate::bind_lowering::vector_null_mints_at(&stack.function, var, value)
             && let Type::Vector(elm_tp, _) = stack.function.tp(var).base().clone()
         {
             self.note_bind("mint=1");

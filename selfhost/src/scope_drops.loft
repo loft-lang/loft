@@ -524,7 +524,10 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   for bf in buffers {
     take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })];
     if bf == incoming {
+      // Detached, then given a store of its own: a callee that fills the buffer it was handed
+      // owes the caller nothing for a sentinel (`@FR-O-Buffer`, loft#2919).
       take += [scope_fn::v_set(bf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      take += [scope_fn::v_set(bf, ir::NdNull)];
     }
     pre += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, ir::NdVar { n: bf }] }, t: ir::NdNull, f: ir::NdInsert { items: take } }];
   }
