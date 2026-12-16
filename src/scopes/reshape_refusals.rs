@@ -506,7 +506,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
 /// `param`, never used it after, and condemned no view the plain walk does not — a view the
 /// body takes THROUGH `param` (`f = e`) carries the alias on.  Anything the walk cannot see
 /// keeps the refusal.
-fn param_dead_at_disturbance(
+pub(super) fn param_dead_at_disturbance(
     data: &Data,
     callee: u32,
     place: ParamPlace,
@@ -585,6 +585,7 @@ fn dead_params(
             cdef.position.line,
             seeds,
             None,
+            false,
         )
     };
     let (plain, _, _, _) = walk(&[]);
@@ -685,6 +686,28 @@ pub(super) fn dead_at_facts(
         }
     }
     out
+}
+
+/// Can a parameter of type `ptype`, handed `arg`, NAME an element — the only kind of parameter
+/// a callee's growth or removal pins to a position?  A plain scalar or a text copies, so there
+/// is nothing pinned.  A scalar `&` parameter links to the element itself (@FR-B-Ref-Lvalue),
+/// and a `&text` parameter handed a text field or element links that place too (@PLN167 C3):
+/// the argument is then the place op itself, never the `OpCreateStack` of a text variable,
+/// which names no element.  A collection parameter names its container, not an element: the
+/// call-site refusal does not judge it, and nothing asks whether the callee is done with it.
+pub(super) fn param_names_an_element(data: &Data, ptype: &Type, arg: &Value) -> bool {
+    let text_place_link = matches!(ptype.base(),
+            Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
+        && data.is_store_text_arg(arg);
+    let scalar_link = text_place_link
+        || matches!(ptype.base(), Type::RefVar(inner) if crate::data::is_scalar(inner));
+    let ptp = match ptype.base() {
+        Type::RefVar(inner) => inner.as_ref(),
+        _ => ptype,
+    };
+    // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or struct-enum
+    // parameter aliases its element exactly as the dense one does.
+    ptp.heap_def_nr().is_some() || scalar_link
 }
 
 /// @C187 — can a callee end a place inside a value of this type?  Only by growing or removing
@@ -795,6 +818,7 @@ pub(super) fn def_reshape_hazards(
             def.position.line,
             &[],
             copy_rule,
+            true,
         )
         .0
     };
@@ -1200,27 +1224,10 @@ pub(super) fn def_reshape_hazards(
                 if j == k || reported.contains(&(k, j)) {
                     continue;
                 }
-                // Only a parameter that can NAME an element is a hazard; a plain scalar or a
-                // text copies, so there is nothing pinned to a position.  A scalar `&`
-                // parameter links to the element itself (@FR-B-Ref-Lvalue), so it names one.
                 let Some(ptype) = param_type(j) else {
                     continue;
                 };
-                // A `&text` parameter handed a text field or element links that place too
-                // (@PLN167 C3): the argument is then the place op itself, never the
-                // `OpCreateStack` of a text variable, which names no element.
-                let text_place_link = matches!(ptype.base(),
-                        Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
-                    && data.is_store_text_arg(arg);
-                let scalar_link = text_place_link
-                    || matches!(ptype.base(), Type::RefVar(inner) if crate::data::is_scalar(inner));
-                let ptp = match ptype.base() {
-                    Type::RefVar(inner) => inner.as_ref(),
-                    _ => ptype,
-                };
-                // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or
-                // struct-enum parameter aliases its element exactly as the dense one does.
-                if ptp.heap_def_nr().is_none() && !scalar_link {
+                if !param_names_an_element(data, ptype, arg) {
                     continue;
                 }
                 // `@FR-B-Disturb` — "the overwritten place itself does not end": an argument
