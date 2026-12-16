@@ -27,15 +27,15 @@ pub(crate) struct GroupMember {
 /// where that prelude ends.
 /// A spec a type owns, split by `Parser::field_shape`: the field-shaping part every type's
 /// spec has, and the rest, which the type's `operator to_text(self, spec)` receives.
-struct FieldShape {
+pub(super) struct FieldShape {
     /// The pad character, when one is written before the alignment.
-    fill: Option<char>,
+    pub(super) fill: Option<char>,
     /// `<` −1, `^` 0, `>` 1; `None` keeps the default alignment.
-    dir: Option<i32>,
+    pub(super) dir: Option<i32>,
     /// The minimum field width, 0 for none.
-    width: i32,
+    pub(super) width: i32,
     /// What is left — the type's own spec, as written.
-    rest: String,
+    pub(super) rest: String,
 }
 
 #[derive(Default)]
@@ -4103,22 +4103,20 @@ impl Parser {
             // would run (`append_user_text_unless_null`).  `peel_link` reads through the
             // marker a struct or variant literal carries on the first pass too, so both
             // passes read one spec grammar for `{B { x: 7 }:>9q}`.
-            let owns_spec = if let Type::Reference(fd, _) | Type::Enum(fd, _, _) = tp.peel_link() {
-                // An enum's own `to_text` owns its spec as a struct's does; a variant held as
-                // itself takes its enum's.
-                let fd = &self.data.display_owner(*fd);
-                matches!(self.data.def_type(*fd), DefType::Struct | DefType::Enum) && {
-                    let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
-                    // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
-                    m != u32::MAX
-                        && self.data.def(m).operator_form()
-                        && (1..self.data.attributes(m))
-                            .any(|a| matches!(self.data.attr_type(m, a).base(), Type::Text(_)))
-                }
-            } else {
-                false
-            };
+            let owns_spec = self.type_owns_spec(&tp);
             let had_spec = self.lexer.has_token(":");
+            // `@FR-G-Mono`, `@FR-F-Spec` — a hole on a bound type variable keeps its spec as
+            // written: the instance whose type owns its spec hands that type the spec, as the
+            // hand-written twin does (`Parser::resolve_pending_formats`).
+            let type_var_spec = if had_spec
+                && !owns_spec
+                && let Type::Reference(tv, _) = tp.peel_link()
+                && self.data.is_type_var_placeholder(*tv)
+            {
+                self.owned_spec_text()
+            } else {
+                String::new()
+            };
             let owned = if had_spec && owns_spec {
                 let raw = self.owned_spec_text();
                 let shape = Self::field_shape(&raw);
@@ -4140,10 +4138,25 @@ impl Parser {
                     if let Some(dir) = shape.dir {
                         state.dir = dir;
                     }
+                    let mut rest = shape.rest;
                     if shape.width > 0 {
                         state.width = Value::Int(shape.width);
+                    } else if let Some((name, after)) = Self::leading_name(&rest)
+                        && self.names_integer_variable(name)
+                    {
+                        // `@FR-F-Spec` — a width is digits or an integer variable in scope, for a
+                        // type that owns its spec as for a number (`{n:w}`): `{t:cols}` pads by
+                        // `cols` and hands it to a `to_text(self, spec, width)`.  Any other word
+                        // is the type's spec, as written.
+                        let (name, after) = (name.to_string(), after.to_string());
+                        let pos = *self.lexer.pos();
+                        let mut w = Value::Null;
+                        let mut parent = Type::Unknown(0);
+                        self.parse_var(&mut w, &name, &mut parent, &pos);
+                        state.width = w;
+                        rest = after;
                     }
-                    spec_string = shape.rest;
+                    spec_string = rest;
                 } else {
                     if let LexResult {
                         has: LexItem::Token(t),
@@ -4231,6 +4244,7 @@ impl Parser {
                         }
                     }
                     state.radix = self.get_radix();
+                    spec_string = type_var_spec;
                 }
             }
             state.spec = &spec_string;
@@ -4752,7 +4766,7 @@ impl Parser {
     /// optional `<` `>` `^`, and an optional width — digits not starting with `0`.  A leading
     /// `0` is the zero pad, which fills a NUMBER (`@FR-F-Spec-Zero`): it is no field-shaping,
     /// so it stays with the rest (`0.00` is the type's).
-    fn field_shape(spec: &str) -> FieldShape {
+    pub(super) fn field_shape(spec: &str) -> FieldShape {
         let chars: Vec<char> = spec.chars().collect();
         let align = |c: char| match c {
             '<' => Some(-1),
@@ -4795,6 +4809,51 @@ impl Parser {
             width,
             rest: chars[at..].iter().collect(),
         }
+    }
+
+    /// `@FR-F-Spec` — does a value of `tp` own its spec: an `operator to_text` with a `spec:
+    /// text` parameter on its struct or enum (a variant held as itself takes its enum's)?
+    /// Such a hole hands the spec to the type; any other reads the built-in grammar.  Only an
+    /// `operator to_text` owns the spec (`@FR-Op-Mark`).
+    pub(super) fn type_owns_spec(&self, tp: &Type) -> bool {
+        let (Type::Reference(fd, _) | Type::Enum(fd, _, _)) = tp.peel_link() else {
+            return false;
+        };
+        let fd = self.data.display_owner(*fd);
+        matches!(self.data.def_type(fd), DefType::Struct | DefType::Enum) && {
+            let m = self.type_method(fd, &crate::data::Data::op_key("to_text"));
+            m != u32::MAX
+                && self.data.def(m).operator_form()
+                && (1..self.data.attributes(m))
+                    .any(|a| matches!(self.data.attr_type(m, a).base(), Type::Text(_)))
+        }
+    }
+
+    /// The name a spec's rest opens with, and what follows it: `cols` and `compact` in
+    /// `colscompact` cannot be told apart, so a name runs to the first character that cannot
+    /// continue one.  `None` when the rest does not open with a name.
+    pub(super) fn leading_name(rest: &str) -> Option<(&str, &str)> {
+        let first = rest.chars().next()?;
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return None;
+        }
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        Some((&rest[..end], &rest[end..]))
+    }
+
+    /// Is `name` an integer variable this hole can read — a local, or a capture of the
+    /// enclosing function's?  `@FR-F-Spec`: only such a name is a width; any other word in an
+    /// owned spec is the type's.
+    fn names_integer_variable(&self, name: &str) -> bool {
+        let v = self.vars.var(crate::variables::VarName::written(name));
+        if v != u16::MAX {
+            return matches!(self.vars.tp(v).base(), Type::Integer(_));
+        }
+        self.capture_context
+            .iter()
+            .any(|(n, t)| n == name && matches!(t.base(), Type::Integer(_)))
     }
 
     /// Does the item ahead, after a spec's fill and flags, start its WIDTH — read as code — or
