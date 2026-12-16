@@ -216,6 +216,10 @@ pub fn format_text(s: &mut String, val: &str, width: i64, dir: i8, token: u8) {
     // emitted themselves, and a spec with no width at all starts that subtraction from 0.
     // `as usize` turned those into ~1.8e19 pad characters, which is an unbounded
     // allocation rather than a wrong string — `println("{-1:0}")` was OOM-killed.
+    if val.contains('\n') && width > 0 {
+        format_block(s, val, width as usize, dir, token);
+        return;
+    }
     let mut tokens = width.max(0) as usize;
     for _ in val.chars() {
         if tokens == 0 {
@@ -252,6 +256,40 @@ pub fn format_text(s: &mut String, val: &str, width: i64, dir: i8, token: u8) {
         }
     }
 }
+/// `@FR-F-Spec-Block` — a text of more than one line, padded as a block: the block is as wide
+/// as its widest line (in characters; the empty remainder after a closing `\n` is no line),
+/// the alignment places the block in the field, and every line is filled out to the field's
+/// width, so a table keeps its shape.  A field no wider than the block pads nothing.
+fn format_block(s: &mut String, val: &str, width: usize, dir: i8, token: u8) {
+    let body = val.strip_suffix('\n').unwrap_or(val);
+    let block = body.split('\n').map(|l| l.chars().count()).max().unwrap_or(0);
+    if width <= block {
+        *s += val;
+        return;
+    }
+    let pad = width - block;
+    let left = match dir.cmp(&0) {
+        Ordering::Less => 0,
+        Ordering::Greater => pad,
+        Ordering::Equal => pad / 2,
+    };
+    for (i, line) in body.split('\n').enumerate() {
+        if i > 0 {
+            s.push('\n');
+        }
+        for _ in 0..left {
+            s.push(token as char);
+        }
+        *s += line;
+        for _ in left + line.chars().count()..width {
+            s.push(token as char);
+        }
+    }
+    if body.len() < val.len() {
+        s.push('\n');
+    }
+}
+
 #[inline]
 #[must_use]
 pub fn op_abs_long(val: i64) -> i64 {

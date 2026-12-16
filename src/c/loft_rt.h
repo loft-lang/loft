@@ -189,10 +189,37 @@ static size_t loft_chars(loft_cx *cx, loft_str s) {
     return n;
 }
 
+/* ops::format_block — @FR-F-Spec-Block: a text of more than one line pads as a block, as wide
+ * as its widest line; the alignment places the block and every line fills to the field. */
+static void loft_format_block(loft_cx *cx, loft_text *s, loft_str val, size_t width, int dir, uint8_t token) {
+    size_t body = val.len;
+    if (body > 0 && val.p[body - 1] == '\n') body--;
+    size_t block = 0, line = 0;
+    for (size_t i = 0; i <= body; i++) {
+        if (i == body || val.p[i] == '\n') { if (line > block) block = line; line = 0; }
+        else if (((unsigned char) val.p[i] & 0xC0) != 0x80) line++;
+    }
+    if (width <= block) { loft_text_append(cx, s, val); return; }
+    size_t pad = width - block;
+    size_t left = dir < 0 ? 0 : dir > 0 ? pad : pad / 2;
+    size_t start = 0;
+    for (size_t i = 0; i <= body; i++) {
+        if (i < body && val.p[i] != '\n') continue;
+        if (start > 0) loft_push_char(cx, s, '\n');
+        loft_str l = { val.p + start, i - start };
+        for (size_t k = 0; k < left; k++) loft_push_char(cx, s, (char) token);
+        loft_text_append(cx, s, l);
+        for (size_t k = left + loft_chars(cx, l); k < width; k++) loft_push_char(cx, s, (char) token);
+        start = i + 1;
+    }
+    if (body < val.len) loft_push_char(cx, s, '\n');
+}
+
 /* ops::format_text */
 static void loft_format_text(loft_cx *cx, loft_text *s, loft_str val, int64_t width, int dir, uint8_t token) {
     if (loft_str_is_null(cx, val)) val = loft_lit(cx, "null", 4);
     if (dir == 2) dir = -1;
+    if (width > 0 && val.len > 0 && memchr(val.p, '\n', val.len)) { loft_format_block(cx, s, val, (size_t) width, dir, token); return; }
     size_t tokens = width > 0 ? (size_t) width : 0;
     size_t chars = loft_chars(cx, val);
     tokens = chars >= tokens ? 0 : tokens - chars;

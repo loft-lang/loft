@@ -182,7 +182,7 @@ impl Cx<'_> {
 
     /// `@C177` — the DISPLAY branch of `loft_show{tp}` when the type has its own
     /// `operator to_text`: the override's text, appended, and the render ends.  A nested value
-    /// receives the empty spec (the hole's spec shapes the rendering as a whole).  `None` for a
+    /// receives the empty spec and width 0 (the hole's spec shapes the rendering as a whole).  `None` for a
     /// type without one, and for an override whose calling shape this cannot make (a hidden
     /// parameter that is not its text work buffer).
     fn display_override_proto(&self, tp: u16) -> Option<String> {
@@ -205,8 +205,10 @@ impl Cx<'_> {
                         "uint8_t".into()
                     } else if visible == 0 {
                         "loft_ref".into()
-                    } else {
+                    } else if visible == 1 {
                         "loft_str".into()
+                    } else {
+                        "int64_t".into()
                     },
                 );
                 visible += 1;
@@ -237,8 +239,11 @@ impl Cx<'_> {
                         "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)".into()
                     } else if visible == 0 {
                         "r".into()
-                    } else {
+                    } else if visible == 1 {
                         "loft_lit(cx, \"\", 0)".into()
+                    } else {
+                        // `@FR-F-Spec` — a nested value's width is 0.
+                        "INT64_C(0)".into()
                     },
                 );
                 visible += 1;

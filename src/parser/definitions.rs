@@ -2989,8 +2989,8 @@ impl Parser {
     }
 
     /// `@FR-Op-Shape` for the forms a single value reaches: `next(self) -> E?` drives `for e
-    /// in x`, and `to_text(self) -> text` or `to_text(self, spec: text) -> text` drives
-    /// `"{x}"` and `"{x:spec}"`.
+    /// in x`, and `to_text(self) -> text`, `to_text(self, spec: text) -> text` or
+    /// `to_text(self, spec: text, width: integer) -> text` drives `"{x}"` and `"{x:spec}"`.
     fn check_unary_operator_shape(
         &mut self,
         fn_name: &str,
@@ -3006,17 +3006,51 @@ impl Parser {
                 && !matches!(result.base(), Type::Void)
                 && !(matches!(result, Type::Boolean))
         } else {
+            // `@FR-F-Spec` — `(self)`, `(self, spec: text)`, or `(self, spec: text, width:
+            // integer)`, which also receives the hole's width.
             matches!(result.base(), Type::Text(_))
                 && (visible.len() == 1
-                    || (visible.len() == 2 && matches!(visible[1].typedef.base(), Type::Text(_))))
+                    || (visible.len() >= 2
+                        && visible.len() <= 3
+                        && matches!(visible[1].typedef.base(), Type::Text(_))
+                        && (visible.len() == 2
+                            || matches!(visible[2].typedef.base(), Type::Integer(_)))))
         };
+        // `@FR-F-Spec-One` — a type has ONE `operator to_text`, and its shape decides what a
+        // hole hands it.  Two shapes made the first one written win: every spec was refused
+        // where the second asked for it.  Reported at each definition after the first.
+        if ok
+            && fn_name == "to_text"
+            && let (Type::Reference(d, _) | Type::Enum(d, _, _)) = visible[0].typedef.base()
+        {
+            let key = self
+                .data
+                .method_key(*d, &crate::data::Data::op_key("to_text"), 1);
+            let ops: Vec<u32> = self
+                .data
+                .overload_routines(&key)
+                .into_iter()
+                .filter(|&r| self.data.def(r).operator_form())
+                .collect();
+            if ops.len() > 1 && ops.first() != Some(&self.context) {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{}` already has an `operator to_text`: a type has one, and its shape \
+                     decides what a hole hands it — `(self)` nothing, `(self, spec: text)` the \
+                     spec, `(self, spec: text, width: integer)` the spec and the width",
+                    self.data.def(*d).name()
+                );
+            }
+        }
         if !ok {
             let want = if fn_name == "next" {
                 "`operator next(self: T) -> E?`, answering null when the walk is done — a \
                  cursor that advances and answers whether it did is a plain `fn next`"
             } else {
-                "`operator to_text(self: T) -> text`, or `operator to_text(self: T, spec: text) \
-                 -> text` for `\"{x:spec}\"`"
+                "`operator to_text(self: T) -> text`, `operator to_text(self: T, spec: text) \
+                 -> text` for `\"{x:spec}\"`, or `operator to_text(self: T, spec: text, width: \
+                 integer) -> text` to receive the hole's width too"
             };
             diagnostic!(
                 self.lexer,
