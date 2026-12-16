@@ -64,6 +64,9 @@ pub const OR_COPY = 4;
 pub const OR_PLACE = 5;
 // A store a call's answer holds for its callee (`held_by_answer`).
 pub const OR_HELD = 6;
+// A keyed collection a call through the function value in variable `origin_nr` answers: a store
+// of its own, or one of the call's arguments' stores (@PLN239 P4 S7).
+pub const OR_VALUE_CALL = 7;
 
 // The slot such a store sits in, in each store the answer names: no field's offset, and not
 // -2147483648, an unknown offset.

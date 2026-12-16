@@ -64,7 +64,7 @@ pub fn only_call_answers(r: Run, st: State, x: integer) -> boolean {
   }
   for sk in ks {
     site = skey_site(sk);
-    if site < 0 || site >= len(r.sites) || r.sites[site]!.origin_kind != OR_CALL {
+    if site < 0 || site >= len(r.sites) || (r.sites[site]!.origin_kind != OR_CALL && r.sites[site]!.origin_kind != OR_VALUE_CALL) {
       return false;
     }
   }

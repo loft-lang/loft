@@ -945,6 +945,9 @@ enum Origin {
     /// A store the answer of a call to this function holds in a record's slot, which the
     /// callee made (`Run::held_by_answer`).
     Held(u32),
+    /// A keyed collection a call through the function value in this variable answers: a
+    /// store of its own, or one of the call's arguments' stores (@PLN239 P4 S7).
+    ValueCall(u16),
 }
 
 /// What one run of a function answers: its summary, and whether some return answers a store
@@ -1440,6 +1443,17 @@ impl Run<'_> {
 
     fn site(&mut self, node: &Value, origin: Origin) -> u32 {
         self.site_at(std::ptr::from_ref(node) as usize, origin)
+    }
+
+    /// A site no store is made at, for a finding about the function's own answer: it names
+    /// the line and no origin.
+    fn note_site(&mut self) -> u32 {
+        let s = self.sites.len() as u32;
+        self.sites.push(SiteRec {
+            line: self.line,
+            ..Default::default()
+        });
+        s
     }
 
     /// [`Self::site`] by a key of the caller's choosing: an IR node's address, or one beside
@@ -2527,6 +2541,12 @@ fn site_label(run: &Run, site: u32) -> String {
                 let f = f.strip_prefix("n_").unwrap_or(f);
                 format!("[a store the answer of `{f}(…)` holds{at}] ")
             }
+            Some(Origin::ValueCall(g)) => {
+                format!(
+                    "[the store a call through `{}` answers{at}] ",
+                    run.var_name(*g)
+                )
+            }
             None => String::new(),
         };
     }
@@ -2542,6 +2562,9 @@ fn site_label(run: &Run, site: u32) -> String {
                 "[store #{site}, held by the answer of {}] ",
                 run.data.def(*d).name()
             )
+        }
+        Some(Origin::ValueCall(g)) => {
+            format!("[store #{site}, answered through {}] ", run.var_name(*g))
         }
         None => String::new(),
     }

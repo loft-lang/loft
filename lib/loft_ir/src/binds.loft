@@ -1184,6 +1184,13 @@ pub fn value_call_signature(b: ir::Bundle, d: integer, call: ir::Node) -> CallSi
   if env_variable("LOFT_NO_VALUE_CALL_WITNESS") != null {
     return null;
   }
+  keyed_value_call(b, d, call)
+}
+
+// The declared parameters and answer of a call through a function value whose answer is a
+// keyed collection; null for any other call.  The store records read it whatever the lowering
+// switches say, since they judge what the lowering did.
+pub fn keyed_value_call(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
   v = match unspan_node(call) { NdCallRef { var, args: _ } => var, _ => return null };
   match base(tp(def(b, d).variables, v)) {
     TyFunction { args, result, dep: _, consts: _ } => if is_keyed(result) { CallSignature { params: args, ret: result } } else { null },

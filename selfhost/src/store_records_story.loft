@@ -610,6 +610,9 @@ pub fn origin_of(r: Run, site: integer) -> text {
     }
     return "new";
   }
+  if sr.origin_kind == OR_VALUE_CALL {
+    return var_name(r, sr.origin_nr);
+  }
   if sr.origin_kind == OR_COPY {
     return "copy";
   }

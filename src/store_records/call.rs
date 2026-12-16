@@ -13,6 +13,42 @@ use super::{
 };
 
 impl Run<'_> {
+    /// What a call through a function value answers.  A keyed collection (`@FR-H-Free`,
+    /// @PLN239 P4 S7): a store of its own, or one of the call's arguments' stores — a keyed
+    /// lambda copies any capture it answers, so its closure record's stores are never the
+    /// answer, and the caller frees it unless it is an argument's
+    /// (`use_analysis::value_call_witnesses`).  Read so, a caller that binds or copies the
+    /// answer and frees nothing leaves that store live at its exit, which is the leak.
+    /// A call whose target is known (`use_analysis::callee_of`) is lowered from that target's
+    /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.
+    /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
+    pub(super) fn value_call_answer(
+        &mut self,
+        node: &Value,
+        g: u16,
+        vals: &[Val],
+        st: &mut State,
+    ) -> Val {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some())
+            || crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_none()
+            || crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
+        {
+            return Val::unknown();
+        }
+        let site = self.site(node, Origin::ValueCall(g));
+        let k = Self::fresh(st, site);
+        let mut pts: Pts = [Pt::Store(k)].into();
+        pts.extend(
+            vals.iter()
+                .flat_map(|v| v.pts.iter().copied())
+                .filter(|p| *p != Pt::Null),
+        );
+        Val {
+            pts,
+            corr: [k].into(),
+        }
+    }
+
     /// `OpFreeRecordIn` releases one record: a store of its own only where the record is
     /// that store's root (a placed record whose host was null); a record placed inside a host
     /// leaves the host's store live.

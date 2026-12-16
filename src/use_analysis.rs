@@ -6010,6 +6010,13 @@ pub(crate) fn value_call_signature(
     if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_WITNESS").is_some()) {
         return None;
     }
+    keyed_value_call(data, d_nr, call)
+}
+
+/// The declared parameters and answer of a call through a function value whose answer is a
+/// keyed collection; `None` for any other call.  The store records read it whatever the
+/// lowering switches say, since they judge what the lowering did.
+pub(crate) fn keyed_value_call(data: &Data, d_nr: u32, call: &Value) -> Option<(Vec<Type>, Type)> {
     let Value::CallRef(v, _) = call.unspan() else {
         return None;
     };

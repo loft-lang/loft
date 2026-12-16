@@ -2437,6 +2437,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       };
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
       r.answer_holds = r.answer_holds || holds_own(s, value.pts);
+      capture_answer(r, value.pts);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);
@@ -2521,7 +2522,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
           }
         }
       }
-      StepOut { st: s, val: val_unknown() }
+      StepOut { st: s, val: store_records_call::value_call_answer(r, v, nid, g, ae!.vals, s) }
     }
     NdFnRef { def_nr: _, var: w, t: _ } => {
       st = clone_state(st_in);

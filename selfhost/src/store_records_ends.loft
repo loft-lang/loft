@@ -1113,3 +1113,31 @@ pub fn normalize_state(r: Run, st: State) {
   }
   st.stores = kept;
 }
+
+// `Run::capture_answer` (`@FR-H-Free`, @PLN239 P4 S7): a lambda whose answer is a keyed
+// collection answers a store of its own or one of its arguments', never one its closure record
+// holds — a call through the value frees what it answers unless that is an argument's, and the
+// closure's capture would then be freed once there and again with the closure.
+// `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` stays silent.
+pub fn capture_answer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if !binds::is_keyed(def.returned[0] ?? ir::TyVoid) || env_variable("LOFT_RECORDS_NO_CAPTURE_ANSWER") != null {
+    return;
+  }
+  c = -1;
+  for p in r.params {
+    if c < 0 && var_name(r, p) == "__closure" {
+      c = p;
+    }
+  }
+  if c < 0 {
+    return;
+  }
+  for p in pts {
+    if (p.kind == PT_PARAM || p.kind == PT_SLOT) && p.param == c {
+      site = add_site(r, -1, OR_NONE, 0);
+      add_finding(r, "wrong-end", site, "the lambda answers a keyed collection its closure captured: a call through the value frees it, and the closure frees it again");
+      return;
+    }
+  }
+}

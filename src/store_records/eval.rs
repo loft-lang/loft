@@ -505,7 +505,7 @@ impl Run<'_> {
                 Some((s, val))
             }
             Value::CallRef(g, args) => {
-                let (mut s, _) = self.args(args, st)?;
+                let (mut s, vals) = self.args(args, st)?;
                 self.shapes_call_ref(&mut s, *g);
                 // @C180 — a closure a FACTORY answered names the arguments it shares (the call's
                 // answer, `captured_params`): calling it reads them.
@@ -532,7 +532,8 @@ impl Run<'_> {
                         }
                     }
                 }
-                Some((s, Val::unknown()))
+                let answer = self.value_call_answer(v, *g, &vals, &mut s);
+                Some((s, answer))
             }
             // A fn-ref holds its closure record.
             Value::FnRef(_, w, _) if *w != u16::MAX => {
