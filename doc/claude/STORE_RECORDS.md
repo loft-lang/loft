@@ -432,6 +432,9 @@ release (`tuple_fn_mirror`); `LOFT_NO_TUPLE_FN_MIRROR=1` switches it off, and
 `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.  A fn-ref that
 stands down (`OpFnRefDetachShared`) while null on some path stands down there too: a null
 fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
+Where the other name holds exactly one store the standing-down fn-ref MAY hold among others (a
+branch's binding, `pick = if c { fwd } else { fwd2 }`), the fn-ref names that store on no path
+after it and keeps the rest (`LOFT_RECORDS_NO_DETACH_PART=1` reads it as keeping every store).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
