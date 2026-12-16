@@ -888,6 +888,7 @@ pub(crate) fn run_tests(
         fns: &[(u32, String)],
         abs_file: &str,
         leak_check: bool,
+        expected: &dyn Fn(&str) -> Vec<String>,
     ) -> Vec<(String, Result<(), String>)> {
         let all = |msg: String| -> Vec<(String, Result<(), String>)> {
             fns.iter()
@@ -895,12 +896,11 @@ pub(crate) fn run_tests(
                 .collect()
         };
         let has_main = fns.iter().any(|(_, n)| n == "main");
-        let none = |_: &str| Vec::new();
         let ids: Vec<u32> = fns.iter().map(|(d, _)| *d).collect();
         let unit = if has_main {
-            loft::c::emit_program(data, db, &none)
+            loft::c::emit_program(data, db, expected)
         } else {
-            loft::c::emit_tests_of(data, db, &ids, &none)
+            loft::c::emit_tests_of(data, db, &ids, expected)
         };
         let c = match unit {
             Ok(c) => c,
@@ -1888,8 +1888,9 @@ pub(crate) fn run_tests(
                 loft::interp::extensions::load_all(&mut native_state, pending_native.clone());
                 loft::interp::extensions::resolve_native_impl_symbols(&mut native_data);
                 let native_db = native_state.database;
-                // Filter to functions that can run natively (skip @IGNORE,
-                // @EXPECT_ERROR, and @EXPECT_FAIL — native can't catch panics).
+                // Filter to functions that can run natively: skip @IGNORE and @EXPECT_ERROR.
+                // An @EXPECT_FAIL test runs on the C backend, whose test main passes it only
+                // when it fails with one of its expected messages (`c::emit_tests_of`).
                 let mut native_fns: Vec<(u32, String)> = Vec::new();
                 for (d_nr, fn_name) in &test_fns {
                     if ann.ignore_fn.contains(fn_name.as_str()) {
@@ -1905,7 +1906,7 @@ pub(crate) fn run_tests(
                     }
                     let should_fail = ann.expect_fail_fn.contains_key(fn_name.as_str())
                         || !ann.expect_fail_file.is_empty();
-                    if should_fail {
+                    if should_fail && !native_c {
                         file_result.tests.push((
                             fn_name.clone(),
                             true,
@@ -1925,10 +1926,24 @@ pub(crate) fn run_tests(
                         ));
                     }
                 } else if native_c {
-                    for (fn_name, outcome) in
-                        c_file_tests(&native_data, &native_db, &native_fns, &abs_file, leak_check)
-                    {
-                        let passed = outcome.is_ok();
+                    let expected = |name: &str| ann.expected_failure(name);
+                    for (fn_name, outcome) in c_file_tests(
+                        &native_data,
+                        &native_db,
+                        &native_fns,
+                        &abs_file,
+                        leak_check,
+                        &expected,
+                    ) {
+                        // A test expected to fail also passes when the C backend refuses to
+                        // build it with one of its expected messages: the refusal is its failure.
+                        let passed = match &outcome {
+                            Ok(()) => true,
+                            Err(msg) => {
+                                !expected(&fn_name).is_empty()
+                                    && matches_expect_fail(&ann, &fn_name, msg)
+                            }
+                        };
                         file_result.tests.push((fn_name, passed, outcome.err()));
                         if passed {
                             dir_pass += 1;
