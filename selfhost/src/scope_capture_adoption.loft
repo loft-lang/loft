@@ -1570,6 +1570,11 @@ fn adopted_store_key(b: ir::Bundle, f: ir::Function, builds: scope_capture_build
   if capture < 0 || (scope_fn::has(builds.rebuilt_in_loop, capture) && env_variable("LOFT_NO_LOOP_CAPTURE_GROUP") != null) {
     return unique;
   }
+  // Two captures over one root (a view of it, a fn alias of it) adopted that root's store.
+  rt = scope_scan::list_of(builds.adopted_root, record_local * 65536 + capture);
+  if len(rt) > 0 {
+    return rt[0]!;
+  }
   for p in scope_scan::list_of(builds.adopted, record_local) {
     if p / 65536 == capture {
       return capture * 4294967296 + p % 65536;

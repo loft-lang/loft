@@ -135,6 +135,9 @@ pub struct CaptureBuilds {
   pub built_conditionally: vector<integer>,
   // Per closure-record local: `capture * 65536 + generation` at its build, repeats kept.
   pub adopted: vector<scope_scan::VarList>,
+  // Per `record * 65536 + capture`: `root * 4294967296 + generation`, the root local whose store
+  // the capture named at the build through a view or a fn alias (`@FR-L-CapOne`).
+  pub adopted_root: vector<scope_scan::VarList>,
   // Per literal buffer: `record * 65536 + capture`, repeats kept — keyed by the buffer, which names
   // one store for its life, not by a capture's name, which a reassignment makes cover two
   // (loft#1446).
@@ -156,7 +159,7 @@ pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], assigned: [],
-    built_conditionally: [], adopted: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: []
+    built_conditionally: [], adopted: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: []
   }
 }
 
@@ -1003,6 +1006,7 @@ struct BuildWalk {
   minted: vector<scope_scan::VarList>,
   join_arms: vector<scope_scan::VarList>,
   generation: vector<integer>,
+  root_of: vector<integer>,
   built: vector<integer>,
   resolved: vector<integer>,
   at: integer,
@@ -1033,7 +1037,7 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
     }
   }
   w = BuildWalk {
-    latest: [], minted: [], join_arms: [], generation: [], built: [], resolved: [], at: 0,
+    latest: [], minted: [], join_arms: [], generation: [], root_of: [], built: [], resolved: [], at: 0,
     null_sets: [], arm_joins: [], builds_records: builds_records, materialised: materialised
   };
   if env_variable("LOFT_NO_NULL_SLOT_GENERATION") == null {
@@ -1258,6 +1262,10 @@ fn build_walk(b: ir::Bundle, set_dbref: integer, f: ir::Function, n: ir::Node, o
 fn record_build(out: CaptureBuilds, w: BuildWalk, record: integer, c: integer) {
   g = scope_scan::get(w.generation, c);
   list_push(out.adopted, record, c * 65536 + (if g < 0 { 0 } else { g }));
+  r = scope_scan::get(w.root_of, c);
+  if r >= 0 {
+    list_set(out.adopted_root, record * 65536 + c, [r]);
+  }
   for bu in scope_scan::list_of(w.minted, c) {
     list_push(out.buffer_adopted, bu, record * 65536 + c);
   }
@@ -1296,14 +1304,35 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   roots: vector<integer> = [];
   viewed = own::view_root_slots(b, rhs, roots) && len(roots) == 1 && bind_views_root(f, v, rhs, roots[0]!, w.materialised);
   cb = scope_backings::call_buffer_of(rhs, f);
+  root_now = -1;
   if viewed {
-    scope_scan::put(w.latest, v, store_holder(w.latest, roots[0]!));
+    holder = store_holder(w.latest, roots[0]!);
+    scope_scan::put(w.latest, v, holder);
+    hr = scope_scan::get(w.root_of, holder);
+    hg = scope_scan::get(w.generation, holder);
+    root_now = if hr >= 0 { hr } else { holder * 4294967296 + (if hg < 0 { 0 } else { hg }) };
   } else if cb >= 0 {
     scope_scan::put(w.latest, v, cb);
   } else {
     scope_scan::put(w.latest, v, -1);
   }
+  // A fn local bound to another fn local (`pick = fwd`) holds that local's closure record
+  // (`@FR-L-CapHeap`).
+  if root_now < 0 && scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
+    match scope_fn::unspan(rhs) {
+      NdVar { n: wv } => if wv != v && scope_fn::base(scope_fn::tp(f, wv)) is TyFunction {
+        wr = scope_scan::get(w.root_of, wv);
+        wg = scope_scan::get(w.generation, wv);
+        root_now = if wr >= 0 { wr } else { wv * 4294967296 + (if wg < 0 { 0 } else { wg }) };
+      },
+      _ => {}
+    }
+  }
   slot_step = scope_fn::has(w.null_sets, idx);
+  // A null local's slot step points it into the store it already names: no new root.
+  if !slot_step {
+    scope_scan::put(w.root_of, v, if root_now >= 0 && env_variable("LOFT_NO_CAPTURE_ROOT_GROUP") == null { root_now } else { -1 });
+  }
   if w.builds_records {
     scope_scan::set_add(out.assigned, v);
   }

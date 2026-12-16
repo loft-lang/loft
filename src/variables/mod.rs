@@ -635,6 +635,12 @@ pub(crate) struct CaptureBuilds {
     /// Every backing a capture named at ANY of its builds: `backing` keeps the last, while a
     /// record built before a reassignment still holds the earlier one (`@FR-O-Latest`).
     pub(crate) backings_at_builds: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// `(record local, capture)` → the ROOT local whose store the capture named at that build,
+    /// and the root's assignment count when the capture was bound to it: a capture bound as a
+    /// view of another local (`p = s.inner`) or as a fn alias (`pick = fwd`) names that local's
+    /// store, so two captures over one root adopt ONE store (`@FR-L-CapOne`).  A capture that
+    /// is its own root is absent.
+    pub(crate) adopted_root: crate::fxhash::FxHashMap<(u16, u16), (u16, u32)>,
     /// `(record local, capture)` for each build at which the capture was JOIN-bound
     /// (`join_arms_at_build` keeps the arms per capture, whichever build saw them).
     pub(crate) join_bound_builds: crate::fxhash::FxHashSet<(u16, u16)>,

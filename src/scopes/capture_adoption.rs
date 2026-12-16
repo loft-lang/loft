@@ -1432,6 +1432,10 @@ fn adopted_store_key(
     {
         return unique;
     }
+    // Two captures over one ROOT (a view of it, a fn alias of it) adopted that root's store.
+    if let Some(&root) = builds.adopted_root.get(&(record_local, capture)) {
+        return root;
+    }
     match builds
         .adopted
         .get(&record_local)
