@@ -333,7 +333,10 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
 
 fn retarget_in(e: el::El, from: integer, node: ir::Node, minted: &vector<integer>) -> ir::Node {
   match node {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_in(e, from, inner, minted) },
+    NdSpan { pos, inner } => {
+      si = retarget_in(e, from, inner, minted);
+      ir::NdSpan { pos: pos, inner: match si { NdCall { def_nr: sd, args: sa } => retarget_call(e, sd, sa, minted), _ => si } }
+    },
     NdBlock { block } => {
       bl = block[0];
       bl.operators = [for o in bl.operators { retarget_in(e, from, o, minted) }];
@@ -384,36 +387,41 @@ fn retarget_in(e: el::El, from: integer, node: ir::Node, minted: &vector<integer
       }
       ir::NdCallRef { var: fv, args: na }
     },
-    NdCall { def_nr: callee, args } => {
-      na = [for a in args { retarget_in(e, from, a, minted) }];
-      if callee < 0 || callee >= len(e.b.data.definitions) {
-        return ir::NdCall { def_nr: callee, args: na };
-      }
-      cdef = el::def(e, callee);
-      if cdef.def_type != el::DT_FUNCTION || cdef.name.rfind("@st") != null {
-        return ir::NdCall { def_nr: callee, args: na };
-      }
-      mask = 0;
-      for a in cdef.attributes {
-        i = a#index;
-        if i < 64 && i < len(na) && is_text_link_type(a.typedef[0] ?? ir::TyVoid) && is_store_text_arg(e, na[i]!) {
-          mask = mask | (1 << i);
-        }
-      }
-      if mask == 0 {
-        return ir::NdCall { def_nr: callee, args: na };
-      }
-      inst = mint_instance(e, callee, mask);
-      if inst >= 0 {
-        if !minted.contains(inst) {
-          minted += [inst];
-        }
-        return ir::NdCall { def_nr: inst, args: na };
-      }
-      ir::NdCall { def_nr: callee, args: na }
-    },
+    NdCall { def_nr: callee, args } => retarget_call(e, callee, [for a in args { retarget_in(e, from, a, minted) }], minted),
     _ => node
   }
+}
+
+// The call `callee(na)`, its arguments already retargeted, pointed at the store instance its
+// text places ask for.  Asked again at the `Span` around the call, after the call itself was
+// (`retarget_store_text_calls`): an `n_` instance is skipped, a generic's `i_…@st<mask>` is not
+// (`Definition::is_store_text_instance`), so it is instanced once more, as Rust instances it.
+fn retarget_call(e: el::El, callee: integer, na: vector<ir::Node>, minted: &vector<integer>) -> ir::Node {
+  if callee < 0 || callee >= len(e.b.data.definitions) {
+    return ir::NdCall { def_nr: callee, args: na };
+  }
+  cdef = el::def(e, callee);
+  if cdef.def_type != el::DT_FUNCTION || (starts_with(cdef.name, "n_") && cdef.name.rfind("@st") != null) {
+    return ir::NdCall { def_nr: callee, args: na };
+  }
+  mask = 0;
+  for a in cdef.attributes {
+    i = a#index;
+    if i < 64 && i < len(na) && is_text_link_type(a.typedef[0] ?? ir::TyVoid) && is_store_text_arg(e, na[i]!) {
+      mask = mask | (1 << i);
+    }
+  }
+  if mask == 0 {
+    return ir::NdCall { def_nr: callee, args: na };
+  }
+  inst = mint_instance(e, callee, mask);
+  if inst >= 0 {
+    if !minted.contains(inst) {
+      minted += [inst];
+    }
+    return ir::NdCall { def_nr: inst, args: na };
+  }
+  ir::NdCall { def_nr: callee, args: na }
 }
 
 pub fn mint_store_text_instances(e: el::El) {
