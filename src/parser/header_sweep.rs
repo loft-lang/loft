@@ -54,6 +54,19 @@ impl Parser {
             .unwrap_or(u32::MAX)
     }
 
+    /// Does `value` call a text-returning function whose body the header sweep stepped over?
+    /// Such a callee may take a hidden buffer that only its body gives it, so a field default
+    /// that calls it cannot be judged replayable in place yet: the declaring walk lowers it
+    /// into a function, which is sound whatever the body turns out to need.
+    pub(super) fn calls_an_unread_text_body(&self, value: &crate::data::Value) -> bool {
+        self.sweeping_headers()
+            && value.any_node(&mut |v| {
+                matches!(v, crate::data::Value::Call(d, _)
+                    if matches!(self.data.def(*d).returned().base(), crate::data::Type::Text(_))
+                        && self.swept_fns.values().any(|f| f == d))
+            })
+    }
+
     /// Pass 1 over the program at `filename`: the header sweep, then the body sweep, each a
     /// whole walk of the files the program reaches; in one walk for the standard library or
     /// under `LOFT_NO_HEADER_SWEEP=1`.

@@ -710,7 +710,9 @@ impl Parser {
     }
 
     pub(crate) fn enum_fn(&mut self) {
-        if !self.first_pass {
+        // A dispatcher takes the hidden buffers its arms' BODIES gave them, so it is built once
+        // every body of the file is read: after the body sweep, never after the header sweep.
+        if !self.first_pass || self.sweeping_headers() {
             return;
         }
         self.join_enum_lattice_sets();
@@ -9512,12 +9514,32 @@ impl Parser {
         let checked_narrow = self.first_pass
             && (Self::takes_checked_narrow(&tp, a_type)
                 || (forward_reference && Self::takes_checked_narrow(&crate::data::I32, a_type)));
+        // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
+        // OF THE RECORD: its one parameter `self` is what `$` names inside it.
+        let record = Argument {
+            name: "self".to_string(),
+            typedef: Type::Reference(d_nr, crate::data::Deps::none()),
+            default: Value::Null,
+            constant: false,
+            ref_pos: (0, 0),
+            const_pos: (0, 0),
+            name_made: false,
+        };
+        let params = if reads_record { std::slice::from_ref(&record) } else { &[] };
         // As a parameter's default: the walk that declares the field decides, and every later
-        // reading follows it.
+        // reading follows it — finding the function that walk minted under the key its
+        // parameters gave it.  Decided again, the readings disagree both ways: a name declared
+        // further down reads as a fresh variable in the declaring walk ("needs a temporary")
+        // and as a literal later ("replayable"), which left the minted function holding a
+        // variable no frame allocated; and a callee whose body grew a hidden parameter after
+        // the declaring walk read the default made a later reading want a function nobody
+        // minted, which left the struct unread from the call on (`@FR-F-Order`).
         let mint = if self.declares() {
-            checked_narrow || !default_replayable_in_place(value, site)
+            checked_narrow
+                || !default_replayable_in_place(value, site)
+                || self.calls_an_unread_text_body(value)
         } else {
-            self.default_hoisted_in_pass_1(&dflt_fn)
+            self.minted_default_nr(&dflt_fn, params) != u32::MAX
         };
         if mint {
             // A non-empty KEYED default was refused here because loft had no
@@ -9527,21 +9549,11 @@ impl Parser {
             // lowered like any other default needing a temporary.
             self.lexer.revert(value_start);
             if reads_record {
-                // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a
-                // function OF THE RECORD: its one parameter `self` is what `$` names inside it, and the stored
-                // default is the call with `Var(0)` — the placeholder every construction
-                // site rewrites to the record it builds — so each construction calls it with
-                // its own record, as it stands at that moment (declaration order).  This is
-                // also the function a store upgrade calls to fill an added field (@PLN196).
-                let record = Argument {
-                    name: "self".to_string(),
-                    typedef: Type::Reference(d_nr, crate::data::Deps::none()),
-                    default: Value::Null,
-                    constant: false,
-                    ref_pos: (0, 0),
-                    const_pos: (0, 0),
-                    name_made: false,
-                };
+                // The stored default is the call with `Var(0)` — the placeholder every
+                // construction site rewrites to the record it builds — so each construction
+                // calls it with its own record, as it stands at that moment (declaration
+                // order).  This is also the function a store upgrade calls to fill an added
+                // field (@PLN196).
                 let outer = self.dollar_record.replace(d_nr);
                 *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
                 self.dollar_record = outer;
@@ -9626,26 +9638,6 @@ impl Parser {
             _ => String::new(),
         };
         format!("__dflt_{owner}{fn_name}_{a_name}")
-    }
-
-    /// Whether pass 1 already lowered this default into a function of its own.
-    ///
-    /// The hoist decision belongs to pass 1, and pass 2 has to reach the same one.  A
-    /// name declared LATER in the file does not resolve during pass 1, so the default
-    /// parses as a fresh variable and reads as "needs a temporary"; the identical source
-    /// is a literal in pass 2 and reads as "replayable".  Pass 1 mints the function
-    /// either way, so a pass 2 that declines to re-mint leaves that function holding a
-    /// variable no frame ever allocated — codegen then aborts with `Incorrect var
-    /// NAME[65535]` on a program whose only fault is the order of two declarations
-    /// (`@FR-F-Order`).
-    ///
-    /// Asking whether the definition is already there is what makes pass 1's decision
-    /// the one that stands: pass 2 re-parses the same default into the same function,
-    /// where the name now resolves.  The opposite divergence — pass 2 wanting a
-    /// definition pass 1 never minted — is rejected separately, because a definition may
-    /// not first appear in pass 2.
-    fn default_hoisted_in_pass_1(&self, fn_name: &str) -> bool {
-        !self.declares() && self.data.made_nr(&format!("n_{fn_name}")) != u32::MAX
     }
 
     /// The definition pass 1 minted for this default, under either key it could carry.
