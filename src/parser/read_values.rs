@@ -30,6 +30,11 @@ struct Reads {
 /// Blocks whose operators are statements of their own: each is a full expression.  Any other
 /// block in an expression (a format string's, a literal's, a projection's holder) is part of
 /// the expression it sits in.
+/// A value of this type holds no store, so nothing that yields it can keep a borrow.
+fn is_scalar_like(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Void | Type::Never | Type::Text(_)) || crate::data::is_scalar(tp)
+}
+
 fn is_statement_list(name: &str) -> bool {
     matches!(name, "block" | "For block" | "break" | "read" | "discard")
 }
@@ -74,18 +79,18 @@ impl Parser {
             // A test is its own full expression: its values die before an arm runs, and a
             // loop's test once per evaluation.  The arms are statement lists of their own.
             Value::If(cond, then, other) => {
-                self.rv_wrap(cond, &Type::Boolean);
+                self.rv_wrap(cond, &Type::Boolean, false);
                 self.rv_arm(then);
                 self.rv_arm(other);
             }
             // The bound value itself is handed on; what it reads is not.
             Value::Set(x, value) => {
                 let x_tp = self.vars.tp(*x).clone();
-                if !self.rv_keeps_borrow(value, &x_tp) {
-                    self.rv_wrap(value, &x_tp);
-                }
+                let held = !is_scalar_like(&x_tp);
+                self.rv_wrap(value, &x_tp, held);
             }
-            _ => self.rv_wrap(op, tp),
+            // A block's last value flows out to whoever holds the block's value.
+            _ => self.rv_wrap(op, tp, !is_scalar_like(tp)),
         }
     }
 
@@ -100,24 +105,15 @@ impl Parser {
         }
     }
 
-    /// Does a bind of `value` into a local of type `tp` keep a borrow into a fresh value it
-    /// reads?  A local that can hold a store (a record, a collection) bound from a projection
-    /// (`e = mk()[1]`) views it: the value lives as long as the local does.
-    fn rv_keeps_borrow(&self, value: &Value, tp: &Type) -> bool {
-        matches!(
-            tp.base(),
-            Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _)
-        ) && matches!(value.unspan(), Value::Call(d, _)
-            if crate::use_analysis::is_projection_op(&self.data, *d))
-    }
-
     /// Hoist the fresh values `e` reads into holders declared in a block around `e`.
-    fn rv_wrap(&mut self, e: &mut Value, tp: &Type) {
+    /// `held`: what `e` yields is kept by its destination (a bind, a block's value), so a
+    /// fresh value it projects from is held with it, not read.
+    fn rv_wrap(&mut self, e: &mut Value, tp: &Type, held: bool) {
         let mut reads = Reads {
             hoists: Vec::new(),
             called: false,
         };
-        self.rv_expr(e, &mut reads);
+        self.rv_expr(e, &mut reads, held);
         if reads.hoists.is_empty() {
             return;
         }
@@ -127,16 +123,22 @@ impl Parser {
     }
 
     /// Walk `e` in evaluation order, hoisting each fresh value an operand position reads.
-    fn rv_expr(&mut self, e: &mut Value, reads: &mut Reads) {
+    /// `held` says that what `e` yields is kept beyond the expression (a bind of a record, a
+    /// tuple's member, a value handed to an operator that may take it over): a projection
+    /// passes that on to its base, so `t = (mk().h, 1)` keeps `mk()` alive with `t` while
+    /// `t = (len(mk()), 1)` releases it — a reader yields a value of its own.
+    fn rv_expr(&mut self, e: &mut Value, reads: &mut Reads, held: bool) {
         match e.unspan_mut() {
             Value::Call(d, args) => {
                 let d = *d;
-                let sink = self.rv_sink(d);
-                for a in args.iter_mut() {
-                    if !sink && !reads.called && self.rv_hoist(a, reads) {
+                let projection = crate::use_analysis::is_projection_op(&self.data, d);
+                let reader = self.rv_reads_operands(d);
+                for (i, a) in args.iter_mut().enumerate() {
+                    let a_held = if projection { held && i == 0 } else { !reader };
+                    if !a_held && reader && !reads.called && self.rv_hoist(a, reads) {
                         continue;
                     }
-                    self.rv_expr(a, reads);
+                    self.rv_expr(a, reads, a_held);
                 }
                 if !self.data.def(d).name().starts_with("Op") {
                     reads.called = true;
@@ -147,7 +149,7 @@ impl Parser {
                     if !reads.called && self.rv_hoist(a, reads) {
                         continue;
                     }
-                    self.rv_expr(a, reads);
+                    self.rv_expr(a, reads, false);
                 }
                 reads.called = true;
             }
@@ -157,21 +159,28 @@ impl Parser {
                 reads.called = true;
             }
             Value::Block(bl) => {
-                for op in &mut bl.operators {
-                    self.rv_expr(op, reads);
+                let n = bl.operators.len();
+                for (i, op) in bl.operators.iter_mut().enumerate() {
+                    self.rv_expr(op, reads, held && i + 1 == n);
                 }
             }
-            Value::Insert(ops) | Value::Tuple(ops) => {
+            Value::Insert(ops) => {
                 for op in ops {
-                    self.rv_expr(op, reads);
+                    self.rv_expr(op, reads, held);
                 }
             }
-            Value::Set(_, v) | Value::Return(v) | Value::Drop(v) | Value::Yield(v) => {
-                self.rv_expr(v, reads);
+            Value::Tuple(ops) => {
+                for op in ops {
+                    self.rv_expr(op, reads, true);
+                }
             }
+            Value::Set(_, v) | Value::Return(v) | Value::Yield(v) => {
+                self.rv_expr(v, reads, true);
+            }
+            Value::Drop(v) => self.rv_expr(v, reads, false),
             // Only the test runs every time; the arms run on their own paths.
             Value::If(cond, then, other) => {
-                self.rv_expr(cond, reads);
+                self.rv_expr(cond, reads, false);
                 self.rv_arm(then);
                 self.rv_arm(other);
                 reads.called = true;
@@ -185,11 +194,22 @@ impl Parser {
         }
     }
 
-    /// An operator that takes its operand over rather than reading it: an append moves the
-    /// fresh value's elements into the target, which releases them (`@FR-H-Move`).
-    fn rv_sink(&self, d: u32) -> bool {
+    /// Does `d` only READ the operands it is handed, so a fresh one it is given dies when the
+    /// expression ends?  A loft function does: a parameter is a view, never an owner, so the
+    /// callee keeps nothing it was not copied.  So does a projection, a length or value reader
+    /// and a format operator.  Every other operator may take its operand over — a copy that
+    /// frees its source (`OpSets::freed_source_arg`, `p.h = mk()`), an append that moves the
+    /// elements — and a native may keep what it is handed, so their operands keep the holder
+    /// they have; giving one a second holder would release it twice.
+    fn rv_reads_operands(&self, d: u32) -> bool {
         let name = self.data.def(d).name();
-        name.starts_with("OpAppend") || name.starts_with("OpInsert")
+        if name.starts_with("Op") {
+            return crate::use_analysis::is_projection_op(&self.data, d)
+                || crate::op_sets::is_length_op_name(name)
+                || crate::op_sets::value_reader_ops(&self.data).contains(&d)
+                || name.starts_with("OpFormat");
+        }
+        self.data.loft_defined(d) || crate::op_sets::is_length_op_name(name)
     }
 
     /// When `a` is a fresh value a read position holds — a call answering a type that owns a
@@ -205,7 +225,7 @@ impl Parser {
             && matches!(pargs.first().map(Value::unspan), Some(Value::Var(r)) if r == h)
             && let Some(tp) = self.rv_fresh_type(value)
         {
-            self.rv_expr(value, reads);
+            self.rv_expr(value, reads, false);
             let held = self.create_unique("read", &tp);
             self.vars.mark_user_named(held);
             let call = std::mem::replace(value.as_mut(), Value::Null);
@@ -234,7 +254,7 @@ impl Parser {
             return false;
         };
         // Its own operands run before it, so their reads are hoisted first.
-        self.rv_expr(call, reads);
+        self.rv_expr(call, reads, false);
         let held = self.create_unique("read", &tp);
         self.vars.mark_user_named(held);
         let value = std::mem::replace(call, Value::Null);
