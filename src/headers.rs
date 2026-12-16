@@ -593,6 +593,10 @@ pub struct Header {
     /// The file's own functions (by their place among its declarations) whose body is loft
     /// code: a declaration carries no code, and a caller asks (`Data::has_loft_body`).
     pub bodied: Vec<u32>,
+    /// The file's own structs (by their place among its declarations) declared `value struct`:
+    /// a value is copied, compared and stored inline, and `Data::is_value_struct` is a set
+    /// beside the declarations, not a field of one, so a placed struct carries it here.
+    pub value_structs: Vec<u32>,
     /// The parameters each of those functions writes through, where it writes any
     /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
     /// copied when the callee may write it, and a declaration has no body to ask.
@@ -729,6 +733,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         width32: data.width32_source(source),
         api: api_stamp(cx, &keys, source),
         bodied: bodied_of(data, &own),
+        value_structs: value_structs_of(data, &own),
         writes: written_params(data, &own),
         returns: return_classes(data, &own),
         params: param_facts(data, &own),
@@ -906,6 +911,8 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     }
     data.bodied_elsewhere
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
+    data.value_structs
+        .extend(header.value_structs.iter().map(|&i| placed[i as usize]));
     for &d in placed {
         let source = data.def(d).source;
         data.placed_sources.insert(source);
@@ -989,6 +996,15 @@ fn closure_params_of(data: &Data, own: &[u32]) -> Vec<(u32, u16, u8)> {
                 .into_iter()
                 .map(move |(p, bits)| (i as u32, p, bits))
         })
+        .collect()
+}
+
+/// [`Header::value_structs`]: by place among the file's declarations, each `value struct`.
+fn value_structs_of(data: &Data, own: &[u32]) -> Vec<u32> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.is_value_struct(d))
+        .map(|(i, _)| i as u32)
         .collect()
 }
 
@@ -1234,7 +1250,15 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
             } else {
                 String::new()
             };
-            (format!("{}{body}", keys.def(d)), declaration_of(data, d))
+            let value = if data.is_value_struct(d) {
+                " value"
+            } else {
+                ""
+            };
+            (
+                format!("{}{value}{body}", keys.def(d)),
+                declaration_of(data, d),
+            )
         })
         .collect();
     // Numbers become places in the sorted keys they name: the file's own numbering moves
@@ -1558,6 +1582,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = header.bodied.iter().map(u32::to_string).collect();
         let _ = writeln!(keys, "@bodied {}", list.join(" "));
     }
+    if !header.value_structs.is_empty() {
+        let list: Vec<String> = header.value_structs.iter().map(u32::to_string).collect();
+        let _ = writeln!(keys, "@value {}", list.join(" "));
+    }
     for (i, w) in &header.writes {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
@@ -1632,6 +1660,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         width32: false,
         api: 0,
         bodied: Vec::new(),
+        value_structs: Vec::new(),
         writes: Vec::new(),
         returns: Vec::new(),
         params: Vec::new(),
@@ -1675,6 +1704,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.api = u64::from_str_radix(api, 16).unwrap_or(0);
         } else if let Some(list) = line.strip_prefix("@bodied ") {
             header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(list) = line.strip_prefix("@value ") {
+            header.value_structs = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if !read_fact_line(&mut header, line) {
             header.type_keys.push(line.to_string());
         }
