@@ -2263,6 +2263,7 @@ impl Run<'_> {
         let mut head = None;
         for _ in 0..peeled_passes() {
             self.loops.push((None, None));
+            from.hooked_this_pass.clear();
             let out = self.seq(body, from);
             let (brk, cont) = self.loops.pop().unwrap_or_default();
             exits = join_opt(exits, brk);
@@ -2276,15 +2277,20 @@ impl Run<'_> {
             return exits.map(|s| (s, Val::null()));
         };
         self.normalize(&mut head);
+        head.hooked_this_pass.clear();
         for pass in 0..LOOP_PASSES {
             self.loops.push((None, None));
-            let out = self.seq(body, head.clone());
+            let mut pass_in = head.clone();
+            pass_in.hooked_this_pass.clear();
+            let out = self.seq(body, pass_in);
             let (brk, cont) = self.loops.pop().unwrap_or_default();
             exits = join_opt(exits, brk);
             let again = join_opt(join_opt(Some(head.clone()), out.map(|(s, _)| s)), cont)
                 .expect("the head state is a path");
             let mut again = again;
             self.normalize(&mut again);
+            // A pass's own hooks are no fact of the head: each pass starts with none.
+            again.hooked_this_pass.clear();
             if again == head || self.imprecise {
                 break;
             }

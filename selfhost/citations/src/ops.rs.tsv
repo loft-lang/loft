@@ -11,3 +11,4 @@ registered	@FR-F-Spec-Zero	the port formats on the shared C runtime (`crt::appen
 registered	@FR-R-Cold	the inlining split of a Rust runtime helper; the port reads a character with loft's own indexing, and its C half calls the shared C runtime
 registered	@FR-R-Range	a host verification instrument behind a switch; the port has none
 registered	@FR-R-GuardedChain	a host verification instrument behind a switch; the port has none
+registered	@FR-F-Spec-Block	the port formats on the shared C runtime (`crt::append_text`, whose `loft_format_text` pads a text of more than one line as a block)

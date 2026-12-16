@@ -3171,9 +3171,8 @@ impl<'a> Ownership<'a> {
         visited: &mut Vec<u16>,
     ) -> Option<u16> {
         match node.unspan() {
-            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the payload
-            // of a linked tagged child (`OpGetField(OpRefFromChildRec(…), payload)`, C18 step
-            // 5b) views the host as the child itself does.
+            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the child a
+            // link word names (a recursive `τ?` slot, `@C182`) views the host it lies in.
             Value::Call(d, args)
                 if self.projections.contains(d)
                     || (args.len() == 1 && self.data.def(*d).name() == "OpRefFromChildRec") =>
@@ -8858,7 +8857,7 @@ fn report_writes_dead_after(
     def.code.walk(&mut |n| match n {
         Value::Set(to, rhs) if *to == v => match rhs.unspan() {
             Value::Null => {}
-            // The absent arm of a linked tagged child's read (`@C182`).
+            // The absent arm of a nullable read (a link word's `null`, `@C182`).
             Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => {}
             r if place_root(r, data) == Some(v) && !matches!(r, Value::Var(_)) => {}
             r if steps_into(r, v, data) => {}

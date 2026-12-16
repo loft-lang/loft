@@ -11,6 +11,9 @@ use el_vars;
 use el_convert;
 use el_ex_vector;
 use el_head_cells;
+use el_types;
+use el_ex_assign;
+use scope_fn;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,
@@ -40,6 +43,7 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
           vars.proven += [vp!];
         }
         push_bounds(vars, guard_pairs_negated(e, cond));
+        end_proofs_written_in(e, vars, cond);
       }
     },
     NdCall { def_nr, args } => {
@@ -77,6 +81,7 @@ fn assert_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) {
       push_present(vars, pp.v);
     }
   }
+  end_proofs_written_in(e, vars, test);
 }
 
 // `guard_cannot_fall_through`: a block holding a `return`, `break` or `continue`, or a call of
@@ -408,6 +413,7 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
     vars.proven += [vp!];
   }
   push_bounds(vars, if side { guard_pairs(e, test) } else { guard_pairs_negated(e, test) });
+  end_proofs_written_in(e, vars, test);
   mark
 }
 
@@ -590,4 +596,231 @@ pub fn assume_guard(e: el::El, vars: el_vars::Vars, guard: ir::Node?) -> FactMar
     return fact_mark(vars);
   }
   assume_condition(e, vars, guard!, true)
+}
+
+// `Parser::end_proofs_of` (`@FR-N-Guard`): a write to `v` ends every proof about it — present, a
+// divisor not zero, a sign, a variant of a place that reads it, an index in bounds with `v` as the
+// index or as its vector's base.  The writes are an assignment, a hand-off to a `&` parameter (the
+// callee may store anything there) and a test that writes its own subject
+// (`end_proofs_written_in`).  A proof is put out IN PLACE (-1, a variant's place null), never
+// removed: a branch's end cuts the stacks back by LENGTH (`forget_facts`), so a removal below a
+// branch's mark would let a proof made inside the branch outlive it.  Pass 1 also records the
+// write against every loop open in this function, which pass 2 reads at the loop's head
+// (`loop_writes_begin`).
+pub fn end_proofs_of(e: el::El, vars: el_vars::Vars, v: integer) {
+  if v < 0 {
+    return;
+  }
+  for pi in 0..len(vars.present) {
+    if vars.present[pi] == v {
+      vars.present[pi] = -1;
+    }
+  }
+  for ni in 0..len(vars.nonzero) {
+    if vars.nonzero[ni] == v {
+      vars.nonzero[ni] = -1;
+    }
+  }
+  for si in 0..len(vars.sign_vars) {
+    if vars.sign_vars[si] == v {
+      vars.sign_vars[si] = -1;
+    }
+  }
+  for vi in 0..len(vars.proven) {
+    if scope_fn::reads_var(vars.proven[vi].place, v) {
+      vars.proven[vi].place = ir::NdNull;
+    }
+  }
+  for bi in 0..len(vars.bounded) {
+    if vars.bounded[bi].var == v || bound_base(vars.bounded[bi].vec) == v {
+      vars.bounded[bi].var = -1;
+    }
+  }
+  if e.proof_log_on {
+    e.proof_write_log += [v];
+  }
+  if e.first_pass {
+    for oi in 0..len(e.loop_writes_open) {
+      if e.loop_writes_open[oi].ctx == e.context && !e.loop_writes_open[oi].written.contains(v) {
+        e.loop_writes_open[oi].written += [v];
+      }
+    }
+  }
+}
+
+// The local an index proof's vector is read off (`VecKey::Var`, `Field`, `OpenField`): the vector
+// local itself, or the record local whose field it is; -1 for any other read.
+fn bound_base(vec: ir::Node) -> integer {
+  match el_ir::unspan(vec) {
+    NdVar { n } => n,
+    NdCall { args } => if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n: an } => an, _ => -1 } } else { -1 },
+    _ => -1
+  }
+}
+
+// `Parser::end_proofs_written_in` (`@FR-N-Guard`): a test that writes a local it tests
+// (`v != null && clear(&v)`) proves nothing about it on either side: the write ran after the
+// test.  Called once the test's facts are assumed; a write is a `Set`, or a hand-off to a `&`
+// parameter, which the conversion lowers to `OpCreateStack(v)` or passes a `&` local on as it is.
+pub fn end_proofs_written_in(e: el::El, vars: el_vars::Vars, test: ir::Node) {
+  for v in written_in(e, test) {
+    end_proofs_of(e, vars, v);
+  }
+}
+
+fn written_in(e: el::El, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdSet { var } => { out += [var]; },
+    NdCall { def_nr, args } => {
+      create = el::def(e, def_nr).name == "OpCreateStack";
+      for a in args {
+        handed = create || el_types::base(el::def(e, def_nr).attributes[a#index].typedef[0] ?? ir::TyVoid) is TyRefVar;
+        if handed {
+          match el_ir::unspan(a) {
+            NdVar { n: hv } => { out += [hv]; },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    out += written_in(e, c);
+  }
+  out
+}
+
+// `Parser::loop_writes_begin` (`@FR-N-Guard`): a loop body runs again after its end, so a write
+// anywhere in it comes before the next turn's reads: a proof made before the loop ends at its
+// head for every local the body writes.  Pass 1 opens a record keyed by the loop's syntax node;
+// pass 2 ends those proofs here, before a `while` condition and before a `for` body.  A proof
+// the loop's own condition makes is assumed after this, so `while cur != null { … cur =
+// cur.next }` still reads `cur` present before the advance.
+pub fn loop_writes_begin(e: el::El, vars: el_vars::Vars, at: integer) -> text {
+  key = "{e.context}:{at}";
+  if e.first_pass {
+    e.loop_writes_open += [el::OpenLoop { key: key, ctx: e.context }];
+  } else {
+    apply_writes_ahead(e, vars, key);
+  }
+  key
+}
+
+// `Parser::apply_writes_ahead`: pass 2 ends the proofs of what the construct at `key` writes
+// later in the text but runs earlier (recorded on pass 1).
+pub fn apply_writes_ahead(e: el::El, vars: el_vars::Vars, key: text) {
+  wa = e.writes_ahead[key];
+  if wa != null {
+    for v in wa!.written {
+      end_proofs_of(e, vars, v);
+    }
+  }
+}
+
+// `Parser::loop_writes_end`: the end of the loop `loop_writes_begin` opened; pass 1 keeps what
+// its body wrote.
+pub fn loop_writes_end(e: el::El, key: text) {
+  n = len(e.loop_writes_open);
+  if e.first_pass && n > 0 && e.loop_writes_open[n - 1].key == key {
+    done = e.loop_writes_open[n - 1];
+    e.loop_writes_open = e.loop_writes_open[0..n - 1];
+    if e.writes_ahead[key] == null {
+      e.writes_ahead += [el::WritesAhead { key: key, written: done.written }];
+    }
+  }
+}
+
+// A `for` body (`parse_for`'s `parse_block("for", …)`), bracketed by the loop's record of what it
+// writes (`loop_writes_begin`), keyed by the body's syntax node.
+pub fn loop_body(e: el::El, vars: el_vars::Vars, body: integer, label: text = "for") -> Ex {
+  lw = loop_writes_begin(e, vars, body);
+  b = el_ex_assign::parse_block(e, vars, body, label, ir::TyVoid);
+  loop_writes_end(e, lw);
+  b
+}
+
+// `Parser`'s fact stacks of one function (`Facts`), held aside while a lambda's body is read
+// (`take_facts`), or copied for code that runs before what was read since (`parse_as_at`).
+pub struct Facts {
+  pub present: vector<integer>,
+  pub present_exprs: vector<ir::Node>,
+  pub nonzero: vector<integer>,
+  pub sign_vars: vector<integer>,
+  pub sign_vals: vector<integer>,
+  pub proven: vector<el_vars::Proven>,
+  pub bounded: vector<el_vars::Bound>
+}
+
+// `Parser::facts_snapshot`: a copy of every fact stack.
+pub fn facts_snapshot(vars: el_vars::Vars) -> Facts {
+  Facts { present: vars.present, present_exprs: vars.present_exprs, nonzero: vars.nonzero, sign_vars: vars.sign_vars, sign_vals: vars.sign_vals, proven: vars.proven, bounded: vars.bounded }
+}
+
+// `Parser::take_facts` (`@FR-N-Guard`): every fact stack, emptied, for a body read inside another
+// (a lambda): the locals it proves are the enclosing function's, numbered apart from the body's
+// own.  `restore_facts` puts them back.
+pub fn take_facts(vars: el_vars::Vars) -> Facts {
+  f = facts_snapshot(vars);
+  restore_facts(vars, Facts { present: [], present_exprs: [], nonzero: [], sign_vars: [], sign_vals: [], proven: [], bounded: [] });
+  f
+}
+
+// `Parser::restore_facts`: the stacks `take_facts` or `facts_snapshot` held, back.
+pub fn restore_facts(vars: el_vars::Vars, f: Facts) {
+  vars.present = f.present;
+  vars.present_exprs = f.present_exprs;
+  vars.nonzero = f.nonzero;
+  vars.sign_vars = f.sign_vars;
+  vars.sign_vals = f.sign_vals;
+  vars.proven = f.proven;
+  vars.bounded = f.bounded;
+}
+
+// `parse_object_update`'s `facts_at_open` (`@FR-N-Guard` × `@FR-E-Record`): the facts as they
+// stand where an update opens, for its `..base` (`base_at_open`).  The base is reduced before
+// the field values, though written after them, so pass 2 ends here, ahead of the fields, the
+// proofs its writes end (recorded on pass 1).
+pub fn update_open(e: el::El, vars: el_vars::Vars, base: integer) -> Facts {
+  f = facts_snapshot(vars);
+  if !e.first_pass {
+    apply_writes_ahead(e, vars, "{e.context}:u{base}");
+  }
+  f
+}
+
+// `Parser::parse_as_at`: an update's `..base` read under the facts where the literal opens
+// (`update_open`), its writes logged, the live facts back after it; pass 1 records those writes
+// for pass 2 to apply at the open, and they end the live proofs after it.
+pub fn base_at_open(e: el::El, vars: el_vars::Vars, at: Facts, base: integer) -> Ex {
+  key = "{e.context}:u{base}";
+  live = take_facts(vars);
+  restore_facts(vars, at);
+  outer_on = e.proof_log_on;
+  outer_log = e.proof_write_log;
+  e.proof_log_on = true;
+  e.proof_write_log = [];
+  r = el_ex_assign::expression(e, vars, base);
+  written = e.proof_write_log;
+  e.proof_write_log = outer_log;
+  e.proof_log_on = outer_on;
+  restore_facts(vars, live);
+  if e.first_pass && e.writes_ahead[key] == null {
+    e.writes_ahead += [el::WritesAhead { key: key, written: written }];
+  }
+  for v in written {
+    end_proofs_of(e, vars, v);
+  }
+  r
+}
+
+// `proven_present` (`@FR-N-Guard`): the type a read of a local proven present has — `τ?` reads as
+// `τ`, and a `&` parameter or link `&τ?` as `&τ` (the `&` records the route, the proof is about
+// the value).
+pub fn proven_present(t: ir::TypeT) -> ir::TypeT {
+  match el_types::base(t) {
+    TyRefVar { inner } => ir::TyRefVar { inner: el_types::base(inner) },
+    _ => el_types::base(t)
+  }
 }

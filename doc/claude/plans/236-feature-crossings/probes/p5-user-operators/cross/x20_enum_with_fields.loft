@@ -4,7 +4,7 @@
 // operators on an enum whose variants carry fields: an order, `sort`, and a sum that answers a variant.
 // EXPECT: true 21 0 12 true
 enum Shape { Dot, Circle { r: integer }, Box { w: integer, h: integer } }
-fn area(s: Shape) -> integer { match s { Dot => 0, Circle { r } => 3 * r * r, Box { w, h } => w * h } }
+fn area(s: const Shape) -> integer { match s { Dot => 0, Circle { r } => 3 * r * r, Box { w, h } => w * h } }
 operator compare(self: Shape, o: Shape) -> Ordering { area(self) <=> area(o) }
 operator plus(self: Shape, o: Shape) -> Shape { Box { w: area(self) + area(o), h: 1 } }
 fn main() {

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a `text?` local.
+// EXPECT: 3
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn gt(b: boolean) -> text? { if b { "abc" } else { null } }
+fn n(s: text) -> integer { len(s) }
+fn main() { t = gt(true); if t == null { return; } println("{n(t)}"); }

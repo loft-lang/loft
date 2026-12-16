@@ -1,0 +1,20 @@
+diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
+index e32247c2fe..9e98841cc1 100644
+--- a/src/parser/vectors.rs
++++ b/src/parser/vectors.rs
+@@ -2153,7 +2153,6 @@ or build a local and use that."
+         // parameters are its own, as a function's are.  The enclosing body's tuple seeds wait
+         // for its preamble, built after this lambda: they are put back once its body is read.
+         let outer_seeds = std::mem::take(&mut self.tuple_param_seeds);
+-        self.shadow_by_value_params();
+         // @PLN115 tail — record each `fn(e: T)` lambda parameter's DECLARATION (pass 2,
+         // recording on), consuming the positions `parse_arguments` captured, now that
+         // the lambda's def_nr is known.  Same arg-index == var_nr as a plain fn param.
+@@ -2643,7 +2642,6 @@ or build a local and use that."
+         // `@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar` — by-value parameters
+         // are the lambda's own, as in the `fn(…)` form (`parse_lambda_body`).
+         let outer_seeds = std::mem::take(&mut self.tuple_param_seeds);
+-        self.shadow_by_value_params();
+         // loft#2614 — the declared parameters are the user's (`parse_lambda_body` above).
+         self.vars.mark_declared_parameters(&self.data, d_nr);
+         // Mirror `parse_lambda` (the `fn(){}` form): on the second pass, add the

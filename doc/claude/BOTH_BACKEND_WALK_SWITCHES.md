@@ -101,6 +101,16 @@ The bisect step when such a walk skips or repeats an element after a removal or 
 The same form follows a `clear` (a forward walk then stands before the first place) and has
 `x#last` read the cursor.
 
+**`LOFT_NO_WALK_CALL_FOLLOW=1`** (`@FR-R-WalkPlain`, `@FR-I-Index`, `@FR-I-Item`, default-ON,
+post-pass-2, BOTH backends) registers a forward walk whose only other moves are calls to a callee
+that removes once, outside a loop, from the walked vector it is handed and does nothing else to it.
+With the switch on, such a call goes to the callee's walk-followed form (`<callee>@wf<p>`, or
+`@wfk<p>` where the loop variable keeps its element), which takes the index, the cursor, the keep
+and the own flag by `&` and moves them beside its removal; the loop variable is read again after
+the call (`followed_call`, `walk_followed_form`, `walk_follow.rs`;
+`callee_removals_masked`, `walk_position.rs`).  The bisect step when `x#index` after such a call
+names the element after `x`, or a write through `x` after it is lost.
+
 **`LOFT_NO_WALK_FIXUP_SLICE=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
 BOTH backends) registers a walk over a slice whose every move its own body makes, where the
 rule follows them as above and moves the bound the step reads, the end forward and the start

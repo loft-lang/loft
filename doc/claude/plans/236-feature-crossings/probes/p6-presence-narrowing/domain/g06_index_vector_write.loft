@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// an index proof ends where the vector is written.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { v = [10, 20, 30]; i = 1; if i < len(v) { v = [1]; println("{f(v[i])}"); } }

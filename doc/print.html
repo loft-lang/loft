@@ -882,6 +882,9 @@
   sale = <span class="en">Product</span> { price, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sale.price == <span class="nm">90</span> &amp;&amp; sale.name == <span class="st">"Apple"</span> &amp;&amp; sale.stock == <span class="nm">49</span>, <span class="st">"the copy with price written: {sale.price} {sale.name} {sale.stock}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"the base keeps its price: {apple.price}"</span>);</code></pre>
+<p>What an update costs depends on whether the old value is still wanted. Stored back into its own base — <code>apple = Product { stock: apple.stock - 1, ..apple }</code>, or <code>p = step(p)</code> where <code>step</code> answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. To change a record a function is handed, give it the record by <code>&amp;</code> and write its fields: that never copies.</p>
+<pre><code>  apple = <span class="en">Product</span> { stock: apple.stock - <span class="nm">1</span>, ..apple };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.stock == <span class="nm">48</span> &amp;&amp; apple.price == <span class="nm">120</span>, <span class="st">"written in place: {apple.stock} {apple.price}"</span>);</code></pre>
 <h2 id="comparing-structs">Comparing structs</h2>
 <p><code>==</code> compares what two structs hold, field by field — a plain struct and a value struct alike, with no <code>OpEq</code> to write. To ask whether two names are the SAME record, put <code>&amp;</code> on both sides.</p>
 <pre><code>  twin = <span class="en">Product</span> {name: <span class="st">"Pear"</span>, price: <span class="nm">90</span>, stock: <span class="nm">3</span> };
@@ -3377,7 +3380,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{10:#06b}"</span> == <span class="st">"0b1010"</span>, <span class="st">"the `0b` marker precedes the zeros"</span>);</code></pre>
 <p>A base is a property of an integer, so asking for one anywhere else is a compile error rather than a spec that quietly does nothing.  <code>{2.5:x}</code> says "<code>x</code> has no effect on float".</p>
 <h2 id="float-precision">Float precision</h2>
-<p><code>.N</code> after the colon fixes the number of decimal places.  Only <code>float</code> and <code>single</code> have decimal places, so <code>.N</code> on any other type is a compile error: <code>{7:.2}</code> says "a precision has no effect on integer".  That matters because the mistake is easy to make — a <code>price</code> you thought was a float is an integer, and <code>{price:.2}</code> would otherwise render no decimals at all.</p>
+<p><code>.N</code> after the colon fixes the number of decimal places.  Only <code>float</code> and <code>single</code> have decimal places, so <code>.N</code> on a number of another type is a compile error: <code>{7:.2}</code> says "a precision has no effect on integer".  That matters because the mistake is easy to make — a <code>price</code> you thought was a float is an integer, and <code>{price:.2}</code> would otherwise render no decimals.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:.1}"</span> == <span class="st">"3.1"</span>, <span class="st">"1 decimal place"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:.2}"</span> == <span class="st">"3.12"</span>, <span class="st">"2 decimal places"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:.0}"</span> == <span class="st">"3"</span>, <span class="st">"0 decimal places"</span>);
@@ -3386,6 +3389,13 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Combine width and precision: <code>{val:W.P}</code> where W is total width and P is decimal places.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:8.2}"</span> == <span class="st">"    3.12"</span>, <span class="st">"width 8 precision 2"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{-3.125:8.2}"</span> == <span class="st">"   -3.12"</span>, <span class="st">"negative width+precision"</span>);</code></pre>
+<h2 id="cutting-a-text">Cutting a text</h2>
+<p>On a text, <code>.N</code> is a maximum width: the text is cut to its first N characters, and a width before the dot pads what is left.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{"</span>abcdef<span class="st">":.3}"</span> == <span class="st">"abc"</span>, <span class="st">"cut to 3 characters"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{"</span>abcdef<span class="st">":&gt;6.3}"</span> == <span class="st">"   abc"</span>, <span class="st">"cut, then padded"</span>);</code></pre>
+<h2 id="text-of-several-lines">Text of several lines</h2>
+<p>A width pads a text of several lines as a block: every line moves by the same amount and is filled out to the width, so a table keeps its shape.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{"</span>+--+\n|ab|<span class="st">":&gt;6}"</span> == <span class="st">"  +--+\n  |ab|"</span>, <span class="st">"the block moves as a whole"</span>);</code></pre>
 <h2 id="json-format">JSON format</h2>
 <p><code>:j</code> (also spelled <code>:json</code> or <code>:J</code>) renders a struct, a vector or an enum as JSON instead of loft's own compact form: quoted keys, and nothing else changed.  See the JSON documentation page for full details.</p>
 <pre><code>  jp = <span class="en">Point</span> { x: <span class="nm">1</span>, y: <span class="nm">2</span> };
@@ -4561,19 +4571,19 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">plus</span>(self: <span class="ty"><a href="stdlib-types.html">integer</a></span>, other: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p><code>+</code> as the method <code>Addable</code> names: <code>a.plus(b)</code> is <code>a + b</code>.</p>
+<p><code>+</code> as the method <code>Addable</code> names: reached as <code>a + b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">minus</span>(self: <span class="ty"><a href="stdlib-types.html">integer</a></span>, other: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p><code>-</code> as the method <code>Subtractable</code> names: <code>a.minus(b)</code> is <code>a - b</code>.</p>
+<p><code>-</code> as the method <code>Subtractable</code> names: reached as <code>a - b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">times</span>(self: <span class="ty"><a href="stdlib-types.html">integer</a></span>, other: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p><code>*</code> as the method <code>Numeric</code> names: <code>a.times(b)</code> is <code>a * b</code>.</p>
+<p><code>*</code> as the method <code>Numeric</code> names: reached as <code>a * b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">negate</span>(self: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>The unary <code>-</code> as the method <code>Numeric</code> names: <code>a.negate()</code> is <code>-a</code>.</p>
+<p>The unary <code>-</code> as the method <code>Numeric</code> names: reached as <code>-a</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">divided_by</span>(self: <span class="ty"><a href="stdlib-types.html">integer</a></span>, other: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span>?</code></pre>
@@ -4585,19 +4595,19 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">plus</span>(self: <span class="ty"><a href="stdlib-types.html">single</a></span>, other: <span class="ty"><a href="stdlib-types.html">single</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">single</a></span></code></pre>
-<p><code>+</code> as the method <code>Addable</code> names: <code>a.plus(b)</code> is <code>a + b</code>.</p>
+<p><code>+</code> as the method <code>Addable</code> names: reached as <code>a + b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">minus</span>(self: <span class="ty"><a href="stdlib-types.html">single</a></span>, other: <span class="ty"><a href="stdlib-types.html">single</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">single</a></span></code></pre>
-<p><code>-</code> as the method <code>Subtractable</code> names: <code>a.minus(b)</code> is <code>a - b</code>.</p>
+<p><code>-</code> as the method <code>Subtractable</code> names: reached as <code>a - b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">times</span>(self: <span class="ty"><a href="stdlib-types.html">single</a></span>, other: <span class="ty"><a href="stdlib-types.html">single</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">single</a></span></code></pre>
-<p><code>*</code> as the method <code>Numeric</code> names: <code>a.times(b)</code> is <code>a * b</code>.</p>
+<p><code>*</code> as the method <code>Numeric</code> names: reached as <code>a * b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">negate</span>(self: <span class="ty"><a href="stdlib-types.html">single</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">single</a></span></code></pre>
-<p>The unary <code>-</code> as the method <code>Numeric</code> names: <code>a.negate()</code> is <code>-a</code>.</p>
+<p>The unary <code>-</code> as the method <code>Numeric</code> names: reached as <code>-a</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">divided_by</span>(self: <span class="ty"><a href="stdlib-types.html">single</a></span>, other: <span class="ty"><a href="stdlib-types.html">single</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">single</a></span>?</code></pre>
@@ -4609,19 +4619,19 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">plus</span>(self: f64, other: f64) -&gt; f64</code></pre>
-<p><code>+</code> as the method <code>Addable</code> names: <code>a.plus(b)</code> is <code>a + b</code>.</p>
+<p><code>+</code> as the method <code>Addable</code> names: reached as <code>a + b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">minus</span>(self: f64, other: f64) -&gt; f64</code></pre>
-<p><code>-</code> as the method <code>Subtractable</code> names: <code>a.minus(b)</code> is <code>a - b</code>.</p>
+<p><code>-</code> as the method <code>Subtractable</code> names: reached as <code>a - b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">times</span>(self: f64, other: f64) -&gt; f64</code></pre>
-<p><code>*</code> as the method <code>Numeric</code> names: <code>a.times(b)</code> is <code>a * b</code>.</p>
+<p><code>*</code> as the method <code>Numeric</code> names: reached as <code>a * b</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">negate</span>(self: f64) -&gt; f64</code></pre>
-<p>The unary <code>-</code> as the method <code>Numeric</code> names: <code>a.negate()</code> is <code>-a</code>.</p>
+<p>The unary <code>-</code> as the method <code>Numeric</code> names: reached as <code>-a</code>, never called by name (<code>@FR-Op-Name</code>).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">divided_by</span>(self: f64, other: f64) -&gt; f64?</code></pre>

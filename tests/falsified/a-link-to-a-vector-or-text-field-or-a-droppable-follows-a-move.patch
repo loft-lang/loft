@@ -1,0 +1,24 @@
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -721,7 +721,7 @@
+ /// field (`is_store_text_link`) of one.  Only a bind [`pure_element_projection`] accepts is
+ /// recorded, so a link to a whole container is never followed.
+ pub(super) fn followable_link(function: &Function, v: u16) -> bool {
+-    function.is_amp_link(v) || function.is_amp_container_link(v) || function.is_store_text_link(v)
++    function.is_amp_link(v)
+ }
+ 
+ /// A `&` link to a vector field: the container link flag on a local typed as a vector.
+@@ -786,10 +786,8 @@
+     {
+         return Some(keep);
+     }
+-    match (j.unspan(), place.read.index.unspan()) {
+-        (Value::Int(j), Value::Int(k)) if first && *j >= 0 && j != k => Some(Keep::None),
+-        _ => None,
+-    }
++    let _ = first;
++    None
+ }
+ 
+ /// The vector a bind names an element of, or a field of one at a constant position:

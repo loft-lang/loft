@@ -2925,6 +2925,8 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
 // port: expressions.rs fn is_value_param — `@FR-F-ParamValue` (@C198): is a by-value parameter
 // of this type the callee's own value record, a plain value struct, present or `V?` (`@FR-N-Shape`).
 // `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+// (A hook's `self` is no such parameter, `@FR-Op-Hook`: the shadow sites ask
+// `el_definitions::is_hook_key` first.)
 pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyReference { n } => n >= 0 && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",
@@ -3178,7 +3180,7 @@ pub fn truncate_nonzero(vars: el_vars::Vars, n: integer) {
 // `Parser::fact_mark`: where each stack of proven facts stands, for `forget_facts` to return to.
 pub struct FactMark { pub nonzero: integer, pub present: integer, pub present_exprs: integer, pub proven: integer, pub bounded: integer, pub signs: integer = 0 }
 
-// `Parser::forget_facts`: every fact assumed since `m` taken back.
+// `Parser::forget_facts` (`@FR-N-Guard`): every fact assumed since `m` taken back, by length.
 pub fn forget_facts(vars: el_vars::Vars, m: FactMark) {
   truncate_nonzero(vars, m.nonzero);
   vars.present = vars.present[0..m.present];
@@ -4381,15 +4383,38 @@ pub fn programs_own_type(e: el::El, t: ir::TypeT) -> integer {
   d
 }
 
+// One operand as `operator_cure` names it (`@FR-Op-Order`, `@FR-Op-Left`): an order is the
+// type's, so an order form's cure names a variant's enum; any other form's names the operand as
+// written, a variant's own definition being one a program can write.
+fn cure_spelling(e: el::El, t: ir::TypeT, order: boolean) -> text {
+  b = el_types::base(el_types::unlink(t));
+  pe = if order { el_types::variant_parent(e, b) } else { -1 };
+  el_convert::source_type_name(e, if pe >= 0 { ir::TyEnum { n: pe, is_ref: true, dep: [] } } else { b })
+}
+
 // `Parser::operator_cure` (@C132): what a program writes to give its own type the operator
 // `spelled`; empty when the left operand is not a program's type.
 fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
   if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
     return "";
   }
-  t = el_convert::source_type_name(e, el_types::base(el_types::unlink(types[0]!)));
-  u = if len(types) > 1 { el_convert::source_type_name(e, el_types::base(el_types::unlink(types[1]!))) } else { t };
   form = operator_form_of(spelled, len(types));
+  order = form == "compare" && spelled != "<=>";
+  t = cure_spelling(e, types[0]!, order);
+  u = if len(types) > 1 { cure_spelling(e, types[1]!, order) } else { t };
+  // `@FR-Op-Home` — a type another package declares takes operators only there: the cure is
+  // never a definition this program writes; one the package keeps private is named.
+  ld = match el_types::base(el_types::unlink(types[0]!)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+  home = if ld >= 0 { el::def(e, el::method_family(e, ld)).source } else { e.source };
+  if home != e.source {
+    lib = el::source_label(e, home);
+    hf = if spelled == "<=>" { "" } else { operator_form_of(spelled, len(types)) };
+    hn = el::def(e, el::method_family(e, ld)).name;
+    if hf != "" && el::source_nr(e, home, "t_{len(hn)}{hn}_{el::op_key(hf)}") >= 0 {
+      return "; `{lib}`'s `operator {hf}` on `{t}` is not `pub`";
+    }
+    return "; only `{lib}`, which declares `{t}`, can define it";
+  }
   if form == "compare" && spelled != "<=>" {
     return "; declare `operator compare(self: {t}, other: {u}) -> Ordering`";
   }

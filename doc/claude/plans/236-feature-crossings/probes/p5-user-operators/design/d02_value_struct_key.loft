@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
 // a value struct with an order as the KEY of a `sorted`: events by their time.  Refused — a key is a scalar, a text or a plain enum (P5-G2).
-// EXPECT: 123
+// Settled by (Col-Key): a struct is no key, permanently; the cure is the scalar field the record carries.
+// EXPECT: error: the key field `when`
 value struct Date { ms: integer }
 operator compare(self: Date, o: Date) -> Ordering { self.ms <=> o.ms }
 struct Ev { when: Date, n: integer }

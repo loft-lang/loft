@@ -9,3 +9,4 @@ operator minus(self: Money, o: Money) -> Money { Money { cents: self.cents - o.c
 pub fn less(a: Money, b: Money) -> Money { a - b }
 pub fn top<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
 pub fn sum<T: Addable>(a: T, b: T) -> T { a + b }
+pub fn twice<T: Addable>(a: T, d: T) -> T { a += d; a += d; a }

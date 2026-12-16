@@ -1101,8 +1101,8 @@ fn radix_letter(r: integer) -> text {
   if r == -1 { "j" } else if r == 1 { "e" } else if r == 2 { "b" } else if r == 8 { "o" } else if r == 16 { "x" } else { "X" }
 }
 
-// `resolve_pending_formats`: each format the template deferred over the variable, lowered at
-// the bound type.  A marked `.to_text()` on a `Printable` bound appends the value with the
+// `resolve_pending_formats` (`@FR-G-Mono` × `@FR-F-Spec`): each format the template deferred over
+// the variable, lowered at the bound type.  A marked `.to_text()` on a `Printable` bound appends the value with the
 // default spec, as a concrete `"{x}"` does (`@FR-G-Sat-Print`); a radix spec on a struct with
 // its own `operator to_text(self, spec)` becomes that spec (@PLN99), except the JSON radix,
 // the data form that never reaches the override (@C177, `@FR-F-Mode`).
@@ -1146,21 +1146,7 @@ fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
           pf.note = match a10 { NdBoolean { b: pn } => pn, _ => false };
           pf.float = match a11 { NdBoolean { b: pfl } => pfl, _ => false };
           pf.spec = match a12 { NdText { s: ps } => ps, _ => "" };
-          if pf.spec == "" && pf.radix != 10 && pf.radix >= 0 {
-            bb = el_types::base(bound);
-            match bb {
-              TyReference { n: fd } => if el::def(e, fd).def_type == el::DT_STRUCT {
-                fdn = el::def(e, fd).name;
-                m0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(fdn)}{fdn}_#to_text"), fd, -1);
-                m = if m0 >= 0 { m0 } else { el::def_nr(e, "t_{len(fdn)}{fdn}_to_text") };
-                if m >= 0 && el::def(e, m).operator_form {
-                  pf.spec = radix_letter(pf.radix);
-                  pf.radix = 10;
-                }
-              },
-              _ => {}
-            }
-          }
+          pf = el_ex_format::instance_spec(e, pf, bound);
           el_ex_format::check_concrete_format_spec(e, e.at, bound, pf);
           list: vector<ir::Node> = [];
           el_ex_format::append_spec(e, vars, list, wv, args[1]!, bound, el::def(e, def_nr).name == "OpFormatStackText", pf);
@@ -1527,6 +1513,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
             pf.float = match el_ir::unspan(a2[10]!) { NdBoolean { b: pfl } => pfl, _ => false };
             pf.spec = match el_ir::unspan(a2[11]!) { NdText { s: ps } => ps, _ => "" };
           }
+          pf = el_ex_format::instance_spec(e, pf, bound);
           el_ex_format::check_concrete_format_spec(e, e.at, el_types::base(bound), pf);
           list: vector<ir::Node> = [];
           el_ex_format::append_spec(e, vars, list, wv, a2[1]!, el_types::base(bound), nm == "OpFormatStackDatabase", pf);
@@ -1945,6 +1932,11 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 }
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
+// A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
+fn record_enum(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) { TyEnum { n: _, is_ref } => is_ref && !is_nullable_wrapper(e, t), _ => false }
+}
+
 pub fn plain_kind(t: ir::TypeT) -> boolean {
   match t {
     TyInteger { spec: _ } => true,
@@ -3640,11 +3632,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) {
+    } else if !e.first_pass && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
-      // text is taken names the format string that renders it.  (Any other pair stays refused:
-      // there the port may lack a conversion Rust has.)
+      // text is taken names the format string that renders it.  An enum whose variants carry
+      // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
+      // (Any other pair stays refused: there the port may lack a conversion Rust has.)
       ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
       ab = el_types::base(at);
       if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {

@@ -426,7 +426,7 @@ pub(super) fn build_nested_tuple_assign(
 /// where the materialise-into-iterator would read the same variable it is about
 /// to `OpClearVector`.  `Set`/`TuplePut` slots are NOT counted (they are writes,
 /// matching the walker) — only `Var(target)` reads.
-fn ir_mentions_var(val: &Value, target: u16) -> bool {
+pub(super) fn ir_mentions_var(val: &Value, target: u16) -> bool {
     match val {
         Value::Var(v) => *v == target,
         Value::Int(_)
@@ -1879,6 +1879,9 @@ impl Parser {
     pub(crate) fn parse_while(&mut self, code: &mut Value) {
         let round = self.loop_round.take();
         let keyword_pos = self.loop_keyword_pos.take().unwrap_or(*self.lexer.pos());
+        // `@FR-N-Guard` — the condition runs again after the body: what the body writes is not
+        // proven here, before the condition is read.
+        let loop_writes = self.loop_writes_begin(&keyword_pos);
         // @PLN86 3.1 — the `while`'s position, taken before the condition so an
         // unbounded-loop diagnostic points at the `while` itself.
         let while_pos = *self.lexer.peek_pos();
@@ -1949,6 +1952,7 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
+        self.loop_writes_end(loop_writes);
         Self::add_loop_round(&mut body, round);
         if !while_is_bindings.is_empty()
             && let Value::Block(bl) = &mut body
@@ -11414,6 +11418,14 @@ use a separate collection or add after the loop"
     /// `@FR-F-ParamValue` (@C198) — is a by-value parameter of this type the callee's own value
     /// record: a plain value struct, present or `V?` (`@FR-N-Shape`: the `?` is a presence bit
     /// over the same record).  `LOFT_NO_PARAM_VALUE_COPY=1` leaves it the caller's view.
+    /// `@FR-Op-Hook` — is `v` the `self` of the hook being parsed?  A hook acts on that value
+    /// itself, so it takes no by-value copy (`@FR-F-ParamValue`).
+    pub(crate) fn hook_self(&self, v: u16) -> bool {
+        self.vars.name(v) == "self"
+            && self.context != u32::MAX
+            && crate::data::Data::is_hook_key(self.data.def(self.context).name())
+    }
+
     pub(crate) fn is_value_param(&self, tp: &Type) -> bool {
         matches!(tp.base(), Type::Reference(d, _) if self.data.is_value_struct(*d))
             && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_VALUE_COPY").is_some())
@@ -13094,19 +13106,14 @@ use a separate collection or add after the loop"
                     let assign = std::mem::replace(code, Value::Null);
                     *code = Value::Insert(vec![assign, write]);
                 }
-                // @PLN25 DN3: reassigning a proven-non-null var invalidates its narrowing. The
-                // RHS above was parsed WITH the narrowing (so `if a!=null { a = a+1 }` reads `a`
-                // non-null), but any read AFTER this point widens back to `τ?` — the proof no
-                // longer holds once the slot is overwritten.
+                // `@FR-N-Guard` — the proof ends at a write to the name.  The RHS above was
+                // parsed WITH the narrowing (so `if a!=null { a = a+1 }` reads `a` non-null),
+                // but any read AFTER this point widens back to `τ?`.
                 if let Some(h) = head_lhs {
-                    self.narrowed_non_null.retain(|&x| x != h);
+                    self.end_proofs_of(h);
                 }
                 if var_nr != u16::MAX {
-                    self.narrowed_non_null.retain(|&x| x != var_nr);
-                    self.divisor_nonzero.retain(|&x| x != var_nr);
-                    self.math_sign_proven.retain(|(slot, _)| *slot != var_nr);
-                    self.variant_proven
-                        .retain(|(subj, _)| !ir_mentions_var(subj, var_nr));
+                    self.end_proofs_of(var_nr);
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     // The lambda the local holds is the one the ASSIGNED VALUE answers, never

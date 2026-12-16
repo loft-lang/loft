@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// an element and a field handed to a plain value-struct parameter keep their values; handed to a `&` parameter they are written.
+// EXPECT: 1 60 3 70
+value struct V { x: integer }
+struct Hold { h: V, g: V }
+fn plain(p: V) { p.x = 50; }
+fn link(p: &V, n: integer) { p.x = n; }
+fn main() { v = [V { x: 1 }, V { x: 2 }]; plain(v[0]); link(v[1], 60); s = Hold { h: V { x: 3 }, g: V { x: 4 } }; plain(s.h); link(s.g, 70); println("{v[0].x} {v[1].x} {s.h.x} {s.g.x}"); }

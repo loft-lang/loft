@@ -2569,8 +2569,7 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   }
   pt = a.typedef[0] ?? ir::TyVoid;
   is_link = el_types::base(pt) is TyRefVar;
-  peeled = el_types::base(el_types::peel_link(pt));
-  is_heap = !is_link && (peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false }));
+  is_heap = !is_link && el_types::names_callers_value(pt);
   if !is_link && !is_heap {
     return;
   }
@@ -2589,9 +2588,11 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   }
 }
 
+// An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
 pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
   pos = el::def(e, prev_nr).position;
-  el::diag_error(e, at, "Cannot redefine '{name}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
+  shown = if name.starts_with("#") { name[1..] } else { name };
+  el::diag_error(e, at, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
 }
 
 fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {

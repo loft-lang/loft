@@ -25,6 +25,7 @@ use syntax::*;
 use el;
 use el_vars;
 use el_types;
+use scope_fn;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
@@ -2593,11 +2594,6 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   if !buffered || elem is TyVoid || el_types::is_collection(elem) {
     return false;
   }
-  // (`extract_literal_values` folds a scalar element written by `OpSetInt` but not the four-byte
-  // `OpSetInt4` an `i32` element is pushed with: `const_vector_blocker` declines the twin.)
-  if el_ex_literal::push_op(el_types::base(elem)) == "OpPushInt4" {
-    return false;
-  }
   match el_types::base(elem) {
     // (`const_elem_unsupported`: a struct enum's element — `[Ci { r: 3 }]` as a `vector<Sh>` —
     // names records its variants' field writes do not describe.)
@@ -2620,12 +2616,6 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
         if el_types::is_collection(b) || b is TyReference || b is TyEnum {
           return false;
         }
-        // (`const_literal` folds a field for the setters it knows, the 1- and 2-byte narrow
-        // ones among them; a four-byte narrow field — `OpSetInt4` / `OpSetInt4Raw`, an `i32` or
-        // `u32` — blocks the constant.)
-        if match b { TyInteger { spec: fs } => el_types::int4(fs) || el_types::uint4(fs), _ => false } {
-          return false;
-        }
       }
     },
     _ => {}
@@ -2634,11 +2624,70 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   lit >= 0 && el_ex_deliver::constant_literal(e, lit)
 }
 
+// `Data::is_hook_key` (`@FR-Op-Hook`): a hook the compiler calls on its own — `operator drop`,
+// `copy`, `lit`, `hole_<kind>` — acts on the value its `self` names, so `self` takes no by-value
+// copy (`@FR-F-ParamValue`).
+pub fn is_hook_key(name: text) -> boolean {
+  ends_with(name, "_#drop") || ends_with(name, "_#copy") || ends_with(name, "_#lit") || name.contains("_#hole_")
+}
+
 // `fn name(params) (-> type)? (; / block)`                    Parser::parse_function
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
 #long "inherited"
+// `Data::holds_operand_const` (`@FR-Op-Const`, @C205): does an `operator <form>` hold its parameter
+// `name` of type `tp` read-only — an operand of a form that answers a value whose write would
+// reach the caller's value (`@FR-F-ParamHeap`)?  A value struct, a scalar and a text are the
+// operator's own values already, and a hidden parameter is no operand.  The one predicate a
+// header (`parse_function`) and `mark_const_operands` both read.
+pub fn holds_operand_const(e: el::El, form: text, name: text, tp: ir::TypeT) -> boolean {
+  if !el::operator_form_answers_value(form) || name.starts_with("__") || env_variable("LOFT_NO_CONST_OPERANDS") != null {
+    return false;
+  }
+  bt = match tp { TyOptional { inner } => inner, _ => tp };
+  if !scope_fn::holds_dbref(bt) {
+    return false;
+  }
+  match bt {
+    TyReference { n } => !e.value_structs.contains(n),
+    _ => true
+  }
+}
+
+// A parameter type the first pass met before its declaration is the stub `TyUnknown { n }`, whose
+// definition answers the declared type once the declaration is read (the name lookup in
+// `el_types` reads it so); between the passes that is the type to judge.
+fn stub_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyUnknown { n } => if n > 0 && len(el::def(e, n).returned) > 0 && !(el::def(e, n).returned[0]! is TyUnknown) { el::def(e, n).returned[0]! } else { t },
+    TyOptional { inner } => ir::TyOptional { inner: stub_type(e, inner) },
+    _ => t
+  }
+}
+
+// `Data::mark_const_operands` (`@FR-Op-Const`, @C205): between the passes, every operand type is
+// known — a header named one declared further down as a stub — so each operator operand
+// `holds_operand_const` holds is `const` in its signature before any call to it is checked.
+pub fn mark_const_operands(e: el::El) {
+  for d in 0..len(e.b.data.definitions) {
+    df = e.b.data.definitions[d]!;
+    if !df.operator_form {
+      continue;
+    }
+    hash = df.name.find("#");
+    if hash == null {
+      continue;
+    }
+    form = df.name[hash! + 1..];
+    for a in df.attributes {
+      if !a.value_const && holds_operand_const(e, form, a.name, stub_type(e, a.typedef[0] ?? ir::TyVoid)) {
+        e.b.data.definitions[d].attributes[a#index].value_const = true;
+      }
+    }
+  }
+}
+
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
@@ -2849,6 +2898,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   local_pps = e.pending_param_stubs;
   e.pending_param_stubs = saved_pps;
+  // `@FR-Op-Const` (@C205) — an operand the operator holds read-only IS a `const` parameter: the
+  // body's writes and every hand-off of it read that one flag (`Parser::parse_function`).
+  implicit_const: vector<integer> = [];
+  for ai in 0..len(arguments) {
+    if is_op && !arguments[ai].constant && holds_operand_const(e, name_in, arguments[ai].name, arguments[ai].typedef) {
+      arguments[ai].constant = true;
+      implicit_const += [ai];
+    }
+  }
   // A standard-library operator (`OpAddInt`) is registered under its own name (`Data::add_op`),
   // not keyed as a function: the operator table (`possible`) finds it by that name.
   // `@FR-Op-Std` (C23-R6) — a program's `fn Op…` is refused for its capitals, told what to write.
@@ -2918,9 +2976,19 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   }
   // `@FR-Disp-Key`: a definition of a name that is (or now becomes) an overload set is keyed by
   // its full parameter spelling.
+  // `@FR-Op-Home` (@C206) — `Data::add_fn`: an operator on a built-in left operand and a type of this
+  // source is keyed by the pair, joins no set and takes no slot on the built-in type.
+  pair_rd = if !std_op && !made && is_op && len(arguments) > 0 && arguments[0].name == "self" { el_dispatch::builtin_left_operand(e, name_in, [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) } else { -1 };
+  builtin_left = pair_rd >= 0;
+  if builtin_left {
+    pair_key = el_dispatch::builtin_left_key(e, name_in, arguments[0]!.typedef, pair_rd);
+    if pair_key != "" {
+      key = pair_key;
+    }
+  }
   if !std_op {
     // (A made function's key is its own: Rust's `add_made_fn` finds no incumbent to overload.)
-    if !made {
+    if !made && !builtin_left {
       key = el_dispatch::definition_key(e, key, name, [for a in arguments { a.typedef }], el::pos_at(e, after));
     }
   }
@@ -3125,6 +3193,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if a.constant {
           el_vars::set_value_const(vars, a#index, lam_site);
         }
+        if implicit_const.contains(a#index) && !vars.const_operands.contains(a#index) {
+          vars.const_operands += [a#index];
+        }
         match a.typedef {
           TyVector { inner } => {
             nm = el_types::elem_name(e, inner);
@@ -3213,6 +3284,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
       }
     }
+    // `Parser::shadow_by_value_params` (`@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar`),
+    // for a definition and a lambda alike, both read here.
     // `tuple_carries_heap`: a tuple parameter holding a collection is read through its own
     // `__tp_<name>` from the first statement on (made at the start of the first pass, before the body,
     // as Rust's `parse_function` makes it: the body's mentions of the name read the shadow).
@@ -3222,7 +3295,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if e.first_pass && (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") == "" {
       for ha in arguments {
         hv = el_vars::var(vars, ha.name);
-        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 {
+        if hv < 0 || starts_with(ha.name, "__") || el_vars::var(vars, "__tp_{ha.name}", el_vars::Made) >= 0 || (ha.name == "self" && e.context >= 0 && is_hook_key(el::def(e, e.context).name)) {
           continue;
         }
         match ha.typedef {
@@ -4248,6 +4321,54 @@ fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt
 }
 
 // `Type::takes_ret_buffer`: a struct record, a struct-enum or a vector.
+// `Parser::between_passes`: what the first pass leaves settled before the second reads any
+// body — the adopted stubs resolved, the late return buffers reserved, and each operator's
+// read-only operands marked `const` (`mark_const_operands`, `@FR-Op-Const`).  Every driver
+// calls this one routine between its two `elab_file` passes.
+pub fn between_passes(e: el::El) {
+  resolve_adopted_stubs(e);
+  promote_forward_value_params(e);
+  reserve_late_return_buffers(e);
+  mark_const_operands(e);
+}
+
+// `Parser::promote_forward_value_params` (`@FR-F-Order`, `@FR-F-ParamValue`, @C198): a value-struct
+// parameter naming a struct declared below its function gets the `__tp_<name>` shadow
+// `parse_function`'s first pass gives it with the struct declared above — that pass could not
+// tell a value struct from a stub.  Pass 2 binds the name to it and seeds it with the copy, as
+// for any shadow (`el_vars::take_over`).
+fn promote_forward_value_params(e: el::El) {
+  if (env_variable("LOFT_NO_TUPLE_PARAM_COPY") ?? "") != "" {
+    return;
+  }
+  for d in 0..len(e.b.data.definitions) {
+    if el::def(e, d).def_type != el::DT_FUNCTION {
+      continue;
+    }
+    vars = el_vars::load(el::def(e, d).variables);
+    grown = false;
+    // The DECLARED parameters only, as pass 1 had them: a local the return rewrite has since made
+    // the hidden result buffer is an argument too, and keeps its name.
+    for da in el::def(e, d).attributes {
+      if da.hidden || da.name_made {
+        continue;
+      }
+      p = el_vars::var(vars, da.name);
+      if p < 0 || !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || el_vars::tp(vars, p) is TyRefVar {
+        continue;
+      }
+      if !el_ex_base::is_value_param(e, stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 || (da.name == "self" && is_hook_key(el::def(e, d).name)) {
+        continue;
+      }
+      _ = el_vars::promote_tuple_param(vars, p);
+      grown = true;
+    }
+    if grown {
+      e.b.data.definitions[d].variables = el_vars::stored(vars);
+    }
+  }
+}
+
 // `reserve_late_return_buffers` (between the passes): a function — a lambda above all —
 // answering a record, a struct enum or a vector that has no buffer yet takes its hidden
 // `__retbuf` now, typed as its result came out of the first
@@ -4456,7 +4577,9 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
   tn = -1;
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
   take_slot = -1;
-  if len(arguments) > 0 && arguments[0].name == "self" {
+  // (`@FR-Op-Home`, @C206: an operator keyed by its pair takes no slot on its built-in `self`.)
+  builtin_left = name.starts_with("#") && el_dispatch::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
+  if len(arguments) > 0 && arguments[0].name == "self" && !builtin_left {
     t = arguments[0].typedef;
     tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
     // (`method_family`: a method on a generic instance takes its member on the TEMPLATE —
@@ -4494,7 +4617,10 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           // definition per type; named as written, never by its key.  Reported, and the
           // definition takes no slot on the type, so the rest of it parses (`Data::add_fn`).
           if slot >= 0 && el::def(e, slot).source == el::STD_SOURCE && name.starts_with("#") {
-            el::diag_error(e, -1, "`{name[1..]}` is a stdlib operator on `{el::def(e, tn).name}` — the form it backs can't be two things; drop yours (the stdlib already provides it)");
+            // (`@FR-Op-Home`, @C206: a two-operand form on a built-in `self` names the pair it may take.)
+            fm = name[1..];
+            pair = if (fm == "compare" || fm == "plus" || fm == "minus" || fm == "times" || fm == "divided_by" || fm == "remainder") && !(el_types::base(t) is TyReference) && !(el_types::base(t) is TyEnum) { "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package (`operator {fm}(self: {el::def(e, tn).name}, other: MyType)`)" } else { "" };
+            el::diag_error(e, -1, "`{fm}` is a stdlib operator on `{el::def(e, tn).name}` — the form it backs can't be two things; drop yours (the stdlib already provides it){pair}");
             tn = -1;
             break;
           }

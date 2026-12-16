@@ -313,11 +313,16 @@ held whole reads what its holder names), and a re-mint gives fresh content a fre
 with no release function (a closure record that only borrows its captures) holds no lease, and a
 free the code generator does not emit releases nothing.  A copy the code generator makes out of a
 local takes its source's lease per STORE: a move while the source's store is freed bare, the
-second drop where a hook still runs on it.  Reported as `copied-lease`: that hook, and a copy
+second drop where a hook still runs on it.  A copy of a MEMBER (`OpCopyRecord(OpGetField(w, …),
+dst)`, or out of a block whose value is `w`, as a `!`-unwrapped call's) leaves `w` whole, so it
+shares `w`'s lease: a hook on `w` after it is the second drop of the member.  Reported as `copied-lease`: that hook, and a copy
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
-ran the hook on (`@FR-H-DropOnce`); an `OpFreeRef` of such a store no path ran the hook on
-(`@FR-H-Drop`).
+ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live store whose hook
+already ran on every path since the current loop pass began (`hooked_this_pass`, cleared where a
+pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off) — the same question across a loop's
+head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of such
+a store no path ran the hook on (`@FR-H-Drop`).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end

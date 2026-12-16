@@ -942,6 +942,63 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Order`, `@FR-F-ParamValue` (@C198) — a VALUE-STRUCT parameter naming a struct
+    /// declared below its function gets the shadow it gets with the struct declared above.
+    ///
+    /// `parse_function` gives a plain value-struct parameter its own `__tp_<name>` local on
+    /// pass 1, so the body writes the callee's copy and never the caller's value; it cannot
+    /// tell a value struct while the type is a stub, and pass 2 adds no shadow of its own.
+    /// Every struct is declared by now, so the shadow pass 1 would have made is made here,
+    /// with the flags it would have carried; pass 2 then binds the name to it and seeds it
+    /// with the copy, as for any shadow (`promoted_text_args`).
+    pub(super) fn promote_forward_value_params(&mut self) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some()) {
+            return;
+        }
+        for d in 0..self.data.definitions.len() {
+            if !matches!(self.data.definitions[d].def_type, DefType::Function) {
+                continue;
+            }
+            // The DECLARED parameters only, as pass 1 had them: a local the return rewrite
+            // has since made the hidden result buffer is an argument too, and keeps its name.
+            let declared: Vec<(String, crate::variables::NameKind)> = self.data.definitions[d]
+                .attributes
+                .iter()
+                .filter(|a| !a.hidden)
+                .map(|a| (a.name.clone(), a.name_kind()))
+                .collect();
+            let count = self.data.definitions[d].variables.count();
+            for (pname, kind) in declared {
+                let vars = &self.data.definitions[d].variables;
+                let v = vars.var(crate::variables::VarName::new(&pname, kind));
+                if v == u16::MAX
+                    || !vars.is_argument(v)
+                    || vars.label(v).starts_with("__")
+                    || matches!(vars.tp(v).base(), Type::RefVar(_))
+                    || !self.is_value_param(vars.tp(v))
+                    // `@FR-Op-Hook`: the `self` of a hook is the value it acts on, never a copy.
+                    || (pname == "self" && crate::data::Data::is_hook_key(&self.data.definitions[d].name))
+                    || (0..count).any(|s| vars.promoted_from(s) == v)
+                {
+                    continue;
+                }
+                let (name, tp) = (vars.name(v).to_string(), vars.tp(v).clone());
+                let (value_const, const_binding) =
+                    (vars.is_value_const(v), vars.is_const_binding(v));
+                let vars = &mut self.data.definitions[d].variables;
+                let shadow = vars.add_temp_var(&format!("__tp_{name}"), &tp);
+                vars.set_promoted_from(shadow, v);
+                if value_const {
+                    vars.set_value_const(shadow);
+                }
+                if const_binding {
+                    vars.set_const_binding(shadow);
+                }
+                vars.defined(shadow);
+            }
+        }
+    }
+
     /// What pass 2 owes the program, in one place — the signature work that can only be
     /// judged on the lowered IR, and so grows a definition's attribute list AFTER every
     /// call to it was lowered:
@@ -1099,6 +1156,9 @@ impl Parser {
 
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
+        // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
+        // operands are `const` in its signature before any call to it is checked.
+        self.data.mark_const_operands();
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
@@ -1137,6 +1197,7 @@ impl Parser {
         self.declare_tagged_place_returns();
         self.promote_forward_tuple_returns(&adopted);
         self.promote_forward_ref_tuple_params(&adopted);
+        self.promote_forward_value_params();
         self.record_forward_ref_tuple_links();
         // @PLN125 — the same class, one step earlier in the chain: a bound-method stub's
         // hidden parameters are decided from the INTERFACE method's return type, which on

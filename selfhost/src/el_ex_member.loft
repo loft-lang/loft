@@ -14,7 +14,9 @@ use el_ir;
 use scope_fn;
 use fold;
 use el_vars;
+use el_ex_proof;
 use el_types;
+use binds;
 use el_schema;
 use el_convert;
 use frame;
@@ -721,6 +723,30 @@ pub fn argument_view(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   }
 }
 
+// `Parser::fresh_call_record`: the record a call to user function `fd` answers fresh — present or
+// absent, its deps naming no parameter, at most the callee's hidden return buffer; -1 otherwise.
+fn fresh_call_record(e: el::El, fd: integer) -> integer {
+  if starts_with(el::def(e, fd).name, "Op") {
+    return -1;
+  }
+  buf = binds::hidden_return_buffer_attr(el::def(e, fd)) ?? -1;
+  match el_types::base(el::def(e, fd).returned[0] ?? ir::TyVoid) {
+    TyReference { n, dep } => if buffer_only(dep, buf) { n } else { -1 },
+    _ => -1
+  }
+}
+
+// Every dep of a call's result names `buf`, the callee's hidden return buffer: none borrows a
+// parameter (`call_member_view`).
+fn buffer_only(dep: vector<integer>, buf: integer) -> boolean {
+  for a in dep {
+    if a != buf {
+      return false;
+    }
+  }
+  true
+}
+
 // `call_member_view`: a member `d` that owns a droppable, projected straight out of a user
 // function's fresh record (not `-> S?`), read where it lives — the record bound to a work ref
 // that adopts it and is released whole at its scope end.  Null for any other shape.  The copy
@@ -739,24 +765,51 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
       }
       match el_ir::unspan(pargs[0]) {
         NdBlock { block: pbl } => {
-          lit_view_ok = if droppable { env_variable("LOFT_NO_LITERAL_MEMBER_VIEW") == null } else { env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null };
-          pdeps = match el_types::base(pbl[0].result[0] ?? ir::TyVoid) { TyReference { dep } => dep, _ => [] };
-          if pbl[0].name == "Object" && lit_view_ok && len(pdeps) > 0 {
-            ltp = ir::TyReference { n: d, dep: pdeps };
-            return ex(ir::NdCall { def_nr: pd, args: pargs }, ltp);
+          // A member of a struct literal (`S { … }.h`) is read where the literal built it.
+          if pbl[0].name == "Object" {
+            lit_view_ok = if droppable { env_variable("LOFT_NO_LITERAL_MEMBER_VIEW") == null } else { env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null };
+            pdeps = match el_types::base(pbl[0].result[0] ?? ir::TyVoid) { TyReference { dep } => dep, _ => [] };
+            if lit_view_ok && len(pdeps) > 0 {
+              ltp = ir::TyReference { n: d, dep: pdeps };
+              return ex(ir::NdCall { def_nr: pd, args: pargs }, ltp);
+            }
+            return null;
           }
-          return null;
+          // A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block's temp becomes the
+          // holder, so the record lives until the holder's end; the absence test still runs first.
+          if !droppable {
+            return null;
+          }
+          ops = pbl[0]!.operators;
+          if pbl[0]!.name != "ncr" || len(ops) != 3 {
+            return null;
+          }
+          tmp = match el_ir::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+          tail = match el_ir::unspan(ops[2]!) { NdVar { n } => n, _ => -2 };
+          rec = match el_ir::unspan(ops[0]!) { NdSet { inner } => match el_ir::unspan(inner) { NdCall { def_nr: nfd } => fresh_call_record(e, nfd), _ => -1 }, _ => -1 };
+          if tmp < 0 || tmp != tail || rec < 0 {
+            return null;
+          }
+          holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
+          el_vars::mark_inline(vars, holder, "call_member_view");
+          tp = ir::TyReference { n: d, dep: [holder] };
+          na = [rename_var(pargs[0], tmp, holder)] + pargs[1..];
+          return ex(el_ir::v_block([ir::NdCall { def_nr: pd, args: na }], tp, "inline ref view"), tp);
         },
         NdCall { def_nr: fd } => {
           if !droppable {
             return null;
           }
           call_tp = el::def(e, fd).returned[0] ?? ir::TyVoid;
-          plain = match call_tp { TyReference { dep } => len(dep) == 0, _ => false };
-          if starts_with(el::def(e, fd).name, "Op") || !plain {
+          // A `-> S?` read without `!` keeps the copy: a view would project out of a record
+          // that may not exist.
+          rec = if call_tp is TyOptional { -1 } else { fresh_call_record(e, fd) };
+          if rec < 0 {
             return null;
           }
-          holder = el_vars::work_ref(vars, call_tp);
+          // The holder owns the record, so it carries no deps; a pass-2 site, its name an
+          // owner's, so the bind adopts the store the callee minted.
+          holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
           el_vars::mark_inline(vars, holder, "call_member_view");
           tp = ir::TyReference { n: d, dep: [holder] };
           na = [ir::NdVar { n: holder }] + pargs[1..];
@@ -867,6 +920,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       pt_p1 = pts[len(given) - 1] ?? ir::TyVoid;
       if el_types::base(pt_p1) is TyRefVar {
         lv_p1 = match el_ir::unspan(x.code) { NdVar { n: lvp } => lvp, _ => -1 };
+        // `@FR-N-Guard` — pass 1's record of what a loop body writes (`note_fn_value_hand_ons`).
+        el_ex_proof::end_proofs_of(e, vars, lv_p1);
         if lv_p1 >= 0 && lv_p1 < len(vars.vars) && !vars.vars[lv_p1].argument {
           lkey_p1 = e.context * 65536 + lv_p1;
           if !e.slot_links.contains(lkey_p1) {

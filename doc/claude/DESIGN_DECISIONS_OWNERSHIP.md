@@ -796,14 +796,18 @@ compiler takes at the bind (`k = 1; e = &v[k]; k = 2; v += [x]` names `v[1]`).  
 appends are each followed in the body, so a use at the top of the next turn reads the element
 too; the body is walked a second time whenever a link it shakes is still shaken at its end,
 so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
-under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
-after it), a new value, an index the compiler does not evaluate again (a call, a
-field of a record), and a growth inside a callee; a refusal names the event that ended the
-link, not an append before it that was followed.  A REMOVAL by position is followed where it
-is a statement of its own in the bind's block, from the vector the link names a whole element
-of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
+under a live link stays refused, as `(B-Ref-Reshape)` says: a new value, an index the
+compiler does not evaluate again (a call, a field of a record), and a growth inside a callee
+its by-index form cannot follow; a refusal names the event that ended the link, not an append
+before it that was followed.  An INSERT by position is followed where it is a statement of its
+own in the bind's block, or in an arm of an `if` or a block of its own under it, into the vector the link names a whole element of, and reads nothing
+of the link (C13 step 1): the position moves one up where the insert lay at or before it, an
+insert outside the vector moves nothing, and the link is bound again after the new element is
+written; in a callee's by-index form the same insert is followed, so the call runs (C193).  A REMOVAL by position is followed where it
+is a statement of its own in the bind's block, or in an arm or a block under it, from the vector the link names an element
+of, or a record field of one (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
 down where the removal lay before it, and where the removal takes the link's own element that
-element is first copied into a keep the frame owns, which the link then names — it can be read
+element (for a field link, the field's record) is first copied into a keep the frame owns, which the link then names — it can be read
 and changed, and the changes land nowhere (C14, the owner's G2).  A link bound by a LITERAL
 KEY (`e = &b.by["two"]`, a `hash`, `sorted` or `index`) follows an add the same way: the key
 still names its element after the add is filed, so the compiler binds the link again after the
@@ -812,23 +816,27 @@ nothing of the link before it is filed.  An add under the link's own key replace
 (C14: the link keeps the replaced one) and a key no literal states proves nothing, so both stay
 refused.  Each keep is null from the
 function's entry and released at its end, whether a removal filled it or not.  A followed
-removal ends the bind, so a later event under the link is refused.  Nothing is tested at run time; the copy of
+removal ends the bind — after an `if`, where either arm followed one — so a later event under
+the link is refused; a move in a loop under the bind is not followed, since the loop can run it
+again after the bind ended.  Nothing is tested at run time; the copy of
 an index is a local the compiler writes.  **Why.** @PLN236's
 ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
 then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
 **Revisit when.** A growth inside a callee is followed by C193; a removal inside a callee waits
-on the variant registry (@PLN239 P4).  A removal in a nested block, or under a link to a field
-of an element, is refused today and is the next reach.  A link bound by a place return or
+on the variant registry (@PLN239 P4).  A removal under a link to a vector field of an
+element has no record to keep and stays refused.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
 `Parser::check_reshape_under_reference` before the refusal; the removal's fix-up
-`removal_fixups`) and `ViewWalk::link_reaims` / `followable_links` /
-`followable_removal_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
-`(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
-`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`, by key
+`removal_fixups`, the insert's `insert_fixup`) and `ViewWalk::link_reaims` /
+`followable_links` / `followable_removal_links` / `followable_insert_links`
+(`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
+`(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cells
+`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame` and
+`…/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block`, by key
 `…/a-link-by-key-follows-its-element-across-an-add-under-another-key` and its refusal twin
 (`keyed_follow`); the @PLN236 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`, `c10c`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
@@ -864,7 +872,7 @@ probes `p3-field-links/remove/` and `step/`.
 **Catalogue:** C16 of [plans/236-feature-crossings](plans/236-feature-crossings/README.md) ·
 @F21 (references)
 
-## C193 — An element handed with its container follows it across the callee's growth
+## C193 — An element handed with its container follows it across the callee's growth or removal
 
 **Decision.** A call that hands a callee an element and the container it lives in — `spawn(v[1],
 v)`, `add(c.teams[1].parts[1], c)` — where the callee only appends to that container, calls the
@@ -883,8 +891,14 @@ facts, a closure's captures included, so its growth is followed too; a value tha
 is taken to grow or remove from every heap value it is handed, and the refusal names that
 hand-over.  A call is rewritten only where the refusal reads it as a hazard,
 so a form exists only where a call names it; a form whose own body would still be refused is
-withdrawn and the call keeps its refusal.  Refused as before: an insert, a removal, a container
-the callee gives a new value, a keyed add under a key no literal states, a lambda with
+withdrawn and the call keeps its refusal.  An insert by position the callee makes as a
+statement of its own block, or of an arm under it, is followed in the form as in any frame
+(@C191), so its call runs.
+A call handed an element and the container the callee REMOVES from takes the form too (C13
+step 5): the removal is then a move in the form's own frame, followed as in any (@C191), and
+where it takes the element itself the callee's link names the kept copy (C14).
+Refused as before: a move in a loop or made by a function the callee calls, a
+move after a followed removal, a container the callee gives a new value, a keyed add under a key no literal states, a lambda with
 captures, and a link the caller bound itself and hands on.  **Why.** @PLN236 C13 step 2 (the
 owner's direction P3-R2, *a link follows its element*): the use case — an entity that spawns
 another and then updates itself (`element-link/c2a`) — was refused in every round, and growth
@@ -902,7 +916,7 @@ function value `disturbance::through_fn_values` (`src/scopes/disturbance.rs`), a
 the twin tag `Assumption::ByIndex`; switch `LOFT_NO_BY_INDEX=1`, reasons
 `LOFT_BY_INDEX=report`; `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guards:
 the `loft-suite` cells
-`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth`,
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal`,
 `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused` and
 `…/a-callee-that-hands-its-container-to-a-function-value-it-cannot-see-into-is-refused`; the
 @PLN236 probes `p3-field-links/element-link/c2a`–`c2h`, `c11c`, `s5`, `s7`, `x7`.

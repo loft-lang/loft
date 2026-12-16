@@ -1,0 +1,14 @@
+diff --git a/src/data.rs b/src/data.rs
+index ce58edc311..3abadd5c7d 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -8561,7 +8561,8 @@ impl Data {
+             return None;
+         }
+         let home = self.method_family(*d);
+-        (self.def(home).source == self.source).then_some(*d)
++        let _ = home;
++        Some(*d)
+     }
+ 
+     /// `@FR-Op-Home` (@C206), `@FR-Op-Left` — the definition a built-in `left` operand reaches for

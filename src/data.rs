@@ -6047,6 +6047,29 @@ impl Definition {
             .find(|g| matches!(g.kind, LinkedFieldKind::Tuple))
     }
 
+    /// The name a reader knows definition key `key` by, as a trace, a frame and a symbol
+    /// listing show it: a method's `Type.name` — an operator by its form (`@FR-Op-Name`), a
+    /// receiver by the type it names, without the marks a key adds to tell two types apart
+    /// (`T#7#g2` is `T`) — and any other key as [`Self::source_name_of_key`] decodes it.
+    #[must_use]
+    pub fn reader_name_of_key(key: &str) -> String {
+        let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
+            return Self::source_name_of_key(key);
+        };
+        let mut ty = String::with_capacity(k.spelling.len());
+        let mut marks = false;
+        for c in k.spelling.chars() {
+            if c == '#' {
+                marks = true;
+            } else if !(marks && c.is_ascii_alphanumeric()) {
+                marks = false;
+                ty.push(c);
+            }
+        }
+        let rest = k.rest.split('@').next().unwrap_or(k.rest);
+        format!("{ty}.{}", Data::form_of_key(rest))
+    }
+
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> String {
@@ -6083,12 +6106,13 @@ impl Definition {
     }
 
     /// The name a trace, a profile or a runtime report shows for this definition: a free
-    /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`),
-    /// any other key as it is.
+    /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
+    /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
+    /// `Money.plus`), any other key as it is.
     #[must_use]
     pub fn trace_name(&self) -> String {
-        if self.name.starts_with("n_") {
-            Self::source_name_of_key(&self.name)
+        if self.name.starts_with("n_") || self.name.starts_with("t_") {
+            Self::reader_name_of_key(&self.name)
         } else {
             self.name.clone()
         }
@@ -8523,6 +8547,65 @@ impl Data {
         main != u32::MAX && self.def(main).def_type == DefType::Dynamic
     }
 
+    /// `@FR-Op-Home` (@C206) — the right operand's type when an operator of `form` on `params`
+    /// (its visible parameters, `self` first) is the exception (Op-Home) makes for a built-in
+    /// left operand: `self` a number, a boolean, a character or a text, the other operand a
+    /// struct or enum of THIS source (`operator times(self: float, v: V2) -> V2`), so only the
+    /// source that owns the right operand's type can write the pair, and the stdlib, which
+    /// names no type of a program, holds no definition it could meet.  `None` for any other
+    /// definition.  A struct declared below is still its stub on the first pass (`@FR-F-Order`).
+    /// A text's `+` already appends any value (`@FR-F-Render`), so `text + T` has a meaning a
+    /// definition could not change: it is no exception, and (Op-Home) refuses it.
+    #[must_use]
+    pub(crate) fn builtin_left_operand(&self, form: &str, params: &[&Type]) -> Option<u32> {
+        if self.source == STD_SOURCE
+            || (form == "plus" && matches!(params.first().map(|t| t.base()), Some(Type::Text(_))))
+            || params.len() != 2
+            || !matches!(
+                form,
+                "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder"
+            )
+            || !matches!(
+                params[0].base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Text(_)
+            )
+        {
+            return None;
+        }
+        let (Type::Reference(d, _) | Type::Enum(d, _, _) | Type::Unknown(d)) = params[1].base()
+        else {
+            return None;
+        };
+        if (*d as usize) >= self.definitions.len() {
+            return None;
+        }
+        let home = self.method_family(*d);
+        (self.def(home).source == self.source).then_some(*d)
+    }
+
+    /// `@FR-Op-Home` (@C206), `@FR-Op-Left` — the definition a built-in `left` operand reaches for
+    /// `form` with a struct or enum `right` ([`Self::builtin_left_operand`]): keyed by the pair,
+    /// in the source of the right operand's type.  `u32::MAX` where that source writes none.
+    #[must_use]
+    pub(crate) fn builtin_left_operator(&self, form: &str, left: &Type, right: &Type) -> u32 {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = right.base() else {
+            return u32::MAX;
+        };
+        let source = self.def(self.method_family(*d)).source;
+        let pair = [left.base().clone(), right.base().clone()];
+        let Some(full) = self.full_spelling(pair.iter()) else {
+            return u32::MAX;
+        };
+        self.def_names
+            .get(&Self::mangle_method(&full, &Self::op_key(form)), source)
+            .unwrap_or(u32::MAX)
+    }
+
     /// The source whose overload set `name` a call on `receiver` chooses among: the caller's
     /// scope (`u16::MAX`) when the set is there, else the source that declares the receiver's
     /// TYPE when that source has one.  `(Op-Left)` and `x.m(…)` choose among the members of
@@ -8865,6 +8948,61 @@ impl Data {
             || name.starts_with("hole_")
     }
 
+    /// `@FR-Op-Const` (@C205) — does the form `name` back an expression that ANSWERS a value (`a + b`,
+    /// `a < b`, `-a`, `a as T`, `"{a}"`)?  Such an operator leaves its operands as they were.
+    /// The other forms change their receiver by design and are not here: `next` takes an item
+    /// from its source, `lit` and `hole_<kind>` append to a format target, and the `copy` and
+    /// `drop` hooks adjust the record they are called on.  A form added to
+    /// [`Self::is_operator_form_name`] is placed on one side of this line or the other.
+    #[must_use]
+    pub fn operator_form_answers_value(name: &str) -> bool {
+        matches!(
+            name,
+            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate"
+        ) || name.starts_with("to_")
+    }
+
+    /// `@FR-Op-Const` (@C205) — does an `operator <form>` hold its parameter `name` of type `tp`
+    /// read-only?  An operand of a form that answers a value whose write would reach the
+    /// caller's value (`@FR-F-ParamHeap`: a struct that is not a value struct, a vector, a
+    /// keyed collection).  A value struct, a scalar and a text are the operator's own values
+    /// already, and a hidden parameter is no operand.  The one predicate both times of asking
+    /// read: a definition's header, and [`Self::mark_const_operands`] once every type is known.
+    #[must_use]
+    pub fn holds_operand_const(&self, form: &str, name: &str, tp: &Type) -> bool {
+        if !Self::operator_form_answers_value(form)
+            || name.starts_with("__")
+            || crate::keys::const_operands_off()
+        {
+            return false;
+        }
+        let tp = tp.base();
+        holds_dbref(tp) && !matches!(tp, Type::Reference(td, _) if self.is_value_struct(*td))
+    }
+
+    /// `@FR-Op-Const` (@C205) — mark every operator operand [`Self::holds_operand_const`]
+    /// holds as `const` in its definition's signature, the fact a call's hand-off reads
+    /// (`value_const`, C124).  Run between the passes: a header names an operand type declared
+    /// further down as an unresolved stub, so the header alone cannot answer, and a call parsed
+    /// before the definition's second-pass header must already read the signature right.
+    pub fn mark_const_operands(&mut self) {
+        for d in 0..self.definitions.len() {
+            let def = &self.definitions[d];
+            if !def.operator_form() {
+                continue;
+            }
+            let Some(form) = def.name().rsplit_once('#').map(|(_, f)| f.to_string()) else {
+                continue;
+            };
+            for a in 0..def.attributes.len() {
+                let attr = &self.definitions[d].attributes[a];
+                if !attr.value_const && self.holds_operand_const(&form, &attr.name, &attr.typedef) {
+                    self.definitions[d].attributes[a].value_const = true;
+                }
+            }
+        }
+    }
+
     /// `@FR-Op-Hook` (C23-R1) — the three hooks the compiler calls on its own, `operator drop`,
     /// `operator copy` and `operator lit` / `hole_<kind>`, keyed by their form as every
     /// operator is ([`Self::op_key`]): `t_<n><Type>_#drop`, never a name a program calls.
@@ -8877,6 +9015,18 @@ impl Data {
     pub const COPY_SUFFIX: &'static str = "_#copy";
     /// `operator lit`'s key, see [`Self::DROP_KEY`].
     pub const LIT_KEY: &'static str = "#lit";
+
+    /// `@FR-Op-Hook` — is `name`, a definition's key, one of the hooks the compiler calls on its
+    /// own (`operator drop`, `copy`, `lit`, `hole_<kind>`)?  Each acts on the value its `self`
+    /// names — the one ending, the new copy, the format target — so `self` is never a copy of
+    /// it (`@FR-F-ParamValue`).
+    #[must_use]
+    pub fn is_hook_key(name: &str) -> bool {
+        name.ends_with(Self::DROP_SUFFIX)
+            || name.ends_with(Self::COPY_SUFFIX)
+            || name.ends_with("_#lit")
+            || name.contains("_#hole_")
+    }
 
     /// The key of a format target's `operator hole_<kind>`.
     #[must_use]
@@ -11339,6 +11489,31 @@ impl Data {
             );
             String::new()
         });
+        // `@FR-Op-Home` (@C206) — an operator on a built-in left operand and a type of this source
+        // is keyed by the pair and takes no slot on the built-in type: the stdlib's own
+        // operators there are neither met nor joined (`builtin_left_operator` finds it).
+        let builtin_left = is_self
+            && fn_name.starts_with('#')
+            && self
+                .builtin_left_operand(
+                    &fn_name[1..],
+                    &arguments
+                        .iter()
+                        .filter(|a| !a.name.starts_with("__"))
+                        .map(|a| &a.typedef)
+                        .collect::<Vec<_>>(),
+                )
+                .is_some();
+        if builtin_left
+            && let Some(full) = self.full_spelling(
+                arguments
+                    .iter()
+                    .filter(|a| !a.name.starts_with("__"))
+                    .map(|a| &a.typedef),
+            )
+        {
+            name = Self::mangle_method(&full, fn_name);
+        }
         // @PLN102 @C97 — a LIBRARY (source ≥ 2, i.e. not the stdlib prelude and not the user's
         // MAIN program) defines its public symbols MODULE-SCOPED: they live under the library's
         // own source and are reached as `lib::name`, never injected into the global namespace.
@@ -11745,6 +11920,8 @@ impl Data {
         {
             join_as_method = true;
         }
+        // The duplicate this check reports, which the type's slot below must not report again.
+        let mut reported_duplicate = false;
         if d_nr != u32::MAX {
             // Name WHERE the winner lives, exactly as the shadowing branch above does.
             // Without it a stdlib collision read as a bare "Cannot redefine 'sum'", which
@@ -11769,6 +11946,7 @@ impl Data {
             if !slot_reports {
                 let text = self.redefinition_text(lexer, d_nr, fn_name);
                 diagnostic!(lexer, Level::Error, "{text}");
+                reported_duplicate = true;
             }
             // Report and CONTINUE, under a name nothing can reach.  Answering `u32::MAX`
             // here made `parse_function` return `false` — "this was not a function" —
@@ -11805,7 +11983,7 @@ impl Data {
             // all calls to the function. Attribute.constant/mutable semantics are only correct
             // for operator definitions (add_op), where non-mutable params are bytecode constants.
         }
-        if is_self || is_both {
+        if (is_self || is_both) && !builtin_left {
             // A method of a generic struct is a member of the TEMPLATE, where it is keyed
             // (`key_type_name`, @PLN165 D6): every instance, open or concrete, reaches it there.
             let type_nr = self.method_family(self.referent_def_nr(&arguments[0].typedef));
@@ -11845,7 +12023,7 @@ impl Data {
                     self.definitions[type_nr as usize].attributes[attr_idx].typedef =
                         Type::Routine(d_nr);
                 }
-            } else if existing && new_is_optional {
+            } else if existing && (new_is_optional || reported_duplicate) {
                 // The same nullability twice, already reported above; nothing to add.
             } else if existing && overload_label.is_some() {
                 // An overload of the slot's method (`Disp-Key`): the slot keeps the incumbent
@@ -11870,10 +12048,25 @@ impl Data {
                     // `@FR-Op-Name` — an operator is reached by its form, which can back only
                     // one definition per type; named as written, never by its key.
                     let form = Self::form_of_key(fn_name);
+                    // `@FR-Op-Home` (@C206) — a two-operand form on a built-in `self` is written
+                    // only for a struct or enum of this package on the right; say so.
+                    let pair = if matches!(
+                        form,
+                        "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder"
+                    ) && !matches!(
+                        arguments[0].typedef.base(),
+                        Type::Reference(..) | Type::Enum(..)
+                    ) {
+                        format!(
+                            "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package (`operator {form}(self: {tname}, other: MyType)`)"
+                        )
+                    } else {
+                        String::new()
+                    };
                     diagnostic!(
                         lexer,
                         Level::Error,
-                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it)",
+                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it){pair}",
                     );
                 } else if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
                     diagnostic!(
@@ -12339,7 +12532,7 @@ impl Data {
     }
 
     /// @PLN99 Arc A completion — resolve ONLY a user-defined operator METHOD
-    /// (`t_<len><Type>_<fn>`, with the `τ?`→base fallback), and NOTHING ELSE: no
+    /// (`t_<len><Type>_<fn>`, under either nullability, `@FR-F-Recv`), and NOTHING ELSE: no
     /// `n_<fn>` global, no `possible`-map / built-in fallback.  `call_op` calls this
     /// BEFORE its built-in `possible` loop so a first-grade struct's OWN operator wins
     /// over built-in reference-identity (`==`) and conversion-coercion (`a - b` when a
@@ -12359,14 +12552,18 @@ impl Data {
         if type_nr == u32::MAX {
             return u32::MAX;
         }
+        // `@FR-F-Recv` — the receiver's own nullability first, then the other, as a call
+        // `a.m(b)` finds its method: a `τ` operand reaches `operator ⊕(self: τ?)` for free
+        // (`(N-Intro)`), and a `τ?` one falls back to `self: τ`.
         let base = self.key_type_name(type_nr);
         let sig = Self::sig_type_name(&base, tp);
-        let d_nr = self.source_nr(source, &Self::mangle_method(&sig, fn_name));
-        if d_nr != u32::MAX {
-            return d_nr;
-        }
-        if sig != base {
-            let d_nr = self.source_nr(source, &Self::mangle_method(&base, fn_name));
+        let other = if sig == base {
+            format!("{base}?")
+        } else {
+            base
+        };
+        for spelling in [&sig, &other] {
+            let d_nr = self.source_nr(source, &Self::mangle_method(spelling, fn_name));
             if d_nr != u32::MAX {
                 return d_nr;
             }
@@ -13297,12 +13494,6 @@ impl Data {
         }
     }
 
-    /// `@C182` — the tag rows a slot cell's operators take (`OpGetSlotRef`, `OpSetSlotRef`,
-    /// `OpMoveSlotRef`, `OpDemoteRec`): none, since a `τ?` slot of a recursive struct is the
-    /// link word itself and no tagged record stands between it and `τ`.  The operands remain
-    /// on the operators (their removal changes the operator surface and the self-host port).
-    pub const NO_SLOT_TAG_ROWS: (u16, u16) = (u16::MAX, u16::MAX);
-
     /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
     /// when no field, element or local of the program holds an `S?` in a tagged slot.
     #[must_use]
@@ -14167,6 +14358,22 @@ impl Data {
         let def = self.def(d_nr);
         def.def_type == DefType::Function
             && [Self::DROP_SUFFIX, "_OpDropAll", "_OpDropAllExcept"]
+                .iter()
+                .any(|m| def.name.ends_with(m))
+    }
+
+    /// Is `d_nr` a cascade the compiler synthesizes — a type's `OpDropAll`, `OpDropAllExcept` or
+    /// `OpCopyAll` — rather than a hook the program wrote?  A cascade walks the record's own
+    /// members where they live: each one it binds is a walk position, released or filled in
+    /// place, never a value of its own (`@FR-H-DropOnce`).
+    #[must_use]
+    pub fn is_synthesized_cascade(&self, d_nr: u32) -> bool {
+        if d_nr == u32::MAX || d_nr as usize >= self.definitions.len() {
+            return false;
+        }
+        let def = self.def(d_nr);
+        def.def_type == DefType::Function
+            && ["_OpDropAll", "_OpDropAllExcept", "_OpCopyAll"]
                 .iter()
                 .any(|m| def.name.ends_with(m))
     }

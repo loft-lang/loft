@@ -1,0 +1,15 @@
+diff --git a/src/data.rs b/src/data.rs
+index bd2257bdf9..3994dbcdea 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -9024,8 +9024,8 @@ impl Data {
+     pub fn is_hook_key(name: &str) -> bool {
+         name.ends_with(Self::DROP_SUFFIX)
+             || name.ends_with(Self::COPY_SUFFIX)
+-            || name.ends_with("_#lit")
+-            || name.contains("_#hole_")
++            || false && name.ends_with("_#lit")
++            || false && name.contains("_#hole_")
+     }
+ 
+     /// The key of a format target's `operator hole_<kind>`.

@@ -18,3 +18,9 @@ not meeting `Ordered`, and an `operator compare` of its own is admitted beside t
 `<` on a plain enum stays its declaration's either way.  The cells:
 `rules/operators/Op-EnumNum/a-plain-enum-is-ordered-by-its-declaration.loft` and the two
 refusals beside it.
+
+**`LOFT_NO_CONST_OPERANDS=1`** (`@FR-Op-Const`, `@C205`, parse time) makes an operator's heap
+operand a parameter like any other again: a `plus` or `compare` body that writes `self` or its
+other operand is admitted, and the write reaches the caller's operand (`@FR-F-ParamHeap`).
+The cells: `rules/operators/Op-Const/` — the two refusals pass only with the rule on, and the
+admitted cases answer the same either way.

@@ -533,10 +533,14 @@ and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
 **A link followed across an append in its frame (`@FR-B-Ref-Reshape`, @C191, default-ON, both
 backends, parser rewrite):** a `&` element link bound by a pure projection is bound again by
 that projection after an append the view walk can follow (`scopes::link_reaim`).
-**`LOFT_NO_LINK_REAIM=1`** writes no re-bind, so `e = &v[1]; v += [x]; e.n = 20` is refused
-again.  It is the first bisect step for a link that names the wrong element after an append,
-or a refusal across an append that the rule says is followed.  Guards
-`loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`.
+**`LOFT_NO_LINK_REAIM=1`** writes no re-bind and no fix-up, so `e = &v[1]; v += [x]; e.n = 20`
+is refused again, and so are the same link across `v.insert(0, x)` and `v.remove(0)`, a link to
+a vector or text field of an element or to a text element, and every move in a loop under the
+bind.  It is the first bisect step for a link that names the wrong element after an append, an
+insert or a removal, a kept copy that took a write meant for the vector or the other way round,
+or a refusal across one that the rule says is followed.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`
+and `…/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft`.
 
 **An element handed with its container follows it across the callee's growth
 (`@FR-B-Ref-Reshape`, @C193, default-ON, both backends, parser rewrite):** a call that hands a
@@ -548,7 +552,7 @@ is refused again; it is the first bisect step for a write through an element tha
 wrong element, or is lost, after a call that grows its container.  **`LOFT_BY_INDEX=report`**
 prints one line per hazard call, `by-index<TAB>caller<TAB>callee<TAB>taken` or the reason it
 was declined, and `withdrawn` for a form whose body stays refused.  Guards
-`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft`
 and `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft`.
 
 **A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both

@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a move (`@FR-B-Ref-Reshape`, @C191).
+// a link to a text element, an insert before it
+// EXPECT: ["zz","aa","bb!","cc"]
+fn main() { tg: vector<text> = ["aa", "bb", "cc"]; lg = &tg[1]; tg.insert(0, "zz"); lg += "!"; println("{tg}"); }

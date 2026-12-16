@@ -5530,3 +5530,16 @@ Alternatives weighed: drop every assertion and warn (gating) one whose condition
 condition's evaluation always (a cost on every assertion); drop what has no effect and keep the
 evaluation of what has one (chosen: one answer, no cost where nothing is observable).
 
+## C208 — `exit(n)` ends the program at the call: what was written is out, no program code runs after it
+
+The question (@PLN236 C1, its P6 pass): no rule named `exit`, while STDLIB_RUNTIME.md described
+it.  Measured on 9663b73272, 19 programs on the interpreter and the C backend, alike on both:
+output and a partial line flushed; 20,000 file writes all on disk; no `operator drop` run in the
+exiting frame or its callers; status 300 → 44 and -1 → 255; `exit` in a callee, a closure, a
+generator and a `par` worker ending the program; `?? exit(2)` narrowing; an `exit` inside a
+release hook skipping the rest.  `panic` and a failed `assert` skip the hooks too, and under
+`--production` they log and go on, the hooks then running.  C, C++, Rust, Python and Java run
+beside them: every one takes the status's low byte and flushes; only Python unwinds.
+Alternatives weighed (owner chose A, 2026-12-16): A the immediate end, as built; B unwind and run
+every live hook first (Python); C A plus end-of-program hooks (`atexit`, shutdown hooks).  A
+refusal of a constant status outside 0–255 was offered beside them and not taken.

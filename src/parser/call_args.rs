@@ -337,15 +337,6 @@ impl Parser {
                 actual.push(actual_code);
                 continue;
             }
-            if let (Type::Integer(_), Type::Enum(_, true, _)) = (&tp, actual_type) {
-                let cd = if matches!(actual_code, Value::Enum(_, _)) {
-                    actual_code
-                } else {
-                    self.cl("OpGetEnum", &[actual_code, Value::Int(0)])
-                };
-                actual.push(self.cl("OpConvIntFromEnum", &[cd]));
-                continue;
-            }
             // @PLN102 gate-2 (N-Store) at the CALL-ARG site — the last store site the teeth did
             // not cover (converges with the earlier routing-feedback f4 fix). `convert` below
             // leniently peels an `Optional`, so a nullable `τ?` (or a bare `null` under DN1) bound

@@ -1,0 +1,13 @@
+diff --git a/src/parser/compare.rs b/src/parser/compare.rs
+index 1261ab73f2..3bc2ee721c 100644
+--- a/src/parser/compare.rs
++++ b/src/parser/compare.rs
+@@ -1069,7 +1069,7 @@ impl Parser {
+         let spell = |p: &Self, tp: &Type| {
+             let tp = tp.peel_link();
+             match p.variant_parent_enum(tp) {
+-                Some(e) if order => e.source_name(&p.data),
++                Some(e) if order && false => e.source_name(&p.data),
+                 _ => tp.source_name(&p.data),
+             }
+         };

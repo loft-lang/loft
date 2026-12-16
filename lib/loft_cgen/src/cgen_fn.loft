@@ -2039,7 +2039,7 @@ fn work_twin(x: Cx, d: integer) -> text {
 // `crate::c::frame_push`: pushes the frame every form of a call of `d` keeps (`@FR-F-Rec`).
 pub fn frame_push(x: Cx, d: integer) -> text {
   def = x.b.data.definitions[d]!;
-  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else if def.name.starts_with("t_") { ir::reader_name_of_key(def.name) } else { def.name };
   "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n"
 }
 
@@ -4243,7 +4243,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     // @PLN219 — a `&S` whose `S` is held out of line points at a slot cell, which may name a
     // field: read through the test.
     pointed = v.argument && by_ptr.contains(ordinal);
-    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own}, 65535)" } else if link || pointed { "(*{own})" } else { own }];
+    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own})" } else if link || pointed { "(*{own})" } else { own }];
     links += [link];
     is_param += [v.argument];
     if v.argument {

@@ -1617,6 +1617,11 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   }
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
   vars.wide_lit_ok = prev_asg_wlo;
+  // `@FR-N-Guard` (`parse_assign_inner`'s `end_proofs_of`): the proof ends at a write to the
+  // local.  The right side above was read WITH it (`if a != null { a = a + 1 }` reads `a`
+  // present), any read after this point without.
+  wpv = match e.p.nodes[target] { SName { name: wpn, member: wpm } => if wpm == "" { el_vars::var(vars, wpn) } else { -1 }, _ => -1 };
+  el_ex_proof::end_proofs_of(e, vars, wpv);
   if op == "=" {
     ub = match e.p.nodes[target] { SName { name: ubn, member: ubm } => if ubm == "" { el_vars::var(vars, ubn) } else { -1 }, _ => -1 };
     if ub >= 0 {
@@ -1799,7 +1804,7 @@ fn write_head_cell_local(e: el::El, vars: el_vars::Vars, v: integer, rhs: intege
   }
   hfslot = el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: hpkt }]);
   hw = el_ex_into::out_of_line_set(e, vars, hfslot, hpkt, hpay, rhs);
-  vars.present = [for hpx in vars.present if hpx != v { hpx }];
+  el_ex_proof::end_proofs_of(e, vars, v);
   ex(hw ?? ir::NdNull, ir::TyVoid)
 }
 

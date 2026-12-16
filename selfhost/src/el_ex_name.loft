@@ -14,6 +14,7 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
+use el_ex_proof;
 use el_types;
 use el_schema;
 use el_convert;
@@ -1229,7 +1230,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   is_text = t is TyText;
   // A local a guard proved present reads as its base (`narrowed_non_null`).
   if vars.present.contains(v) {
-    t = el_types::base(t);
+    t = el_ex_proof::proven_present(t);
   }
   // A whole heap local bound into a heap destination is a copy, made independent of its
   // source.  Only the bare name gets `copy_into`: a `.f`, `[i]`, `#attr` or `as` after it is
@@ -1544,10 +1545,12 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
 
 pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, at_tok: integer, base: integer? = null) -> Ex {
   tp = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  // (`open_literal`, `@FR-N-Guard` × `@FR-E-Record`: the base is read where the literal opens.)
+  uopen = el_ex_proof::update_open(e, vars, base ?? -1);
   if e.first_pass {
     el_ex_literal::first_pass_fields(e, vars, d, fields);
     if base != null {
-      _ = el_ex_assign::expression(e, vars, base!);
+      _ = el_ex_proof::base_at_open(e, vars, uopen, base!);
     }
     return ex(ir::NdNull, tp);
   }
@@ -1586,7 +1589,7 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
     }
   }
   if base != null {
-    bx = el_ex_assign::expression(e, vars, base!);
+    bx = el_ex_proof::base_at_open(e, vars, uopen, base!);
     bat_tok = el_ex_null::node_start(e, base!);
     if bat_tok <= 0 {
       bat_tok = e.p.nodes[base!].at;

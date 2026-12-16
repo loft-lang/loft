@@ -1855,9 +1855,7 @@ impl Stores {
     #[must_use]
     pub fn child_rec_is_value(&self, content: u16) -> bool {
         (content as usize) < self.types.len()
-            && (!self.types[content as usize].name.starts_with("__")
-                // `@C182` — a recursive struct's `τ?` field links its tagged `__nullable<τ>`.
-                || self.types[content as usize].name.starts_with("__nullable<"))
+            && !self.types[content as usize].name.starts_with("__")
     }
 
     /// P213: register a `Parts::ChildRec(content)` type — a 4-byte u32
@@ -3228,10 +3226,11 @@ impl Stores {
         if tp == u16::MAX {
             return u16::MAX;
         }
-        if let Parts::Struct(f) | Parts::EnumValue(_, f) = &self.types[tp as usize].parts {
-            f.get(idx as usize).map_or(u16::MAX, |fld| fld.position)
-        } else {
-            u16::MAX
+        match self.types.get(tp as usize).map(|t| &t.parts) {
+            Some(Parts::Struct(f) | Parts::EnumValue(_, f)) => {
+                f.get(idx as usize).map_or(u16::MAX, |fld| fld.position)
+            }
+            _ => u16::MAX,
         }
     }
 

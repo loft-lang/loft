@@ -15,11 +15,14 @@
 //! compiled body (`@PLN239` P4's variant registry, `p4-variant-registry.md`).
 //!
 //! The calls rewritten are exactly the ones the refusal reports as an element of a container
-//! the callee grows ([`super::reshape_refusals::GrowthHazard`]), and nothing else, so a form is
-//! made only where a call is retargeted to it.  A form's own body is a frame like any other:
-//! where the in-frame walk cannot follow the link across what the callee does (an insert, a
-//! removal, a new value of the container), the form is withdrawn after the re-aim and the call
-//! keeps its refusal ([`withdraw_refused`]).
+//! the callee grows or removes from ([`super::reshape_refusals::GrowthHazard`]), and nothing
+//! else, so a form is made only where a call is retargeted to it.  A form's own body is a frame
+//! like any other: where the in-frame walk cannot follow the link across what the callee does
+//! (a new value of the container, a move in a loop or forwarded to another function, a move
+//! after a followed removal), the form is withdrawn after the re-aim and the call keeps its
+//! refusal ([`withdraw_refused`]).  An insert or a removal by position in the form's own block,
+//! or in an arm under it, is followed there (C13 steps 1 and 5), so the call runs; a removal of
+//! the element itself leaves the form's link on a kept copy (C14).
 
 use super::disturbance::{DisturbedParams, RemovedParams};
 use super::reshape_refusals::{GrowthHazard, arg_target, def_reshape_hazards};
@@ -347,8 +350,8 @@ fn decide(
             || data.def(target).closure_record() != u32::MAX)
     {
         Err("a function value holding a lambda")
-    } else if !hs.iter().all(|h| h.grown) {
-        Err("the callee does more than grow")
+    } else if !hs.iter().all(|h| h.grown || h.reshaped) {
+        Err("the callee does more than grow or remove")
     } else if hs
         .iter()
         .any(|h| h.elem != first.elem || h.container != first.container || h.callee != target)

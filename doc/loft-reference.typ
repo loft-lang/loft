@@ -2614,6 +2614,13 @@ Writing null removes a subtree.
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
 ```
 
+What an update costs depends on whether the old value is still wanted. Stored back into its own base — 'apple = Product { stock: apple.stock - 1, ..apple }', or 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. To change a record a function is handed, give it the record by '&' and write its fields: that never copies.
+
+```rust
+  apple = Product { stock: apple.stock - 1, ..apple };
+  assert(apple.stock == 48 && apple.price == 120, "written in place: {apple.stock} {apple.price}");
+```
+
 === Comparing structs
 
 '==' compares what two structs hold, field by field — a plain struct and a value struct alike, with no 'OpEq' to write. To ask whether two names are the SAME record, put '&' on both sides.
@@ -6998,7 +7005,7 @@ A base is a property of an integer, so asking for one anywhere else is a compile
 
 === Float precision
 
-`.N` after the colon fixes the number of decimal places.  Only `float` and `single` have decimal places, so `.N` on any other type is a compile error: `{7:.2}` says "a precision has no effect on integer".  That matters because the mistake is easy to make — a `price` you thought was a float is an integer, and `{price:.2}` would otherwise render no decimals at all.
+`.N` after the colon fixes the number of decimal places.  Only `float` and `single` have decimal places, so `.N` on a number of another type is a compile error: `{7:.2}` says "a precision has no effect on integer".  That matters because the mistake is easy to make — a `price` you thought was a float is an integer, and `{price:.2}` would otherwise render no decimals.
 
 ```rust
   assert("{3.125:.1}" == "3.1", "1 decimal place");
@@ -7014,6 +7021,23 @@ Combine width and precision: `{val:W.P}` where W is total width and P is decimal
 ```rust
   assert("{3.125:8.2}" == "    3.12", "width 8 precision 2");
   assert("{-3.125:8.2}" == "   -3.12", "negative width+precision");
+```
+
+=== Cutting a text
+
+On a text, `.N` is a maximum width: the text is cut to its first N characters, and a width before the dot pads what is left.
+
+```rust
+  assert("{"abcdef":.3}" == "abc", "cut to 3 characters");
+  assert("{"abcdef":>6.3}" == "   abc", "cut, then padded");
+```
+
+=== Text of several lines
+
+A width pads a text of several lines as a block: every line moves by the same amount and is filled out to the width, so a table keeps its shape.
+
+```rust
+  assert("{"+--+\n|ab|":>6}" == "  +--+\n  |ab|", "the block moves as a whole");
 ```
 
 === JSON format
@@ -8637,25 +8661,25 @@ Where `self` stands against `other`, in the order `\<` uses.
 pub operator plus(self: integer, other: integer) -> integer
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: integer, other: integer) -> integer
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: integer, other: integer) -> integer
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: integer) -> integer
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: integer, other: integer) -> integer?
@@ -8673,25 +8697,25 @@ pub operator remainder(self: integer, other: integer) -> integer?
 pub operator plus(self: single, other: single) -> single
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: single, other: single) -> single
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: single, other: single) -> single
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: single) -> single
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: single, other: single) -> single?
@@ -8709,25 +8733,25 @@ pub operator remainder(self: single, other: single) -> single?
 pub operator plus(self: f64, other: f64) -> f64
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: f64, other: f64) -> f64
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: f64, other: f64) -> f64
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: f64) -> f64
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: f64, other: f64) -> f64?

@@ -1834,33 +1834,6 @@ impl ShowDb<'_> {
         }
     }
 
-    /// `@C182`, C18 step 5b — where the value of the child at `rec` lives: its payload
-    /// position and type when `content` is a tagged `__nullable<S>` whose tag says present,
-    /// `None` when that tag says absent, and the record itself for any other child type.
-    fn child_value_at(&self, content: u16, rec: u32) -> Option<(u32, u16)> {
-        let tp = &self.stores.types[content as usize];
-        let Parts::Enum(vals) = &tp.parts else {
-            return Some((8, content));
-        };
-        if !tp.name.starts_with("__nullable<") {
-            return Some((8, content));
-        }
-        let v = self.store().get_byte(rec, 8, 0);
-        if v <= 0 || (v as usize - 1) >= vals.len() {
-            return None;
-        }
-        let some_tp = vals[v as usize - 1].0;
-        if some_tp == u16::MAX {
-            return None;
-        }
-        let Parts::EnumValue(_, st) = &self.stores.types[some_tp as usize].parts else {
-            return None;
-        };
-        st.iter()
-            .find(|f| f.name == "payload")
-            .map(|pf| (8 + u32::from(pf.position), pf.content))
-    }
-
     /// Closing text of a record: written now, or — while a child chain is pending in
     /// `RENDER_TAIL` — after the chain, in the order the frames close.
     fn write_close(&self, s: &mut String, text: &str) {
@@ -2429,16 +2402,9 @@ impl ShowDb<'_> {
                 let rec = self
                     .store()
                     .get_u32_raw(self.rec, self.pos + u32::from(fld.position));
-                // `@C182`, C18 step 5b — a LINKED tagged child (`__nullable<S>`) continues the
-                // chain at its payload when present; an absent one renders `null` in place.
-                let at = if rec == 0 {
-                    None
-                } else {
-                    self.child_value_at(content, rec)
-                };
-                if let Some((pos, value_tp)) = at {
+                if rec != 0 {
                     self.stores.rendering(|r| {
-                        r.tail = Some((rec, pos, value_tp, indent.saturating_add(1)));
+                        r.tail = Some((rec, 8, content, indent.saturating_add(1)));
                     });
                     with_refs(self.stores, |r| {
                         r.tail_path = Some(r.path.clone());

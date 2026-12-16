@@ -856,6 +856,10 @@ pub struct Parser {
     /// Where the right operand of the `==` / `!=` being parsed begins, so a `&` that opens it
     /// is recognised as an identity operand (see [`Parser::amp_identity`]).
     pub(crate) eq_rhs_at: Option<(u32, u32)>,
+    /// `@FR-Op-Order` — where the right operand of the `<=>` being parsed starts: a bare variant
+    /// there is that comparison's operand, read as its own enum's, whatever `Ordering` the
+    /// expression around it expects.
+    pub(crate) cmp_rhs_at: Option<(u32, u32)>,
     /// The left operand of the `==` / `!=` about to be handled was a whole `&<place>` — set by
     /// the operator loop, read once by `handle_operator`.
     pub(crate) eq_amp_left: Option<AmpIdentity>,
@@ -2170,6 +2174,15 @@ pub struct Parser {
     /// Pushed on entry to the proven branch, truncated to the saved length on exit; a
     /// reassignment of `v` inside the branch removes it (the proof no longer holds).
     pub(crate) narrowed_non_null: Vec<u16>,
+    /// `@FR-N-Guard` — the names written by code that runs before code written ahead of it, by
+    /// `(function, line, column)` of the construct: a loop's body, which runs again before its
+    /// head (`loop_writes_begin`), and an update's `..base`, which runs before its field values
+    /// (`parse_as_at`).  Filled on pass 1, applied where the construct starts on pass 2.
+    pub(crate) writes_ahead: std::collections::HashMap<(u32, u32, u32), Vec<u16>>,
+    /// The loops open on pass 1, with the names written in each so far.
+    pub(crate) loop_writes_open: Vec<((u32, u32, u32), Vec<u16>)>,
+    /// The names written while code is parsed out of its running order (`parse_as_at`).
+    pub(crate) proof_write_log: Option<Vec<u16>>,
     /// loft#2025 — a match arm's root capture (`w: Circle { r } => …`) and the variant its
     /// pattern fixed, so a field access through the capture is the checked one the arm is.
     pub(crate) capture_variant: std::collections::HashMap<u16, u32>,
@@ -2184,6 +2197,9 @@ pub struct Parser {
     /// `-> const T` producer's value (`bind_foreign_value`): the author wrote no `const`, so a
     /// refused write names the copy as its cure instead.
     pub(crate) foreign_bound: std::collections::HashSet<(u32, u16)>,
+    /// `@FR-Op-Const` — the operands an `operator` holds read-only, by `(definition, variable)`:
+    /// the refusal of a write names the rule rather than a `const` the author never wrote.
+    pub(crate) const_operands: std::collections::HashSet<(u32, u16)>,
     /// The same proof for a PROJECTION rather than a name — `if !db.map[k] { … } else { … }`
     /// proves `db.map[k]` non-null in the else arm, and nothing named it before.
     ///
@@ -2465,6 +2481,7 @@ mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
+pub(crate) mod walk_replace_args;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2663,6 +2680,7 @@ impl Parser {
             amp_head: AmpHead::default(),
             amp_identity: None,
             eq_rhs_at: None,
+            cmp_rhs_at: None,
             eq_amp_left: None,
             assign_target: u16::MAX,
             fn_field_displaces: false,
@@ -2959,9 +2977,13 @@ impl Parser {
             field_read_counts: std::collections::HashMap::new(),
             defended_field_reads: std::collections::HashSet::new(),
             narrowed_non_null: Vec::new(),
+            writes_ahead: std::collections::HashMap::new(),
+            loop_writes_open: Vec::new(),
+            proof_write_log: None,
             capture_variant: std::collections::HashMap::new(),
             const_views: std::collections::HashMap::new(),
             foreign_bound: std::collections::HashSet::new(),
+            const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),
             divisor_nonzero: Vec::new(),
             variant_proven: Vec::new(),

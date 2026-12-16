@@ -919,6 +919,21 @@ fn int_alias_name(tp: ir::TypeT) -> text {
   }
 }
 
+// port: Parser::operator_form_written — the form a program writes for the operator `form`
+// (`@FR-Op-Name`): `a + b` for `plus`, `x as Money` for a conversion, `m` its definition when
+// known.  "" for a hook, which has no form to write.
+pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
+  if form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_") {
+    return "";
+  }
+  match form {
+    "plus" => "a + b", "minus" => "a - b", "times" => "a * b", "divided_by" => "a / b",
+    "remainder" => "a % b", "negate" => "-a", "compare" => "a <=> b",
+    "next" => "for x in it {{ … }}", "to_text" => "x as text",
+    _ => if m < 0 { "x as …" } else { "x as {source_type_name(e, el_types::base(el::def(e, m).returned[0] ?? ir::TyVoid))}" }
+  }
+}
+
 pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
   match tp {
     TyInteger { spec: _ } => int_alias_name(tp),
@@ -1271,7 +1286,11 @@ fn leaf_text(e: el::El, vars: el_vars::Vars, leaf: ir::Node, declare: text, plac
     NdCall { def_nr } => {
       df = el::def(e, def_nr);
       if df.def_type == el::DT_FUNCTION && !df.name.starts_with("Op") {
-        return "`{ir::source_name_of_key(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
+        // `@FR-Op-Name` — an operator is named by the form the program wrote (`x as Money`).
+        nm = ir::source_name_of_key(df.name);
+        written = if nm.starts_with("#") { operator_form_written(e, nm[1..], def_nr) } else { "" };
+        shown = if written != "" { written } else { nm };
+        return "`{shown}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
       }
     },
     _ => {}

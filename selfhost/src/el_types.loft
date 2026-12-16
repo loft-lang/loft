@@ -37,6 +37,13 @@ pub fn unlink(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// port: Parser::names_callers_value — does a plain parameter of this type name the caller's
+// value (a record, a reference enum, a collection), so a `const` value may not reach it (C124)?
+pub fn names_callers_value(pt: ir::TypeT) -> boolean {
+  peeled = base(peel_link(pt));
+  peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false })
+}
+
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;
@@ -2742,5 +2749,13 @@ pub fn is_wide_operand(t: ir::TypeT) -> boolean {
   match base(peel_link(t)) {
     TyInteger { spec } => spec.max > 2147483647 || (spec.forced_size == 0 && spec.min == -2147483647 && spec.max == 2147483647),
     _ => false
+  }
+}
+
+// `variant_parent_enum`: the struct enum whose variant `t` is a record of (through a `?`), or -1.
+pub fn variant_parent(e: el::El, t: ir::TypeT) -> integer {
+  match base(t) {
+    TyReference { n } => if el::def(e, n).def_type == el::DT_ENUM_VALUE { el::def(e, n).parent } else { -1 },
+    _ => -1
   }
 }

@@ -163,6 +163,73 @@ fn declared(e: el::El, d: integer) -> text {
   }
 }
 
+// `Data::builtin_left_operand` (`@FR-Op-Home`, @C206): the right operand's type when an operator of
+// `form` on `params` (its visible parameters, `self` first) has a built-in `self` beside a struct
+// or enum of THIS source, so only that source can write the pair; -1 for any other definition.  A
+// struct declared below is still its stub on the first pass.  A text's `+` appends any value
+// (`@FR-F-Render`): no exception, and `@FR-Op-Home` refuses it.
+pub fn builtin_left_operand(e: el::El, form: text, params: vector<ir::TypeT>) -> integer {
+  if e.source == el::STD_SOURCE || len(params) != 2 {
+    return -1;
+  }
+  if form != "compare" && form != "plus" && form != "minus" && form != "times" && form != "divided_by" && form != "remainder" {
+    return -1;
+  }
+  builtin = match el_types::base(params[0]!) {
+    TyInteger => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyText => form != "plus",
+    _ => false
+  };
+  if !builtin {
+    return -1;
+  }
+  d = match el_types::base(params[1]!) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyUnknown { n } => n,
+    _ => -1
+  };
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  if el::def(e, el::method_family(e, d)).source == e.source { d } else { -1 }
+}
+
+// `Data::builtin_left_operator` (`@FR-Op-Home`, @C206, `@FR-Op-Left`): the definition a built-in
+// left operand reaches for `form` with a struct or enum right operand — keyed by the pair, in the
+// source of the right operand's type; -1 where that source writes none.
+pub fn builtin_left_operator(e: el::El, form: text, l: ir::TypeT, r: ir::TypeT) -> integer {
+  d = match el_types::base(r) {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    _ => -1
+  };
+  if d < 0 {
+    return -1;
+  }
+  key = builtin_left_key(e, form, l, d);
+  if key == "" {
+    return -1;
+  }
+  el::source_nr(e, el::def(e, el::method_family(e, d)).source, key)
+}
+
+// The key such a definition lives under: its pair's full spelling, the right operand spelled by
+// its definition, which a struct declared below already is on the first pass (where Rust's
+// erasing spelling names the stub), so both passes and the lookup key it alike.
+pub fn builtin_left_key(e: el::El, form: text, l: ir::TypeT, rd: integer) -> text {
+  ls = identity(e, el_types::base(l));
+  if ls == "" {
+    return "";
+  }
+  full = "{ls}#{declared(e, rd)}";
+  "t_{len(full)}{full}_{el::op_key(form)}"
+}
+
 // `Data::full_spelling`: every declared parameter's identity joined with `#` — the spelling a
 // member of a set is keyed and labelled by.  "" when a parameter has no identity here.
 pub fn full_spelling(e: el::El, types: vector<ir::TypeT>) -> text {
@@ -1573,6 +1640,53 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       out += [param_why];
       continue;
     }
+    // `@FR-G-Sat` with `@FR-Const-Value` — a member's `const` is part of its signature: an
+    // implementation taking it plain would let the generic body's `const` value be written.
+    // Judged by the declaration (C124); a scalar or `text` is copied, an operator's operands
+    // are read-only whatever they are declared.
+    const_why = "";
+    if !el::def(e, found).operator_form {
+      fattrs: vector<ir::Attribute> = [];
+      for fa in el::def(e, found).attributes {
+        if !fa.hidden {
+          fattrs += [fa];
+        }
+      }
+      ci = 0;
+      for ca in c.attributes {
+        if ca.hidden {
+          continue;
+        }
+        if const_why == "" && ci < len(fattrs) {
+          fa = fattrs[ci]!;
+          ft = fa.typedef[0] ?? ir::TyVoid;
+          if ca.value_const && !fa.value_const && el_types::names_callers_value(ft) {
+            // A struct enum's method dispatches to its variants: name the variant that is plain.
+            shown = source_type_name(e, ft);
+            en = match el_types::base(el_types::peel_link(ft)) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+            if en >= 0 {
+              for vd in e.b.data.definitions {
+                if vd.def_type == el::DT_ENUM_VALUE && vd.parent == en && shown == source_type_name(e, ft) {
+                  vf = el_ex_member::find_fn(e, method, ir::TyReference { n: vd#index, dep: [] });
+                  if vf >= 0 {
+                    vis = [for va in el::def(e, vf).attributes if !va.hidden { va }];
+                    if ci < len(vis) && !vis[ci]!.value_const {
+                      shown = vd.name;
+                    }
+                  }
+                }
+              }
+            }
+            const_why = "`{method}` takes `{fa.name}` plain where the interface declares it `const` — declare `{fa.name}: const {shown}`";
+          }
+        }
+        ci += 1;
+      }
+    }
+    if const_why != "" {
+      out += [const_why];
+      continue;
+    }
     // The implementor's return is part of satisfaction (@PLN125 A2a).
     rw = c.returned[0] ?? ir::TyVoid;
     want0 = if self_nr >= 0 { el_ex_base::substitute(rw, self_nr, concrete_type) } else { rw };
@@ -2754,6 +2868,26 @@ pub fn refuse_uncovered_variants(e: el::El, dispatcher: integer, at: integer) {
 // returned text local, `acc`): it is marked `hidden`, and arity reads that flag, never a `__`
 // spelling, so it is not counted as one argument too many (`@FR-F-Arity`, loft#2780).
 #long "inherited"
+// Does every implementation in `nrs` declare the parameter `param` `const` ("" = `self`)?
+fn all_impls_const(e: el::El, nrs: vector<integer>, param: text) -> boolean {
+  for nr in nrs {
+    found = false;
+    for a in el::def(e, nr).attributes {
+      if param == "" {
+        found = a#index == 0 && a.value_const;
+        break;
+      }
+      if a#index > 0 && !a.hidden && a.name == param && a.value_const {
+        found = true;
+      }
+    }
+    if !found {
+      return false;
+    }
+  }
+  true
+}
+
 fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   if en < 0 || len(nrs) == 0 {
     return;
@@ -2832,9 +2966,11 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
   raw_self_t = el::def(e, from).attributes[0]!.typedef[0] ?? ir::TyVoid;
   base_self_t = ir::TyEnum { n: en, is_ref: true, dep: [] };
   self_t = if raw_self_t is TyRefVar { ir::TyRefVar { inner: base_self_t } } else { base_self_t };
-  args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: false, dflt: ir::NdNull }];
+  // `@FR-Const-Value` (C124) — a dispatcher's parameter is `const` exactly when every variant's
+  // implementation declares it so: it hands what it is given to one of them.
+  args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: all_impls_const(e, nrs, ""), dflt: ir::NdNull }];
   for a in visible[..common] {
-    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
+    args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: all_impls_const(e, nrs, a.name), dflt: a.value[0] ?? ir::NdNull, name_made: a.name_made }];
   }
   // (The arms write into the caller's buffers: the first implementation's hidden ones are the
   // dispatcher's own parameters, a text result's `___tret_N` added as any text function's is.)

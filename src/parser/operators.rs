@@ -84,23 +84,55 @@ impl Parser {
         if !droppable {
             return None;
         }
+        // A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block binds the call's answer
+        // to a temp of its own, released where the statement's block ends, before the read.  The
+        // temp becomes the holder, so the record lives until the holder's end; the absence test
+        // still runs before the member is read.  `LOFT_NO_UNWRAP_MEMBER_VIEW=1` keeps the copy.
+        if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
+            && bl.name == "ncr"
+            && let [Value::Set(tmp, rhs), _, tail] = bl.operators.as_slice()
+            && matches!(tail.unspan(), Value::Var(t) if t == tmp)
+            && let Value::Call(fd, _) = rhs.unspan()
+            && let Some(rec) = self.fresh_call_record(*fd)
+            && !crate::keys::unwrap_member_view_off()
+        {
+            let (pd, tmp) = (*pd, *tmp);
+            let mut pargs = pargs.clone();
+            let holder = self.vars.work_refs_p2(
+                &Type::Reference(rec, crate::data::Deps::none()),
+                &mut self.lexer,
+            );
+            self.vars.mark_inline_ref(holder);
+            crate::parser::collections::rename_var(&mut pargs[0], tmp, holder);
+            let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));
+            return Some((
+                v_block(vec![Value::Call(pd, pargs)], tp.clone(), "inline ref view"),
+                tp,
+            ));
+        }
         let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
             return None;
         };
-        let call_tp = self.data.def(*fd).returned().clone();
-        // A NULLABLE record (`-> S?`) keeps the copy: that lowering tests for absence before it
-        // reads the member, and a view would project out of a record that may not exist.
-        if matches!(call_tp, Type::Optional(_)) {
+        // A NULLABLE record (`-> S?`) read without `!` keeps the copy: that lowering tests for
+        // absence before it reads the member, and a view would project out of a record that may
+        // not exist.
+        if matches!(self.data.def(*fd).returned(), Type::Optional(_)) {
             return None;
         }
-        if self.data.def(*fd).name().starts_with("Op")
-            || !matches!(call_tp.base(), Type::Reference(_, rd) if rd.is_empty())
-        {
-            return None;
-        }
+        // A FRESH record (`fresh_call_record`): a returned local, delivered through the
+        // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
+        // out instead released the member twice.
+        let rec = self.fresh_call_record(*fd)?;
         let pd = *pd;
         let mut pargs = pargs.clone();
-        let holder = self.vars.work_refs(&call_tp, &mut self.lexer);
+        // The holder owns the fresh record, so it carries no deps; a pass-2-only site, so the
+        // pass-2 sequence (`work_refs_p2`, loft#848), and its name is an owner's, not a
+        // buffer's, so the bind adopts the store the callee minted
+        // (`binds_the_callees_minted_store`) instead of copying it out and back.
+        let holder = self.vars.work_refs_p2(
+            &Type::Reference(rec, crate::data::Deps::none()),
+            &mut self.lexer,
+        );
         self.vars.mark_inline_ref(holder);
         let call = std::mem::replace(&mut pargs[0], Value::Var(holder));
         let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));
@@ -112,6 +144,34 @@ impl Parser {
             ),
             tp,
         ))
+    }
+
+    /// The record a call to user function `fd` answers FRESH — present or absent (`-> S?`), its
+    /// deps naming no parameter, at most the callee's hidden return buffer, which a returned
+    /// local is delivered through: the caller's own store (`@FR-H-Elide`).  `None` for an
+    /// operator, a non-record answer, or one that borrows a parameter.
+    fn fresh_call_record(&self, fd: u32) -> Option<u32> {
+        let def = self.data.def(fd);
+        if def.name().starts_with("Op") {
+            return None;
+        }
+        // `LOFT_NO_BUFFER_MEMBER_VIEW=1` admits the literal tail's empty deps only.
+        let buffer = if crate::keys::buffer_member_view_off() {
+            None
+        } else {
+            def.hidden_return_buffer_attr()
+                .and_then(|a| u16::try_from(a).ok())
+        };
+        match def.returned().base() {
+            Type::Reference(rec, rd)
+                if rd
+                    .entries()
+                    .all(|e| matches!(e, crate::data::DepEntry::Attr(a) if Some(a) == buffer)) =>
+            {
+                Some(*rec)
+            }
+            _ => None,
+        }
     }
 
     /// Whether a DIRECT write (`nr = …` / `nr += …`) with operator `op` to binding
@@ -219,6 +279,17 @@ impl Parser {
         // `__tp_` local, and the promoted local is not marked an argument, so reporting
         // against it demotes "const parameter" to "const variable".
         let report = self.vars.const_report_var(nr);
+        // `@FR-Op-Const` (@C205) — the author wrote no `const`: the operator's operand is read-only.
+        if self.const_operands.contains(&(self.context, report)) {
+            let name = self.vars.name(report).to_string();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Cannot modify '{name}': an operator's operands are read-only — bind a copy \
+                 (`r = {name}`), write the copy and answer it"
+            );
+            return;
+        }
         diagnostic!(
             self.lexer,
             Level::Error,
@@ -1620,6 +1691,22 @@ impl Parser {
             types[0].peel_link(),
             Type::Reference(_, _) | Type::Enum(_, _, _)
         ) {
+            // `@FR-Op-Home` (@C206), `@FR-Op-Left` — a built-in on the left reaches the one
+            // definition the source of the right operand's type wrote for the pair; the right
+            // operand's type only says where to look, and nothing is commuted.
+            if matches!(
+                types[1].peel_link(),
+                Type::Reference(_, _) | Type::Enum(_, _, _)
+            ) {
+                let (l, r) = (
+                    Self::operand_unlinked(&types[0]),
+                    Self::operand_unlinked(&types[1]),
+                );
+                let d = self.data.builtin_left_operator(form, &l, &r);
+                if d != u32::MAX {
+                    return Some(d);
+                }
+            }
             return None;
         }
         let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();
@@ -1922,7 +2009,7 @@ impl Parser {
     }
 
     /// The `operator` form an arithmetic symbol backs, for the forms built so far.
-    fn arith_form(op: &str) -> Option<&'static str> {
+    pub(super) fn arith_form(op: &str) -> Option<&'static str> {
         match op {
             "+" => Some("plus"),
             "-" => Some("minus"),
@@ -2511,6 +2598,12 @@ impl Parser {
     /// The binary operator the next token is, and its level in `OPERATORS`, by one
     /// lookup on the token's text.  Matches exactly what `has_token` matches (a
     /// `LexItem::Token`, keywords included).
+    /// Is the next token a comparison (`==` … `<=>`, `OPERATORS`' level 3)?  A name read just
+    /// before one is that comparison's left operand, not the value of the whole expression.
+    pub(crate) fn next_is_comparison(&self) -> bool {
+        matches!(self.peek_binary_operator(), Some((3, _)))
+    }
+
     pub(crate) fn peek_binary_operator(&self) -> Option<(usize, &'static str)> {
         let crate::lexer::LexItem::Token(t) = &self.lexer.peek().has else {
             return None;
@@ -7514,8 +7607,17 @@ impl Parser {
             };
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
+            // `@FR-Op-Order` — the `Ordering` `<=>` answers is no type of its operands: a bare
+            // variant starting its right operand is read as its own enum's, and `@FR-Op-EnumNum`
+            // judges the pair (a variant of another enum is refused there, naming both).
+            let rhs_at = *self.lexer.peek_pos();
+            let outer_cmp =
+                (operator == "<=>").then(|| self.cmp_rhs_at.replace((rhs_at.line, rhs_at.pos)));
             let second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, rhs_precedence);
+            if let Some(o) = outer_cmp {
+                self.cmp_rhs_at = o;
+            }
             if let Some(e) = outer_expected {
                 self.expected = e;
             }

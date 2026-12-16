@@ -366,6 +366,17 @@ impl Parser {
         }
     }
 
+    /// The synthetic `__nullable<S>` an inline `S?` slot is stored as, when `tp` is one whose
+    /// payload struct is known; `None` for any other type, a program's struct-enum included.
+    fn inline_nullable_slot(&self, tp: &Type) -> Option<u32> {
+        match tp.peel_link() {
+            Type::Enum(d, true, _) if self.data.def(*d).name.starts_with("__nullable<") => {
+                self.nullable_payload_struct(*d).map(|_| *d)
+            }
+            _ => None,
+        }
+    }
+
     /// The enum a struct-enum value belongs to: the enum itself, or a variant's parent.
     /// The synthetic `__nullable<S>` is not one: it is the tagged spelling of a struct's
     /// absence, and a struct's `==` is the struct's.
@@ -390,19 +401,27 @@ impl Parser {
     /// that is deviation D-op-16, closed when `==` on a struct becomes content.
     ///
     /// An operand that runs code is evaluated ONCE into a temporary; any other is read in
-    /// place per field.  `None` when a field has no `==`, which leaves the comparison to the
-    /// caller's ordinary resolution.
+    /// place per field.  The temporary takes its operand's deps (`types`): an operand that
+    /// views another value's store (an inline `V?` slot read as its payload) makes a temporary
+    /// that borrows it and is not freed, and a fresh record from a call one that owns it.
+    /// `None` when a field has no `==`, which leaves the comparison to the caller's ordinary
+    /// resolution.
     pub(super) fn value_struct_eq(
         &mut self,
         d: u32,
         list: &[Value],
+        types: &[Type],
         negate: bool,
     ) -> Option<Value> {
         let mut stmts = Vec::new();
         let mut sides = Vec::new();
-        for v in list {
+        for (i, v) in list.iter().enumerate() {
             if self.ir_has_user_call(v) {
-                let tmp = self.create_unique("__veq", &Type::Reference(d, Deps::none()));
+                let held = match types.get(i) {
+                    Some(t) => Type::Reference(d, Deps::none()).with_deps_of(t),
+                    None => Type::Reference(d, Deps::none()),
+                };
+                let tmp = self.create_unique("__veq", &held);
                 self.vars.defined(tmp);
                 stmts.push(v_set(tmp, v.clone()));
                 sides.push(Value::Var(tmp));
@@ -564,6 +583,34 @@ impl Parser {
         list: &[Value],
         types: &[Type],
     ) -> Type {
+        // `@FR-E-Eq`, `@FR-L-Null-Tag` — an inline `S?` slot (a struct field, a vector element)
+        // is stored as the tagged `__nullable<S>`, and a struct's `==` is the struct's: the slot
+        // is read as the `S?` it spells (the payload, or null when absent) and compared by
+        // content.  A tagged slot is no integer, so its tag is never what `==` compares.  `null`
+        // on the other side keeps the slot's own presence test.
+        if matches!(op, "==" | "!=")
+            && list.len() == 2
+            && types.len() == 2
+            && !types.iter().any(|t| matches!(t, Type::Null))
+            && types.iter().any(|t| self.inline_nullable_slot(t).is_some())
+        {
+            let mut read = list.to_vec();
+            let mut read_tp = types.to_vec();
+            for i in 0..2 {
+                if let Some(syn) = self.inline_nullable_slot(&types[i]) {
+                    read[i] = self.emit_nullable_slot_read(syn, list[i].clone(), &types[i]);
+                    let s = self.nullable_payload_struct(syn).unwrap_or(u32::MAX);
+                    // The read's own type: the view, borrowing what the slot's owner holds.
+                    read_tp[i] = match &read[i] {
+                        Value::Block(b) => b.result.clone(),
+                        _ => Type::Optional(Box::new(
+                            Type::Reference(s, crate::data::Deps::none()).with_deps_of(&types[i]),
+                        )),
+                    };
+                }
+            }
+            return self.call_op_as(code, op, spelled, &read, &read_tp);
+        }
         // A first-pass UNARY op on an operand whose type is still UNRESOLVED — an
         // Unknown-rooted value, e.g. `x = f()` where `f`'s return type isn't linked
         // yet (a cross-package fn resolved only after this body's first pass) — must
@@ -822,7 +869,7 @@ impl Parser {
             if matches!(op, "==" | "!=")
                 && list.len() == 2
                 && let Some(d) = self.value_struct_operands(types)
-                && let Some(eq) = self.value_struct_eq(d, list, op == "!=")
+                && let Some(eq) = self.value_struct_eq(d, list, types, op == "!=")
             {
                 *code = eq;
                 return Type::Boolean;
@@ -982,6 +1029,16 @@ impl Parser {
         Type::Unknown(0)
     }
 
+    /// The source that declares `tp`'s type when that is a package other than the one being
+    /// parsed (a library's struct or enum); `None` for a type of this source.
+    fn foreign_operand_home(&self, tp: &Type) -> Option<u16> {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = tp.peel_link() else {
+            return None;
+        };
+        let home = self.data.def(self.data.method_family(*d)).source;
+        (home != self.data.source).then_some(home)
+    }
+
     /// The left operand is a type of the program's own — a struct or enum it declares, not a
     /// standard-library type nor a type variable's placeholder: the type a program can give an
     /// `operator` definition (`@FR-Op-Home`, `@FR-Op-Left`).
@@ -1003,10 +1060,39 @@ impl Parser {
         if !self.programs_own_left(types) {
             return String::new();
         }
-        let t = types[0].peel_link().source_name(&self.data);
-        let u = types
-            .get(1)
-            .map_or_else(|| t.clone(), |r| r.peel_link().source_name(&self.data));
+        // `@FR-Op-Order`, `@FR-Op-Left` — an order is the type's: `sort`, an `Ordered` bound and
+        // `<=>` on every pair need `operator compare` on the ENUM, which a variant on the left
+        // takes, where a `compare` on two variants orders that one pair.  So an order form's
+        // cure names a variant's enum (`Shape`, not `Circle`); any other form's names the
+        // operands as written, a variant's own definition being one a program can write.
+        let order = matches!((spelled, types.len()), ("<" | "<=" | ">" | ">=", 2));
+        let spell = |p: &Self, tp: &Type| {
+            let tp = tp.peel_link();
+            match p.variant_parent_enum(tp) {
+                Some(e) if order => e.source_name(&p.data),
+                _ => tp.source_name(&p.data),
+            }
+        };
+        let t = spell(self, &types[0]);
+        let u = types.get(1).map_or_else(|| t.clone(), |r| spell(self, r));
+        // `@FR-Op-Home` — a type another package declares takes operators only there: the cure
+        // is never a definition this program writes.  A definition the package keeps private
+        // is named, as the reason the form does not answer here.
+        if let Some(home) = self.foreign_operand_home(&types[0]) {
+            let lib = self.data.source_label(home);
+            let form = match (spelled, types.len()) {
+                ("<" | "<=" | ">" | ">=", 2) => Some("compare"),
+                ("-", 1) => Some("negate"),
+                (s, 2) => Self::arith_form(s.strip_suffix('=').unwrap_or(s)),
+                _ => None,
+            };
+            if let Some(f) = form
+                && self.data.find_op_method(home, f, &types[0]) != u32::MAX
+            {
+                return format!("; `{lib}`'s `operator {f}` on `{t}` is not `pub`");
+            }
+            return format!("; only `{lib}`, which declares `{t}`, can define it");
+        }
         match (spelled, types.len()) {
             ("<" | "<=" | ">" | ">=", 2) => {
                 format!("; declare `operator compare(self: {t}, other: {u}) -> Ordering`")

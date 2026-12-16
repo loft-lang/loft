@@ -123,6 +123,23 @@ on every type.
 `**` and the bit operators a type cannot define yet.  An interface names the same methods:
 `interface Ordered { operator compare(self: Self, other: Self) -> Ordering }`.
 
+An operator that answers a value leaves its operands as they were, as `+` does on a number:
+`compare`, `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate` and every `to_t` hold
+an operand of a struct, a vector or a collection read-only, and a write through one is refused
+where it is written.  To build the answer from an operand, bind it and write the bind, or
+write a literal over it — both are built in place when the result goes back into the operand,
+so `path += p` stays linear:
+
+```loft
+operator plus(self: Path, p: Point) -> Path { r = self; r.pts += [p]; r }
+operator plus(self: Path, p: Point) -> Path { Path { pts: self.pts + [p], n: self.n + 1 } }
+```
+
+A helper the operator hands an operand to declares that parameter `const` when it only reads
+it (`fn size(t: const Tree?) -> integer`), as for any `const` value.  A value struct, a number
+and a text are the operator's own values already, and may be written inside it.  `next`, `lit`, `hole_<kind>`, `copy` and `drop` change what they are called on, and
+are not held.
+
 Each form is one call of the LEFT operand's method, operands in the order they are written.
 A method declared with plain `fn` is an ordinary method, and the operator on that type is
 refused saying so; a function NAMED for an operator (`fn OpLt`, `fn OpAdd`) is ordinary too.
@@ -191,7 +208,10 @@ fn greet(name: text?) -> text {
 ```
 
 The test must be about one name (`v != null`, `if v`, or `v == null` on its failing side), and the
-proof lasts until the block ends or the name is assigned again.  The same tests also prove a divisor
+proof lasts until the block ends or the name is written: assigned, or handed to a `&` parameter,
+which may store anything there.  A loop body runs again, so a write anywhere in it ends, at the
+loop's head, a proof made before the loop.  A closure does not see the proof: inside it, write
+`v!`.  The same tests also prove a divisor
 non-zero, a square root's operand non-negative, and an index in bounds by contract
 (`assert(i < len(v))` before `v[i]`): a NEGATIVE index past the front still reads null
 (`(N-Index)`), so test `i >= 0` too when `i` can be negative.

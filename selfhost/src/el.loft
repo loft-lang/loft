@@ -623,7 +623,33 @@ pub struct El {
   pub unresolved_link_binds: vector<UnresolvedLinkBind> = [],
   pub minted_heads: vector<MintedHead> = [],
   pub dense_head_links: vector<DenseHeadLink> = [],
-  pub cursor_param_edges: vector<CursorBreakEdge> = []
+  pub cursor_param_edges: vector<CursorBreakEdge> = [],
+  // `Parser::writes_ahead` (`@FR-N-Guard`): the locals written by code that runs before code
+  // written ahead of it, by `"<function>:<node>"` of the construct — a loop's body, which runs
+  // again before its head, and an update's `..base`, which runs before its field values.
+  // Filled on pass 1, applied where the construct starts on pass 2.
+  pub writes_ahead: hash<WritesAhead[key]>,
+  // `Parser::loop_writes_open`: the loops open on pass 1, with the locals each body wrote so far.
+  pub loop_writes_open: vector<OpenLoop> = [],
+  // `Parser::proof_write_log`: the locals written while code is read out of its running order
+  // (`el_ex_proof::parse_as_at`), kept while `proof_log_on`.
+  pub proof_write_log: vector<integer> = [],
+  pub proof_log_on: boolean = false
+}
+
+// One construct's record in `El::writes_ahead`: its key and the locals it writes.
+pub struct WritesAhead {
+  pub key: text,
+  pub written: vector<integer> = []
+}
+
+// A loop open on pass 1 (`El::loop_writes_open`): its key, its function, and what its body wrote
+// so far.  Its own element type: shared with `WritesAhead` the two collections would be one
+// record set (`@FR-Col-Group`).
+pub struct OpenLoop {
+  pub key: text,
+  pub ctx: integer,
+  pub written: vector<integer> = []
 }
 
 pub struct DeferredPar {
@@ -1761,6 +1787,13 @@ pub fn set_returned(el: El, d: integer, tp: ir::TypeT) {
 // is registered and looked up under `#<form>` so the bare name stays free for user functions.
 pub fn is_operator_form_name(name: text) -> boolean {
   name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name == "drop" || name == "copy" || name == "lit" || name.starts_with("to_") || name.starts_with("hole_")
+}
+
+// `Data::operator_form_answers_value` (`@FR-Op-Const`, @C205): a form that backs an expression
+// answering a value, whose operator leaves its operands as they were.  `next`, `lit`,
+// `hole_<kind>`, `copy` and `drop` change their receiver by design and are not here.
+pub fn operator_form_answers_value(name: text) -> boolean {
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name.starts_with("to_")
 }
 
 pub fn op_key(form: text) -> text {

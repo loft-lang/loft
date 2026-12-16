@@ -716,7 +716,7 @@ fn rpc_debugs_a_program_using_a_library_with_a_tuple_parameter() {
     let out = String::from_utf8(out).expect("utf8");
     let _ = fa::remove_dir_all(&lib_root);
     assert!(
-        out.contains(r#""event":"stopped""#) && out.contains("Bag_weight"),
+        out.contains(r#""event":"stopped""#) && out.contains("Bag.weight"),
         "stops inside the library: {out}"
     );
     assert!(out.contains("w 10 6"), "runs to the end: {out}");

@@ -25,6 +25,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_ex_proof;
 use el_ex_call;
 use el_ex_format;
 use el_ex_null;
@@ -450,7 +451,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // are read; the walk binds its vector once, into `_vector_N` (`WalkRewrite::Held`).
   walk_active = vec >= 0 && el_walk_replace::begin(e, vars, orig_x_code);
   fc = el_ex_for::loop_filter(e, vars, filter);
-  b = el_ex_assign::parse_block(e, vars, body, "for", ir::TyVoid);
+  b = el_ex_proof::loop_body(e, vars, body);
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::held(vec, el_types::peel_link(in_type)));
   heads: vector<ir::Node> = if destructure && !e.first_pass { destructure_head(e, lv, members, bound) } else { [] };
   b = head_or_filter(b, heads, fc != null);
@@ -637,7 +638,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   saved_clv = len(vars.cursor_loop_vars);
   vars.cursor_loop_vars += [lv];
   vars.cursor_loop_gens += [g];
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_proof::loop_body(e, vars, h.body);
   vars.cursor_loop_vars = vars.cursor_loop_vars[..saved_clv];
   vars.cursor_loop_gens = vars.cursor_loop_gens[..saved_clv];
   cnt = el_vars::pop_loop(vars);
@@ -719,7 +720,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   vars.active_loops += [lv];
   vars.active_values += [x.code];
   el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_proof::loop_body(e, vars, h.body);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   if e.first_pass {
@@ -1840,7 +1841,7 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   } else {
     el_ex_iter_attr::push_last_err(vars, lv, false, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
   }
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_proof::loop_body(e, vars, h.body);
   step_v = if e.first_pass {
     -1
   } else {
@@ -2693,7 +2694,7 @@ pub fn text_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
   t_lim_last = if sliced { ir::NdVar { n: end_v } } else { el::cl(e, "OpSizeText", [ir::NdVar { n: tv }]) };
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [t_lim_last, ir::NdVar { n: pos }]));
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_proof::loop_body(e, vars, h.body);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   if e.first_pass {
@@ -2890,7 +2891,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   } else {
     el_ex_iter_attr::push_last_err(vars, lv, false, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
   }
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_proof::loop_body(e, vars, h.body);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   if e.first_pass {

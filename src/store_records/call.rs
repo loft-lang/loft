@@ -542,11 +542,19 @@ impl Run<'_> {
         // live", and a loop join leaves a store only maybe live, so the check reads correct
         // loops as two drops (92 over the corpus).  A ratchet, not a gate, until it is path-
         // sensitive (STORE_RECORDS.md § Open work).
+        // On by default where both hooks run through one variable in one pass of the loop around
+        // them (`hooked_this_pass`): no join of a later pass carries the first one in, and no
+        // second name of the store guards one hook on the other.
+        // `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns that off.
+        let in_pass =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_PASS").is_some());
+        let opt_in = crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some());
         if unless.is_none()
-            && crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some())
-            && let Some(k) = Self::stores_of(&Self::pts(st, v))
-                .into_iter()
-                .find(|k| info_of(st, *k).has(LIVE) && st.dropped_must.contains(k))
+            && let Some(k) = Self::stores_of(&Self::pts(st, v)).into_iter().find(|k| {
+                info_of(st, *k).has(LIVE)
+                    && ((opt_in && st.dropped_must.contains(k))
+                        || (in_pass && st.hooked_this_pass.contains(&(*k, v))))
+            })
         {
             let name = self.var_name(v);
             let at = self.sites[k.site as usize].line;
@@ -582,6 +590,7 @@ impl Run<'_> {
                 st.dropped.insert(k);
                 if !displaced {
                     st.dropped_must.insert(k);
+                    st.hooked_this_pass.insert((k, v));
                 }
             }
         }
@@ -603,6 +612,42 @@ impl Run<'_> {
                 self.data.def(d).name()
             ),
         );
+    }
+
+    /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or out of
+    /// a block whose value is `w` (`OpGetField({#ncr w = mk(); …; w}, …)`, a `!`-unwrapped call),
+    /// or `None` for any other source (a whole value, a tuple member), whose copy moves its lease.
+    fn member_copy_source(&self, src: &Value) -> Option<u16> {
+        let Value::Call(g, gargs) = src.unspan() else {
+            return None;
+        };
+        if *g != self.ops.get_field {
+            return None;
+        }
+        let mut base = gargs.first()?;
+        while let Value::Block(bl) = base.unspan() {
+            base = bl.operators.last()?;
+        }
+        match base.unspan() {
+            Value::Var(w) => Some(*w),
+            _ => None,
+        }
+    }
+
+    /// Does a copy into `dst` make a second structure whose release runs the hook again: its
+    /// type owns a droppable, has a release function, and declares no `OpCopy` to give the copy
+    /// a lease of its own.  `LOFT_RECORDS_NO_LEASE=1` turns it off with the other lease checks.
+    fn copy_shares_a_lease(&self, dst: u16) -> bool {
+        let tp = self.data.def(self.d_nr).variables.tp(dst).clone();
+        let Some(def) = tp.heap_def_nr() else {
+            return false;
+        };
+        super::lease_on()
+            && self.data.any_drop_hook()
+            && self.data.type_owns_droppable_anywhere(&tp)
+            && self.data.drop_cascade_nr(def) != u32::MAX
+            && crate::lease::copy_cascade_nr(self.data, def) == u32::MAX
+            && crate::lease::copy_hook_nr(self.data, def) == u32::MAX
     }
 
     /// `@FR-H-Drop`: a record whose type owns a droppable is released with its hook — the hook
@@ -707,6 +752,16 @@ impl Run<'_> {
                 st.dropped.insert(k);
             }
         }
+        // A cleared collection holds nothing a hook releases: a hook after the clear finds it
+        // empty, so the per-pass record starts over for its store (`OpClearVector(w)` after
+        // `w`'s cascade, before its scope end).
+        if self.data.def(d).name() == "OpClearVector"
+            && let Some(x) = args.first()
+        {
+            for k in Self::stores_of(&Self::copy_source_pts(&st, x)) {
+                st.hooked_this_pass.retain(|(h, _)| *h != k);
+            }
+        }
         if d == ops.copy_record
             && let Some(src) = args.first()
         {
@@ -726,6 +781,7 @@ impl Run<'_> {
                 for k in Self::stores_of(&Self::pts(&st, dst)) {
                     st.dropped.remove(&k);
                     st.dropped_must.remove(&k);
+                    st.hooked_this_pass.retain(|(h, _)| *h != k);
                     st.dropped_unless.retain(|(d, _)| *d != k);
                     st.lease_copied.remove(&k);
                     if let Some(c) = carried {
@@ -959,6 +1015,7 @@ impl Run<'_> {
             for k in Self::stores_of(&kept) {
                 st.dropped.remove(&k);
                 st.dropped_must.remove(&k);
+                st.hooked_this_pass.retain(|(h, _)| *h != k);
                 st.dropped_unless.retain(|(d, _)| *d != k);
                 st.lease_copied.remove(&k);
                 st.tagged.remove(&k);
@@ -1372,6 +1429,21 @@ impl Run<'_> {
                         &mut ended_here,
                     );
                 }
+            }
+        }
+        // A MEMBER copied out (`OpCopyRecord(OpGetField(w, …), dst)`) leaves its record whole: `w`'s
+        // cascade still releases the member, so a copy of a type that owns a droppable and declares
+        // no `OpCopy` takes `w`'s lease beside it, and a hook run on `w` after is the second drop
+        // of one value (`@FR-H-Lease`, the copy a read through a member of a call result once
+        // made).  Read once the arguments ran: a `!`-unwrapped call binds `w` inside the source.
+        if d == ops.copy_record
+            && let Some(src) = args.first()
+            && let Some(dst) = Self::first_var(args, 1)
+            && let Some(w) = self.member_copy_source(src)
+            && self.copy_shares_a_lease(dst)
+        {
+            for k in Self::stores_of(&Self::pts(&s, w)) {
+                s.lease_copied.insert(k, dst);
             }
         }
         // A copy's source computed by its argument (a literal built in a work reference and
@@ -2292,6 +2364,7 @@ impl Run<'_> {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);
                 s.dropped_must.remove(&k);
+                s.hooked_this_pass.retain(|(h, _)| *h != k);
                 s.dropped_unless.retain(|(x, _)| *x != k);
             }
         }

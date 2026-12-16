@@ -150,7 +150,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     // `new_record` on the first pass, before the struct has its layout, takes the element's
     // vector store type through `vector_of` — the order the schema numbers it in.
     ain = el_types::adopted(e, inner);
-    avin = if el_ex_deliver::variant_parent(e, ain) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, ain), is_ref: true, dep: [] } } else { ain };
+    avin = if el_types::variant_parent(e, ain) >= 0 { ir::TyEnum { n: el_types::variant_parent(e, ain), is_ref: true, dep: [] } } else { ain };
     el_ex_literal::vector_of(e, avin);
   }
   ird = match el_types::adopted(e, inner) {
@@ -547,7 +547,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
   // A keyed field's items are made with the element's vector type as their known type
   // (`build_vector_list`'s `vector_of`), which registers it once the layout exists.
   if keyed && !e.first_pass && len(items) > 0 {
-    vin = if el_ex_deliver::variant_parent(e, inner) >= 0 { ir::TyEnum { n: el_ex_deliver::variant_parent(e, inner), is_ref: true, dep: [] } } else { inner };
+    vin = if el_types::variant_parent(e, inner) >= 0 { ir::TyEnum { n: el_types::variant_parent(e, inner), is_ref: true, dep: [] } } else { inner };
     el_ex_literal::vector_of(e, vin);
   }
   out

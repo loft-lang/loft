@@ -104,8 +104,8 @@ fn loft_test_reports_a_compile_error_instead_of_a_scope_panic() {
 /// but wrote no `error:` line, which is where the runner reads a native test's reason from,
 /// so `--native` reported `native run failed (exit 1)`.  Axes: the code (positive, zero,
 /// negative), where the exit fires (the test itself, a function it calls), and a passing
-/// test beside them that must still pass.  No formal rule names `exit` yet: @PLN236's
-/// candidate C1, written in its P6 pass, owes it.
+/// test beside them that must still pass.  Rule: `formal/calls.md` `(F-Exit)`, its test-runner
+/// clause (`@FR-F-Exit`).
 /// @falsified-at: 7a8fcc3863 — by hand on that build: `--native` named every exit
 /// `native run failed (exit 1)`; the interpreter named them as below.
 #[test]
@@ -155,6 +155,111 @@ fn an_exit_in_a_test_names_its_code_on_both_backends() {
             all.contains("(4 failed, 1 passed)"),
             "({leg:?}) the run goes on past each exit: {all}"
         );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `formal/calls.md` `(F-Exit)` (`@FR-F-Exit`, @C208): `exit(n)` ends the program at the call, on
+/// both backends — what was written is out in order (a partial line, 20,000 file writes), the
+/// status is `n` modulo 256, and no program code runs after it: no statement and no
+/// `operator drop`, from any depth (a callee in a loop, a closure, a generator's body, a `par`
+/// worker, a release hook itself) and under `--production`, which demotes `assert` but not
+/// `exit`.  The last cell is the control: the same hooks run on a normal end, so a cell that
+/// finds no `drop` line is measuring something.  Every expected value is counted by hand.
+/// @falsified-at: b02ff7fc43 — by hand with `tests/falsified/an-exit-ends-the-test-where-it-is-called.patch`
+/// (exit returns): the interpreter's `flush` cell answered status 0 and `line-a\npartial-bnever\n`.
+#[test]
+fn an_exit_ends_the_program_where_it_is_called_on_both_backends() {
+    const HOOK: &str = "struct R { tag: text }\n\
+                        operator drop(self: R) { println(\"drop {self.tag}\"); }\n";
+    let dir = std::env::temp_dir().join(format!("loft_exit_ends_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("written.txt");
+    let file_src = format!(
+        "fn main() {{ f = file(\"{}\"); for i in 0..20000 {{ _ = f.write(\"line {{i}}\\n\"); }} exit(3); }}\n",
+        file.display()
+    );
+    let hooked = |body: &str| format!("{HOOK}{body}");
+    // (name, extra flag, program, status, stdout)
+    let cells: Vec<(&str, Option<&str>, String, i32, &str)> = vec![
+        ("flush", None,
+         "fn main() { println(\"line-a\"); print(\"partial-b\"); exit(3); println(\"never\"); }\n".into(),
+         3, "line-a\npartial-b"),
+        ("hooks at every depth", None,
+         hooked("fn inner(n: integer) { q = R { tag: \"inner\" }; if n > 2 { exit(5); } println(\"q {q.tag}\"); }\n\
+                 fn main() { r = R { tag: \"outer\" }; for i in 0..5 { inner(i); } println(\"after {r.tag}\"); }\n"),
+         5, "q inner\ndrop inner\nq inner\ndrop inner\nq inner\ndrop inner\n"),
+        ("a wide status", None, "fn main() { println(\"w\"); exit(300); }\n".into(), 44, "w\n"),
+        ("a negative status", None, "fn main() { exit(-1); }\n".into(), 255, ""),
+        ("narrowing", None,
+         "fn find(v: vector<integer>, x: integer) -> integer? { for e in v { if e == x { return e; } } null }\n\
+          fn main() { v = [10, 20, 30]; a = find(v, 20) ?? exit(2); println(\"a+1={a + 1}\"); \
+          b = find(v, 99) ?? exit(7); println(\"never {b}\"); }\n".into(),
+         7, "a+1=21\n"),
+        ("a par worker", None,
+         "fn work(x: integer) -> integer { if x == 3 { exit(8); } x * 10 }\n\
+          fn main() { v = [1, 2, 3, 4, 5, 6]; t = 0; for a in v par(b = work(a), 2) { t += b; } println(\"t {t}\"); }\n".into(),
+         8, ""),
+        ("a generator", None,
+         "fn gen(n: integer) -> iterator<integer> { for i in 0..n { if i == 2 { exit(9); } yield i; } }\n\
+          fn main() { for x in gen(5) { println(\"got {x}\"); } println(\"never\"); }\n".into(),
+         9, "got 0\ngot 1\n"),
+        ("a closure", None,
+         "fn main() { k = 11; f = fn(x: integer) -> integer { if x > 1 { exit(k); } x }; \
+          println(\"f0 {f(0)}\"); println(\"f5 {f(5)}\"); }\n".into(),
+         11, "f0 0\n"),
+        ("inside a hook", None,
+         "struct R { tag: text }\n\
+          operator drop(self: R) { println(\"drop {self.tag}\"); if self.tag == \"a\" { exit(19); } }\n\
+          fn main() { a = R { tag: \"a\" }; b = R { tag: \"b\" }; println(\"end {a.tag}{b.tag}\"); }\n".into(),
+         19, "end ab\ndrop b\ndrop a\n"),
+        ("files", None, file_src, 3, ""),
+        ("production", Some("--production"),
+         hooked("fn main() { r = R { tag: \"r1\" }; println(\"before {r.tag}\"); exit(4); }\n"),
+         4, "before r1\n"),
+        ("control: a normal end runs the hooks", None,
+         hooked("fn inner() { q = R { tag: \"inner\" }; println(\"q {q.tag}\"); }\n\
+                 fn main() { r = R { tag: \"outer\" }; inner(); println(\"end {r.tag}\"); }\n"),
+         0, "q inner\ndrop inner\nend outer\ndrop outer\n"),
+    ];
+    let path = dir.join("p.loft");
+    for backend in ["--interpret", "--native"] {
+        for (name, flag, src, status, stdout) in &cells {
+            fa::write(&path, src).expect("write program");
+            let _ = fa::remove_file(&file);
+            let mut cmd = loft::platform::process::harness_command(loft_bin());
+            if let Some(f) = flag {
+                cmd.arg(f);
+            }
+            let out = cmd
+                .arg(backend)
+                .arg(&path)
+                .env("LOFT_TIMEOUT", "120")
+                .env("LOFT_NO_CACHE", "1")
+                .current_dir(workspace_root())
+                .output()
+                .expect("failed to invoke loft binary");
+            let got = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(
+                (out.status.code(), got.as_ref()),
+                (Some(*status), *stdout),
+                "[{backend}] `{name}`: status and output\nstderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if *name == "files" {
+                let text = fa::read_to_string(&file).expect("the file written before exit");
+                assert_eq!(
+                    text.lines().count(),
+                    20000,
+                    "[{backend}] every write is on disk"
+                );
+                assert_eq!(
+                    text.lines().last(),
+                    Some("line 19999"),
+                    "[{backend}] in order"
+                );
+            }
+        }
     }
     let _ = fa::remove_dir_all(&dir);
 }

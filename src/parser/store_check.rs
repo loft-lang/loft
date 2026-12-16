@@ -921,11 +921,17 @@ impl Parser {
             let def = self.data.def(*d);
             if matches!(def.def_type, crate::data::DefType::Function) && !def.name.starts_with("Op")
             {
+                // `@FR-Op-Name` — an operator is named by the form the program wrote (`x as
+                // Money`), never by its key (`#to_money`).
+                let name = def.original_name();
+                let shown = name
+                    .strip_prefix('#')
+                    .and_then(|form| self.operator_form_written(form, Some(*d)))
+                    .unwrap_or(name);
                 return Some(format!(
-                    "`{}` may answer null: decide what that means here — `!` when it cannot be \
-                     null at this call, a guard or `match` when it can, `?? <value>` for a \
+                    "`{shown}` may answer null: decide what that means here — `!` when it cannot \
+                     be null at this call, a guard or `match` when it can, `?? <value>` for a \
                      fallback{declare}",
-                    def.original_name()
                 ));
             }
         }

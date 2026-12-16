@@ -26,7 +26,8 @@ Decided 2026-04-17 — [record](DESIGN_DECISIONS-history.md#c62--no-type-annotat
 
 **Decision.** A `fn` definition inside a function or block is refused (`'fn' definitions must be
 at file scope, not inside a function or block`); a local helper is a lambda,
-`let helper = fn(x: integer) -> integer { x * 2 };`.  **Why.** A nested `fn` either captures
+`let helper = fn(x: integer) -> integer { x * 2 };`.  An `operator` is a method of its type and
+is refused the same way.  **Why.** A nested `fn` either captures
 (closures under a second syntax) or does not (surprising against every mainstream language);
 both are sugar with no capability closures lack.
 
@@ -625,3 +626,45 @@ Decided 2026-12-07 (owner, @PLN236 P5-R2) — [record](plans/236-feature-crossin
 **Guard:** `loft-suite/rules/operators/Op-EnumNum/a-plain-enum-is-ordered-by-its-declaration.loft`,
 `…/a-plain-enums-own-compare-is-refused.loft`,
 `…/a-plain-enum-compared-with-another-type-is-refused.loft`.
+
+## C205 — An operator that answers a value holds its operands read-only
+
+**Decision.** `compare`, `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate` and every
+`to_t` hold an operand that shares the caller's store (a struct that is not a value struct, a
+vector, a keyed collection) read-only: a write through it is refused where it is written,
+naming the cure, a bind of the operand written and answered.  A value struct, a scalar and a
+text operand are the operator's own values and stay writable.  `next`, `lit`, `hole_<kind>` and
+the `copy` and `drop` hooks change their receiver by design and are not held.  **Why.** `a + b`
+that changes `a` leaves `c = b + 1; d = b + 2` with `b` holding both, and the same body text
+would write the caller in an `fn` and the operator's own copy under a value-operand rule; the
+refusal gives the text one meaning.  The pure forms cost nothing: a bind of the operand and a
+literal extending its field are built in the result, in place at `x = x + v` (`(R-Rebind)`).
+
+**Revisit when.** A program needs an operator that both answers a value and changes an operand
+— an accumulator the rebind cannot build in place.
+Decided 2026-12-09 (owner, @PLN236 P5-R3) — [record](plans/236-feature-crossings/p5-user-operators.md#an-operators-operands-p5-q2).
+**Catalogue:** @F124 (operators) · `formal/operators.md` `(Op-Const)`.
+**Guard:** `loft-suite/rules/operators/Op-Const/an-operator-that-writes-its-operand-is-refused.loft`,
+`…/an-operator-that-writes-its-other-operand-is-refused.loft`,
+`…/an-operator-answers-without-changing-its-operands.loft`.
+
+## C206 — A number on the left of an operator is written by the type on its right
+
+**Decision.** A two-operand operator form (`compare`, `plus`, `minus`, `times`, `divided_by`,
+`remainder`) may be defined with a built-in `self` — a number, a boolean, a character or a text
+— when its other operand is a struct or enum declared in the same source:
+`operator times(self: float, v: V2) -> V2` is what `2.0 * v` calls.  Nothing is commuted
+(`10.0 - v` is a definition of its own), the right operand's type is asked only for where the
+one definition lives, and a text's `+`, which already appends any value, takes none.
+**Why.** `(Op-Home)` keeps one definition per pair: only the source that owns the right
+operand's type can write it, and the stdlib names no type of a program, the same reason
+`(Op-Conv)` lets a conversion INTO a type of this source take a foreign `self`.  It is the
+shape Rust, C++, C#, Kotlin and Swift take, and every form it admits was refused before.
+
+**Revisit when.** A program wants the pair for a type another library owns, or a stdlib type on
+the right.
+Decided 2026-12-09 (owner, @PLN236 P5-F1, "C25: B") — [record](plans/236-feature-crossings/p5-user-operators.md#a-number-on-the-left-p5-f1).
+**Catalogue:** @F124 (operators) · `formal/operators.md` `(Op-Home)`.
+**Guard:** `loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`,
+`…/a-number-on-the-left-of-another-packages-type-is-refused.loft`.
+

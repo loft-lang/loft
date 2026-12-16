@@ -1871,6 +1871,7 @@ fn native_ymd_days_ago_dest(_nh: integer, stk: integer, sp0: integer, io: vector
   sp0 - 24
 }
 
+// exit(code) (`@FR-F-Exit`, @C208): the run ends at the call, with the code's low byte.
 fn native_exit(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
   crt::exit_at(get(stk, sp0 - 8) ?? 0);
   sp0 - 8

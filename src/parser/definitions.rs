@@ -505,6 +505,21 @@ impl Parser {
             .first()
             .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
         let enum_tp = Type::Enum(e_nr, true, crate::data::Deps::none());
+        // `@FR-Const-Value` (C124) — a dispatcher's parameter is `const` exactly when every
+        // variant's implementation declares it so: the dispatcher hands what it is given to
+        // one of them, so it may take a `const` value only where each of them may.
+        let all_const = |data: &crate::data::Data, param: Option<&str>| {
+            nrs.iter().all(|&nr| {
+                let attrs = data.def(nr as u32).attributes();
+                match param {
+                    None => attrs.first().is_some_and(|a| a.value_const),
+                    Some(n) => attrs
+                        .iter()
+                        .skip(1)
+                        .any(|a| !a.hidden && a.name == n && a.value_const),
+                }
+            })
+        };
         let mut args = Vec::new();
         args.push(Argument {
             name: "self".to_string(),
@@ -514,7 +529,7 @@ impl Parser {
                 enum_tp
             },
             default: Value::Null,
-            constant: false,
+            constant: all_const(&self.data, None),
             // Synthesized receiver — no `&` / `const` token in any source file to point at.
             ref_pos: (0, 0),
             const_pos: (0, 0),
@@ -525,7 +540,7 @@ impl Parser {
                 name: a.name.clone(),
                 typedef: a.typedef.clone(),
                 default: a.value.clone(),
-                constant: false,
+                constant: all_const(&self.data, Some(&a.name)),
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
                 name_made: a.name_made,
@@ -2569,17 +2584,39 @@ impl Parser {
             self.default
                 || !crate::file_access::is_stdlib_source(self.data.def(*d).position().file.as_str())
         });
+        // `@FR-Op-Home` (@C206) — a built-in `self` where the other operand is a type of this
+        // source: only this source can write the pair, and nothing is commuted.
+        if own.is_none()
+            && let Some(right) = self.data.builtin_left_operand(
+                fn_name,
+                &visible.iter().map(|a| &a.typedef).collect::<Vec<_>>(),
+            )
+        {
+            self.check_operator_shape(fn_name, symbol, visible.len(), result, right);
+            return;
+        }
         let Some(own) = own else {
             diagnostic!(
                 self.lexer,
                 Level::Error,
                 "`operator {fn_name}` defines `{symbol}` for a type of its own package, and \
-                 `{}` is not one; a built-in type already has its {}",
+                 `{}` is not one; a built-in type already has its {}{}",
                 first.typedef.source_name(&self.data),
                 if fn_name == "compare" {
                     "order"
                 } else {
                     "arithmetic"
+                },
+                // `@FR-Op-Home` (@C206) — the one built-in `self` a definition may take.
+                if visible.len() == 2 && fn_name != "negate" {
+                    if fn_name == "plus" && matches!(first.typedef.base(), Type::Text(_)) {
+                        ", and a text's `+` appends any value"
+                    } else {
+                        "; a built-in `self` takes a definition only where the other operand is \
+                         a struct or enum of this package"
+                    }
+                } else {
+                    ""
                 }
             );
             return;
@@ -2952,8 +2989,8 @@ impl Parser {
     }
 
     /// `@FR-Op-Shape` for the forms a single value reaches: `next(self) -> E?` drives `for e
-    /// in x`, and `to_text(self) -> text` or `to_text(self, spec: text) -> text` drives
-    /// `"{x}"` and `"{x:spec}"`.
+    /// in x`, and `to_text(self) -> text`, `to_text(self, spec: text) -> text` or
+    /// `to_text(self, spec: text, width: integer) -> text` drives `"{x}"` and `"{x:spec}"`.
     fn check_unary_operator_shape(
         &mut self,
         fn_name: &str,
@@ -2969,17 +3006,48 @@ impl Parser {
                 && !matches!(result.base(), Type::Void)
                 && !(matches!(result, Type::Boolean))
         } else {
+            // `@FR-F-Spec` — `(self)`, `(self, spec: text)`, or `(self, spec: text, width:
+            // integer)`, which also receives the hole's width.
             matches!(result.base(), Type::Text(_))
                 && (visible.len() == 1
-                    || (visible.len() == 2 && matches!(visible[1].typedef.base(), Type::Text(_))))
+                    || (visible.len() >= 2
+                        && visible.len() <= 3
+                        && matches!(visible[1].typedef.base(), Type::Text(_))
+                        && (visible.len() == 2
+                            || matches!(visible[2].typedef.base(), Type::Integer(_)))))
         };
+        // `@FR-F-Spec-One` — a type has ONE `operator to_text`, and its shape decides what a
+        // hole hands it.  Two shapes made the first one written win: every spec was refused
+        // where the second asked for it.  Reported at each definition after the first.
+        if ok
+            && fn_name == "to_text"
+            && let Type::Reference(d, _) | Type::Enum(d, _, _) = visible[0].typedef.base()
+        {
+            // The type's key names the first definition; a later one is stored apart.
+            let first = self.data.def_nr(&self.data.method_key(
+                *d,
+                &crate::data::Data::op_key("to_text"),
+                1,
+            ));
+            if first != u32::MAX && first != self.context && self.data.def(first).operator_form() {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{}` already has an `operator to_text`: a type has one, and its shape \
+                     decides what a hole hands it — `(self)` nothing, `(self, spec: text)` the \
+                     spec, `(self, spec: text, width: integer)` the spec and the width",
+                    self.data.def(*d).name()
+                );
+            }
+        }
         if !ok {
             let want = if fn_name == "next" {
                 "`operator next(self: T) -> E?`, answering null when the walk is done — a \
                  cursor that advances and answers whether it did is a plain `fn next`"
             } else {
-                "`operator to_text(self: T) -> text`, or `operator to_text(self: T, spec: text) \
-                 -> text` for `\"{x:spec}\"`"
+                "`operator to_text(self: T) -> text`, `operator to_text(self: T, spec: text) \
+                 -> text` for `\"{x:spec}\"`, or `operator to_text(self: T, spec: text, width: \
+                 integer) -> text` to receive the hole's width too"
             };
             diagnostic!(
                 self.lexer,
@@ -3324,6 +3392,16 @@ impl Parser {
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
+    /// `@FR-Op-Const` (@C205, @PLN236 P5-R3) — is `a` an operand an `operator` holds read-only?  Every
+    /// operand of a form that answers a value ([`crate::data::Data::operator_form_answers_value`])
+    /// whose write would reach the caller's value (`@FR-F-ParamHeap`: a struct that is not a
+    /// value struct, a vector, a keyed collection).  A value struct, a scalar and a text are the
+    /// operator's own values already, so a write to one changes nothing the caller holds and
+    /// stays admitted.
+    fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
+        is_operator && self.data.holds_operand_const(written, &a.name, &a.typedef)
+    }
+
     // @F16 — functions & declarations (pub, parameters, return)
     pub(crate) fn parse_function(&mut self) -> bool {
         let fn_at = *self.lexer.peek_pos();
@@ -3410,6 +3488,7 @@ impl Parser {
         let wide_binding = self.default && self.data.width32() && self.body_less_ahead();
         self.machine_types = wide_binding;
         let mut arguments = Vec::new();
+        let mut implicit_const: Vec<u16> = Vec::new();
         if self.lexer.token("(") {
             // register the type variable as a struct so parse_type
             // resolves it to Reference(d, []).  The definition is never
@@ -3446,6 +3525,16 @@ impl Parser {
                 return true;
             }
             self.lexer.token(")");
+            // `@FR-Op-Const` (@C205) — an operand the operator holds read-only IS a `const`
+            // parameter: the body's writes and every hand-off of it read that one flag, so the
+            // operand may go on to another operator's operand or a `const` parameter, and a
+            // caller may hand the operator a `const` value.
+            for (a_nr, a) in arguments.iter_mut().enumerate() {
+                if !a.constant && self.const_operand(is_operator, &as_written, a) {
+                    a.constant = true;
+                    implicit_const.push(a_nr as u16);
+                }
+            }
         }
         // The entry point takes nothing, or the invocation arguments as one `vector<text>`.
         //
@@ -3992,6 +4081,9 @@ impl Parser {
                     if a.constant {
                         self.vars.set_value_const(a_nr as u16);
                     }
+                    if implicit_const.contains(&(a_nr as u16)) {
+                        self.const_operands.insert((self.context, a_nr as u16));
+                    }
                 }
             }
             // @PLN187 — a parameter declared with an alias abstract here holds that alias.
@@ -4049,76 +4141,8 @@ impl Parser {
                     self.vars.mark_used(v);
                 }
             }
-            // `@FR-F-ParamTuple` — a by-value tuple parameter with a heap member is the callee's
-            // own value: it takes an owned shadow (`__tp_<name>`) from the start of PASS 1, so
-            // both passes parse the body against the same local and agree on the signature
-            // its returns imply.  Seeded at entry: a copy, or the parameter itself where the
-            // finished body only reads (`passes::MemberWalk::only_read`).
-            // `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter the caller's tuple.
-            // `@FR-F-ParamValue` (@C198) — a plain value-struct parameter, `self` included, takes
-            // the same shadow, seeded with a copy (`value_param_seed`): a local from the start, so
-            // a closure that captures it, a whole write and its release are a local's.
-            if self.first_pass
-                && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
-            {
-                for v in 0..self.vars.count() {
-                    if self.vars.is_argument(v)
-                        && !self.vars.label(v).starts_with("__")
-                        && !matches!(self.vars.tp(v), Type::RefVar(_))
-                        && (Self::tuple_carries_heap(self.vars.tp(v))
-                            || self.is_value_param(self.vars.tp(v)))
-                    {
-                        let name = self.vars.name(v).to_string();
-                        let tp = self.vars.tp(v).clone();
-                        let shadow = self.vars.add_variable(
-                            VarName::made(&format!("__tp_{name}")),
-                            &tp,
-                            &mut self.lexer,
-                        );
-                        self.vars.set_promoted_from(shadow, v);
-                        if self.vars.is_value_const(v) {
-                            self.vars.set_value_const(shadow);
-                        }
-                        if self.vars.is_const_binding(v) {
-                            self.vars.set_const_binding(shadow);
-                        }
-                        self.vars.remap_name(
-                            crate::variables::VarName::new(&name, self.vars.name_kind(v)),
-                            shadow,
-                        );
-                        self.vars.defined(shadow);
-                    }
-                }
-            }
-            // re-apply name remaps for promoted text arguments in second pass.
+            self.shadow_by_value_params();
             if !self.first_pass {
-                self.tuple_param_seeds.clear();
-                for (shadow, original) in self.vars.promoted_text_args() {
-                    let orig_name = self.vars.name(original).to_string();
-                    self.vars.remap_name(
-                        crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
-                        shadow,
-                    );
-                    // `@FR-F-ParamTuple` — a tuple shadow with a heap member is seeded with the
-                    // whole-tuple bind's copy, and takes that copy's type BEFORE the body is
-                    // read, as a user's `u = t` would: the members then name the frame-local
-                    // backings that own them, and nothing frees them twice.
-                    if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
-                        && Self::tuple_carries_heap(self.vars.tp(original))
-                    {
-                        let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
-                        self.vars.set_type(shadow, owned);
-                        self.tuple_param_seeds.push((shadow, seed));
-                    }
-                    // The shadow is seeded from the parameter at function entry (the
-                    // preamble in `expressions.rs`), so it holds a value from the first
-                    // statement on.  Without this a read BEFORE the promoting write — the
-                    // condition of the `if` whose arm writes the parameter — found the
-                    // shadow undefined and reported `Unknown variable '__tp_<name>'`.
-                    self.vars.defined(shadow);
-                    // Mark original as used so test_used doesn't warn.
-                    self.vars.mark_used(original);
-                }
                 // Plan-22 phase 02d-iii.e — ACTIVATE the type
                 // flip.  After this point, every mutated-scalar-
                 // capture local in this function carries
@@ -4746,6 +4770,59 @@ impl Parser {
                 "`{hook}` takes only `self` — the compiler calls it, so a second argument \
                  has nowhere to come from"
             );
+        }
+        self.refuse_value_struct_drop_without_copy(at);
+    }
+
+    /// `@FR-H-Drop-Value` (@C207) — a value struct that declares `operator drop` declares
+    /// `operator copy` too.  A value struct is copied where a struct is viewed (a parameter,
+    /// `self`, an operator's operands, a field or element read out), and a drop without a copy
+    /// forbids every copy (`@FR-H-Copy-Refuse`), so the type would be refused at nearly every
+    /// use.  Asked on pass 2, where a copy declared further down already exists.
+    fn refuse_value_struct_drop_without_copy(&mut self, at: crate::lexer::Position) {
+        let def = self.data.def(self.context);
+        if !def.name().ends_with(crate::data::Data::DROP_SUFFIX) {
+            return;
+        }
+        let Some(first) = def.attributes().first() else {
+            return;
+        };
+        let td = self.data.type_def_nr(first.typedef.base());
+        if td == u32::MAX || !self.data.is_value_struct(td) {
+            return;
+        }
+        let ty = self.data.def(td).name().to_string();
+        let copy = crate::data::Data::mangle_method(&ty, crate::data::Data::COPY_KEY);
+        if self.data.type_hook(td, &copy) != u32::MAX {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            &at,
+            Level::Error,
+            code = "value-struct-drop-without-copy",
+            "`{ty}` is a value struct, copied at every call and every read out of a record, so \
+             its `operator drop` needs an `operator copy` beside it: declare \
+             `operator copy(self: {ty})`, or make `{ty}` a `struct`, which is read where it lives"
+        );
+        for (title, condition) in [
+            (
+                format!("declare `operator copy(self: {ty})` beside the drop"),
+                "each copy may hold the resource on a lease of its own",
+            ),
+            (
+                format!("declare `{ty}` a `struct`"),
+                "a parameter may share the caller's value, and a read out of a record is a view",
+            ),
+        ] {
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title,
+                condition: Some(condition.to_string()),
+                edit: None,
+                concept: "drop hooks",
+                concept_ref: "@F115",
+            });
         }
     }
 
@@ -8451,6 +8528,76 @@ impl Parser {
         clippy::too_many_lines,
         reason = "mirrors parse_function's two-pass body pipeline"
     )]
+    /// `@FR-F-ParamTuple`, `@FR-F-ParamValue` (@C198), `@FR-F-ParamScalar` — every by-value
+    /// parameter of a body is its own value, whichever body it is: a named function, a lambda
+    /// or an interface's default.  The one home for the two steps that make it so.
+    ///
+    /// On PASS 1 a tuple parameter with a heap member, and a plain value-struct parameter
+    /// (`self` included), takes an owned shadow `__tp_<name>` before the body is read, so both
+    /// passes parse the body against the same local and agree on the signature its returns
+    /// imply; a parameter declared below as a stub gets it between the passes
+    /// (`promote_forward_value_params`).  `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter
+    /// the caller's.  On PASS 2 every shadow pass 1 made — these, and a written text's
+    /// (`@FR-F-ParamScalar`) — is bound to the parameter's name again; a tuple shadow takes
+    /// the whole-tuple bind's copy as its seed and that copy's type, as a user's `u = t`
+    /// would, so its members name the frame-local backings that own them.  The shadow is
+    /// seeded at entry (`promoted_arg_seed`), so it is defined from the first statement on.
+    pub(crate) fn shadow_by_value_params(&mut self) {
+        if self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
+        {
+            for v in 0..self.vars.count() {
+                if self.vars.is_argument(v)
+                    && !self.vars.label(v).starts_with("__")
+                    && !matches!(self.vars.tp(v), Type::RefVar(_))
+                    && !self.hook_self(v)
+                    && (Self::tuple_carries_heap(self.vars.tp(v))
+                        || self.is_value_param(self.vars.tp(v)))
+                {
+                    let name = self.vars.name(v).to_string();
+                    let tp = self.vars.tp(v).clone();
+                    let shadow = self.vars.add_variable(
+                        VarName::made(&format!("__tp_{name}")),
+                        &tp,
+                        &mut self.lexer,
+                    );
+                    self.vars.set_promoted_from(shadow, v);
+                    if self.vars.is_value_const(v) {
+                        self.vars.set_value_const(shadow);
+                    }
+                    if self.vars.is_const_binding(v) {
+                        self.vars.set_const_binding(shadow);
+                    }
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                        shadow,
+                    );
+                    self.vars.defined(shadow);
+                }
+            }
+        }
+        if !self.first_pass {
+            self.tuple_param_seeds.clear();
+            for (shadow, original) in self.vars.promoted_text_args() {
+                let orig_name = self.vars.name(original).to_string();
+                self.vars.remap_name(
+                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                    shadow,
+                );
+                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
+                    && Self::tuple_carries_heap(self.vars.tp(original))
+                {
+                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
+                    self.vars.set_type(shadow, owned);
+                    self.tuple_param_seeds.push((shadow, seed));
+                }
+                self.vars.defined(shadow);
+                // The parameter is read by the seed: no unused warning.
+                self.vars.mark_used(original);
+            }
+        }
+    }
+
     /// `@FR-G-Default` — lower `fn m(self: Self, p̄) -> R { body }` inside `interface I` to the
     /// synthesised `DefType::Generic` template `n___iface_dflt_<LEN><I>_<arity>_<m>` over a
     /// bounded `Self` type-variable placeholder (`Self#N: I`).
@@ -8632,55 +8779,8 @@ impl Parser {
                 self.vars.mark_used(v);
             }
         }
-        if self.first_pass
-            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
-        {
-            for v in 0..self.vars.count() {
-                if self.vars.is_argument(v)
-                    && !self.vars.label(v).starts_with("__")
-                    && !matches!(self.vars.tp(v).base(), Type::RefVar(_))
-                    && Self::tuple_carries_heap(self.vars.tp(v))
-                {
-                    let name = self.vars.name(v).to_string();
-                    let tp = self.vars.tp(v).clone();
-                    let shadow = self.vars.add_variable(
-                        VarName::made(&format!("__tp_{name}")),
-                        &tp,
-                        &mut self.lexer,
-                    );
-                    self.vars.set_promoted_from(shadow, v);
-                    if self.vars.is_value_const(v) {
-                        self.vars.set_value_const(shadow);
-                    }
-                    if self.vars.is_const_binding(v) {
-                        self.vars.set_const_binding(shadow);
-                    }
-                    self.vars.remap_name(
-                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
-                        shadow,
-                    );
-                    self.vars.defined(shadow);
-                }
-            }
-        }
+        self.shadow_by_value_params();
         if !self.first_pass {
-            self.tuple_param_seeds.clear();
-            for (shadow, original) in self.vars.promoted_text_args() {
-                let orig_name = self.vars.name(original).to_string();
-                self.vars.remap_name(
-                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
-                    shadow,
-                );
-                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
-                    && Self::tuple_carries_heap(self.vars.tp(original))
-                {
-                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
-                    self.vars.set_type(shadow, owned);
-                    self.tuple_param_seeds.push((shadow, seed));
-                }
-                self.vars.defined(shadow);
-                self.vars.mark_used(original);
-            }
             self.flip_scalars_to_box_types();
         }
         self.vars.mark_declared_parameters(&self.data, tmpl_nr);

@@ -481,6 +481,7 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
   unknown_params: vector<ir::TypeT> = if !known { opt_vr_fnvalue::fn_params(f.variables[via]!.type_def[0] ?? ir::TyVoid) } else { [] };
   places: vector<CPlace> = [];
   opaque: vector<integer> = [];
+  cleared: vector<integer> = [];
   if known {
     for e in cx.dmap {
       if e.d != callee {
@@ -493,6 +494,9 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
       }
       if e.opaque {
         opaque += [e.slot, e.f];
+      }
+      if e.cleared {
+        cleared += [e.slot, e.f];
       }
     }
   } else {
@@ -594,7 +598,7 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
         continue;
       }
       reported += [k * 65536 + j];
-      out += [ReshapeRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque) }];
+      out += [ReshapeRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque, cleared) }];
     }
   }
 }
@@ -622,7 +626,7 @@ fn param_dead(cx: Ctx, callee: integer, k: integer, j: integer, fld: integer) ->
   c >= 0 && scope_view_walk::param_dead(cx.b, cv!.code, cv!.vars, cx.dmap, j, c, fld)
 }
 
-fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>) -> text {
+fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>, cleared: vector<integer>) -> text {
   cname = scope_fn::name(cx.f, pv);
   captured = k >= opt_vr_fnvalue::CAPTURE;
   // The callee as the call names it, and its parameters as the reason names them.
@@ -645,6 +649,12 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
       is_opaque = true;
     }
   }
+  is_cleared = false;
+  for c in cleared {
+    if c#index % 2 == 0 && c == pl.slot && cleared[c#index + 1]! == pl.f {
+      is_cleared = true;
+    }
+  }
   // An overwrite moves no element: it releases the old value's records, so the cure is a value
   // that does not live inside the container.
   reason = if !known {
@@ -652,6 +662,11 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
   } else if is_opaque {
     cp = if pl.f == ANY { cparam } else { "a part of {cparam}" };
     "{fname} hands {cp} to a function value it cannot see into, which may grow or remove from it while {vparam} still references an element of it, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the call"
+  } else if is_cleared {
+    // `@FR-B-Disturb` — a clear releases every element: a position kept across the call names
+    // the new contents, not the caller's element.
+    cp = if pl.f == ANY { cparam } else { "a part of {cparam}" };
+    "{fname} clears {cp} or gives it a new value, which releases every element while {vparam} still references one, so a write through {vparam} would be lost. Pass a value that does not live inside `{cname}` instead"
   } else if pl.cause == opt_vr_disturb::RELEASED {
     "{fname} writes null into a slot of {cparam}, which frees the record that slot held while {vparam} still references it, so {vparam} would read a freed record. Pass a value that does not live inside `{cname}` instead"
   } else if pl.cause == opt_vr_disturb::OVERWRITTEN {

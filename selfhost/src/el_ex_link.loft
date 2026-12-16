@@ -12,6 +12,7 @@ use el_ir;
 use binds;
 use fold;
 use el_vars;
+use el_ex_proof;
 use el_types;
 use el_schema;
 use el_convert;
@@ -512,6 +513,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     el_head_cells::note_handed_local(e, vars, v, -2, "", 0);
     el_head_cells::note_slot_passed(e, el_vars::name_of(vars, v));
   }
+  // `@FR-N-Guard` (`convert.rs`'s three `&` arms): the callee may write the local, so what was
+  // proven about it ends here.
+  el_ex_proof::end_proofs_of(e, vars, v);
   if binds::slot_link_def(e.b, pt) != null && (vars.amp_places.contains(v) || vars.slot_of.contains(v)) && !vars.vars[v].argument && !(el_vars::tp(vars, v) is TyRefVar) {
     lkey = e.context * 65536 + v;
     if e.first_pass && !e.slot_links.contains(lkey) {

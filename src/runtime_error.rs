@@ -264,7 +264,7 @@ pub fn exit_program(code: i64) -> ! {
     crate::ledger::flush();
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
-    // A status is one byte by contract, as a shell sees `exit 300`: Windows keeps all 32
+    // A status is one byte by contract (`@FR-F-Exit`, @C208), as a shell sees `exit 300`: Windows keeps all 32
     // bits of a process status, so the byte is taken here, where both backends end, rather
     // than left to the OS (the same program answers the same status everywhere).
     std::process::exit(i32::from(code.to_le_bytes()[0]))

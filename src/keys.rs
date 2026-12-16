@@ -1946,6 +1946,14 @@ pub fn param_copy_buffer_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_PARAM_COPY_BUFFER"))
 }
 
+/// `LOFT_NO_CONST_OPERANDS=1` — `@FR-Op-Const` (@PLN236 P5-R3) off: an operator's heap operand
+/// is a parameter like any other again, so a body that writes it writes the caller's operand.
+/// The before-half of the A/B on one binary.
+pub fn const_operands_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_CONST_OPERANDS"))
+}
+
 /// `LOFT_NO_COMPOSE_VIEW_DECLINE=1` (parse time) — `(R-Rebind)`'s composition admits an outer
 /// callee that answers a view of a parameter again, so the inner result, filled in the
 /// caller's buffer, is freed against the caller's copy of the answer: the defect the decline
@@ -5773,6 +5781,37 @@ pub fn hosted_planted() -> bool {
 #[must_use]
 pub fn no_handover() -> bool {
     std::env::var("LOFT_NO_HANDOVER").is_ok_and(|v| v != "0")
+}
+
+/// `LOFT_NO_CASCADE_IN_PLACE=1` — the value-struct copy pass rewrites a drop or copy cascade's
+/// element binds as it does any other: a `vector<D>` of a value struct `D` with hooks then copies
+/// each element before its release, and the copy is released again at its scope end.  The cure's
+/// switch, so the store checker can be shown to report the defect (`@FR-H-DropOnce`).
+#[must_use]
+pub fn cascade_in_place_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_CASCADE_IN_PLACE"))
+}
+
+/// `LOFT_NO_UNWRAP_MEMBER_VIEW=1` — a read through a member of a `!`-unwrapped call result
+/// (`mk(b)!.h.n`) copies the member out instead of reading it where it lives: the copy and the
+/// call's record then each release the member's droppable.  The cure's switch, so the store
+/// checker can be shown to report the defect the view prevents (`@FR-H-Elide`).
+#[must_use]
+pub fn unwrap_member_view_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_UNWRAP_MEMBER_VIEW"))
+}
+
+/// `LOFT_NO_BUFFER_MEMBER_VIEW=1` — a read through a member of a call result delivered in the
+/// callee's return buffer (`mk().h.n` with `fn mk() -> S { a = S { … }; a }`) copies the member
+/// out instead of reading it where it lives: the copy and the call's record then each release
+/// the member's droppable.  The cure's switch, so the store checker can be shown to report the
+/// defect the view prevents (`@FR-H-Elide`).
+#[must_use]
+pub fn buffer_member_view_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_BUFFER_MEMBER_VIEW"))
 }
 
 /// `LOFT_NO_YIELD_FN_REFUSE=1` — a `yield` of a fn value holding a closure this generator keeps

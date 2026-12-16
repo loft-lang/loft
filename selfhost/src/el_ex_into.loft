@@ -17,6 +17,7 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
+use el_ex_proof;
 use el_types;
 use el_schema;
 use el_convert;
@@ -109,9 +110,10 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
           is_whole_enum = ud >= 0 && el::def(e, ud).def_type == el::DT_ENUM && el_types::struct_enum_def(el::def(e, ud).returned[0] ?? ir::TyVoid) == ud;
           if !is_open_u && !is_whole_enum && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || is_uvar) {
             uret = ir::TyReference { n: ud, dep: [] };
+            uopen = el_ex_proof::update_open(e, vars, ub!);
             if e.first_pass {
               el_ex_literal::first_pass_fields(e, vars, ud, ufs);
-              _ = el_ex_assign::expression(e, vars, ub!);
+              _ = el_ex_proof::base_at_open(e, vars, uopen, ub!);
               _ = el_vars::change_var_type(e, vars, v, uret);
               return ex(ir::NdNull, ir::TyRewritten { inner: uret });
             }
@@ -119,7 +121,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             p2_mark_u = vars.work_ref_p2;
             _ = el_vars::change_var_type(e, vars, v, uret);
             uwrites = update_writes(e, vars, ir::NdVar { n: v }, ud, ufs, dest_var: v);
-            bx = el_ex_assign::expression(e, vars, ub!);
+            bx = el_ex_proof::base_at_open(e, vars, uopen, ub!);
             bat_tok = el_ex_null::node_start(e, ub!);
             if bat_tok <= 0 {
               bat_tok = e.p.nodes[ub!].at;
@@ -781,7 +783,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     off = ir::NdInt { n: field_position(e, d, el::def(e, d).attributes[demote]!.name) };
     hv = ir::NdVar { n: v };
     present = el_ir::v_if(el::cl(e, "OpRefIsNull", [hv]), ir::NdBoolean { b: false }, el::cl(e, "OpConvBoolFromRef", [hv]));
-    moved = el_ir::v_block([el::cl(e, "OpDemoteRec", [hv, off, ir::NdInt { n: el::def(e, content).known_type }, ir::NdInt { n: 65535 }, ir::NdInt { n: 65535 }])], ir::TyVoid, "demote");
+    moved = el_ir::v_block([el::cl(e, "OpDemoteRec", [hv, off, ir::NdInt { n: el::def(e, content).known_type }])], ir::TyVoid, "demote");
     // (A return buffer's own prelude is its guarded `OpDatabase` alone, no reset.)
     pre_ops: vector<ir::Node> = if vars.vars[v].argument { [el_ir::v_if(present, ir::NdNull, ops[1]!)] } else { [ops[0]!, ops[1]!] };
     fresh = el_ir::v_block(pre_ops + [el::cl(e, "OpSetInt4", [hv, off, ir::NdInt { n: 0 }])], ir::TyVoid, "demote_fresh");
@@ -2480,7 +2482,10 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   named = el_vars::work_ref(vars, x.tp);
   el_vars::set_skip_free(vars, named, "emit_nullable_slot_read");
   el_vars::mark_inline(vars, named, "emit_nullable_slot_read");
-  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], rt, "nullable_slot_read"), rt)
+  // The view borrows the store `named` holds: with no deps of its source to inherit, it names
+  // `named` (a consumer that keeps it borrows rather than frees).
+  nt = if len(el_types::deps(x.tp)) == 0 { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [named] } } } else { rt };
+  ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], nt, "nullable_slot_read"), nt)
 }
 
 fn slot_call_def(e: el::El, n: ir::Node) -> integer {
@@ -3837,6 +3842,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
     return ex(ir::NdNull, ir::TyNever);
   }
   ret_bare = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  uopen = el_ex_proof::update_open(e, vars, base);
   if e.first_pass {
     // (An update with no local to build into mints its own work reference on this pass too,
     // typed as the update — a variant's as the variant — ahead of its fields:
@@ -3845,7 +3851,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
       _ = el_vars::work_ref_p2(vars, ret_bare);
     }
     el_ex_literal::first_pass_fields(e, vars, d, fields);
-    _ = el_ex_assign::expression(e, vars, base);
+    _ = el_ex_proof::base_at_open(e, vars, uopen, base);
     return ex(ir::NdNull, ret_bare);
   }
   wt = ret_bare;
@@ -3853,7 +3859,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
   kt = ir::NdInt { n: el::def(e, d).known_type };
   wr = ir::NdVar { n: w };
   writes = update_writes(e, vars, wr, d, fields, dest_var: w);
-  b = el_ex_assign::expression(e, vars, base);
+  b = el_ex_proof::base_at_open(e, vars, uopen, base);
   bat_tok = el_ex_null::node_start(e, base);
   if bat_tok <= 0 {
     bat_tok = e.p.nodes[base].at;

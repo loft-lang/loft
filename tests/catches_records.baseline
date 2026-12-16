@@ -23,8 +23,8 @@ rules/binding/B-Ref-Reshape/a-function-parameter-handed-only-readers-answers-wit
 rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Ref-Reshape/a-link-and-a-plain-parameter-refuse-a-disturbance-a-view-would-survive-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Ref-Reshape/a-link-into-what-an-overwrite-releases-is-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
-rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	LOFT_NO_BY_INDEX	MISS
-rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft	LOFT_NO_BY_INDEX	MISS
+rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
