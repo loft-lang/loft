@@ -3,16 +3,18 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """@PLN236 P3 — the link matrix in two more configurations: through a library, and in a browser.
 
-    LOFT=<binary> link_matrix_cfg.py lib  [starts] [--native] [-v] [--jobs N] [--cells FILE]
-    LOFT=<binary> link_matrix_cfg.py html [starts] [-v] [--jobs N] [--cells FILE] --runner html_run.js
-    LOFT=<binary> link_matrix_cfg.py plain [starts] [--native] [-v] [--jobs N]     the cells as link_matrix.py runs them
+    LOFT=<binary> link_matrix_cfg.py lib  [starts|tree] [--native] [-v] [--jobs N] [--cells FILE]
+    LOFT=<binary> link_matrix_cfg.py html [starts|tree] [-v] [--jobs N] [--cells FILE] --runner html_run.js
+    LOFT=<binary> link_matrix_cfg.py plain [starts|tree] [--native] [-v] [--jobs N]     the cells as link_matrix.py runs them
 
 `lib`   every type, `show`, `mk`, the walker `w` and the place return `nx` are PUBLIC items of a
         library file beside the program, which imports them with `use mlib::*`.  A link walker
         and a lambda stay in the program and work on the library's types.
 `html`  the cell is built with `loft --html` and its page is loaded in headless Chromium by the
         runner script, which prints what the page logs (html_run.js, beside this file).
-`starts` takes the three start places of link_matrix_more.py instead of link_matrix.py's six.
+`starts` takes the three start places of link_matrix_more.py instead of link_matrix.py's six;
+`tree` link_matrix.py's six on link_matrix_more.py's node with a second child.  The runner
+script needs the `playwright` package (`NODE_PATH` may name the `node_modules` it is in).
 
 The expected lines are link_matrix.py's: a Python list, never a run.  One line per cell that is
 not right, then the grid, as link_matrix.py prints them.
@@ -142,6 +144,9 @@ if __name__ == "__main__":
         print(__doc__); sys.exit(2)
     if "starts" in a:
         starts_variant()
+    if "tree" in a:
+        import link_matrix_more
+        link_matrix_more.tree_variant()
     pick = m.arg(a, "--cells")
     pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
     runner = os.path.abspath(m.arg(a, "--runner") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "html_run.js"))
