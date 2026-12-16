@@ -230,8 +230,8 @@ fn check_operator_shape(e: el::El, at: integer, name: text, symbol: text, params
 }
 
 // `@FR-Op-Shape` for the forms a single value reaches: `next(self) -> E?` drives `for e in x`,
-// and `to_text(self) -> text` or `to_text(self, spec: text) -> text` drives `"{x}"` and
-// `"{x:spec}"`.
+// and `to_text(self) -> text`, `to_text(self, spec: text) -> text` or `to_text(self, spec: text,
+// width: integer) -> text` drives `"{x}"` and `"{x:spec}"`.
 fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vector<el_definitions::Argument>, result: ir::TypeT) {
   // `next` answers the item and null when the walk is done; a non-null `boolean` never ends a
   // `for` (a cursor's advance, which is a plain `fn next`).  A non-null `integer`, `text` or
@@ -239,13 +239,25 @@ fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vecto
   ok = if name == "next" {
     len(visible) == 1 && !(el_types::base(result) is TyVoid) && !(result is TyBoolean)
   } else {
-    el_types::base(result) is TyText && (len(visible) == 1 || (len(visible) == 2 && el_types::base(visible[1]!.typedef) is TyText))
+    el_types::base(result) is TyText && (len(visible) == 1 || (len(visible) >= 2 && len(visible) <= 3 && el_types::base(visible[1]!.typedef) is TyText && (len(visible) == 2 || el_types::base(visible[2]!.typedef) is TyInteger)))
   };
+  // `@FR-F-Spec-One` — a type has ONE `operator to_text`: the type's key names the first
+  // definition, and a later one is refused.
+  if ok && name == "to_text" {
+    own = match el_types::base(visible[0]!.typedef) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 };
+    if own >= 0 {
+      on = el::def(e, own).name;
+      first = el::def_nr(e, "t_{len(on)}{on}_#to_text");
+      if first >= 0 && first != e.context && el::def(e, first).operator_form {
+        el::diag_error(e, at, "`{on}` already has an `operator to_text`: a type has one, and its shape decides what a hole hands it — `(self)` nothing, `(self, spec: text)` the spec, `(self, spec: text, width: integer)` the spec and the width");
+      }
+    }
+  }
   if !ok {
     want = if name == "next" {
       "`operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next`"
     } else {
-      "`operator to_text(self: T) -> text`, or `operator to_text(self: T, spec: text) -> text` for `\"{{x:spec}}\"`"
+      "`operator to_text(self: T) -> text`, `operator to_text(self: T, spec: text) -> text` for `\"{{x:spec}}\"`, or `operator to_text(self: T, spec: text, width: integer) -> text` to receive the hole's width too"
     };
     el::diag_error(e, at, "`operator {name}` has the wrong shape: {want}");
   }

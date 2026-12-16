@@ -279,10 +279,13 @@ the literal it was written as, which is why `2.675` with two decimals is `2.67`.
 
 ```
   (F-Spec)   after `:` a spec tunes ⟦v⟧_f:
-               width N            minimum field width (numbers right-, text left-aligned by default)
+               width N            minimum field width (numbers right-, text left-aligned by default);
+                                  digits, or the name of an integer variable in scope (`{n:w}`)
                < > ^              force left / right / centre alignment
                0N                 zero-pad a number to width N
-               .P                 fixed P fractional digits (float/single; F-Float-Text)
+               .P                 fixed P fractional digits (float/single; F-Float-Text); on a
+                                  text its maximum width: the rendering is cut to its first P
+                                  characters before the width pads it (`{s:8.3}`)
                x  X  b  o  d     integer radix: hex / HEX / binary / octal / decimal
                #                  prefix the radix marker (`0x`, `0b`, `0o`)
                +                  always show a sign on a number — integer, float and single
@@ -294,11 +297,27 @@ the literal it was written as, which is why `2.675` with two decimals is `2.67`.
              The flags may be written in any ORDER (`+<8.3` and `<+8.3` are the same spec).
              A type with an `operator to_text(self, spec: text)` OWNS the rest of its spec:
              the field-shaping front — a fill before an alignment, `<` `>` `^`, a width
-             (digits not starting with `0`) — pads what the operator returns, and the rest
-             reaches the operator as written: `{dt:>12date}` is `to_text(dt, "date")`
-             right-aligned in 12, `{m:0.00}` is `to_text(m, "0.00")`.  A rest of `j` or `#j`
-             is the DATA form (F-Mode).  A `to_text(self)` owns no spec: its hole takes the
-             grammar above, a width pads its text, and any other part is refused (F-Spec-Exec).
+             (digits not starting with `0`, or the name of an integer variable in scope) —
+             pads what the operator returns, and the rest reaches the operator as written:
+             `{dt:>12date}` is `to_text(dt, "date")` right-aligned in 12, `{m:0.00}` is
+             `to_text(m, "0.00")`.  Any other word is the type's: `{t:compact}` hands it
+             `"compact"`.  A rest of `j` or `#j` is the DATA form (F-Mode).  An
+             `operator to_text(self, spec: text, width: integer)` also receives the hole's
+             width — `0` when the hole names none — and the language still pads what it
+             returns, so an answer that fills the width comes back unchanged: `{t:cols}` is
+             `to_text(t, "", cols)` padded to `cols`.  A value with no hole of its own — a
+             vector's element, a struct's field, `t as text` — receives `""` and `0`.  A hole
+             in a generic instance hands both on as its hand-written twin does (G-Mono).  A
+             `to_text(self)` owns no spec: its hole takes the grammar above, a width pads its
+             text, and any other part is refused (F-Spec-Exec).
+  (F-Spec-One)   a type has ONE `operator to_text`; a second is refused.  Its shape decides
+                 what every hole hands it — `(self)` nothing, `(self, spec)` the spec,
+                 `(self, spec, width)` the spec and the width — so no shape can hide another.
+  (F-Spec-Block) a rendering of more than one line is padded as a BLOCK: the block is as wide
+                 as its widest line (in codepoints; the empty remainder after a closing `\n`
+                 is no line), the alignment places the block in the field, and every line is
+                 filled out to the field's width, so a table keeps its shape.  A field no
+                 wider than the block pads nothing.  One line is the case F-Spec states.
   (F-Spec-Zero)  the `0N` pad fills the NUMBER, so anything the renderer emitted ahead of
                  the digits stays in front of the zeros: `{-1:04}` is `-001` and
                  `{255:#06x}` is `0x00ff`.  Every OTHER pad character shapes the rendering
@@ -309,7 +328,8 @@ the literal it was written as, which is why `2.675` with two decimals is `2.67`.
                  integer/long take `x X b o d` (and `#`), a vector/struct/enum takes the
                  JSON switch `j`, and every other type renders exactly one way and so takes
                  the decimal default alone.  A `.P` precision is admitted by `float` and
-                 `single` only — they are the types that HAVE fractional digits.
+                 `single` — they are the types that HAVE fractional digits — and by `text`,
+                 whose `.P` is a maximum width (F-Spec).
   (F-Spec-Fill)  a spec may open with a FILL character, which pads instead of a space
                  (`{s:*>6}` is `**​**ab`).  It comes FIRST, before the flags, and it is a
                  single token that is not itself a flag — so a DIGIT can never be one, and

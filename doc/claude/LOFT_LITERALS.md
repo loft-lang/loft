@@ -330,6 +330,7 @@ Both `"..."` and `` `...` `` strings support format specifiers using `{...}`:
 "Signed float: {f:+.3}"  // `+` applies to float and single too
 "Zero-padded: {n:03}"    // width 3, zero-padded
 "Float: {f:4.2}"         // width 4, 2 decimal places
+"Cut: {s:8.3}"           // a text cut to 3 characters, then padded to 8
 "Left: {s:<5}"           // left-aligned width 5
 "Right: {s:>5}"          // right-aligned
 "Center: {s:^7}"         // center-aligned
@@ -354,6 +355,10 @@ Two rules decide the edges. The flags that choose the RENDERING itself — `#` a
 not field-shaping, so they combine with a width rather than competing with it. And a null
 character renders as nothing, so `"{c:>3}"` on one is three pad characters: a width pads
 whatever the value rendered as, and nothing is still a rendering.
+
+A text of several lines is padded as a block: the block is as wide as its widest line, the
+alignment places it, and every line is filled out to the width, so `"{table:>40}"` moves a
+whole table to the right instead of only its first line.
 
 For-expressions can be used inside strings to produce formatted lists:
 ```

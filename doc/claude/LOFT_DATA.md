@@ -552,7 +552,11 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   vocabulary (the Python `__format__` model; core learns no date/money tokens) — except `:j`,
   which is the data form below and never reaches it, and a field-shaping front (a fill,
   `<` `>` `^`, a width), which pads the result: `"{x:>12date}"` is `to_text(x, "date")` padded
-  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).
+  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).  A type that lays itself out to a
+  width — a table — takes a third parameter, `operator to_text(self: T, spec: text, width:
+  integer) -> text`: it receives the hole's width (`"{t:80}"`, or `"{t:cols}"` with `cols` an
+  integer variable), `0` when the hole names none, and the result is still padded to it.  A type
+  has one `operator to_text`; its shape decides what each hole hands it.
 
   ⚠ **Display text and data text are two different things** (@C177, `formal/formatting.md`
   `(F-Mode)`).  Text for a PERSON — `"{x}"`, `println(x)`, `x as text` — uses your

@@ -190,14 +190,15 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   // `@PLN99` Arc C / `@FR-Op-Conv` (@PLN182) — a user conversion `operator to_<t>(self: S) -> T` is
   // `convert`'s candidate for `S as T` before any built-in cast; `x as text` calls `operator
-  // to_text` with `""` when the type declares the spec-taking form.  The cast is the call, typed
+  // to_text` with `""` (and width `0`) when the type declares the spec-taking form.  The cast is the call, typed
   // as the call answers (`@FR-Op-Result`): a struct the conversion built is not a view of `x`.
   as_text_cast = el_types::base(to) is TyText && !(el_types::base(el_types::peel_link(x.tp)) is TyText) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyNever) && !(el_types::base(x.tp) is TyNull);
   uc = if as_text_cast { -1 } else { user_conversion(e, x.tp, to) };
   if uc >= 0 {
     uc_vis = len([for uca in el::def(e, uc).attributes if !uca.hidden { 1 }]);
-    uc_args = if uc_vis == 2 { [x.code, ir::NdText { s: "" }] } else { [x.code] };
-    uc_tps = if uc_vis == 2 { [x.tp, ir::TyText { dep: [] }] } else { [x.tp] };
+    // (`@FR-F-Spec`: `x as text` has no hole — the spec `""`, the width `0`.)
+    uc_args = if uc_vis == 3 { [x.code, ir::NdText { s: "" }, ir::NdInt { n: 0 }] } else if uc_vis == 2 { [x.code, ir::NdText { s: "" }] } else { [x.code] };
+    uc_tps = if uc_vis == 3 { [x.tp, ir::TyText { dep: [] }, ir::TyInteger { spec: el_ex_base::wide_spec() }] } else if uc_vis == 2 { [x.tp, ir::TyText { dep: [] }] } else { [x.tp] };
     ucr = el_ex_call::call_args(e, vars, uc, uc_args, uc_tps);
     if ucr != null {
       return ucr!;

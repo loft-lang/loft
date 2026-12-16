@@ -262,7 +262,11 @@ pub fn format_text(s: &mut String, val: &str, width: i64, dir: i8, token: u8) {
 /// width, so a table keeps its shape.  A field no wider than the block pads nothing.
 fn format_block(s: &mut String, val: &str, width: usize, dir: i8, token: u8) {
     let body = val.strip_suffix('\n').unwrap_or(val);
-    let block = body.split('\n').map(|l| l.chars().count()).max().unwrap_or(0);
+    let block = body
+        .split('\n')
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0);
     if width <= block {
         *s += val;
         return;
