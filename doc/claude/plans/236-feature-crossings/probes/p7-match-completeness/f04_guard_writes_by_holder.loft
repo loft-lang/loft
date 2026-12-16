@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Fixed) by the subject's HOLDER: the subject is `w.c`, the guard hands `w` to a function that writes
+// `w.c`.  Refused, naming `w`.
+enum Color { Red, Green, Blue }
+struct W { c: Color }
+fn zap(x: &W) -> boolean { x.c = Color.Blue; false }
+fn main() { w = W { c: Color.Red }; r = match w.c { Red if zap(w) => "guarded", Red => "red", Green => "green", Blue => "blue" }; println(r); }
+// EXPECT: error: a match guard cannot change 'w'

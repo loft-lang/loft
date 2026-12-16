@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (P-Alt): two variants in one arm binding the same name.
+enum Shape { Dot, Circle { r: integer }, Ball { r: integer } }
+fn size(s: Shape) -> integer { match s { Circle { r } | Ball { r } => r, Dot => 0 } }
+fn main() { println("{size(Ball { r: 9 })}"); }
+// EXPECT: 9

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PRESENCE: the same match answering a non-null `text`.  matching.md: the match answers null, *"which
+// (N-Store) then reports at the slot it reaches"* — a warning at the return.
+enum Color { Red, Green, Blue }
+fn n(c: Color?) -> text { match c { Red => "red", Green => "green", Blue => "blue" } }
+fn main() { c: Color? = null; println(n(c)); }
+// EXPECT: warning: a nullable
+// TODAY: prints null and gives no warning — P7-D2: a function typed `text` answers null, silently.

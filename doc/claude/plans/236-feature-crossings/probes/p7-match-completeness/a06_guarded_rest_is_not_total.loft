@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Total): a guarded arm never secures totality.  Refused.
+fn k(v: vector<integer>) -> integer { match v { [] => 0, [x, ..rest] if x > 0 => x + len(rest) } }
+fn main() { println("{k([1, 2, 3])}"); }
+// EXPECT: error: match on vector is not exhaustive

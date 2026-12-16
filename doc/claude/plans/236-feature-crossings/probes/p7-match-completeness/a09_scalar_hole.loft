@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A scalar match with no `_`: the value no arm names answers null (advice `match-scalar-hole`).
+fn name(n: integer) -> text? { match n { 1 => "one", 2 => "two" } }
+fn main() { println(name(3) ?? "hole"); }
+// EXPECT: hole
