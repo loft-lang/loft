@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F96: `a.b?` reads the field, then discharges it.
+// EXPECT: 1
+
+struct A { b: integer? }
+fn main() {
+  a = A { b: null };
+  println("{a.b? + 1}");
+}

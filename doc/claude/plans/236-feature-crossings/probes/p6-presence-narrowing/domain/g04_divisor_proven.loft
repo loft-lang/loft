@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// control: a divisor proven and not written.
+// EXPECT: 21
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { d = 5; if d == 0 { return; } println("{f(100 / d)}"); }

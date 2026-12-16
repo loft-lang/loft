@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// `if v == null || clear_false(&v) { return }`: the fall-through has v written.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn clear_false(x: &integer?) -> boolean { x = null; false }
+fn main() { v = get(true); if v == null || clear_false(v) { return; } println("{f(v)}"); }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// an update's base is read before a field value that writes it (E-Record): present there, absent after.
+// EXPECT: 1 2 true
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+struct S { n: integer, m: integer }
+fn gs(b: boolean) -> S? { if b { S { n: 7, m: 2 } } else { null } }
+fn h(s: S) -> integer { s.m }
+fn main() { s = gs(true); if s == null { return; } t = S { n: { s = null; 1 }, ..s }; println("{t.n} {t.m} {h(s) == null}"); }

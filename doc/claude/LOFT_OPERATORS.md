@@ -208,7 +208,10 @@ fn greet(name: text?) -> text {
 ```
 
 The test must be about one name (`v != null`, `if v`, or `v == null` on its failing side), and the
-proof lasts until the block ends or the name is assigned again.  The same tests also prove a divisor
+proof lasts until the block ends or the name is written: assigned, or handed to a `&` parameter,
+which may store anything there.  A loop body runs again, so a write anywhere in it ends, at the
+loop's head, a proof made before the loop.  A closure does not see the proof: inside it, write
+`v!`.  The same tests also prove a divisor
 non-zero, a square root's operand non-negative, and an index in bounds by contract
 (`assert(i < len(v))` before `v[i]`): a NEGATIVE index past the front still reads null
 (`(N-Index)`), so test `i >= 0` too when `i` can be negative.

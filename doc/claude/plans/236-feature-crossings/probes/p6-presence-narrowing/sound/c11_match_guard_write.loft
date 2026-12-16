@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a match arm guarded `v != null` whose body writes v then reads it.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn t(p: integer?) -> integer { v = p; match 1 { 1 if v != null => { v = null; f(v) }, _ => -1 } }
+fn main() { println("{t(get(true))}"); }

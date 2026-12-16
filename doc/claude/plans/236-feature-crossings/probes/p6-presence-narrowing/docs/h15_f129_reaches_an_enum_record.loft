@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F129: `x!` reaches a record whose bare-enum field has no default, which `x?` cannot.
+// EXPECT: Green
+
+enum Colour { Red, Green }
+struct WithEnum { c: Colour }
+fn some_w() -> WithEnum? { WithEnum { c: Green } }
+fn main() {
+  w = some_w()!;
+  println("{w.c}");
+}
