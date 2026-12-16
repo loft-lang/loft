@@ -7,15 +7,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Active — built through B10b and the first lil classes of B10; nothing links per file yet.
-Part A is in, and Part B through B8: a file's front end and C from its own source and the
-headers it uses, the program's unit equal to the whole build's cut.  B10a (a file's unit roots
-what another file can call) and B10b (names by key) hold on the toy program; on
-`selfhost/bench/lil_elab.loft`, `lex` and `ir` built alone equal their cuts, and the classes the
-other files showed are listed in [design.md](design.md) § B10.  Still to build: B10c (weak
-copies, checked), B9 (the link unit), B10d (the driver), the lil classes still open, and the
-loft-in-loft twin (B11).  [probe.md](probe.md) holds what a build cost before; the scripts are in
-[probes/](probes/).
+Active — a program builds and links per file (`LOFT_PER_FILE=1`,
+[SPLIT_BUILD.md](../../SPLIT_BUILD.md) § The per-file build).  Part A is in, and Part B through
+B10d: a file's front end and C from its own source and the headers it uses (B8), units that root
+what another file can call (B10a), names by key (B10b), the functions no file owns copied into
+each unit and compared (B10c), the link unit (B9) and the driver (B10d).  On a three-file program
+a library body edit runs one front end and one compile, a body edit of the program's file one
+compile, each answer as the one-unit build (`tests/per_file_build.rs`).  Still open: the lil
+classes of [design.md](design.md) § B10 (re-measured on the driver), the gate over the suite and
+`lil_check`, the production tier, the default switch, the header image (sidecar, lazy decode),
+B12–B13 and the loft-in-loft twin (B11).  [probe.md](probe.md) holds what a build cost before; the
+scripts are in [probes/](probes/).
 
 **Where it applies (owner, 2026-12-15).**  Every build but the closed ones, once the per-file
 build passes its gate (every lil file built alone equals its cut, the linked program answers as
@@ -327,7 +329,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 ## Documentation
 
-- `C_BACKEND.md` § The split build — what a unit holds (P1, P2), then the per-file build.
+- `SPLIT_BUILD.md` — what a unit holds (P1, P2), then the per-file build (B10d: written, 44b58e5321).
 - `STARTUP_CACHE.md` — the header beside the two images: what it holds, its key, its off
   switch.
 - `DESIGN_DECISIONS_PLATFORM.md` `@C70` — the decision as P3a leaves it, its guard and sites;
