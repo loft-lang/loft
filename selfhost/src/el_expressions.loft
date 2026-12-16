@@ -916,10 +916,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       e.b.data.definitions[e.context].returned = [el_types::with_deps(kr0, kds)];
     }
   }
-  // A lambda tail that borrows only parameters may answer a CAPTURE on another arm
-  // (`q ?? cap`): that leaf is copied (`keyed_field_copy_out`'s capture arm) and the borrow of
-  // the parameters kept, as only the copied roots leave the result's deps.
-  if kparam && e.closure_var >= 0 {
+  // A tail that borrows a parameter may answer a local record's field or a lambda's CAPTURE on
+  // another arm (`x ?? loc.m`, `q ?? cap`): that leaf is copied (`keyed_field_copy_out`) and the
+  // borrow of the parameters kept, as only the copied roots leave the result's deps
+  // (`Parser::keyed_local_field_copy_out` runs on every keyed tail).
+  if kparam {
     match code {
       NdBlock { block } => {
         kpb = block[0];
@@ -2078,6 +2079,15 @@ pub fn keyed_field_copy_out(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::
         return null;
       }
       bl.operators[len(bl.operators) - 1] = r!;
+      // A copy made inside the block is the block's value: the block names it in place of the
+      // source it was copied out of, so it hands the copy up to the frame (`@FR-H-Free`).
+      kroots: vector<integer> = [];
+      kcopies: vector<integer> = [];
+      keyed_copy_pairs(e, vars, r!, kroots, kcopies);
+      if len(kcopies) > 0 && env_variable("LOFT_NO_BLOCK_NAMES_COPY") == null {
+        kds: vector<integer> = [for kd in el_types::deps(bl.result[0] ?? ir::TyVoid) if !kroots.contains(kd) { kd }];
+        bl.result = [el_types::with_deps(bl.result[0] ?? ir::TyVoid, kds + kcopies)];
+      }
       return ir::NdBlock { block: [bl] };
     },
     NdInsert { items } => {
@@ -2090,11 +2100,22 @@ pub fn keyed_field_copy_out(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::
       }
       return ir::NdInsert { items: items[..-1] + [r!] };
     },
+    NdVar { n: lx } => {
+      // A local a `??` binds its capture subject to carries the closure in its deps: copied as
+      // a capture read is.
+      if capture_read_root(e, vars, n) >= 0 {
+        ct = el_types::without_deps(el_types::base(t));
+        ckt = el_schema::keyed_type(e, ct);
+        ctmp = el_vars::create_unique(vars, "__blk_val", ct);
+        el_vars::set_defined(vars, ctmp);
+        return ir::NdInsert { items: [el_ir::v_set(ctmp, ir::NdNull), el::cl(e, "OpReplaceKeyed", [n, ir::NdVar { n: ctmp }, ir::NdInt { n: ckt }]), ir::NdVar { n: ctmp }] };
+      }
+    },
     NdCall { def_nr, args: ka } => {
       // A CAPTURE the lambda answers (`{ cap }` reads `OpGetDbRef(__closure, k)`, a field of a
       // captured record `OpGetField` over it) is the closure's store, not the caller's argument:
       // copied, so a call through the value answers a store the caller owns.
-      if capture_read_root(e, n) >= 0 {
+      if capture_read_root(e, vars, n) >= 0 {
         ct = el_types::without_deps(el_types::base(t));
         ckt = el_schema::keyed_type(e, ct);
         ctmp = el_vars::create_unique(vars, "__blk_val", ct);
@@ -2122,19 +2143,21 @@ pub fn keyed_field_copy_out(e: el::El, vars: el_vars::Vars, n: ir::Node, t: ir::
 
 // The closure variable, when `n` reads a capture of this lambda: `OpGetDbRef` or `OpGetField`
 // steps down to `__closure`; -1 for none.  `LOFT_NO_KEYED_CAPTURE_COPY=1` answers none.
-fn capture_read_root(e: el::El, n: ir::Node) -> integer {
+fn capture_read_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   if e.closure_var < 0 || env_variable("LOFT_NO_KEYED_CAPTURE_COPY") != null {
     return -1;
   }
-  capture_root_below(e, el_ir::unspan(n), false)
+  capture_root_below(e, vars, el_ir::unspan(n), false)
 }
 
-fn capture_root_below(e: el::El, n: ir::Node, stepped: boolean) -> integer {
+fn capture_root_below(e: el::El, vars: el_vars::Vars, n: ir::Node, stepped: boolean) -> integer {
   match n {
-    NdVar { n: x } => if stepped && x == e.closure_var { x } else { -1 },
+    // (A local bound to a capture read carries the closure in its deps: `??` binds its subject
+    // to `__ncc_N` before testing it.)
+    NdVar { n: x } => if stepped && x == e.closure_var { x } else if !stepped && x != e.closure_var && x >= 0 && x < len(vars.vars) && el_types::deps(el_vars::tp(vars, x)).contains(e.closure_var) { e.closure_var } else { -1 },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if (nm == "OpGetDbRef" || nm == "OpGetField") && len(args) > 0 { capture_root_below(e, el_ir::unspan(args[0]!), true) } else { -1 }
+      if (nm == "OpGetDbRef" || nm == "OpGetField") && len(args) > 0 { capture_root_below(e, vars, el_ir::unspan(args[0]!), true) } else { -1 }
     },
     _ => -1
   }
@@ -2167,6 +2190,42 @@ pub fn keyed_owned_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
 
 // The roots of the keyed field leaves `keyed_field_copy_out` copied (each `__blk_val_N`'s
 // `OpReplaceKeyed` source), through the tail's returns, blocks, inserts and arms.
+// Each copy `keyed_field_copy_out` made under `n` (its `__blk_val` local) and the root it copied
+// out of: the closure for a capture read, the place's root for a field.
+fn keyed_copy_pairs(e: el::El, vars: el_vars::Vars, n: ir::Node, roots: vector<integer>, copies: vector<integer>) {
+  match n {
+    NdReturn { inner } => keyed_copy_pairs(e, vars, inner, roots, copies),
+    NdDrop { inner } => keyed_copy_pairs(e, vars, inner, roots, copies),
+    NdSpan { inner } => keyed_copy_pairs(e, vars, inner, roots, copies),
+    NdIf { cond: _, t, f } => {
+      keyed_copy_pairs(e, vars, t, roots, copies);
+      keyed_copy_pairs(e, vars, f, roots, copies);
+    },
+    NdBlock { block } => if len(block[0].operators) > 0 { keyed_copy_pairs(e, vars, block[0].operators[-1]!, roots, copies); },
+    NdInsert { items } => {
+      if len(items) == 3 {
+        match items[1]! {
+          NdCall { def_nr, args } => {
+            if el::def(e, def_nr).name == "OpReplaceKeyed" && len(args) > 1 {
+              match el_ir::unspan(args[1]!) {
+                NdVar { n: tmp } => {
+                  roots += [if capture_read_root(e, vars, args[0]!) >= 0 { e.closure_var } else { place_root(e, args[0]!) }];
+                  copies += [tmp];
+                  return;
+                },
+                _ => {}
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      if len(items) > 0 { keyed_copy_pairs(e, vars, items[-1]!, roots, copies); }
+    },
+    _ => {}
+  }
+}
+
 fn keyed_copied_roots(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
   match n {
     NdReturn { inner } => keyed_copied_roots(e, vars, inner),
