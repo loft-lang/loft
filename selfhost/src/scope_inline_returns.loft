@@ -812,7 +812,7 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
         cv = match scope_fn::unspan(cargs0[0]!) { NdVar { n } => n, _ => -1 };
         if cv >= 0 && cv < scope_fn::count(f) {
           match scope_fn::base(scope_fn::tp(f, cv)) {
-            TyIterator { inner: step } => {
+            TyIterator { step } => {
               sopt = step is TyOptional;
               speel = peeled(step);
               if is_record_type(speel) {

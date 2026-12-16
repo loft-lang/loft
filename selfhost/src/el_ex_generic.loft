@@ -1396,3 +1396,10 @@ pub fn caller_work_buf(vars: el_vars::Vars, def: ir::Definition, a_nr: integer) 
   el_vars::mark_caller_hidden_buf(vars, vr, "add_defaults");
   vr
 }
+
+pub fn wrap_cursor_keep_count(e: el::El, def: ir::Definition, ret: ir::TypeT, node: ir::Node) -> ir::Node {
+  if !e.first_pass && def.def_type == el::DT_FUNCTION && match el_types::base(ret) { TyIterator { keeps } => (keeps & 1) != 0, _ => false } {
+    return el::cl(e, "OpCursorKeepCount", [node]);
+  }
+  node
+}

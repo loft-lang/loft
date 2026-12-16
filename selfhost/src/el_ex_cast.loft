@@ -40,6 +40,7 @@ use el_ex_into;
 use el_ex_deliver;
 use el_ex_match;
 use el_ex_member;
+use el_walk_replace;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit
 // store converts it (`convert` in its explicit-cast mode: a narrowing that a constant provably
@@ -1064,6 +1065,10 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           if (want_keeps & 16) != 0 {
             made_tp = with_cursor_keep_tp(made_tp, 16);
           }
+          match el_ir::unspan(cr!.code) {
+            NdCall { def_nr: s_cdnr } => el_walk_replace::record_cursor(e, vars, sx.code, sx.tp, s_cdnr),
+            _ => {}
+          }
           ccode = el_convert::convert_cursor_keeps(e, cr!.code, made_tp, to_adj);
           return ex(ccode, to_adj);
         }
@@ -1169,6 +1174,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
       }
       kmade = ir::TyIterator { step: kitem, inner: ir::TyNull, keeps: if can_krem { 8 } else { 0 } };
       kto = if can_krem { with_cursor_keep_tp(to0, 8) } else { to0 };
+      el_walk_replace::record_cursor(e, vars, x.code, x.tp, kcd);
       kcode = el_convert::convert_cursor_keeps(e, ir::NdCall { def_nr: kcd, args: [x.code] }, kmade, kto);
       return ex(kcode, kto);
     }
@@ -1248,6 +1254,12 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
   }
   if (helper == "__cursor_vector" || helper == "__cursor_vector_rev" || helper == "__cursor_text") && (want_keeps & 16) != 0 {
     vmade = with_cursor_keep_tp(vmade, 16);
+  }
+  if helper == "__cursor_vector" || helper == "__cursor_vector_rev" {
+    match el_ir::unspan(vcr!.code) {
+      NdCall { def_nr: v_cdnr } => el_walk_replace::record_cursor(e, vars, x.code, x.tp, v_cdnr),
+      _ => {}
+    }
   }
   vcode = el_convert::convert_cursor_keeps(e, vcr!.code, vmade, vto);
   ex(vcode, vto)

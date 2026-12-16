@@ -892,6 +892,10 @@ pub fn diag_error(el: El, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
 }
 
+pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
+  diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
+}
+
 // @FR-F-Mark (@C199) — the reason a deviation marker carries is its point,
 // so a marker with none is refused, naming the form (`Parser::marker_reason`).
 pub fn marker_reason(el: El, at: integer, word: text, why: text) {

@@ -2292,6 +2292,10 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
       // bound element's stride and the value read its twin uses (`wrap_vector_get_val`).
       nm = el::def(e, def_nr).name;
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(sa) == 3 && sa[1] == ir::NdInt { n: -1 - h } {
+        if linked_record(e, bound) || el_types::is_pointer(bound) {
+          ref_op = if nm == "OpGetVectorNullable" { "OpVectorRefNullable" } else { "OpVectorRef" };
+          return el::cl(e, ref_op, [sa[0] ?? ir::NdNull, sa[2] ?? ir::NdNull]);
+        }
         if el_types::base(bound) is TyTuple {
           stelems = [for sm in (match el_types::base(bound) { TyTuple { elems: se0 } => se0, _ => [] }) { el_types::without_deps(sm) }];
           std = el_types::tuple_def_of(e, stelems);

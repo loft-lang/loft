@@ -408,11 +408,27 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
   no_place()
 }
 
+fn peel_walk_vec(b: ir::Bundle, arg: ir::Node) -> ir::Node {
+  cur = arg;
+  for _ in 0..8 {
+    match loop_shape::unspan(cur) {
+      NdCall { def_nr, args } => if def_name(b, def_nr) == "OpWalkVec" && len(args) > 0 {
+        cur = args[0]!;
+      } else {
+        return cur;
+      },
+      _ => return cur,
+    }
+  }
+  cur
+}
+
 // `named_place_depth`.
 pub fn named_place(b: ir::Bundle, arg: ir::Node) -> Place {
-  match loop_shape::unspan(arg) {
+  peeled = peel_walk_vec(b, arg);
+  match loop_shape::unspan(peeled) {
     NdVar { n } => Place { v: n, f: ANY, depth: 0 },
-    _ => projection_place(b, arg),
+    _ => projection_place(b, peeled),
   }
 }
 

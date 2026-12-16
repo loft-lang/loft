@@ -1166,8 +1166,9 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   }
   call = "{inner_name}({cx_args(names)})";
   holds = body.find("LOFT_HOLD(") != null;
-  mark = if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" };
-  back = if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" };
+  walks = body.find("loft_walk_begin(") != null;
+  mark = (if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" }) + (if walks { "    uint32_t wm = ++cx->walk_depth;\n" } else { "" });
+  back = (if walks { "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n" } else { "" }) + (if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" });
   push = cgen_fn::frame_push(x, d);
   wrapper = if rtype == "void" { "{push}{mark}    {call};\n{back}    loft_frame_pop(cx);\n" } else { "{push}{mark}    {rtype} r = {call};\n{back}    loft_frame_pop(cx);\n    return r;\n" };
   out.inner = "static {rtype} {inner_name}({written.list})";

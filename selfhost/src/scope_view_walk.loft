@@ -159,6 +159,7 @@ struct VW {
   // The body's function-value facts (`fnref_targets`, `fnref_captures`): empty where the caller
   // has none to hand, and then a call through a function value disturbs nothing here.
   defs: own::Defs,
+  fn_defs_on: boolean,
   // `@C190` — the moves followed beside a walk's re-aim.
   proven: scope_index_proof::Proven,
   // `param_aliases` (`@FR-F-ParamHeap`): pairs (`alias_p[i]`, `alias_q[i]`) — heap parameter
@@ -291,8 +292,9 @@ pub struct ViewEnd {
 // disturbance of its container, the copy rule off, with the body's function-value facts and the
 // definition's first line.
 pub fn view_ends(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, defs: own::Defs, line: integer, copy_on: boolean) -> vector<ViewEnd> {
-  w = new_walk(b, code, f, dmap, copy_on);
+  w = new_walk(b, code, f, dmap, copy_on, false);
   w.defs = defs;
+  w.fn_defs_on = has_fn_var_in(f) || len(defs.fnref_var) > 0 || len(defs.cap_fn) > 0;
   w.line = line;
   walk_block(w, b, [code]);
   record_condemned_backs(w, scope_write_back::end_backs(w.wb));
@@ -358,7 +360,7 @@ pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<o
 
 // The walk's state before its first statement, with
 // the copy rule on or off.
-fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, copy_on: boolean) -> VW {
+fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, copy_on: boolean, load_defs: boolean = true) -> VW {
   n = scope_fn::count(f);
   dhas: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   for e in dmap {
@@ -434,7 +436,8 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     cw_done: cw_done,
     cw_mask: cw_mask,
     steps: loop_step_view_places(b, code, f),
-    defs: own::new_defs(),
+    defs: if load_defs && d_nr >= 0 && has_fn_var_in(f) { own::function_defs(b, d_nr, own::ops_of(b)) } else { own::new_defs() },
+    fn_defs_on: load_defs && has_fn_var_in(f),
     proven: scope_index_proof::of(b, code, f),
     alias_p: alias_p,
     alias_q: alias_q,
@@ -2002,7 +2005,7 @@ fn shake_callee(w: VW, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: in
 // can hold, or, where nothing is known of it, every heap value it is handed may be removed from
 // (`@C187`).  Only where the walk was handed the body's function-value facts (`w.defs`).
 fn shake_fn_value_call(w: VW, b: ir::Bundle, fv: integer, args: vector<ir::Node>) {
-  if len(w.defs.fnref_var) == 0 && len(w.defs.cap_fn) == 0 {
+  if !w.fn_defs_on {
     return;
   }
   t = own::fnref_target(w.defs, fv);
@@ -2040,7 +2043,7 @@ fn collect_callee_hits(w: VW, b: ir::Bundle, n: ir::Node, callees_out: &vector<i
         }
       }
     },
-    NdCallRef { var, args } => if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null && (len(w.defs.fnref_var) > 0 || len(w.defs.cap_fn) > 0) {
+    NdCallRef { var, args } => if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null && w.fn_defs_on {
       t = own::fnref_target(w.defs, var);
       if t != null && t! >= 0 && t! < len(w.dhas) {
         if w.dhas[t!]! {
@@ -2519,7 +2522,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   // A binding the loop ITERATES is not materialised (`Function::is_iteration_source`): the
   // parser mints it as `_vector_N` at the three loop-source sites and nowhere else.
-  if !viewish || w.f.variables[var]!.iteration_source || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::fn_label(w.f, var).starts_with("_vector_")) {
+  if !viewish || w.f.variables[var]!.iteration_source || w.f.variables[var]!.walk_scratch || (scope_fn::is_compiler_generated(w.f, var) && (scope_fn::fn_label(w.f, var).starts_with("_vector_") || scope_fn::fn_label(w.f, var).contains("hash_scratch"))) {
     return;
   }
   if scope_fn::fn_label(w.f, var).starts_with("_mv_") {
@@ -3151,18 +3154,19 @@ fn add_step_place(b: ir::Bundle, f: ir::Function, code: ir::Node, e: ir::Node, s
   match inner {
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
-      if len(args) > 0 && (nm == "n_hash_sorted" || nm == "n_hash_unsorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" || nm == "OpWalkVec") {
+      if len(args) > 0 && (nm == "n_hash_sorted" || nm == "n_hash_unsorted" || nm == "n_radix_sorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" || nm == "OpWalkVec") {
         inner = scope_fn::unspan(args[0]!);
       }
     },
     _ => {}
   }
   match inner {
-    NdVar { n: held } => if held >= 0 && held < len(f.variables) && f.variables[held]!.iteration_source {
+    NdVar { n: held } => if held >= 0 && held < len(f.variables) && (f.variables[held]!.iteration_source || f.variables[held]!.walk_scratch || scope_fn::fn_label(f, held).contains("hash_scratch")) {
       src = first_set_of(code, held);
       from_copy = match scope_fn::unspan(src) { NdVar { n: cv } => scope_fn::fn_label(f, cv).starts_with("__walk_cp_"), _ => false };
       if !(src is NdNull) && !from_copy {
         add_step_place(b, f, code, src, step, out);
+        return;
       }
     },
     _ => {}
@@ -4269,9 +4273,10 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
     }
     code = def.code[0]!;
     idt = scope_link_reaim::number_root(code);
-    w = new_walk(b, code, def.variables, dmap, false);
+    w = new_walk(b, code, def.variables, dmap, false, false);
     if has_fn_var_in(def.variables) {
       w.defs = own::function_defs(b, d_nr, ops);
+      w.fn_defs_on = true;
     }
     w.line = def.position.line;
     w.reaim = scope_link_reaim::of(b, code, idt);
