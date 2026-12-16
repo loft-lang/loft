@@ -661,7 +661,7 @@ pub(super) fn dead_at_facts(
                     ) else {
                         return true;
                     };
-                    crate::opt::hoist::type_reaches(
+                    crate::typedef::type_reaches(
                         data,
                         holder,
                         rec,

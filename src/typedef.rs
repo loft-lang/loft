@@ -1722,3 +1722,63 @@ fn set_mutable_directed(data: &mut Data, on_d: u32, fields: &[(String, bool)], d
         data.definitions[on_d as usize].attributes[a_nr].mutable = false;
     }
 }
+
+/// Can a value of type `t` hold a record of definition `target`, at any depth — through a
+/// reference, an enum's payload, a collection's elements, a tuple?  A type this walk does not
+/// know answers YES: a miss here would let a loop hold a header something can still move.
+pub(crate) fn type_reaches(
+    data: &Data,
+    t: &Type,
+    target: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) -> bool {
+    match t {
+        Type::Integer(_)
+        | Type::Boolean
+        | Type::Float
+        | Type::Single
+        | Type::Character
+        | Type::Text(_)
+        | Type::Null
+        | Type::Void
+        | Type::Never
+        | Type::Enum(_, false, _) => false,
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _) => def_reaches(data, *d, target, seen),
+        Type::Vector(elm, _) | Type::Optional(elm) | Type::RefVar(elm) | Type::Rewritten(elm) => {
+            type_reaches(data, elm, target, seen)
+        }
+        Type::Tuple(elms) => elms.iter().any(|e| type_reaches(data, e, target, seen)),
+        _ => true,
+    }
+}
+
+fn def_reaches(
+    data: &Data,
+    d: u32,
+    target: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) -> bool {
+    if d == target {
+        return true;
+    }
+    if d as usize >= data.definitions.len() {
+        return true;
+    }
+    if !seen.insert(d) {
+        return false;
+    }
+    data.def(d)
+        .attributes()
+        .iter()
+        .any(|a| type_reaches(data, &a.typedef, target, seen))
+        || data
+            .children_of(d)
+            .into_iter()
+            .any(|c| data.def_type(c) == DefType::EnumValue && def_reaches(data, c, target, seen))
+}

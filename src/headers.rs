@@ -869,8 +869,8 @@ fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32
             data.definitions[type_nr as usize].attributes[a_nr].mutable = false;
             data.definitions[type_nr as usize].attributes[a_nr].constant = true;
         } else if dense
-            && matches!(data.def(type_nr).attributes[at].typedef, Type::Routine(o)
-                if data.def(o).attributes.first().is_some_and(|a| a.typedef.link_nullable()))
+            && matches!(data.def(type_nr).attributes[at].typedef.base(), Type::Routine(o)
+                if data.def(*o).attributes.first().is_some_and(|a| a.typedef.link_nullable()))
         {
             data.definitions[type_nr as usize].attributes[at].typedef = Type::Routine(d);
         }
@@ -1131,13 +1131,30 @@ fn uses_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The functions `v` names: each one it calls, and each one it takes as a value (`FnRef`), whose
+/// file a later call through that value reaches.  The walk is total
+/// ([`Value::for_each_child`]); a call through a function value names nothing new, because the
+/// value was named where it was made.
+fn static_callees(v: &Value, out: &mut Vec<u32>) {
+    match v {
+        Value::Call(d, _) => out.push(*d),
+        Value::FnRef(d, _, _) if *d >= 0 => out.push(*d as u32),
+        _ => {}
+    }
+    v.for_each_child(&mut |c| static_callees(c, out));
+}
+
 /// The files whose functions the bodies of file `source` call without the file using them
 /// ([`Header::reaches`]), by label and file.
 fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
     let used = data.uses_of(source);
     let mut sources: Vec<u16> = (0..data.definitions())
         .filter(|&d| data.def(d).source == source)
-        .flat_map(|d| crate::debugger::callees(data, d))
+        .flat_map(|d| {
+            let mut out = Vec::new();
+            static_callees(data.def(d).code(), &mut out);
+            out
+        })
         .map(|c| data.def(c).source)
         .filter(|&s| {
             s != source

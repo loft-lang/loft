@@ -153,6 +153,9 @@ def root_unit(c):
 
 
 def main():
+    if sys.argv[1:2] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     show = "--show" in sys.argv
     loft, work, cells = os.path.abspath(args[0]), os.path.abspath(args[1]), args[2:]

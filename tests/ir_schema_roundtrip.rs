@@ -636,9 +636,15 @@ fn a_program_checked_against_placed_headers_declares_what_it_parses() {
             );
         }
         let checked: Vec<&str> = err.lines().filter(|l| l.starts_with("header ")).collect();
+        // The program file is checked too when it has a header: only one that declares
+        // something `pub` writes one (@PLN249 B10d).
+        let main_header = fa::read_to_string(dir.join(program))
+            .expect("the program")
+            .lines()
+            .any(|l| l.starts_with("pub "));
         assert_eq!(
             checked.len(),
-            libs.len() + parsed.len() - unfit.len() + 1,
+            libs.len() + parsed.len() - unfit.len() + usize::from(main_header),
             "{program}: files checked:\n{err}"
         );
         for line in checked {

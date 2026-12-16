@@ -92,7 +92,10 @@ def header_name(file, label):
 
 def main():
     args = sys.argv[1:]
-    if len(args) < 3 or args[0] in ("-h", "--help"):
+    if args[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if len(args) < 3:
         print(__doc__.strip())
         return 2
     loft, program, work = (os.path.abspath(a) for a in args[:3])

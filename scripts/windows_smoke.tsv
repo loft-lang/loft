@@ -93,8 +93,10 @@ doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_ta
 doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/loop_mark_sweep.py	--help
 doc/claude/plans/246-port-rule-citations/probes/port_cites.py	--help
 doc/claude/plans/249-per-file-compile/probes/gen_program.py	--help
+doc/claude/plans/249-per-file-compile/probes/placed_refusals.py	--help
 doc/claude/plans/249-per-file-compile/probes/splitdiff.py	--help
 doc/claude/plans/249-per-file-compile/probes/table_once.py	--help
+doc/claude/plans/249-per-file-compile/probes/unit_alone.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
@@ -212,6 +214,7 @@ scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
 scripts/timing_compare.py	--help
 scripts/try_gate.sh	--help
+scripts/unit_times.py	--help
 scripts/unreleased-work.py	--help
 scripts/unzip_keep_modes.py	--help
 scripts/user_docs_check.py	--help

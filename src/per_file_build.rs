@@ -362,7 +362,7 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
         return;
     };
     for e in entries {
-        let Some(name) = e.file_name() else {
+        let Some(name) = fa::file_name(&e) else {
             continue;
         };
         let path = hdr.join(name);
@@ -451,8 +451,8 @@ fn run_job(
         return Err(String::from_utf8_lossy(&ran.stderr).trim_end().to_string());
     }
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
-        if let Some(name) = entry.file_name() {
-            let _ = fa::rename(new_hdr.join(name), prepared.hdr.join(name));
+        if let Some(name) = fa::file_name(&entry) {
+            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
         }
     }
     let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
@@ -513,7 +513,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
     if let Ok(entries) = fa::read_dir(&prepared.units) {
         for e in entries {
             if let Ok(text) =
-                fa::read_to_string(prepared.units.join(e.file_name().unwrap_or_default()))
+                fa::read_to_string(prepared.units.join(fa::file_name(&e).unwrap_or_default()))
             {
                 for line in text.lines().filter(|l| {
                     l.starts_with("extern const ") || loft::c::dispatcher_code(l).is_some()
