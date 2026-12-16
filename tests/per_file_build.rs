@@ -27,6 +27,8 @@ fn build(loft: &str, dir: &Path) -> Step {
         .env("LOFT_PER_FILE", "1")
         .env("LOFT_TRACE_PER_FILE", "1")
         .env_remove("LOFT_NO_CACHE")
+        // A unit cache of its own: an object another run compiled is not compiled again.
+        .env("XDG_CACHE_HOME", dir.join("cache"))
         .arg("--native")
         .arg("--lib")
         .arg("lib")
@@ -58,16 +60,20 @@ fn edit(dir: &Path, file: &str, from: &str, to: &str) {
     fa::write(&path, text.replace(from, to)).expect("write a source");
 }
 
-/// The answers are computed by hand: `x` is `ld::mk(3)` with `[7, 8]` added and formatted
-/// whole; `y`, a copy of it, has one element more; `ld::dup` copies a `Box` made with two
-/// elements and adds one (3); `ld::weight` doubles `g::sum` of `[1, 2, 3]` (12);
-/// `ld::cut("héllo")` takes characters 1 to 3 (`él`).
+/// The answers are computed by hand: `x` is `ld::mk(3)` with `[7, 8]` added, formatted whole by
+/// `ld::show`; `ld::dup` copies it and adds `1`; `ld::weight` doubles `g::sum` of `[1, 2, 3]`
+/// (12); `ld::cut("héllo")` takes characters 1 to 3 (`él`).
 /// Each step names what it must run again: a library body edit its file's front end and unit,
 /// a body edit of the program's file its unit only, an `@api` change the file and its users.
 /// The library's unit, once built alone, holds every `pub` function of it: `g::walk` calls
-/// through a function value no other file calls through, and `ld::dup` reads `Box`'s row of
-/// the type table, which the program's own file never does — both are the link unit's to
-/// define.
+/// through a function value no other file calls through, and `ld::show` and `ld::dup` read
+/// `Box`'s row of the type table, which the program's own file never does — both are the link
+/// unit's to define.
+/// @falsified-at fc261818b8 four ways: no type-table row for a seeded type (the second build
+/// answers `{n:0,ks:[1],name:null}` for `ld::dup`'s copy); no dispatcher for a seeded call (the
+/// link misses `loft_call_0l_z`); the library process naming files from its own roots (the
+/// link misses `n_cut_mbcfc0426`); the library labelled by its root's use-name (a header under
+/// that name, and the program's left stale).
 #[test]
 fn a_per_file_build_runs_again_only_what_an_edit_moved() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -88,22 +94,22 @@ fn a_per_file_build_runs_again_only_what_an_edit_moved() {
              pub name: text = \"box{$.n}\"\n}\n\n\
              pub fn mk(n: integer) -> Box {\n  Box { n: n }\n}\n\n\
              pub fn dup(b: Box) -> Box {\n  c = b;\n  c.ks += [1];\n  c\n}\n\n\
+             pub fn show(b: Box) -> text {\n  \"{b}\"\n}\n\n\
              pub fn weight(d: g::Def) -> integer {\n  g::sum(d) * 2\n}\n\n\
              pub fn cut(t: text) -> text {\n  t.char_slice(1, 3)\n}\n",
         ),
         (
             "main.loft",
             "use g;\nuse ld;\n\n\
-             fn main() {\n  x = ld::mk(3);\n  x.ks += [7, 8];\n  y = x;\n  y.ks += [9];\n  \
-             two = ld::mk(2);\n  two.ks += [4, 5];\n  z = ld::dup(two);\n  \
+             fn main() {\n  x = ld::mk(3);\n  x.ks += [7, 8];\n  z = ld::dup(x);\n  \
              d = g::Def { name: \"d\", code: [1, 2, 3] };\n  \
-             println(\"{x} {len(y.ks)} {len(z.ks)} {ld::weight(d)} {ld::cut(\\\"héllo\\\")}\");\n}\n",
+             println(\"{ld::show(x)} {ld::show(z)} {ld::weight(d)} {ld::cut(\\\"héllo\\\")}\");\n}\n",
         ),
     ];
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
-    let first = "{n:3,ks:[7,8],name:\"box3\"} 3 3 12";
+    let first = "{n:3,ks:[7,8],name:\"box3\"} {n:3,ks:[7,8,1],name:\"box3\"} 12";
     let fresh = build(loft, &dir);
     assert_eq!(fresh.answer, format!("{first} él"), "the whole build");
     assert!(fresh.fronts.is_empty(), "a fresh state is one whole build");
@@ -142,7 +148,7 @@ fn a_per_file_build_runs_again_only_what_an_edit_moved() {
         still.compiled
     );
 
-    edit(&dir, "main.loft", "println(\"{x}", "println(\"={x}");
+    edit(&dir, "main.loft", "println(\"{ld", "println(\"={ld");
     let own = build(loft, &dir);
     assert_eq!(own.answer, format!("={first} éll"), "a body edit of the program");
     assert!(own.fronts.is_empty(), "no library front end: {:?}", own.fronts);
