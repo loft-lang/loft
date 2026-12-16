@@ -738,6 +738,11 @@ pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, 
     mv = loop_var(vars, if nm == "_" { "" } else { nm }, if nm == "_" { "_" } else { el_vars::loop_binding(vars, nm) }, mt);
     el_vars::set_name(vars, "{el_vars::name_of(vars, mv)}#member", mv);
     vars.pending_loop_binders += [mv];
+    // A generator handle carries no deps to say it is a view of the element: marked instead
+    // (`@FR-G-Hold`), as a `for` over a vector of handles marks its loop variable.
+    if mv >= 0 && el_types::base(mt0) is TyIterator {
+      el_vars::set_skip_free(vars, mv, "destructure_members");
+    }
     bound += [mv];
   }
   bound
