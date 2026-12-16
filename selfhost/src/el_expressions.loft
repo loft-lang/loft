@@ -916,6 +916,24 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       e.b.data.definitions[e.context].returned = [el_types::with_deps(kr0, kds)];
     }
   }
+  // A lambda tail that borrows only parameters may answer a CAPTURE on another arm
+  // (`q ?? cap`): that leaf is copied (`keyed_field_copy_out`'s capture arm) and the borrow of
+  // the parameters kept, as only the copied roots leave the result's deps.
+  if kparam && e.closure_var >= 0 {
+    match code {
+      NdBlock { block } => {
+        kpb = block[0];
+        if len(kpb.operators) > 0 {
+          kpo = keyed_field_copy_out(e, vars, kpb.operators[-1]!, result);
+          if kpo != null {
+            kpb.operators[len(kpb.operators) - 1] = kpo!;
+            code = ir::NdBlock { block: [kpb] };
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   // A tail that is a keyed field of a local record (`b.fr_h`) is copied out first
   // (`keyed_field_copy_out`, loft#2562); the body answers the copy, typed without a borrow.
   kcopied = false;
