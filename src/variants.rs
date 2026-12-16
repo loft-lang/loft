@@ -310,7 +310,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         for a in args {
             if let Value::Call(f, _) = a.unspan() {
                 let d = decide_copy(data, caller, function, None, a.unspan(), false);
-                if report() && movable_callee(data, *f) {
+                if report() && movable_callee(data, caller, *f) {
                     let why = d.as_ref().map_or_else(|w| *w, |_| "copied");
                     eprintln!(
                         "moved-variant\t{}\t(argument of {})\t{}\t{why}",
@@ -459,7 +459,7 @@ fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> 
     let Value::Call(f, args) = val.unspan() else {
         return Err("not a call");
     };
-    if !movable_callee(data, *f) {
+    if !movable_callee(data, caller, *f) {
         return Err("not a user function");
     }
     let fn_ref = is_fn_ref(function.tp(v));
@@ -619,6 +619,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     if function.is_argument(u) || function.is_compiler_generated(u) {
         return Err("not an author's local");
     }
+    if !in_reach(data, caller, *f) {
+        return Err("the callee's body is in another unit");
+    }
     let mut handed = args.iter().filter_map(|a| match a.unspan() {
         Value::Var(t)
             if *t != u
@@ -775,7 +778,7 @@ fn decide_copy(
     if v.is_some_and(|v| function.is_skip_free(v)) {
         return Err("a borrow the bind never frees");
     }
-    if !movable_callee(data, *f) {
+    if !movable_callee(data, caller, *f) {
         return Err("not a user function");
     }
     // A fn-ref answer is no parameter's copy, and its deps carry callee-frame notes (a
@@ -1118,9 +1121,11 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
 /// not an operator, not a template, a closure body, a place-returning function or a variant.
-fn movable_callee(data: &Data, f: u32) -> bool {
+/// And one [`in_reach`] of `caller`.
+fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
-    matches!(def.def_type, DefType::Function)
+    in_reach(data, caller, f)
+        && matches!(def.def_type, DefType::Function)
         && !def.variables.done
         && !matches!(def.code, Value::Null)
         && def.rust.is_empty()
@@ -1131,6 +1136,15 @@ fn movable_callee(data: &Data, f: u32) -> bool {
         && !def.returned_ref
         && !def.name.contains('@')
         && !def.code.any_node(&mut |n| matches!(n, Value::Yield(_)))
+}
+
+/// Can `caller` take a variant of `f`?  Always, but in a per-file build only one of its own
+/// file or of the standard library: a variant is written beside its callee's body, and a
+/// callee of another file has its body in a unit compiled apart, which a call from here must
+/// not change (@PLN249 B16).
+fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
+    let def = data.def(f);
+    !data.per_file || def.is_stdlib() || def.position.file == data.def(caller).position.file
 }
 
 /// Does every exit of `f` answer parameter `i` as itself, or a value that does not borrow it?
