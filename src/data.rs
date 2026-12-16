@@ -13494,12 +13494,6 @@ impl Data {
         }
     }
 
-    /// `@C182` — the tag rows a slot cell's operators take (`OpGetSlotRef`, `OpSetSlotRef`,
-    /// `OpMoveSlotRef`, `OpDemoteRec`): none, since a `τ?` slot of a recursive struct is the
-    /// link word itself and no tagged record stands between it and `τ`.  The operands remain
-    /// on the operators (their removal changes the operator surface and the self-host port).
-    pub const NO_SLOT_TAG_ROWS: (u16, u16) = (u16::MAX, u16::MAX);
-
     /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
     /// when no field, element or local of the program holds an `S?` in a tagged slot.
     #[must_use]

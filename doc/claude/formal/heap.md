@@ -473,8 +473,7 @@ through calls: what it cannot see, no `deps` can.
 - *The null of a slot.* A `τ?` slot whose payload has a record of its own
   (`Data::payload_has_home`, set by `Data::note_stored_ref_targets` before the nullable wrappers
   are made) lays the payload out as a `ChildRec` link (`Data::field_is_out_of_line`): the
-  slot's null releases it through `remove_claims`, a write through a slot cell through
-  `Stores::set_tagged_child` (`loft_set_tagged_child`), and a value over a present payload goes
+  slot's null releases it through `remove_claims`, and a value over a present payload goes
   in place (`Parser::towards_set`'s tagged-source arm, `nullable_slot_write_from`).
 - *The clear of a root vector.* `Stores::clear_vector_release` (`loft_vec_clear_release_body`)
   makes the store again in place and keeps its marks as `OpDatabase` does.

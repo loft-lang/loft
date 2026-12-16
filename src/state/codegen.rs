@@ -5884,7 +5884,6 @@ impl State {
             let tp = tp.base();
             // A fn-ref reads like `text` in the one respect this cares about: its op takes no
             // FIELD operand, because the blob sits at the link's own position.
-            let mut slot_pp: Option<u16> = None;
             let txt = matches!(tp, Type::Text(_) | Type::Function(..));
             match tp {
                 Type::Integer(_) if narrow_link.is_some() => {
@@ -5942,7 +5941,6 @@ impl State {
                         .is_some() =>
                 {
                     stack.add_op("OpGetSlotRef", self);
-                    slot_pp = Some(crate::data::Data::NO_SLOT_TAG_ROWS.1);
                 }
                 Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Iterator(..) => {
                     stack.add_op("OpGetStackRef", self);
@@ -5954,9 +5952,6 @@ impl State {
             }
             if !txt {
                 self.code_add(0u16);
-            }
-            if let Some(pp) = slot_pp {
-                self.code_add(pp);
             }
             if let Some(slot) = narrow_link
                 && slot.kind.takes_min()
@@ -6535,9 +6530,6 @@ impl State {
                 self.generate(&src, stack, false);
                 stack.add_op("OpMoveSlotRef", self);
                 self.code_add(stack.data.def(d).known_type());
-                let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
-                self.code_add(wkt);
-                self.code_add(pp);
                 return;
             }
             let var_pos = stack.var_pos(var);
@@ -6620,9 +6612,6 @@ impl State {
                         kt |= crate::keys::COPY_FREE_SOURCE;
                     }
                     self.code_add(kt);
-                    let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
-                    self.code_add(wkt);
-                    self.code_add(pp);
                     if amp_owned_writeback
                         && let Some(b) =
                             crate::data::Data::slot_write_buffer(value, &stack.function)

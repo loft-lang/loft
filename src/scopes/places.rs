@@ -279,9 +279,9 @@ fn view_place_in<'a>(
         // (`@FR-P-Cap-View`).  Only a vector: a record temp of the `&`-walk lowering borrows
         // too, and naming its places would refuse writes no program made through a view.
         other => {
-            // `@C182`, C18 step 5b — a read rooted at a temp the surrounding block bound (the
-            // tag read of a linked `__nullable<S>` child, `Parser::emit_nullable_slot_read`; a
-            // `match` payload binding, `_mv_<field>_N`) views what that binding views, the
+            // A read rooted at a temp the surrounding block bound (the tag read of a nullable
+            // slot, `Parser::emit_nullable_slot_read`; a `match` payload binding,
+            // `_mv_<field>_N`) views what that binding views, the
             // read's own element hops added below it.  `LOFT_NO_TEMP_VIEW_PLACE=1` leaves such
             // a read naming no place.
             if let Some(((c, _), elems)) = crate::use_analysis::view_source_place_depth(data, other)
