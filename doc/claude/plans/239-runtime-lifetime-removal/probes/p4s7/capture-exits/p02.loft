@@ -1,0 +1,16 @@
+// @FR-H-Free probe p02: a keyed lambda exit reading its capture, through a parameter
+struct K { k: integer, v: integer }
+struct H { m: hash<K[k]> }
+fn mk() -> hash<K[k]> { [K { k: 7, v: 7 }] }
+fn run(f: fn(integer) -> hash<K[k]>) -> integer {
+  s = 0;
+  for i in 0..300 { t = f(i); t += [K { k: 100 + i, v: i }]; s += len(t); }
+  s
+}
+fn main() {
+  cap: hash<K[k]>? = [K { k: 1, v: 1 }, K { k: 2, v: 2 }];
+  c2: hash<K[k]> = [K { k: 1, v: 1 }, K { k: 2, v: 2 }];
+  hr = H { m: [K { k: 1, v: 1 }, K { k: 2, v: 2 }] };
+  g = fn(n: integer) -> hash<K[k]> { hr.m };
+  println("{run(g)} {len(cap!)} {len(c2)} {len(hr.m)}");
+}

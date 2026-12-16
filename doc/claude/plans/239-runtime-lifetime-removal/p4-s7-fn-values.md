@@ -132,7 +132,13 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    so a function value's keyed answer can share only its arguments' stores; the caller then
    takes the witnesses from the call's own arguments, by the value's declared parameter types
    (`use_analysis::value_call_witnesses`, `LOFT_NO_VALUE_CALL_WITNESS`), and lifts the answer
-   — bound, inline, or as a `??` subject — with a free that spares an argument's store.  Cell
+   — bound, inline, or as a `??` subject — with a free that spares an argument's store.  The
+   capture copy reaches every exit form of the matrix (`probes/p4s7/capture-exits/`: a capture,
+   its field, a `??` whose subject or default is a capture, `if` and `match` arms, a local, an
+   early `return`); a copy made in an inner block is named by that block and homed at the body,
+   so the block hands it up (#2921 was that placement, on main for a local record's field).  The
+   store records read a keyed answer of an unresolved value call as fresh or an argument's, and a
+   lambda answering its capture as a wrong end: each cure switched off reads CAUGHT.  Cell
    `rules/heap/H-Free/a-keyed-collection-a-function-value-mints-is-freed-by-its-caller.loft`.
    Left, in order: (a) a value body for a named function answering a keyed parameter view;
    (b) the keyed copy of an exit rooted in a PARAMETER; (c) the exact publish; (d) a call
