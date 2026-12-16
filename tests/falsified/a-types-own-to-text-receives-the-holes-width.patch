@@ -1,0 +1,14 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 1300afc409..7af7d20216 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -4179,8 +4179,7 @@ use #count instead"
+                 Type::Integer(_) if spec_given && !width_given => {
+                     width_given = true;
+                     args.push(match width.unspan() {
+-                        Value::Null => Value::Int(0),
+-                        other => other.clone(),
++                        _ => Value::Int(0),
+                     });
+                 }
+                 Type::RefVar(_) => {

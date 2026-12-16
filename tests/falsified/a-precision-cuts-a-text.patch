@@ -1,0 +1,13 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 1300afc409..8ce5507fec 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -4483,7 +4483,7 @@ use #count instead"
+                     "Zero-padding has no effect on {}",
+                     tp.source_name(&self.data)
+                 );
+-            } else if has_precision && !matches!(tp, Type::Float | Type::Single | Type::Text(_)) {
++            } else if has_precision && !matches!(tp, Type::Float | Type::Single) {
+                 // @FR-F-Spec — `.P` asks for fractional digits, and only `float` and
+                 // `single` have them.  Their two arms are also the only ones that call
+                 // `append_data_fp`, which is what splits a dotted `W.P` into a width and a
