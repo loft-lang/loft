@@ -3,17 +3,28 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """Is a library's unit, built alone, the unit the whole build cuts for it?  (@PLN249 B10a)
 
-    unit_alone.py LOFT PROGRAM WORK [--lib DIR]... [--only LABEL]... [--show N] [--reuse]
+    unit_alone.py LOFT PROGRAM WORK [--lib DIR]... [--only LABEL]... [--show N] [-j N]
+                  [--differing]
 
 Builds PROGRAM whole as a per-file build (`LOFT_C_UNITS=1 LOFT_WRITE_HEADERS`), which writes
 every file's header and the split C.  Then, for each library the headers name, a root that
 only uses it (`use <label>;` and an empty `main`) is built with that library's header held
 back, so the library is parsed and everything it uses is placed.  Prints, per library, the
 length of its unit in both builds and how many lines differ; `--show N` prints the first N.
-`--reuse` keeps a WORK the last run left (its whole build and headers).  A file refused when
-built alone is reported and counted as a difference.  Exit 1 when any unit differs.
+A file refused when built alone is reported and counted as a difference.  Exit 1 when any
+unit differs.
+
+What a run keeps in WORK is reused by the next: the whole build while the binary, the program
+and every library source are the same, and a file's alone build while the binary, the headers
+it reads and its source are (`state.json` holds each file's key and result).  `--differing`
+builds again only the files the last run found differing or refused and reports the others'
+last results, marked `(kept)`: after a fix, the files it may have cured.  `-j N` builds N files
+at once (default 4).
 """
+import concurrent.futures
 import difflib
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -90,6 +101,72 @@ def header_name(file, label):
     return label.replace("::", ".") + ".hdr"
 
 
+def digest(*parts):
+    h = hashlib.sha256()
+    for p in parts:
+        h.update(p if isinstance(p, bytes) else str(p).encode())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def file_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def sources_key(loft_sum, program, libs):
+    """The whole build's key: the binary, the program and every `.loft` file of a library
+    directory, by content."""
+    parts = [loft_sum, file_bytes(program)]
+    for d in libs:
+        for top, dirs, files in os.walk(d):
+            dirs.sort()
+            for n in sorted(files):
+                if n.endswith(".loft"):
+                    p = os.path.join(top, n)
+                    parts += [p, file_bytes(p)]
+    return digest(*parts)
+
+
+def build_alone(loft, libs, program, work, hdr, file, label, header):
+    """One library built alone: its own held header directory and root, so builds run at once."""
+    tag = label.replace("::", ".")
+    held = os.path.join(work, f"held-{tag}")
+    shutil.rmtree(held, ignore_errors=True)
+    shutil.copytree(hdr, held)
+    for suffix in ("", ".keys", ".dschema"):
+        p = os.path.join(held, header + suffix)
+        if os.path.exists(p):
+            os.remove(p)
+    # Beside the program: a file is named from the program's directory in what a build
+    # writes (`source_name`), and the driver builds a file's unit for that program.
+    root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}-{tag}.loft")
+    with open(root, "w", encoding="utf-8") as f:
+        # A program names a file of a library directory by its name alone; the label is the
+        # package's (`selfhost::report`).
+        f.write(f"use {label.split('::')[-1]};\n\nfn main() {{\n}}\n")
+    alone = os.path.join(work, f"alone-{tag}.c")
+    try:
+        emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
+        return alone, None
+    except Refused as e:
+        # A file its own header's users compile but that is refused alone: a header misses
+        # what its build needs.
+        return alone, next((l for l in str(e).splitlines() if l.startswith("error")), "?")
+    finally:
+        os.remove(root)
+        shutil.rmtree(held, ignore_errors=True)
+
+
+def held_key(loft_sum, hdr, header, file):
+    """A file's alone key: the binary, every header but its own, and its source."""
+    parts = [loft_sum, file, file_bytes(file)]
+    for n in sorted(os.listdir(hdr)):
+        if not n.startswith(header):
+            parts += [n, file_bytes(os.path.join(hdr, n))]
+    return digest(*parts)
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] in (["-h"], ["--help"]):
@@ -99,7 +176,7 @@ def main():
         print(__doc__.strip())
         return 2
     loft, program, work = (os.path.abspath(a) for a in args[:3])
-    libs, only, show, reuse = [], [], 0, False
+    libs, only, show, jobs, differing = [], [], 0, 4, False
     rest = args[3:]
     while rest:
         flag = rest.pop(0)
@@ -109,48 +186,69 @@ def main():
             only.append(rest.pop(0))
         elif flag == "--show":
             show = int(rest.pop(0))
+        elif flag == "-j":
+            jobs = int(rest.pop(0))
+        elif flag == "--differing":
+            differing = True
         elif flag == "--reuse":
-            reuse = True
+            pass  # what a run keeps is always reused while its key holds
     hdr = os.path.join(work, "hdr")
     whole = os.path.join(work, "whole.c")
-    if not (reuse and os.path.isfile(whole) and os.path.isdir(hdr)):
+    state_path = os.path.join(work, "state.json")
+    state = {}
+    if os.path.isfile(state_path):
+        with open(state_path, encoding="utf-8") as f:
+            state = json.load(f)
+    loft_sum = digest(file_bytes(loft))
+    whole_key = sources_key(loft_sum, program, libs)
+    if state.get("whole") != whole_key or not (os.path.isfile(whole) and os.path.isdir(hdr)):
+        last = state.get("files", {})
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(hdr)
         try:
             emit(loft, libs, program, whole, {"LOFT_WRITE_HEADERS": hdr}, work)
         except Refused as e:
             sys.exit(str(e))
+        state = {"whole": whole_key, "files": last}
+        print("whole build: made", flush=True)
+    else:
+        print("whole build: kept", flush=True)
+    files = state.setdefault("files", {})
     cut = units(whole)
-    differ = 0
+
+    def save():
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1, sort_keys=True)
+
+    def report(label, r, kept):
+        mark = " (kept)" if kept else ""
+        if r.get("refused") is not None:
+            print(f"{label}: refused alone: {r['refused']}{mark}", flush=True)
+        else:
+            print(f"{label}: cut {r['cut']} lines, alone {r['alone']}, {r['differ']} differ{mark}",
+                  flush=True)
+            for line in r.get("first", [])[:show]:
+                print(f"    {line[:200]}", flush=True)
+
+    todo = []
     for file, (label, header) in sorted(labels(hdr).items()):
         if only and label not in only:
             continue
-        held = os.path.join(work, "held")
-        shutil.rmtree(held, ignore_errors=True)
-        shutil.copytree(hdr, held)
-        for suffix in ("", ".keys", ".dschema"):
-            p = os.path.join(held, header + suffix)
-            if os.path.exists(p):
-                os.remove(p)
-        # Beside the program: a file is named from the program's directory in what a build
-        # writes (`source_name`), and the driver builds a file's unit for that program.
-        root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}.loft")
-        with open(root, "w", encoding="utf-8") as f:
-            # A program names a file of a library directory by its name alone; the label is
-            # the package's (`selfhost::report`).
-            f.write(f"use {label.split('::')[-1]};\n\nfn main() {{\n}}\n")
-        alone = os.path.join(work, f"alone-{label.replace('::', '.')}.c")
-        try:
-            emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
-        except Refused as e:
-            # A file its own header's users compile but that is refused alone: a header
-            # misses what its build needs.  Counted as a difference; the walk goes on.
-            first = next((l for l in str(e).splitlines() if l.startswith("error")), "")
-            print(f"{label}: refused alone: {first}")
-            differ += 1
+        last = files.get(label)
+        if differing and last and not (last.get("refused") is not None or last.get("differ")):
+            report(label, last, True)
             continue
-        finally:
-            os.remove(root)
+        key = held_key(loft_sum, hdr, header, file)
+        if last and last.get("key") == key:
+            report(label, last, True)
+            continue
+        todo.append((file, label, header, key))
+
+    def one(item):
+        file, label, header, key = item
+        alone, refused = build_alone(loft, libs, program, work, hdr, file, label, header)
+        if refused is not None:
+            return label, {"key": key, "refused": refused}
         mine = units(alone).get(f"file {file}", [])
         theirs = cut.get(f"file {file}", [])
         diff = [
@@ -158,10 +256,20 @@ def main():
             for line in difflib.unified_diff(theirs, mine, lineterm="", n=0)
             if line[:1] in "+-" and line[:3] not in ("+++", "---")
         ]
-        differ += bool(diff)
-        print(f"{label}: cut {len(theirs)} lines, alone {len(mine)}, {len(diff)} differ")
-        for line in diff[:show]:
-            print(f"    {line[:200]}")
+        return label, {"key": key, "cut": len(theirs), "alone": len(mine),
+                       "differ": len(diff), "first": diff[:40]}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        # Saved as each finishes, so a run stopped early keeps what it measured.
+        for done in concurrent.futures.as_completed([pool.submit(one, t) for t in todo]):
+            label, r = done.result()
+            files[label] = r
+            save()
+            report(label, r, False)
+    save()
+    shown = [files[l] for f, (l, h) in labels(hdr).items() if l in files and (not only or l in only)]
+    differ = sum(1 for r in shown if r.get("refused") is not None or r.get("differ"))
+    print(f"{len(shown) - differ} of {len(shown)} files equal their cut", flush=True)
     return 1 if differ else 0
 
 
