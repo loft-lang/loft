@@ -709,6 +709,21 @@ the pass boundary (rebuilding the closure record in the second pass, dropping th
 temps) would cure two of the carried artefacts and leave every other read of an undeclared
 type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.
 
+### B16 — no fact of a callee read from another file's body (M) — the lil gate
+
+A placed function has no code, as a native has, so every test "is this callee a native?" asks
+`Data::is_native_callee`, never the code (17 sites converted).  About 30 sites remain where
+the other branch WALKS the callee's body itself rather than asking `Facts::ask`, which answers
+"unknown" for a body out of sight: `pure_reuse::body_ok`, `effect_confined`, `frame_calls`'
+guard walk, `rebind_place`'s chain, `hoist::fills_its_buffer`, `value_records::layout`'s
+`callee_writes_existing`, `use_analysis`'s taint spread and `write_through_params`, the
+twins and variants copied from a body, and others.  In the whole build they read another
+file's body; in a file built alone the callee is placed and they take the conservative
+branch.  So each is a gate difference in the whole build's favour, and none may simply ask
+`is_native_callee` (an empty body would read as "writes nothing").  Each either reads a header
+fact (as B5 carries what a caller asks of a body) or, for a callee of another file, takes the
+branch a placed one takes — the whole build's `body_seen` (B8) applied to the walk.
+
 ### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
 
 The per-file table (B10d: each file's front-end and C-compile time and peak memory) names the
