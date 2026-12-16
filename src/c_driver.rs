@@ -1114,7 +1114,7 @@ fn cache_dir_ready(dir: &std::path::Path) -> bool {
 /// compile parses its head (~150 MB of gcc for a small program), and a runner building many
 /// programs at once (the suite runs 8) multiplies it.  A single large build — the gate's tools —
 /// sets it to the cores it has.
-fn units_jobs() -> usize {
+pub(crate) fn units_jobs() -> usize {
     std::env::var("LOFT_C_UNITS_JOBS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

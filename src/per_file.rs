@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! @PLN249 B10d — the per-file build's settings, as this process reads them.
+//!
+//! A per-file build (`LOFT_PER_FILE=1`, NATIVE.md § The per-file build) is driven by the
+//! program's own process: it builds each changed library file in a process of its own first
+//! (`per_file_build` in the binary), then parses the program's file with every library placed
+//! from its header and links the units.  The settings that process holds for itself are set
+//! here once, before the parse, rather than through the environment: the header directory the
+//! build writes into and the extern lines of the other units, which the link unit defines.
+//! A library file's own process reads them from its environment, as any build does.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// What the program's process of a per-file build set for itself.
+pub struct Config {
+    /// The directory the program's headers are read from and written to.
+    pub headers: String,
+    /// The `extern const` lines of the units the program's build does not write
+    /// (`c::link`, @PLN249 B9).
+    pub seed: String,
+}
+
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+/// Set this process's per-file settings; the first call wins.
+pub fn set(headers: String, seed: String) {
+    let _ = CONFIG.set(Config { headers, seed });
+}
+
+/// This process's per-file settings, when it drives a per-file build.
+#[must_use]
+pub fn config() -> Option<&'static Config> {
+    CONFIG.get()
+}
+
+/// `LOFT_PER_FILE`: build a native program file by file (set and not `0`).
+#[must_use]
+pub fn asked() -> bool {
+    crate::env_once!(std::env::var("LOFT_PER_FILE").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// The directory this build writes the headers of the files it parsed into: the per-file
+/// build's, else `LOFT_WRITE_HEADERS`.
+#[must_use]
+pub fn write_dir() -> Option<String> {
+    config()
+        .map(|c| c.headers.clone())
+        .or_else(|| std::env::var("LOFT_WRITE_HEADERS").ok())
+}
+
+/// `LOFT_UNIT_USE=<id>=<file>[;…]`, set by the per-file build for the process that builds one
+/// library file: the root it parses says `use <id>;`, and the name is bound to that file
+/// whatever a search for it would find.
+#[must_use]
+pub fn unit_use(id: &str) -> Option<String> {
+    let map = crate::env_once!(@value HashMap<String, String>, {
+        std::env::var("LOFT_UNIT_USE")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|b| b.split_once('='))
+            .map(|(id, f)| (id.to_string(), f.to_string()))
+            .collect()
+    });
+    map.get(id).cloned()
+}

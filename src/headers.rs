@@ -399,6 +399,12 @@ fn files_of(data: &Data) -> Vec<(u16, String)> {
     files
 }
 
+/// The file source `source` was read from ([`file_of`]), for the per-file build's driver.
+#[must_use]
+pub fn source_path(data: &Data, source: u16) -> Option<&str> {
+    file_of(data, source)
+}
+
 /// The file source `source` was read from: the one the parser recorded, else where its first
 /// definition stands (the parser records a file only for some imports).
 fn file_of(data: &Data, source: u16) -> Option<&str> {
@@ -2102,6 +2108,29 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
     Ok(back.len() as u32)
 }
 
+/// Can another file reach a declaration of `source`?  The program's own file with `main` and
+/// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
+fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
+    source != crate::data::MAIN_SOURCE
+        || (0..data.definitions())
+            .any(|d| data.def(d).source == source && data.callable_elsewhere(d))
+}
+
+/// [`save`] under a temporary name, each file renamed into place after, the header itself
+/// last: a reader in another process maps a whole header or none (@PLN249 B10d).
+#[cfg(feature = "mmap")]
+fn save_in_place(header: &Header, path: &str) -> std::io::Result<()> {
+    let tmp = format!("{path}.{}.tmp", std::process::id());
+    save(header, &tmp)?;
+    for ext in [".keys", ".dschema"] {
+        let from = format!("{tmp}{ext}");
+        if crate::file_access::exists(&from) {
+            crate::file_access::rename(&from, format!("{path}{ext}"))?;
+        }
+    }
+    crate::file_access::rename(&tmp, path)
+}
+
 /// The header switches, for every used file of the program (not the program's own file nor
 /// the standard library): `LOFT_WRITE_HEADERS=<dir>` writes `<dir>/<label>.hdr`, and
 /// `LOFT_CHECK_HEADERS=<dir>` compares each header found there with this program ([`compare`]),
@@ -2109,7 +2138,7 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
 #[cfg(feature = "mmap")]
 #[must_use]
 pub fn check_all(data: &Data, stores: &Stores) -> Vec<String> {
-    let write_dir = std::env::var("LOFT_WRITE_HEADERS").ok();
+    let write_dir = crate::per_file::write_dir();
     let check_dir = std::env::var("LOFT_CHECK_HEADERS").ok();
     let mut out = Vec::new();
     let files = FileKeys::new(data);
@@ -2120,9 +2149,10 @@ pub fn check_all(data: &Data, stores: &Stores) -> Vec<String> {
         let file = label.replace("::", ".");
         if let Some(dir) = &write_dir
             && !data.placed_sources.contains(&source)
+            && reachable_from_elsewhere(data, source)
         {
             let path = format!("{dir}/{file}.hdr");
-            if let Err(e) = save(&write_with(&mut cx, source), &path) {
+            if let Err(e) = save_in_place(&write_with(&mut cx, source), &path) {
                 out.push(format!("header {label}: not written: {e}"));
             }
         }

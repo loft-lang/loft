@@ -35,6 +35,7 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
+pub use units::COPY_MARK;
 mod wide_ledger;
 
 use crate::data::{Data, DefType, Type, Value};
@@ -2894,7 +2895,8 @@ fn emit_unit_with(
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
         && !crate::ship_tier::shipped_units()
-        && crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0"))
+        && (crate::per_file::config().is_some()
+            || crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0")))
 }
 
 /// Where the split build's shared part starts (`units::into_units`).
@@ -2903,7 +2905,7 @@ pub(crate) const SPLIT_SHARED: &str = "\n/*@LOFT_SPLIT_SHARED*/\n";
 pub(crate) const SPLIT_FN: &str = "/*@LOFT_SPLIT_FN ";
 /// Opens a function's prototype in its file's section where the build placed the file from its
 /// header (@PLN249): the function is that file's unit's, which this build does not write.
-pub(crate) const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
+pub const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
 pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 /// The file a function's body is marked with when no one file owns it (@PLN249 B10c): the cut
 /// gives every unit that calls it a copy of its own (`units::into_units`).

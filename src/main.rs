@@ -44,6 +44,7 @@ mod c_driver;
 mod esp_app;
 mod esp_width64;
 mod native_utils;
+mod per_file_build;
 use loft::file_access;
 use loft::parser;
 use loft::platform;
@@ -9782,8 +9783,40 @@ fn main() {
     } else {
         p.headers_dir = headers;
     }
-    p.data.per_file = std::env::var_os("LOFT_CHECK_HEADERS").is_some()
-        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+    // @PLN249 B10d — a native program built file by file: the library files that moved are
+    // built first, each in a process of its own, then this process parses the program's file
+    // with every library placed from its header and links the units (`per_file_build`).
+    let per_file = (loft::per_file::asked()
+        && native_mode
+        && !ship_build
+        && !native_debug
+        && !check_only
+        && native_emit.is_none()
+        && emit_c.is_none()
+        && emit_c_bodies.is_none()
+        && html_out.is_none()
+        && native_wasm.is_none()
+        && native_esp.is_none()
+        && native_android.is_none()
+        && tests_dir.is_none()
+        && dist_dir.is_none()
+        && script_desugared.is_none()
+        && c_driver::c_backend_selected())
+    .then(|| match per_file_build::prepare(&abs_file, &flag_lib_dirs) {
+        Ok(prepared) => prepared,
+        Err(why) => {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+    });
+    if let Some(prepared) = &per_file {
+        let hdr = prepared.hdr.to_string_lossy().to_string();
+        loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
+        p.headers_dir = Some(hdr);
+    }
+    p.data.per_file = per_file.is_some()
+        || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || loft::per_file::write_dir().is_some()
         || p.headers_dir.is_some();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
@@ -9965,7 +9998,7 @@ fn main() {
     if p.diagnostics.level() < Level::Error {
         let t = std::time::Instant::now();
         // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
-        if std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+        if loft::per_file::write_dir().is_some()
             || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
             loft::scopes::snapshot_parse_facts(&mut p.data, &p.database);
@@ -10028,7 +10061,7 @@ fn main() {
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some()
-        || std::env::var_os("LOFT_WRITE_HEADERS").is_some()
+        || loft::per_file::write_dir().is_some()
     {
         for line in loft::headers::check_all(&p.data, &p.database) {
             eprintln!("{line}");
@@ -11737,7 +11770,17 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         } else {
             loft::c::emit_program(&p.data, &state.database, &expected)
         };
-        let c = match emitted {
+        let c = match emitted.and_then(|c| match &per_file {
+            Some(prepared) => {
+                per_file_build::splice(&c, &p.data, prepared, &abs_file).map_err(|why| {
+                    loft::c::Refusal {
+                        function: "main".to_string(),
+                        why,
+                    }
+                })
+            }
+            None => Ok(c),
+        }) {
             Ok(c) => c,
             Err(r) => {
                 let reason = r.message();

@@ -43,9 +43,13 @@ pub(crate) fn seed_of(text: &str) -> Seed {
 /// The seed this build was handed, read once.
 fn seed() -> &'static Seed {
     crate::env_once!(@value Seed, {
-        std::env::var("LOFT_C_LINK_SEED")
-            .ok()
-            .and_then(|p| crate::file_access::read_to_string(p.as_str()).ok())
+        crate::per_file::config()
+            .map(|c| c.seed.clone())
+            .or_else(|| {
+                std::env::var("LOFT_C_LINK_SEED")
+                    .ok()
+                    .and_then(|p| crate::file_access::read_to_string(p.as_str()).ok())
+            })
             .map(|t| seed_of(&t))
             .unwrap_or_default()
     })
