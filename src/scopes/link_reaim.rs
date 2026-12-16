@@ -691,12 +691,12 @@ pub(super) enum Keep {
 /// @PLN236 C13 steps 1 and 5 (`@FR-B-Disturb`) — may the link `e`, bound by `rhs`, follow a
 /// move of `container`'s elements, and what does it keep?  `None`: it is not followed.  A
 /// link to a record follows any move; a link to a vector or text field follows one where it
-/// is the element's own field, so the element is the record a removal copies.  `takes`: the
-/// move can take the link's own element (a removal), `None` for an insert.  A kept copy that
-/// owns a droppable would add a release the author never wrote: a removed element is the
-/// author's to release (`@FR-H-Drop-Not`), so such a link follows a removal only where the
-/// compiler sees it lies elsewhere — both positions constants that differ — and keeps
-/// nothing.
+/// is the element's own field, so the element is the record a removal copies, and a link to
+/// a text or vector element follows one that keeps no copy.  `takes`: the position a removal
+/// takes, `None` for an insert.  Where no copy can be made (a text or vector element), or
+/// the copy would own a droppable — which adds a release the author never wrote, a removed
+/// element being the author's to release (`@FR-H-Drop-Not`) — the link follows a removal
+/// only where the compiler sees it lies elsewhere: both positions constants that differ.
 pub(super) fn follows_move(
     function: &Function,
     e: u16,
@@ -706,26 +706,28 @@ pub(super) fn follows_move(
     takes: Option<&Value>,
 ) -> Option<Keep> {
     let place = link_place(rhs, data)?;
-    let (kept, keep) = match function.tp(e).base() {
-        Type::Reference(d, _) => (*d, Keep::Named),
-        Type::Vector(..) | Type::RefVar(_)
-            if place.fields.len() == 1
-                && (followable_vector_field(function, e) || function.is_store_text_link(e)) =>
-        {
+    let field_link = followable_vector_field(function, e) || function.is_store_text_link(e);
+    // The record a kept copy is of, and the keep; `None`: no copy can be made.
+    let kept = match function.tp(e).base() {
+        Type::Reference(d, _) => Some((*d, Keep::Named)),
+        Type::Vector(..) | Type::RefVar(_) if field_link && place.fields.len() == 1 => {
             let Some(Type::Vector(el, _)) = container_tp.map(Type::base) else {
                 return None;
             };
             let Type::Reference(d, _) = el.base() else {
                 return None;
             };
-            (*d, Keep::Holder)
+            Some((*d, Keep::Holder))
         }
+        Type::Vector(..) | Type::RefVar(_) if field_link && place.fields.is_empty() => None,
         _ => return None,
     };
     let Some(j) = takes else {
         return Some(Keep::None);
     };
-    if !data.owns_droppable(kept) {
+    if let Some((d, keep)) = kept
+        && !data.owns_droppable(d)
+    {
         return Some(keep);
     }
     match (j.unspan(), place.read.index.unspan()) {
