@@ -636,8 +636,34 @@ pub(super) fn dead_at_facts(
             .filter_map(|(j, _)| u16::try_from(j).ok())
             .collect();
         let mut dead = Vec::new();
+        let attrs = &data.def(d).attributes;
         for &place in &places {
-            let params: Vec<u16> = asked.iter().copied().filter(|&j| j != place.0).collect();
+            // An argument naming an element inside the place has a type the place's own can
+            // hold: a parameter whose record no value of that type holds is never asked.
+            let holder = (place.0 & CAPTURE_SLOT_BIT == 0)
+                .then(|| attrs.get(usize::from(place.0)).map(|a| &a.typedef))
+                .flatten();
+            let params: Vec<u16> = asked
+                .iter()
+                .copied()
+                .filter(|&j| j != place.0)
+                .filter(|&j| {
+                    let (Some(holder), Some(rec)) = (
+                        holder,
+                        attrs[usize::from(j)]
+                            .typedef
+                            .base()
+                            .heap_def_nr()
+                            .or_else(|| match attrs[usize::from(j)].typedef.base() {
+                                Type::RefVar(inner) => inner.heap_def_nr(),
+                                _ => None,
+                            }),
+                    ) else {
+                        return true;
+                    };
+                    crate::opt::hoist::type_reaches(data, holder, rec, &mut Default::default())
+                })
+                .collect();
             let found = dead_params(
                 data,
                 d,

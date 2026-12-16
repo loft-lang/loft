@@ -28,7 +28,7 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
     let found = if let Some(fact) = super::placed_fact(data, worker_d_nr, super::FACT_PAR_WRITE) {
         fact.and_then(|t| fact_entry(t, "W"))
     } else {
-        worker_chain(data, worker_d_nr)
+        worker_chain(data, worker_d_nr, &mut DeepWalk::default())
     };
     found.map(|chain| {
         if worker_name.starts_with("__par_") {
@@ -43,7 +43,7 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
 
 /// The worker walk of [`worker_calls_parent_write_deep`] over `d`'s own body: the chain before
 /// the worker's name is put in front of it.
-fn worker_chain(data: &Data, d: u32) -> Option<String> {
+fn worker_chain(data: &Data, d: u32, walk: &mut DeepWalk) -> Option<String> {
     let def = &data.definitions[d as usize];
     if matches!(def.code, Value::Null) {
         return None;
@@ -54,15 +54,47 @@ fn worker_chain(data: &Data, d: u32) -> Option<String> {
     // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
     let closure_taint = visible_param_bits(def, 1);
     let links = collect_refvar_links(def, data);
-    let mut visited = HashSet::default();
+    walk.root();
     walk_deep_parent_write(
         &def.code,
         data,
         d,
         (write_taint, closure_taint),
         &links,
-        &mut visited,
+        walk,
     )
+}
+
+/// A function entered with a taint: `(function, write taint, closure taint)`.
+type WalkKey = (u32, u64, u64);
+
+/// The state of one deep parent-write walk, and what walks share.
+///
+/// Within a walk a function entered once is not entered again (`visited`): every arm returns
+/// on its first found write, so a second entry of a function already left found nothing.
+/// Across walks `reaches_none` remembers each entry that found nothing and did not stop at a
+/// function still being walked (one of `stack` below it): nothing is reachable from it, so
+/// in any walk it answers nothing, and so does every function it reaches — skipping it changes
+/// neither an answer nor the chain a found write reports.  An entry that stopped at one
+/// still being walked is `partial`: reaching it again counts as stopping at the bottom.
+#[derive(Default)]
+pub(super) struct DeepWalk {
+    visited: HashSet<WalkKey>,
+    stack: Vec<WalkKey>,
+    /// The lowest place in `stack` an entry under way stopped at.
+    low: usize,
+    partial: HashSet<WalkKey>,
+    reaches_none: HashSet<WalkKey>,
+}
+
+impl DeepWalk {
+    /// Start a walk from a new root, keeping what earlier walks found.
+    fn root(&mut self) {
+        self.visited.clear();
+        self.stack.clear();
+        self.partial.clear();
+        self.low = usize::MAX;
+    }
 }
 
 /// Map each local `Type::RefVar(_)` binding (`p = &bag.n`, `_plink_1 = slot_n(bag)`, …) in `def`
@@ -166,7 +198,7 @@ fn walk_deep_parent_write(
     current_fn: u32,
     taint: (u64, u64),
     links: &RefVarLinks,
-    visited: &mut HashSet<(u32, u64, u64)>,
+    visited: &mut DeepWalk,
 ) -> Option<String> {
     let (write_taint, _) = taint;
     match value {
@@ -493,7 +525,7 @@ fn call_deep_parent_write(
     current_fn: u32,
     taint: (u64, u64),
     links: &RefVarLinks,
-    visited: &mut HashSet<(u32, u64, u64)>,
+    visited: &mut DeepWalk,
 ) -> Option<String> {
     let (write_taint, closure_taint) = taint;
     if callee == u32::MAX || (callee as usize) >= data.definitions.len() {
@@ -567,7 +599,13 @@ fn call_deep_parent_write(
                 } else {
                     (0, 0)
                 };
-                if visited.insert((callee, next_taint.0, next_taint.1)) {
+                let key = (callee, next_taint.0, next_taint.1);
+                if visited.reaches_none.contains(&key) {
+                    None
+                } else if visited.visited.insert(key) {
+                    let depth = visited.stack.len();
+                    visited.stack.push(key);
+                    let outer = std::mem::replace(&mut visited.low, usize::MAX);
                     let found = if let Some(fact) = placed {
                         fact.and_then(|t| placed_chain(t, next_taint))
                     } else {
@@ -581,6 +619,15 @@ fn call_deep_parent_write(
                             visited,
                         )
                     };
+                    visited.stack.pop();
+                    if found.is_none() {
+                        if visited.low >= depth {
+                            visited.reaches_none.insert(key);
+                        } else {
+                            visited.partial.insert(key);
+                        }
+                    }
+                    visited.low = visited.low.min(outer);
                     found.map(|chain| {
                         format!(
                             " → {}{}",
@@ -592,6 +639,11 @@ fn call_deep_parent_write(
                         )
                     })
                 } else {
+                    if let Some(at) = visited.stack.iter().position(|k| *k == key) {
+                        visited.low = visited.low.min(at);
+                    } else if visited.partial.contains(&key) {
+                        visited.low = 0;
+                    }
                     None
                 }
             }
@@ -599,25 +651,34 @@ fn call_deep_parent_write(
     }
 }
 
-/// The deep parent-write chains of loft function `d` as a header carries them: the worker
+/// The deep parent-write chains of every loft function as a header carries them, the walks
+/// sharing what they found ([`DeepWalk`]): the worker
 /// walk's (`W`, [`worker_chain`]), the chain with nothing tainted (`n`), and with each
 /// parameter that can alias a store tainted alone, for writes (`w<i>`) and for closures
 /// (`c<i>`).  A found write is due to one tainted source, so a caller's taint reads the answer
 /// back from these (`placed_chain`).  Entries apart by `\u{1e}`, key and chain by `\u{1f}`.
-pub(super) fn par_write_facts(data: &Data, d: u32) -> Option<String> {
+pub(super) fn par_write_facts(data: &Data) -> std::collections::HashMap<u32, String> {
+    let mut walk = DeepWalk::default();
+    (0..data.definitions())
+        .filter(|&d| data.has_loft_body(d))
+        .filter_map(|d| Some((d, par_write_fact(data, d, &mut walk)?)))
+        .collect()
+}
+
+fn par_write_fact(data: &Data, d: u32, deep: &mut DeepWalk) -> Option<String> {
     let def = &data.definitions[d as usize];
     if matches!(def.code, Value::Null) {
         return None;
     }
-    let links = collect_refvar_links(def, data);
-    let walk = |taint: (u64, u64)| {
-        let mut visited = HashSet::default();
-        walk_deep_parent_write(&def.code, data, d, taint, &links, &mut visited)
-    };
     let mut entries: Vec<String> = Vec::new();
-    if let Some(chain) = worker_chain(data, d) {
+    if let Some(chain) = worker_chain(data, d, deep) {
         entries.push(format!("W\u{1f}{chain}"));
     }
+    let links = collect_refvar_links(def, data);
+    let mut walk = |taint: (u64, u64)| {
+        deep.root();
+        walk_deep_parent_write(&def.code, data, d, taint, &links, deep)
+    };
     if let Some(chain) = walk((0, 0)) {
         entries.push(format!("n\u{1f}{chain}"));
     }

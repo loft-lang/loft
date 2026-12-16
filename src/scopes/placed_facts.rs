@@ -249,7 +249,7 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_PAR_WRITE,
-        compute: Compute::One(|cx, d| super::par_writes::par_write_facts(cx.data, d)),
+        compute: Compute::All(|cx| super::par_writes::par_write_facts(cx.data)),
     },
 ];
 

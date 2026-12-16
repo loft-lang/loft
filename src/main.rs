@@ -9791,9 +9791,11 @@ fn main() {
     }
     // A C build with no fallback skips every host cdylib.  A default run that the C backend
     // refuses falls back to the interpreter (`native_fallback_reason`), which needs them, so
-    // the C default alone does not set it.
+    // the C default alone does not set it.  `--native-emit` writes the C and runs nothing; a
+    // refusal it falls back on interprets the libraries, as `LOFT_NO_NATIVE_LIBS` does.
     if emit_c.is_some()
         || emit_c_bodies.is_some()
+        || native_emit.is_some()
         || (native_c && native_requested)
         || native_esp.is_some()
     {
