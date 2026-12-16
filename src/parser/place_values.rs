@@ -586,7 +586,12 @@ impl Parser {
     /// so does every type a program writes; the call through it decides the form from that
     /// type ([`Self::fnref_slot_return`]), as a call by name does from its signature.
     pub(crate) fn fn_value_return(&self, d_nr: u32) -> Type {
-        self.user_spelling(d_nr, self.data.def(d_nr).returned().clone())
+        let ret = self.user_spelling(d_nr, self.data.def(d_nr).returned().clone());
+        // A value body answers a copy, so the value's type names no parameter it borrows.
+        if self.answers_its_buffer(d_nr) {
+            return self.published_ret_type(d_nr, ret);
+        }
+        ret
     }
 
     /// `ret`, `d_nr`'s return, with a tagged slot spelling read back as the `S?` it stands for.

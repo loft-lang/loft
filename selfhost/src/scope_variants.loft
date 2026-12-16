@@ -1932,6 +1932,23 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
       eprintln("value body {def_name(b, of)}: {answer}");
     }
   }
+  // A lambda is only ever called through a value, so its own body is its value body.
+  if env_variable("LOFT_NO_VALUE_BODY") != null {
+    return;
+  }
+  for d in from..len(b.data.definitions) {
+    if b.data.definitions[d]!.def_type != 1 || !b.data.definitions[d]!.name.starts_with("n___lambda") {
+      continue;
+    }
+    why = value_mask_why(b, ops, d);
+    if why == "" {
+      copy_body(b, d, value_mask(b, d));
+    }
+    if rep && why != "the return names no parameter" && why != "no return buffer" {
+      answer = if why == "" { "copies @cp{value_mask(b, d)}" } else { "kept, {why}" };
+      eprintln("value body {def_name(b, d)}: {answer}");
+    }
+  }
 }
 
 // Give definition `t` a copy of `g`'s, as `add_twin` makes a new one; `t` keeps its name, file

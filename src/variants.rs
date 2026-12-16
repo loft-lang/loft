@@ -971,7 +971,8 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
 /// buffer instead (P4 S5's copy body).  A call through a function value then gets an answer
 /// its caller owns.  A body whose exits cannot all be copied keeps its origin's body
 /// unchanged, as the function value called before; `LOFT_VALUE_BODY=report` names each body
-/// and its answer.  Runs on the parser's final bodies, before any rewrite of the scope pass.
+/// and its answer.  A lambda is copied the same way in its own body.  Runs on the parser's
+/// final bodies, before any rewrite of the scope pass.
 pub fn fill_value_bodies(data: &mut Data) {
     let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
     for (t, of) in std::mem::take(&mut data.value_bodies) {
@@ -992,6 +993,34 @@ pub fn fill_value_bodies(data: &mut Data) {
             eprintln!(
                 "value body {}: {}",
                 data.def(of).name,
+                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+            );
+        }
+    }
+    // A lambda is only ever called through a value, so its own body is its value body.
+    let lambdas: Vec<u32> = (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            matches!(def.def_type, crate::data::DefType::Function)
+                && !def.variables.done
+                && def.name.starts_with("n___lambda")
+                && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+        })
+        .collect();
+    for d in lambdas {
+        let mask = value_mask(data, d);
+        if let Ok(mask) = mask {
+            copy_body(data, d, mask);
+        }
+        if report
+            && !matches!(
+                mask,
+                Err("the return names no parameter" | "no return buffer")
+            )
+        {
+            eprintln!(
+                "value body {}: {}",
+                data.def(d).name,
                 mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
             );
         }
