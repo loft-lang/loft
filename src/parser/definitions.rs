@@ -5111,7 +5111,7 @@ impl Parser {
                 let typed_against_a_forward_declaration =
                     self.first_pass && self.unresolved_types != unresolved_types_before;
                 let hoisted_in_pass_1 =
-                    !self.first_pass && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
+                    !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing
                 // (`@FR-I-Narrow-Opt`), which only pass 2's `convert` applies — and a call site
                 // replays PASS 1's tree, so kept in place the default reached the slot raw
@@ -5129,26 +5129,34 @@ impl Parser {
                     && [&dtype, &typedef]
                         .iter()
                         .any(|tp| matches!(tp.base(), Type::Enum(_, true, _)));
+                // The walk that declares the signature decides whether the default becomes a
+                // function; every later reading of it — the body sweep, pass 2 — follows that
+                // decision rather than deciding again.  Decided again, it read a tree in which
+                // a callee had since grown a hidden parameter from its body (a text built in a
+                // work buffer), wanted a function no definition was minted for, and left the
+                // default's own tokens unread (`@FR-F-Order`).
+                let mint = if self.declares() {
+                    named_a_forward_reference
+                        || typed_against_a_forward_declaration
+                        || checked_narrow_in_pass_2
+                        || unit_record_in_pass_2
+                        || !default_replayable_in_place(&t, site)
+                } else {
+                    hoisted_in_pass_1
+                };
                 // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
                 // a default it minted is a call of that function, whose body the header sweep
                 // read; the value just read in place stands for nothing else.
                 if self.sweeping_bodies() {
-                    let d_nr = self.minted_default_nr(&dflt_fn, arguments);
-                    if d_nr != u32::MAX {
+                    if mint {
+                        let d_nr = self.minted_default_nr(&dflt_fn, arguments);
                         let call_args = self
                             .hoisted_default_signature(&dflt_fn, arguments)
                             .map(|(_, args)| args)
                             .unwrap_or_default();
                         t = Value::Call(d_nr, call_args);
                     }
-                } else if !matches!(typedef, Type::RefVar(_))
-                    && (named_a_forward_reference
-                        || typed_against_a_forward_declaration
-                        || hoisted_in_pass_1
-                        || checked_narrow_in_pass_2
-                        || unit_record_in_pass_2
-                        || !default_replayable_in_place(&t, site))
-                {
+                } else if !matches!(typedef, Type::RefVar(_)) && mint {
                     // Pass 1's signature is the one the function HAS, so pass 2 re-parses
                     // the body against those parameters rather than against a list
                     // recomputed from a tree that now resolves more names than pass 1's
@@ -9504,10 +9512,14 @@ impl Parser {
         let checked_narrow = self.first_pass
             && (Self::takes_checked_narrow(&tp, a_type)
                 || (forward_reference && Self::takes_checked_narrow(&crate::data::I32, a_type)));
-        if self.default_hoisted_in_pass_1(&dflt_fn)
-            || checked_narrow
-            || !default_replayable_in_place(value, site)
-        {
+        // As a parameter's default: the walk that declares the field decides, and every later
+        // reading follows it.
+        let mint = if self.declares() {
+            checked_narrow || !default_replayable_in_place(value, site)
+        } else {
+            self.default_hoisted_in_pass_1(&dflt_fn)
+        };
+        if mint {
             // A non-empty KEYED default was refused here because loft had no
             // keyed literal as a VALUE at all — `[K { … }]` was a `vector<K>`
             // wherever it stood alone, so there was nothing for the function
@@ -9633,7 +9645,7 @@ impl Parser {
     /// definition pass 1 never minted — is rejected separately, because a definition may
     /// not first appear in pass 2.
     fn default_hoisted_in_pass_1(&self, fn_name: &str) -> bool {
-        !self.first_pass && self.data.made_nr(&format!("n_{fn_name}")) != u32::MAX
+        !self.declares() && self.data.made_nr(&format!("n_{fn_name}")) != u32::MAX
     }
 
     /// The definition pass 1 minted for this default, under either key it could carry.

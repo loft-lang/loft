@@ -86,8 +86,10 @@ impl Parser {
         self.lexer.has_token(";");
         self.parse_rust();
         self.data.op_code(self.context);
+        // Handed off as a read body hands them to its definition, so what is left behind is
+        // the same; the body sweep makes them again.
         let file = self.lexer.pos().file;
-        self.vars = crate::variables::Function::new("", file.as_str());
+        crate::variables::Function::new("", file.as_str()).append(&mut self.vars);
         self.last_closure_work_var = u16::MAX;
         self.context = u32::MAX;
         self.in_sandbox = false;
