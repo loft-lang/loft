@@ -2171,7 +2171,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   vars.active_values = vars.active_values[..-1];
-  in_t = el_types::without_deps(b.tp);
+  in_t = if el_types::base(b.tp) is TyTuple { el_types::normalize_stored_tuple_type(b.tp) } else { el_types::without_deps(b.tp) };
   conv_body = b.code;
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {
     if el_types::base(declared) is TyInteger && el_types::base(in_t) is TyInteger {
@@ -2244,17 +2244,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
   made = (in_t is TyText || made_d >= 0 || made_vec) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional));
-  // (So is a TUPLE element of plain scalars and texts: the body into `_comp_N`, each member
-  // written at its offset in the element's `__tuple<…>` record, `tuple_elem_set`.)
+  // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
+  // element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
-  // (A text member the body computes — `(i, "x{i}")` — keeps its work text's borrow in Rust's
-  // element type and in the record's field (`_1: text["#4"]`): not carried, so only a text
-  // member borrowing nothing is.)
-  body_elems = match el_types::base(b.tp) { TyTuple { elems: bes } => bes, _ => [] };
-  // (Only a body that BUILDS its tuple, `{ (i, 10) }`: a whole element of a tuple vector, `{ x }`,
-  // is the element's record to Rust — `ref(__tuple<…>)["_vector_1"]` — collected as such.)
-  tup_built = match el_ir::unspan(b.code) { NdTuple { items: _ } => true, NdBlock { block: tbb } => len(tbb[0].operators) > 0 && el_ir::unspan(el_ir::last(tbb[0].operators)) is NdTuple, _ => false };
-  made_tup = tup_built && len(tup_elems) > 0 && !(b.tp is TyOptional) && len([for tm in tup_elems if !(el_convert::plain_scalar(el_types::base(tm)) || el_types::base(tm) is TyText) { 1 }]) == 0 && len([for bm in body_elems if el_types::base(bm) is TyText && len(el_types::deps(bm)) > 0 { 1 }]) == 0;
+  made_tup = !(in_t is TyOptional) && len(tup_elems) > 0 && !(b.tp is TyOptional) && (e.first_pass || el_types::tuple_def_of(e, tup_elems) >= 0);
   // (A record element keeps what its body VIEWS — a local it hands back — and not the work
   // ref a literal was built in; a text keeps its body's type as it is.)
   rec_t = if made_d >= 0 { el_types::with_deps(in_t, [for dp in el_types::deps(b.tp) if !el_vars::label(vars, dp).starts_with("__ref") { dp }]) } else { in_t };
@@ -2337,7 +2330,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A fill runs no loop and mints no `_comp_N`; nor does a constant empty range, which
   // `try_const_unroll_comprehension` builds as the empty vector before the loop is made.)
-  comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", if in_t is TyText || made_vec { b.tp } else { rec_t }) };
+  comp_slot_tp = if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if in_t is TyText || made_vec { b.tp } else { rec_t };
+  comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
   r = rows!;
   had_store = v >= 0 && !append && len(el_types::deps(el_vars::tp(vars, v))) > 0;
   pre_db = -1;
@@ -2405,18 +2399,13 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       el::refuse(e, "a range comprehension that fills or unrolls a constant");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    ttd = el_types::tuple_def_of(e, tup_elems);
-    tfs = if ttd >= 0 { el_schema::struct_fields(e, el::def(e, ttd).known_type) } else { [] };
-    if len(tfs) != len(tup_elems) {
+    tek = ir::NdInt { n: r.vec_known };
+    tfs_c = el_ex_object::tuple_field_set(e, vars, tup_elems, ir::NdVar { n: celm }, 0, ir::NdVar { n: comp }, comp_slot_tp, "tuple_elem_set");
+    if tfs_c == null {
       el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    tsets: vector<ir::Node> = [];
-    for tm in tup_elems {
-      tsets += [el::cl(e, el_ex_object::tuple_set_op(el_types::base(tm)), [ir::NdVar { n: celm }, ir::NdInt { n: tfs[tm#index]!.position }, ir::NdTupleGet { var: comp, idx: tm#index }])];
-    }
-    tek = ir::NdInt { n: r.vec_known };
-    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ir::v_block(tsets, ir::TyVoid, "tuple_elem_set"), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
+    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     if fill_count >= 0 {
       el::refuse(e, "a range comprehension that fills or unrolls a constant");
@@ -4407,6 +4396,26 @@ pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: 
       }
     }
     k -= 1;
+  }
+}
+
+fn comp_tuple_slot_type(stored_t: ir::TypeT, body_t: ir::TypeT) -> ir::TypeT {
+  match stored_t {
+    TyTuple { elems: se } => {
+      be = match body_t { TyTuple { elems: b0 } => b0, _ => [] };
+      ir::TyTuple { elems: [for sm in se { comp_tuple_slot_type(sm, be[sm#index] ?? ir::TyVoid) }] }
+    },
+    TyOptional { inner: si } => {
+      bi = match body_t { TyOptional { inner: b1 } => b1, _ => body_t };
+      ir::TyOptional { inner: comp_tuple_slot_type(si, bi) }
+    },
+    _ => {
+      if (el_types::base(stored_t) is TyText) || el_types::deps(stored_t).contains(el_types::MARKER) {
+        return stored_t;
+      }
+      ds = [for d in el_types::deps(body_t) if d != el_types::MARKER { d }];
+      if len(ds) == 0 { stored_t } else { el_types::with_deps(stored_t, ds) }
+    }
   }
 }
 

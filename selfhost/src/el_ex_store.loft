@@ -70,6 +70,14 @@ pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
         n = e.b.types[kt]!.size;
       }
     },
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, [for tm in elems { el_types::without_deps(tm) }]);
+      kt = if td >= 0 { el::def(e, td).known_type } else { el::NO_TYPE };
+      if kt != el::NO_TYPE {
+        op = "OpSizeStruct";
+        n = e.b.types[kt]!.size;
+      }
+    },
     _ => {}
   }
   if op == "" {

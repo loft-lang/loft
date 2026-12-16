@@ -1100,9 +1100,12 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
     NdVar { n: _ } => true,
     // A vector member of a stack tuple (`b = a.0`).
     NdTupleGet { var: _ } => true,
+    NdCallRef { var } => var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) { TyFunction { consts } => ((consts >> 32) & 1) != 0, _ => false },
     NdBlock { block } => {
       bl = block[0]!;
-      if bl.name == "tvfield" && len(bl.operators) >= 3 {
+      if (bl.name == "amp arg setup" || bl.name == "amp slot write-back" || bl.name == "captured_fn_ref_call" || bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) > 0 {
+        copies_whole_vector(e, vars, bl.operators[-1]!)
+      } else if bl.name == "tvfield" && len(bl.operators) >= 3 {
         match el_ir::unspan(bl.operators[2]!) {
           NdVar { n: tbv } => {
             tbt = el_types::unrewritten(el_types::base(el_vars::tp(vars, tbv)));
@@ -1299,7 +1302,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if bl.name == "tuple_field_place" && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) { NdDrop { inner } => place_root(e, inner), _ => -1 };
       }
-      if bl.name == "tuple_unbox" && len(bl.operators) > 0 {
+      if (bl.name == "tuple_unbox" || bl.name == "tuple_tmp") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => place_root(e, inner), _ => -1 };
       }
       if bl.name == "tvtupleread" && len(bl.operators) == 1 {
@@ -1496,6 +1499,12 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       items: vector<ir::Node> = [];
       for ta in el::def(e, td).attributes {
         mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
+        if el_schema::out_of_line(e, td, ta#index) {
+          mfd = el_schema::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
+          mkt = if e.first_pass || mfd < 0 { 65535 } else { el::def(e, mfd).known_type };
+          items += [el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mkt }])])];
+          continue;
+        }
         mt = el_types::base(ta.typedef[0]);
         mop = match mt {
           TyText { dep: _ } => "OpGetText",

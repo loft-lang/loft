@@ -148,6 +148,8 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     vector_backings: scope_backings::vector_literal_backings(orig_code, orig_vars, ops.get_field),
     confined: [for x in confined { x }],
     vector_call_buffers: scope_backings::vector_call_buffers(orig_code, orig_vars),
+    producer_owned: [],
+    self_dropping_buffers: [],
     bind_backing: [],
     promoted_filled: [],
     tuple_call_mint: [],
@@ -263,6 +265,14 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       s.var_order += [w];
       s.entry_buf = buf;
       s.entry_w = w;
+    }
+  }
+  // `@FR-O-Owner` — producer-owned vector locals (`producer_owned_vectors`), whose call
+  // buffers release through themselves from here on.
+  s.producer_owned = scope_drops::producer_owned_vectors(s, b, orig_code, orig_vars, s.vector_call_buffers, s.vector_backings);
+  for po in s.producer_owned {
+    for bf in po.items {
+      scope_scan::set_add(s.self_dropping_buffers, bf);
     }
   }
   // loft#1336 / @FR-O-Witness — the OWNER WITNESS of a local whose assignments MIX ownership,

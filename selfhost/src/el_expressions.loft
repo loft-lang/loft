@@ -249,6 +249,10 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
         continue;
       }
     }
+    if el_schema::out_of_line(e, td, m#index) {
+      ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, if um2 is NdNull { ir::NdNull } else { raw_m })];
+      continue;
+    }
     // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
     if ((full is TyOptional) && !(el_convert::plain_scalar(mt) || (mt is TyText))) || !(el_convert::plain_scalar(mt) || (mt is TyText) || struct_ref(e, mt) >= 0 || el_convert::struct_enum(mt)) {
       el::refuse(e, "a boxed tuple with a member that is no plain scalar, text or record");
@@ -3624,8 +3628,37 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     NdReturn { inner: rti } => { tail = el_ir::unspan(rti); },
     _ => {}
   }
+  raw_tail_node = tail;
+  if e.first_pass {
+    ncc_deps: vector<integer> = match tail { NdBlock { block: mb1 } => if mb1[0].name == "ncc" { el_types::deps(mb1[0].result[0] ?? ir::TyVoid) } else { [] }, _ => [] };
+    if len(ncc_deps) > 0 {
+      ncc_ps: vector<integer> = [];
+      for ndv in ncc_deps {
+        if ndv >= 0 && ndv < len(vars.vars) && vars.vars[ndv].argument && !hidden_param(e, vars, ndv) && !ncc_ps.contains(ndv) {
+          ncc_ps += [ndv];
+        }
+      }
+      if len(ncc_ps) > 0 && e.ret_site_unsettled {
+        rba1_ncc = attr_nr(el::def(e, d), "__retbuf");
+        if rba1_ncc >= 0 {
+          for p1n in ncc_ps {
+            el_trace::retpromo(e, vars, p1n, "Bind");
+          }
+          bret1_ncc = el::def(e, d).returned[0] ?? ir::TyVoid;
+          e.b.data.definitions[d].returned = [el_types::with_deps(el_types::without_deps(bret1_ncc), [rba1_ncc])];
+          return ir::NdBlock { block: [bl] };
+        }
+      }
+    }
+  }
+  is_ncc_tail = false;
   match tail {
-    NdBlock { block: mb } => if mb[0].name == "scalar_match" && len(mb[0].operators) > 0 { tail = el_ir::unspan(el_ir::last(mb[0].operators)); },
+    NdBlock { block: mb } => if (mb[0].name == "scalar_match" || mb[0].name == "ncc") && len(mb[0].operators) > 0 {
+      if mb[0].name == "ncc" {
+        is_ncc_tail = true;
+      }
+      tail = el_ir::unspan(el_ir::last(mb[0].operators));
+    },
     _ => {}
   }
   if !(tail is NdIf) {
@@ -3641,7 +3674,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
   for arm in join_arms(tail) {
     leaf = el_ir::unspan(join_leaf(arm));
     ok = match leaf {
-      NdVar { n: lv } => vars.vars[lv].argument && !hidden_param(e, vars, lv),
+      NdVar { n: lv } => (vars.vars[lv].argument && !hidden_param(e, vars, lv)) || (is_ncc_tail && starts_with(el_vars::label(vars, lv), "__ncc_") && len([for lvd in el_types::deps(el_vars::tp(vars, lv)) if lvd >= 0 && lvd < len(vars.vars) && vars.vars[lvd].argument && !hidden_param(e, vars, lvd) { 1 }]) > 0),
       NdBlock { block: lb } => lb[0].name == "Object" || lb[0].name == "EnumUnitLit" || lb[0].name == "join-arm-owner",
       // (On pass 1 a user call answering a fresh record — its return borrows nothing yet, a
       // recursive call above all — names no candidate: Rust's `ls` lists the other arms only.)
@@ -3658,7 +3691,17 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
       _ => leaf
     };
     match cleaf {
-      NdVar { n: pv } => { if !ps.contains(pv) && pv != dflt { ps += [pv]; } },
+      NdVar { n: pv } => {
+        if vars.vars[pv].argument {
+          if !ps.contains(pv) && pv != dflt { ps += [pv]; }
+        } else {
+          for pvd in el_types::deps(el_vars::tp(vars, pv)) {
+            if pvd >= 0 && pvd < len(vars.vars) && vars.vars[pvd].argument && !hidden_param(e, vars, pvd) && !ps.contains(pvd) && pvd != dflt {
+              ps += [pvd];
+            }
+          }
+        }
+      },
       NdNull => {
         if e.first_pass {
           for tdp in el_types::deps(vars.tail_tp[0] ?? ir::TyVoid) {
@@ -3733,7 +3776,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     }
     bret = el::def(e, d).returned[0] ?? ir::TyVoid;
     owned = el_types::with_deps(el_types::without_deps(el_types::base(bret)), [rbv]);
-    arms = el_ex_copy::copy_arms(e, vars, tail, rbv, td, owned);
+    arms = el_ex_copy::copy_arms(e, vars, if is_ncc_tail { raw_tail_node } else { tail }, rbv, td, owned);
     if arms == null {
       return null;
     }

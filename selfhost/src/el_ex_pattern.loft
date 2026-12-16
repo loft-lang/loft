@@ -42,7 +42,7 @@ use el_ex_literal;
 use el_loop_walk;
 use el_diag;
 
-fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
+pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
   b = el_types::without_deps(b0);
   if el_types::is_equal(e, a, b) {

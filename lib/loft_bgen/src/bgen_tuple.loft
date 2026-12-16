@@ -185,7 +185,7 @@ fn push_member(g: bgen::Gen, e: ir::TypeT, abs: integer, own: boolean, sl: narro
 fn push_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean, var: integer) {
   for e in elems {
     abs = base + offset(elems, e#index, own);
-    match e {
+    match bgen::base(e) {
       TyTuple { elems: inner } => push_all(g, inner, abs, own, -1),
       _ => push_member(g, e, abs, own, member_slot(g, var, elems, e#index)),
     }
@@ -244,7 +244,7 @@ fn put_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean, 
   while i >= 0 {
     e = elems[i]!;
     abs = base + offset(elems, i, own);
-    match e {
+    match bgen::base(e) {
       TyTuple { elems: inner } => put_all(g, inner, abs, own, first, -1),
       _ => put_member(g, e, abs, own, first, member_slot(g, var, elems, i)),
     }
@@ -326,7 +326,7 @@ pub fn get(g: bgen::Gen, v: integer, idx: integer) -> ir::TypeT {
   e = elems[idx] ?? ir::TyVoid;
   own = owned(g, v);
   abs = (g.slots[v] ?? 0) + offset(elems, idx, own);
-  match e {
+  match bgen::base(e) {
     TyTuple { elems: inner } => push_all(g, inner, abs, own, -1),
     _ => push_member(g, e, abs, own, member_slot(g, v, elems, idx)),
   }
@@ -359,7 +359,7 @@ pub fn put(g: bgen::Gen, v: integer, idx: integer, value: ir::Node) -> ir::TypeT
     _ = bgen::generate(g, value, false);
   }
   abs = (g.slots[v] ?? 0) + offset(elems, idx, own);
-  match e {
+  match bgen::base(e) {
     TyTuple { elems: inner } => put_all(g, inner, abs, own, false, -1),
     _ => {
       // A single member's reference kinds are named, not derived (`TuplePut`'s own list); a
@@ -478,7 +478,7 @@ fn null_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean,
   for e in elems {
     abs = base + offset(elems, e#index, own);
     nested = false;
-    match e {
+    match bgen::base(e) {
       TyTuple { elems: inner } => {
         null_all(g, inner, abs, own, -1);
         nested = true;

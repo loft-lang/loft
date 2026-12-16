@@ -2570,7 +2570,7 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
     // (A variable viewing a `vector<E?>` element slot — a `for e in v` loop variable — or a `&`
     // link to an `E?` slot is a sub-reference into the slot: absent where its handle is null or its tag is zero.)
     NdVar { n: sv } => {
-      if vars != null && (el_ex_null::views_nullable_element_slot(vars!, tp) || vars!.amp_places.contains(sv)) {
+      if vars != null && el_ex_null::var_holds_enum_slot(vars!, sv, tp) {
         absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [code]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [code, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
         return el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), code);
       }

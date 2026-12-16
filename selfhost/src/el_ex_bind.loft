@@ -426,13 +426,22 @@ pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, e
     return null;
   }
   r = rows!;
+  copy_op = if replace { "OpReplaceVector" } else { "OpAppendVector" };
+  pre: vector<ir::Node> = [];
+  src_val = src;
+  if el_ir::reads_var(src, v) {
+    tmp = el_vars::create_unique(vars, "_vcopy_rhs", ir::TyVector { inner: elm, dep: [] });
+    el_vars::set_defined(vars, tmp);
+    pre = el_ex_literal::literal_store(e, vars, tmp, r) + [el::cl(e, copy_op, [ir::NdVar { n: tmp }, src, ir::NdInt { n: rec }])];
+    src_val = ir::NdVar { n: tmp };
+  }
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   el_vars::depend(vars, v, db);
-  [
+  pre + [
     el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
     el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
     el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
-    el::cl(e, if replace { "OpReplaceVector" } else { "OpAppendVector" }, [ir::NdVar { n: v }, src, ir::NdInt { n: rec }])
+    el::cl(e, copy_op, [ir::NdVar { n: v }, src_val, ir::NdInt { n: rec }])
   ]
 }
 

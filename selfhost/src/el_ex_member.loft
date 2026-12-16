@@ -302,7 +302,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   }
   ed = match el_types::base(rt) { TyEnum { n, is_ref } => if is_ref && !el::def(e, n).name.starts_with("__nullable<") { n } else { -1 }, _ => -1 };
   if ed >= 0 {
-    f = enum_field(e, vars, x, ed, name);
+    f = enum_field(e, vars, ex(x.code, rt), ed, name);
     // (`@FR-L-FieldCall`: a variant's closure field, as a struct's, is called where it is read.)
     fvd = first_variant_with(e, ed, name);
     if kept && !call && !e.first_pass && at != vars.field_place_at && el_types::base(f.tp) is TyFunction && fvd >= 0 && el_ex_object::fn_field_split(e, fvd, name) {
@@ -2406,7 +2406,19 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
     TyCharacter => scalar_stored_size(e, t),
     TySingle => scalar_stored_size(e, t),
     TyText { dep: _ } => scalar_stored_size(e, t),
-    TyEnum { n: _, is_ref } => if is_ref { -1 } else { scalar_stored_size(e, t) },
+    TyEnum { n: en, is_ref } => {
+      k = el::def(e, en).known_type;
+      if is_ref {
+        if k == el_schema::NO_TYPE { -1 } else if e.b.types[k]!.linked { 4 } else { e.b.types[k]!.size }
+      } else {
+        if k == el_schema::NO_TYPE { 1 } else { e.b.types[k]!.size }
+      }
+    },
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, [for tm in elems { el_types::without_deps(tm) }]);
+      k = if td >= 0 { el::def(e, td).known_type } else { el_schema::NO_TYPE };
+      if k == el_schema::NO_TYPE { -1 } else { e.b.types[k]!.size }
+    },
     TyOptional { inner } => {
       nw = match inner { TyInteger { spec } => el_types::nullable_width(spec), _ => 0 };
       if nw > 0 {
