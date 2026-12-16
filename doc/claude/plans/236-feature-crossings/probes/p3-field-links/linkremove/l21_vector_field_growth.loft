@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a move (`@FR-B-Ref-Reshape`, @C191).
+// a link to a vector field, a growth
+// EXPECT: 1:[1] 2:[2,9] 3:[3] 4:[4]
+struct R { n: integer, xs: vector<integer> }
+fn show(v: vector<R>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.n}:{e.xs}"; } r }
+fn mk3() -> vector<R> { [R { n: 1, xs: [1] }, R { n: 2, xs: [2] }, R { n: 3, xs: [3] }] }
+fn main() { v = mk3(); p = &v[1].xs; v += [R { n: 4, xs: [4] }]; p += [9]; println(show(v)); }

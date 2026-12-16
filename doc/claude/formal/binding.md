@@ -425,13 +425,18 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   statement of its own in the bind's block — or in an arm of an `if`
                   or a block of its own under it, which runs at most once each time
                   the bind runs; never in a loop under it — from the vector the link
-                  names an element of, or a record field of one at a constant
-                  position, is honoured too: the compiler moves the link's position
-                  beside it, and where it takes the link's own element the link names
-                  a copy the frame owns of what it named — the element, or the field's
-                  record — which can be read and changed while its changes land
-                  nowhere (C14).  A link to a vector field, or to a record that owns a
-                  droppable, keeps the refusal of a removal.  An INSERT by
+                  names an element of, a record field of one at a constant position,
+                  or a vector or text field of the element itself, is honoured too:
+                  the compiler moves the link's position beside it, and where it
+                  takes the link's own element the link names a copy the frame owns
+                  of what it named — the element, or the field's record, or that
+                  field of a copy of the element — which can be read and changed
+                  while its changes land nowhere (C14).  A link whose copy would own
+                  a droppable follows a removal only where the compiler sees it lies
+                  elsewhere, both positions constants that differ, and keeps the
+                  refusal otherwise: the removed element is the author's to release
+                  (@FR-H-Drop-Not), and a kept copy would add a release the author
+                  never wrote.  An INSERT by
                   position made the same way is honoured likewise: the compiler moves
                   the link's position one up where the insert lay at or before it, and
                   an insert outside the vector, which inserts nothing, moves nothing.
