@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// KEYED: a struct pattern over each record of a `sorted`, with a nested variant.
+enum S { Dot, Circle { r: integer } }
+struct R { k: integer, s: S }
+fn main() { h: sorted<R[k]> = [R { k: 2, s: Dot }, R { k: 1, s: Circle { r: 3 } }, R { k: 3, s: Circle { r: 5 } }]; o = ""; for row in h { if o != "" { o += " "; } o += match row { R { k, s: Circle { r } } => "{r}", _ => "0" }; } println(o); }
+// EXPECT: 3 0 5

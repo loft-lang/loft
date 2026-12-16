@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// NESTED: a pattern two variants deep.
+enum A { Leaf { v: integer }, Node { l: A, r: A } }
+fn deep(a: A) -> integer { match a { Node { l: Node { l: Leaf { v }, r: _ }, r: _ } => v, _ => -1 } }
+fn main() { x: A = Node { l: Node { l: Leaf { v: 4 }, r: Leaf { v: 5 } }, r: Leaf { v: 6 } }; y: A = Node { l: Leaf { v: 1 }, r: Leaf { v: 2 } }; println("{deep(x)} {deep(y)}"); }
+// EXPECT: 4 -1

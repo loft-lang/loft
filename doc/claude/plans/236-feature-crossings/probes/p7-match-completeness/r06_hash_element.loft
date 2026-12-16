@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// KEYED: a match on a field of each record of a `hash`, walked in key order.
+enum S { Dot, Circle { r: integer } }
+struct R { k: integer, s: S }
+fn main() { h: hash<R[k]> = [R { k: 2, s: Dot }, R { k: 1, s: Circle { r: 3 } }, R { k: 3, s: Circle { r: 5 } }]; o = ""; for row in h { if o != "" { o += " "; } o += match row.s { Circle { r } => "c{r}", Dot => "dot" }; } println(o); }
+// EXPECT: c3 dot c5
