@@ -548,6 +548,32 @@ fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
   ""
 }
 
+// The type of a tuple place a name and its projections spell (`t`, `t.0`, `(t.0)`), or null.
+fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> ir::TypeT? {
+  if idx < 0 || idx >= len(p.nodes) {
+    return null;
+  }
+  match p.nodes[idx]! {
+    SName { name, member } => if member == "" { find_var_type(def.variables, name) } else { null },
+    SParen { e: pe } => if pe != null { syn_tuple_place_type(b, p, def, pe!) } else { null },
+    STupleGet { e: te, index: ti } => {
+      if te == null {
+        return null;
+      }
+      up = syn_tuple_place_type(b, p, def, te!);
+      if up == null {
+        return null;
+      }
+      match el_types::base(up!) {
+        TyTuple { elems } => if ti >= 0 && ti < len(elems) { elems[ti]! } else { null },
+        TyReference { n } => if n >= 0 && n < len(b.data.definitions) && ti >= 0 && ti < len(b.data.definitions[n]!.attributes) && len(b.data.definitions[n]!.attributes[ti]!.typedef) > 0 { b.data.definitions[n]!.attributes[ti]!.typedef[0]! } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
 #long "inherited"
 fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> boolean {
   if idx < 0 || idx >= len(p.nodes) {
@@ -590,7 +616,9 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx:
       if recv == null { return false; }
       rname = syn_root_var(p, recv!);
       if rname != "" {
-        rtp = el_types::base(find_var_type(def.variables, rname));
+        // The receiver's own type, a nested projection followed down (`t.0.1` reads member 1
+        // of `t.0`, not of `t`).
+        rtp = el_types::base(syn_tuple_place_type(b, p, def, recv!) ?? find_var_type(def.variables, rname));
         if rtp is TyTuple { elems } {
           if index >= 0 && index < len(elems) {
             return type_refuses_copy(b, elems[index]!);
@@ -1301,6 +1329,13 @@ fn walk_fn_lints(
         }
       }
       add_loop_refills(cx.p, body, loop_defined);
+      // The loop's own names are set again at the head of every pass (the step's assignment,
+      // a refill to `@FR-H-Spent`): one moved in a pass is not read by the next.
+      for fbn in fbinds {
+        if !loop_defined.contains(fbn) {
+          loop_defined += [fbn];
+        }
+      }
       if filter != null {
         walk_fn_lints(cx, b, def, filter!, true, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }

@@ -626,6 +626,11 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   }
   fc = el_ex_for::loop_filter(e, vars, h.filter);
   g = if held >= 0 { held } else if e.first_pass { -1 } else { el_vars::create_unique(vars, "__gen", el_types::without_deps(el_types::peel_link(x.tp))) };
+  // A handle read out of a field or an element (`@FR-G-Hold`) is the container's: the loop
+  // advances it in place and leaves the frame to its owner, as it leaves a variable's.
+  if held < 0 && g >= 0 && calls(e, el_ir::unspan(x.code), "OpGetDbRef") {
+    el_vars::set_skip_free(vars, g, "generator_for");
+  }
   if !e.first_pass && g >= 0 && lv >= 0 && keyed_kind(el_types::base(step)) {
     el_vars::set_var_type(vars, lv, el_types::with_deps(step, [g]));
   }
@@ -762,6 +767,11 @@ pub fn destructure_members(e: el::El, vars: el_vars::Vars, binds: vector<text>, 
     mv = loop_var(vars, if nm == "_" { "" } else { nm }, if nm == "_" { "_" } else { el_vars::loop_binding(vars, nm) }, mt);
     el_vars::set_name(vars, "{el_vars::name_of(vars, mv)}#member", mv);
     vars.pending_loop_binders += [mv];
+    // A generator handle carries no deps to say it is a view of the element: marked instead
+    // (`@FR-G-Hold`), as a `for` over a vector of handles marks its loop variable.
+    if mv >= 0 && el_types::base(mt0) is TyIterator {
+      el_vars::set_skip_free(vars, mv, "destructure_members");
+    }
     bound += [mv];
   }
   bound

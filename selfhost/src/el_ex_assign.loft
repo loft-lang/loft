@@ -2401,6 +2401,29 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           aops += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: aat }, ir::NdNull), aat];
           return ex(el_ir::v_block(aops, vt2, "Vector"), ir::TyVoid);
         }
+        // `b.0 += [[6]]`: an item that is itself built in its element (a nested vector) takes the
+        // same accumulator seeded from the member, the literal's own build appending into it.
+        if op == "+=" && app_inner is TyVector && match e.p.nodes[rhs!] { SVecLit { items: nis } => len(nis) > 0 && len([for nii in nis if (e.p.nodes[nii] is SRepeat) { nii }]) == 0, _ => false } {
+          nvt = el_types::with_deps(el_types::without_deps(el_types::base(mt)), [tvar]);
+          nav = el_vars::create_unique(vars, "vec", nvt);
+          el_vars::set_defined(vars, nav);
+          if !e.first_pass {
+            el_vars::mark_inline(vars, nav, "build_vector_list");
+          }
+          nb = el_ex_literal::vector_build(e, vars, nav, rhs!, app_inner, append: true, value: true, borrows: [tvar], seed: [el_ir::v_set(nav, ir::NdTupleGet { var: tvar, idx: tix })]);
+          if e.first_pass {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          nops = match el_ir::unspan(nb.x.code) { NdBlock { block: nbb } => nbb[0].operators, _ => [] };
+          if len(nops) == 0 {
+            el::refuse(e, "a vector literal appended to a tuple member of this element type: {type_kind(app_inner)}");
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          el_vars::in_use(vars, tvar, true);
+          nat = ir::NdVar { n: nav };
+          nops = nops[..-1] + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: nat }, ir::NdNull), nat];
+          return ex(el_ir::v_block(nops, nvt, "Vector"), ir::TyVoid);
+        }
         // A keyed member appended a vector literal (`t.0 += [H {…}]`) takes the keyed literal
         // route (`__kvb_N`).
         if op == "+=" && keyed_kind(el_types::base(mt)) && !(mt is TyOptional) && e.p.nodes[rhs!] is SVecLit {

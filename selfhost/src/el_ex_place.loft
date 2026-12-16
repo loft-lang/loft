@@ -443,13 +443,6 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.last_place = [el_ir::unspan(p.code)];
   check_key_field_write(e, place_host, match e.p.nodes[target] { SMember { name: kmn } => kmn, _ => "" });
   note_key_write(e, vars, p.code);
-  // A compound write to a narrow field of a keyed collection's record is range-checked at the
-  // field's full width there (no null reserved) — not carried: refused by name.
-  keyed_narrow = match el_ir::unspan(p.code) { NdCall { def_nr: kd, args: ka } => (el::def(e, kd).name == "OpGetByte" || starts_with(el::def(e, kd).name, "OpGetShort")) && len(ka) > 0 && calls(e, el_ir::unspan(ka[0]!), "OpGetRecord"), _ => false };
-  if op != "=" && keyed_narrow && !e.first_pass {
-    el::refuse(e, "a compound write to a narrow field of a keyed record");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   // A function-valued field given a named function (`o.f = inc`, `fn_number_write`), or a
   // closure, which may be stored in a field (`@FR-L-Escape`).  Its read is the two-part block of
   // the split fn-ref layout (@PLN114), so the write sets both parts.
@@ -1125,7 +1118,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     // absent (a nullable pointer, `OpGetDbRef`, or a nullable local), where the field itself is
     // dense and takes its dense default.
     recv = match cplace { NdCall { args } => el_ir::unspan(args[0] ?? ir::NdNull), _ => ir::NdNull };
-    nullable_receiver = calls(e, recv, "OpGetDbRef") || match recv { NdVar { n } => el_vars::tp(vars, n) is TyOptional, _ => false };
+    // (A keyed collection's record found by its key, `OpGetRecord`, is such a receiver too: the
+    // record may be absent, its field is not — `ks[1].v += 10` steps a full-width `u8`.)
+    nullable_receiver = calls(e, recv, "OpGetDbRef") || calls(e, recv, "OpGetRecord") || match recv { NdVar { n } => el_vars::tp(vars, n) is TyOptional, _ => false };
     // (…and an element of a vector whose element type is declared `τ?` — `vector<u8?>` — is
     // such a slot too: it holds its null, `0..=254` beside it.)
     celem_nullable = !cfield && nullable_narrow_read(e, cplace);
@@ -2736,6 +2731,8 @@ pub fn record_place_def(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer 
     NdSpan { inner } => record_place_def(e, vars, inner),
     // `@FR-B-Ref-Uniform`: a `&` record parameter holds the record it links.
     NdVar { n: v } => heap_def(match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) }),
+    // A record held as a member of a tuple local (`a.0.tags += [6]`) is the record it holds.
+    NdTupleGet { var: _ } => heap_def(el_types::base(place_type(e, vars, n))),
     NdIf { cond, t, f } => {
       if calls(e, el_ir::unspan(f), "OpNullRefSentinel") {
         ed = el_types::struct_enum_def(el_types::base(place_type(e, vars, t)));
