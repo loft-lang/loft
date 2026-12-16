@@ -785,6 +785,11 @@ pub(super) fn def_reshape_hazards(
     let function = &def.variables;
     let file = def.position.file;
     let mut out: Vec<ReshapeRefusal> = Vec::new();
+    // Part (1)'s reports of a compiler temporary handed to a callee, by their place in `out`,
+    // with the line and the callee: part (2) refuses the same call for the argument the author
+    // wrote, which a reader can find, so the temporary's report is dropped where it does.
+    let mut temp_reports: Vec<(usize, u32, u32)> = Vec::new();
+    let mut calls_refused: HashSet<(u32, u32)> = HashSet::default();
     // (1) — a `&` link this frame holds, still live where its container is disturbed. Every
     // cause the walk reports is refused: each one ends the place the reference names, and a
     // reference that cannot reach its source is not what `&` asked for.  That includes the
@@ -1044,6 +1049,11 @@ pub(super) fn def_reshape_hazards(
                  it after the last use of `{view_name}`, {cure}"
             ),
         };
+        if let Some(callee) = d.via
+            && function.is_compiler_generated(view)
+        {
+            temp_reports.push((out.len(), d.line, callee));
+        }
         out.push(ReshapeRefusal {
             file: file.to_string(),
             line: d.line,
@@ -1399,6 +1409,9 @@ pub(super) fn def_reshape_hazards(
                          the INDEX instead and read the element again after the {after}"
                     )
                 };
+                if let Some(c) = callee {
+                    calls_refused.insert((line, c));
+                }
                 out.push(ReshapeRefusal {
                     file: file.to_string(),
                     line,
@@ -1407,6 +1420,11 @@ pub(super) fn def_reshape_hazards(
             }
         }
     });
+    for (at, line, callee) in temp_reports.into_iter().rev() {
+        if calls_refused.contains(&(line, callee)) {
+            out.remove(at);
+        }
+    }
     out.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.message.cmp(&b.message)));
     out.dedup_by(|a, b| a.line == b.line && a.message == b.message);
     out
