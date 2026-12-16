@@ -833,7 +833,7 @@ impl Parser {
     /// file leaves it to be parsed, as without headers; `LOFT_TRACE_HEADERS=1` says why.
     #[cfg(feature = "mmap")]
     pub(super) fn place_from_header(&mut self, id: &str) {
-        if self.headers_dir.is_none() || !self.first_pass || self.data.use_exists(id) {
+        if self.headers_dir.is_none() || !self.declares() || self.data.use_exists(id) {
             return;
         }
         let f = self.lib_path(id);
@@ -848,7 +848,7 @@ impl Parser {
         let Some(dir) = self.headers_dir.clone() else {
             return;
         };
-        if !self.first_pass || self.data.use_exists(id) || !crate::file_access::exists(f) {
+        if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
         if let Err(why) = self.place_file(&dir, id, f)
@@ -1062,7 +1062,7 @@ impl Parser {
     /// name a placed file's header binds first), and a second number would make every
     /// definition of the file a second time (the H5 cross-pass check).
     pub(super) fn use_add_file(&mut self, id: &str, f: &str) {
-        let at = if self.first_pass {
+        let at = if self.declares() {
             None
         } else {
             self.file_sources
@@ -1074,7 +1074,7 @@ impl Parser {
 
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {
         let canonical = crate::file_access::plain_canonical_str(f);
-        if self.first_pass {
+        if self.declares() {
             let source = self.data.get_source(id);
             if source != u16::MAX {
                 self.file_sources.entry(canonical.clone()).or_insert(source);
