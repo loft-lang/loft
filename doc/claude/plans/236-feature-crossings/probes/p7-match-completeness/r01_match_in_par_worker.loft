@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PAR: an enum match in a worker, the subject a context argument.  (1+2+3)*2.
+enum Color { Red, Green, Blue }
+fn kind(a: integer, c: Color) -> integer { match c { Red => a, Green => a * 2, Blue => a * 3 } }
+fn main() { c = Color.Green; t = 0; for a in [1, 2, 3] par(b = kind(a, c), 2) { t += b; } println("{t}"); }
+// EXPECT: 12

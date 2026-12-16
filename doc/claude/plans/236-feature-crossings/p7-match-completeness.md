@@ -7,15 +7,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 **Status: the analysis is finished, 2026-12-17, on `tuxedo-loft2` at `15f252548` (a release
 build in a cloud session, with that tree's `default/`); the pass is not, while what it found is
-open.  181 cells: 92 by hand (74 right), 15 for the question, two generated matrices (36 for
+open.  198 cells: 109 by hand (87 right), 15 for the question, two generated matrices (36 for
 the absent subject, 29 as ruled today; 34 for present values, 33 right), 4 through a library.
-Every cell run again with `main` above what it uses, and at 32 bits.  Seven defects: an absent
+Every cell run again at 32 bits and as a browser page, and all but group `r` with `main` above
+what it uses.  Eight defects: an absent
 `boolean?` takes the last arm and a `null` arm takes `false` (P7-D1, silent); an absent enum's
 null leaves a complete match unreported (P7-D2, silent); a rest in a generic slice match
 crashes or is refused by the C backend (P7-D3); a pattern capture reads released storage or
 another value when its subject is written (P7-D4); the slice arms' cover is seen only when the
 last arm completes it (P7-D5); two programs depend on where a type is declared (P7-D6); a
-float literal pattern is refused at 32 bits (P7-D7).  One gap (P7-G1).  One question, ruled
+float literal pattern is refused at 32 bits (P7-D7); the arm that takes an absent record is
+refused after a pattern that takes every record (P7-D8).  One gap (P7-G1).  One question, ruled
 (P7-R1), not built.  The catalogue's claims hold; two of the user doc's are stale.  Nothing in
 loft was changed.**
 
@@ -39,6 +41,7 @@ that is not right carries its answer of today on a `// TODAY:` line.
 | `d` — the user doc, claim by claim | 12 | `LOFT_CONTROL.md`'s match section: what a binding gives by element type, a rename in `is` and in `match`, the limit on multi-pattern slice arms, an element after a rest, a nested element, guards and cover, arm types | 10 right; `d02`, `d08` are stale claims (§ The docs check) |
 | `u` — cursor matches | 9 | `(P-Cursor)`, `(P-Rule)`, `(P-Atomic)`: a prefix read from `pos`, the commit's write, a failed arm, two matches in turn, a guard refused, the cursor by a link and in a callee, a rule element that answers and one that fails | 9 right |
 | `o` — declaration order | 4 | the two programs the order twins found, each with its control | 2 right; `o01`, `o03` (P7-D6) |
+| `r` — the remainders | 17 | a match in a `par` worker and in a generator, a capture held across a `yield`; a match over the records of a `hash` and a `sorted`, and over a lookup that finds nothing; an optional group, `*`, `+`, an alternation at one position; patterns two variants deep | 13 right; `r05` (P7-D4), `r17` (P7-D2), `r08`, `r16` (P7-D8) |
 | `lib/` — through a library | 4 | a library's enum covered and with a variant missing, its types named by the qualifier, a capture of its variant's field | 4 right |
 | `present/` — generated | 34 | nine sets of arms over eight kinds of subject, every rotation of the arms, the answers worked out by `(M-Match)` in `present_matrix.py` | 33 right; the other is P7-D5 |
 | `absent/` — generated | 36 | P7-R1: six kinds of subject by six forms of the arms, the answers worked out from the ruling by `absent_matrix.py` | 29 as ruled today (§ P7-R1's matrix) |
@@ -90,7 +93,8 @@ it reaches."*
 warning** — a function typed `text` answers null and nothing says so.  `a18` is `a14` for an
 enum with fields.  `(M-Exhaust)` calls a complete match one that *"can never fall through to
 nothing at runtime"*; over an `E?` it can, and the report the rule relies on is not made at
-a return.
+a return.  `r17` is the same for a record: `match r { R { k, v } => k + v }` over an absent
+`R?` in `-> integer` prints `null`, unreported.
 
 ## P7-D3 — a rest in a generic slice match
 
@@ -153,6 +157,10 @@ P6-E1 (a proof and a write by a link), and this.  Each check asks "is this place
 by the name it knows; `(B-Disturb)` and C13 already answer "which names are this place?" for
 a link to an element.  A capture, a proof and a walk want the same answer.
 
+`r05` is `k07` in a generator: the capture is read after a `yield`, the consumer writes
+`es[0] = Empty` between the two steps, and the capture reads `0` for `7` — on every
+configuration, and here the strict store checks say nothing either.
+
 ## P7-D5 — a `null` arm after the complete slice arms is refused
 
 `match v { [] => …, [x, ..rest] => …, null => … }` over a `vector<integer>?` is refused:
@@ -191,6 +199,26 @@ match single against pattern of type float"*.  At 32 bits a plain `float` is a `
 a literal in an expression follows; a literal in a PATTERN stays 64-bit, so a program that
 matches a float against a literal compiles at one width and not at the other (the same with a
 non-null `float`).  The seventh difference is a message that names `vector<i32>`.
+
+## P7-D8 — the arm for an absent record is refused after a pattern that takes every record
+
+`r08`: `match h[9] { R { k, v } => …, _ => -1 }`, the lookup finding nothing.  By P7-R1 the
+`_` arm is the one that takes an absent subject; the program is refused: *"this pattern
+matches every R, so the arm after it can never be selected — move it to the end"*.  `r16`:
+a `null` arm in that place, the subject a parameter `r: R?`, is refused with the same words.
+The check that a struct pattern takes every `R` is asked of an `R?` too.
+
+| Arms over an absent `R?` | Today |
+|---|---|
+| `null => …` FIRST, then `R { k, v }` (`r09`) | accepted, right |
+| `R { k, v } if k > 0`, then `_` | accepted, right |
+| `R { k: 1, v }`, then `_` | accepted, right |
+| `R { k, v }`, then `_` or `null` (`r08`, `r16`) | refused |
+| `R { k, v }` alone (`r17`) | accepted; answers null, unreported (P7-D2) |
+
+An enum is not treated so: `Red`, `Green`, `Blue` and then `_` or `null` over a `Color?` is
+accepted and takes the absent subject.  The message's advice cannot be followed (the arm is
+at the end), and the form it leaves the author with is the last row.
 
 ## P7-G1 — a boolean literal is no slice element
 
@@ -324,23 +352,31 @@ and no `_` either answers null and is reported by `(N-Store)` (the enum's senten
 is refused as incomplete, *"missing: null"*, as Rust refuses it.  The first changes no rule;
 the second makes `(M-Exhaust)`'s *"can never fall through to nothing"* true for a `τ?`.
 
+## The browser build
+
+Every cell outside `lib/` built with `--html` and run in headless Chrome (clang 18,
+`wasi-libc`, the wasm32 compiler-rt; the page's console read as the output): 194 cells, 168
+print the interpreter's last line, 24 are refused by both, and 2 are `g03` and `g04`
+(P7-D3: the C backend's refusal, so no page).  `g05`, which crashes the interpreter, prints
+the right answer as a page.  Nothing is the browser's own.
+
 ## Not run
 
-`--html`: the browser build was not made in this session.  A match in a `par` worker or a
-generator.  A `match` over an element of a `sorted` or `hash`.  `P-Opt` and `P-Rep` groups
-beyond the repository's worked examples (@FTR-050 to @FTR-054).  Nested patterns below one
-level (C8 covers their totality).
+Group `r` with `main` above what it uses.  The `lib/` cells as browser pages.  A cursor match
+in a `par` worker.
 
 ## For the builder stream
 
-1. P7-D4 in its three places, with `f08`, `f12`, `f13`, `k04`, `k05`, `k07` right.
+1. P7-D4 in its three places, with `f08`, `f12`, `f13`, `k04`, `k05`, `k07`, `r05` right.
 2. P7-D1: the `(M-Bool)` fallback asked only of a non-null `boolean`, and a `null` arm that
    tests absence, not "not true"; `a11`, `a11b`, `q1/c2`, the matrix's three `boolean` cells.
 3. P7-D2: the null a complete match over `E?` answers reported at a return; `a14b`.
 4. P7-D3: the rest's element type in a generic; `g03`–`g05` on both backends.
-5. P7-D5 (`b04`, `present/n_vector_rest_1`), P7-D6 (`o01`, `o03`), P7-D7 (the absent matrix's
+5. P7-D8: the every-`R` check not asked of an `R?`; `r08`, `r16` — it is P7-R1's rule for a
+   record, and `r17` is P7-D2's.
+6. P7-D5 (`b04`, `present/n_vector_rest_1`), P7-D6 (`o01`, `o03`), P7-D7 (the absent matrix's
    float cells at `--width 32`) and P7-G1 (`b03`).
 7. The two stale claims of `LOFT_CONTROL.md` (`d02`, `d08`).
-6. P7-R1 (ruled C): `[]` does not take an absent vector; `q1/t1` then answers null for it and
+8. P7-R1 (ruled C): `[]` does not take an absent vector; `q1/t1` then answers null for it and
    `q1/t7`'s `null` arm is live; `matching.md`'s sentence on an absent subject says every kind.
    `q1/c2` is P7-D1's.  The choice inside C waits on the owner.
