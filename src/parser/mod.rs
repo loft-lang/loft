@@ -680,6 +680,9 @@ pub struct Parser {
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
+    /// P17-D6 — every value pass 2 handed to a `par` worker or a call that may carry a
+    /// closure in a field, judged once every body is final (`check_worker_carriers`).
+    pub(crate) carrier_arguments: Vec<closure_flow::CarrierArgument>,
     /// @PLN187 — the receiver fact of the method step being parsed (`parse_part` sets it).
     pub(crate) method_receiver: crate::data::AliasFact,
     /// @PLN187 — the positional and named argument facts of the method call being parsed.
@@ -2644,6 +2647,7 @@ impl Parser {
             match_subject_root: u16::MAX,
             guard_checks: Vec::new(),
             closure_arguments: Vec::new(),
+            carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
             comprehension_fact: None,
             method_receiver: crate::data::AliasFact::Plain,
