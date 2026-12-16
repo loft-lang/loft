@@ -241,8 +241,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     // (`OpReplaceKeyed`, as a keyed struct field takes it); a vector literal is filled in
     // record by record after the member is cleared (`OpClearKeyed`, `OpFillKeyed` naming the
     // member itself, field `u16::MAX`).  (A call's keyed value is not carried here.)
-    vec_lit = match um2 { NdBlock { block: vlb } => len(vlb) > 0 && vlb[0].name == "Vector", _ => false };
-    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || vec_lit) {
+    vec_lit = match um2 { NdBlock { block: vlb } => len(vlb) > 0 && vlb[0].name == "Vector" && (el_types::base(vlb[0].result[0] ?? ir::TyVoid) is TyVector), _ => false };
+    if !(full is TyOptional) && el_ex_base::keyed_kind(mt) && (um2 is NdTupleGet || um2 is NdBlock || um2 is NdVar) {
       kkt = el_schema::keyed_type(e, mt);
       if kkt >= 0 {
         kplace = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: kkt }]);
@@ -272,9 +272,16 @@ fn tail_is_boxed_tuple_return(code: ir::Node) -> boolean {
     return false;
   }
   last_op = el_ir::unspan(bl.operators[-1]!);
+  if last_op is NdInsert { items } {
+    if len(items) > 0 {
+      last_op = el_ir::unspan(items[-1]!);
+    }
+  }
   ret_inner = match last_op { NdReturn { inner } => el_ir::unspan(inner), _ => return false };
   match ret_inner {
-    NdBlock { block: arb } => arb[0].name == "synthetic_tuple_return",
+    NdBlock { block: arb } => arb[0].name == "synthetic_tuple_return" || arb[0].name == "ncc" || arb[0].name == "ncr",
+    NdVar => true,
+    NdCall => true,
     _ => false
   }
 }
@@ -622,7 +629,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         if !e.first_pass && !boxed_bad {
           if (b.tp is TyNever) || already_boxed {
-            bl.result = [ir::TyReference { n: btd, dep: [] }];
+            bl.result = [ir::TyReference { n: btd, dep: vars.mid_params }];
             code = ir::NdBlock { block: [bl] };
           } else {
             owned = ir::TyReference { n: btd, dep: [bw] };

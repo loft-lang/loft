@@ -333,6 +333,8 @@ fn names_captured_in(e: el::El, vars: el_vars::Vars, n: integer, own: vector<tex
 
 #long "inherited"
 pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
+  rfi_lam = e.pending_reduce_fwd_init;
+  e.pending_reduce_fwd_init = "";
   match e.p.nodes[n] {
     SLambda { at, params, ret, ret_amp, ret_const, body, short, names } => {
       // `parse_lambda_short`: `|x, y| …` takes its parameter types — and its result — from the
@@ -558,6 +560,17 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (`@FR-L-CapOwn`, loft#2886: the frame the lambda is written in, `lambda_frames`.)
       if e.first_pass && d >= 0 && el::lambda_frame(e, d) < 0 {
         e.lambda_frames += [el::LambdaFrame { lambda: d, frame: ctx }];
+      }
+      if e.first_pass && d >= 0 {
+        if rfi_lam != "" {
+          e.late_lambda_returns += [el::LateLambdaRet { lambda: d, callee: rfi_lam, set_param0: true }];
+        } else if short && ret == null && e.last_forward_call != "" {
+          lrt = el::def(e, d).returned[0] ?? ir::TyVoid;
+          if (lrt is TyVoid) || el_types::is_unknown(lrt) {
+            e.late_lambda_returns += [el::LateLambdaRet { lambda: d, callee: e.last_forward_call, set_param0: false }];
+            e.last_forward_call = "";
+          }
+        }
       }
       if d < 0 {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });

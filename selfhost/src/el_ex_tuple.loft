@@ -121,6 +121,13 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     x = el_ex_assign::expression(e, vars, n);
     vars.enum_hint = saved_mhint;
+    if !(n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!)) && is_nullable_wrapper(e, x.tp) {
+      kept_tdeps = el_types::deps(x.tp);
+      trx = el_ex_into::read_through_tag(e, vars, x);
+      if trx != null {
+        x = ex(trx!.code, el_types::with_deps(trx!.tp, kept_tdeps));
+      }
+    }
     raws += [if el_types::base(x.tp) is TyFunction || el_types::base(x.tp) is TyTuple { x.code } else { ir::NdNull }];
     vars.in_tuple_member = saved_itm;
     vars.expect_node = saved_expect_node;
@@ -558,6 +565,97 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   ex(el_ir::v_block([el_ir::v_set(tmp, dense), ir::NdTuple { items: items }], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tuple_unbox"), ltp)
 }
 
+// `@FR-B-Ref-Uniform` (`1673`): evaluate a tuple literal against `wtd`'s member types.
+pub fn eval_expected_tuple(e: el::El, vars: el_vars::Vars, wtd: integer, rhs: integer) -> Ex {
+  saved_n = vars.expect_node;
+  saved_t = ex(ir::NdNull, vars.expect);
+  vars.expect_node = rhs;
+  vars.expect = ir::TyTuple { elems: [for wa in el::def(e, wtd).attributes { wa.typedef[0] ?? ir::TyVoid }] };
+  wx = el_ex_assign::expression(e, vars, rhs);
+  vars.expect_node = saved_n;
+  vars.expect = saved_t.tp;
+  wx
+}
+
+// `@FR-N-Shape` (`1836`): `null` written through a text link local.
+pub fn assign_text_link_null(e: el::El, vars: el_vars::Vars, v: integer) -> Ex {
+  tl_opt = match el_vars::tp(vars, v) { TyRefVar { inner: tli } => tli is TyOptional, TyOptional { inner: _ } => true, _ => false };
+  if !tl_opt && !e.first_pass {
+    _ = el_convert::nstore_null_report(e, ir::TyText { dep: [] }, "the local `{el_vars::name_of(vars, v)}`", e.at);
+  }
+  tnc = if e.first_pass { ir::NdNull } else { el::cl(e, "OpConvTextFromNull", []) };
+  if el_ex_vector::store_text_link(vars, v) {
+    return ex(if e.first_pass { ir::NdNull } else { el::cl(e, "OpSetTextReplace", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }, tnc]) }, ir::TyVoid);
+  }
+  ex(el_ir::v_set(v, tnc), ir::TyVoid)
+}
+
+// `@FR-I-Cursor`: a whole value written through a `&iterator` link.
+pub fn assign_iter_link(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer) -> Ex {
+  ix = el_ex_assign::expression(e, vars, rhs);
+  iinner = match el_vars::tp(vars, v) { TyRefVar { inner: ili2 } => ili2, _ => ir::TyVoid };
+  if el_types::base(ix.tp) is TyIterator || (ix.tp is TyNull && (iinner is TyOptional)) {
+    icode = if ix.tp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { ix.code };
+    return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(v, icode) }, ir::TyVoid);
+  }
+  refuse_known(e, ix.tp, "a `&iterator` link given a value of this type: {type_kind(ix.tp)}");
+  ex(ir::NdNull, ir::TyVoid)
+}
+
+// `@FR-B-Ref-Uniform` (`1673`): unbox a `&(…)` link or `__tuple<…>` record bound to a plain tuple local.
+pub fn unbox_tuple_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
+  xtd = match el_types::base(el_types::peel_link(x.tp)) { TyReference { n: xn } => if starts_with(el::def(e, xn).name, "__tuple<") { xn } else { -1 }, _ => -1 };
+  if xtd < 0 || len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == el_vars::name_of(vars, v) { 1 }]) > 0 {
+    return x;
+  }
+  ves0 = match el_types::base(el_vars::tp(vars, v)) { TyTuple { elems: ve } => ve, _ => [] };
+  ves = if len(ves0) > 0 { [for ve in ves0 { el_types::without_deps(ve) }] } else if x.tp is TyRefVar { [for ta in el::def(e, xtd).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }] } else { [] };
+  if len(ves) == 0 || el_types::tuple_def_of(e, ves) != xtd || (e.first_pass && !(x.tp is TyRefVar)) {
+    return x;
+  }
+  ub = unbox_tuple_dbref(e, vars, x.code, xtd, ves, force_p1: x.tp is TyRefVar);
+  if ub == null {
+    return x;
+  }
+  rx = ub!;
+  if rx.tp is TyTuple && len([for um in ves if !is_scalar(el_types::base(um)) { 1 }]) > 0 && !e.first_pass && (el_ir::unspan(rx.code) is NdBlock) {
+    utmp = el_vars::create_unique(vars, "_tup_link", rx.tp);
+    el_vars::set_defined(vars, utmp);
+    ucp = tuple_whole_bind_copy(e, vars, utmp, ves);
+    if ucp != null {
+      return ex(el_ir::v_block([el_ir::v_set(utmp, rx.code), ucp!.code], ucp!.tp, "tuple_link_copy"), ucp!.tp);
+    }
+  }
+  rx
+}
+
+// `@FR-B-Ref-Lvalue`: finish `x = &E!` by attaching `vars.amp_present` and narrowing `v`.
+pub fn finish_amp_present(e: el::El, vars: el_vars::Vars, v: integer, out_node: ir::Node) -> ir::Node {
+  ap_halt = vars.amp_present[0]!;
+  vars.amp_present = [];
+  if !vars.present.contains(v) {
+    vars.present += [v];
+  }
+  if !e.first_pass && (el_types::base(el_vars::tp(vars, v)) is TyReference) {
+    ap_chk = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el_ir::v_block([ap_halt], ir::TyVoid, "present"), ir::NdNull);
+    return ir::NdInsert { items: [out_node, ap_chk] };
+  }
+  out_node
+}
+
+pub fn note_late_call_join(e: el::El, vars: el_vars::Vars, op: text, v: integer, ended_bind: integer, at: integer) {
+  if !e.first_pass || op != "=" || v < 0 || e.last_forward_call == "" || (env_variable("LOFT_NO_LATE_CALL_JOIN") ?? "") != "" {
+    e.last_forward_call = "";
+    return;
+  }
+  if vars.vars[v].argument || vars.annotated.contains(v) || ended_bind == v {
+    e.last_forward_call = "";
+    return;
+  }
+  e.late_call_joins += [el::LateCallJoin { ctx: e.context, v: v, callee: e.last_forward_call, line: el::pos_at(e, at).line }];
+  e.last_forward_call = "";
+}
+
 // port: fields.rs unbox_tuple_from_dbref + unboxed_member_types
 pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false) -> Ex? {
   if td >= 0 && el_types::is_open_instance(e, td) {
@@ -576,8 +674,20 @@ pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: in
   items: vector<ir::Node> = [];
   mtps: vector<ir::TypeT> = [];
   for m in elems {
-    if m is TyOptional && struct_ref(e, el_types::base(m)) >= 0 {
-      return null;
+    if (m is TyOptional && struct_ref(e, el_types::base(m)) >= 0) || is_nullable_wrapper(e, m) {
+      ta_u = el::def(e, td).attributes[m#index]!.typedef[0] ?? ir::TyVoid;
+      if !is_nullable_wrapper(e, ta_u) {
+        return null;
+      }
+      nsyn_u = el_types::struct_enum_def(ta_u);
+      nslot_u = el::cl(e, "OpGetField", [ir::NdVar { n: tmp }, ir::NdInt { n: field_position(e, td, "_{m#index}") }, ir::NdInt { n: el::def(e, nsyn_u).known_type }]);
+      nrt_u = el_ex_into::read_through_tag(e, vars, ex(nslot_u, el_types::with_deps(ta_u, [tmp])));
+      if nrt_u == null {
+        return null;
+      }
+      items += [nrt_u!.code];
+      mtps += [el_types::with_deps(nrt_u!.tp, [tmp])];
+      continue;
     }
     g = field_get(e, td, m#index, ir::NdVar { n: tmp });
     if g == null {
@@ -1040,9 +1150,21 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
     NdTuple { items: fi } => {
       fe = match x.tp { TyTuple { elems: xe } => xe, _ => [] };
       fread = match el_ir::unspan(fi[index] ?? ir::NdNull) { NdCall { def_nr: fd } => starts_with(el::def(e, fd).name, "OpGet"), _ => false };
-      if fread && index >= 0 && index < len(fe) {
-        froot = place_root(e, fi[index]!);
+      if (fread || (e.first_pass && (el_ir::unspan(fi[index] ?? ir::NdNull) is NdNull))) && index >= 0 && index < len(fe) {
+        froot = if fread { place_root(e, fi[index]!) } else { -1 };
         fmt = fe[index]!;
+        ftd = el_types::tuple_def_of(e, [for fem in fe { el_types::without_deps(fem) }]);
+        fta = if ftd >= 0 && index < len(el::def(e, ftd).attributes) { el::def(e, ftd).attributes[index]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+        if !e.first_pass && is_nullable_wrapper(e, fta) {
+          fslot_tp = el_types::with_deps(fta, if froot >= 0 { [froot] } else { [] });
+          if te! == vars.place_tuple_subject {
+            return ex(fi[index]!, fslot_tp);
+          }
+          fnrt = el_ex_into::read_through_tag(e, vars, ex(fi[index]!, fslot_tp));
+          if fnrt != null {
+            return fnrt!;
+          }
+        }
         return ex(fi[index]!, if el_types::base(fmt) is TyText && froot >= 0 { ir::TyText { dep: [froot] } } else { fmt });
       }
     },
@@ -1292,7 +1414,11 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
           nsyn_e = el_types::struct_enum_def(ta_opt);
           rroot_opt = place_root(e, x.code);
           nslot_e = el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, nsyn_e).known_type }]);
-          nrt_e = el_ex_into::read_through_tag(e, vars, ex(nslot_e, el_types::with_deps(ta_opt, if rroot_opt >= 0 { [rroot_opt] } else { [] })));
+          nslot_tp = el_types::with_deps(ta_opt, if rroot_opt >= 0 { [rroot_opt] } else { [] });
+          if te! == vars.place_tuple_subject {
+            return ex(nslot_e, nslot_tp);
+          }
+          nrt_e = el_ex_into::read_through_tag(e, vars, ex(nslot_e, nslot_tp));
           if nrt_e != null {
             return nrt_e!;
           }
@@ -1349,6 +1475,13 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
           fmt = if (mt is TyOptional) && (mb0 is TyText) && froot >= 0 { ir::TyOptional { inner: ir::TyText { dep: [froot] } } } else { mt };
           return ex(ng!, fmt);
         }
+      }
+      if td >= 0 && elem_read && index >= 0 && index < len(ee) && (el_types::base(mt) is TyIterator) {
+        _ = unbox_cursor(e, vars, td, x.code);
+        if e.first_pass {
+          return ex(ir::NdNull, mt);
+        }
+        return ex(el::cl(e, "OpGetDbRef", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }]), mt);
       }
       if td >= 0 && elem_read && index >= 0 && index < len(ee) && (mt is TyText || (el_convert::plain_scalar(mt) && read_op(mt) != "" && match mt { TyInteger { spec } => spec.forced_size == 0 && el_types::narrow_width(spec) == 0, _ => true })) {
         // Rust holds the element in a work ref here (the unbox it then drops): the name is

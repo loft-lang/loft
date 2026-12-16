@@ -3093,9 +3093,10 @@ fn element_vector_known(e: el::El, t: ir::TypeT) -> integer {
 // The type of the hoisted copy a `map` / `filter` / `reduce` walks: the source's, borrowing the
 // source itself where it is a local (`depending` replaces the deps).
 fn walked_type(src: ir::Node, t: ir::TypeT) -> ir::TypeT {
+  pt = el_types::base(el_types::peel_link(el_types::base(t)));
   match el_ir::unspan(src) {
-    NdVar { n } => el_types::with_deps(el_types::base(t), [n]),
-    _ => t
+    NdVar { n } => el_types::with_deps(pt, [n]),
+    _ => pt
   }
 }
 
@@ -3537,6 +3538,27 @@ pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: in
   }
 }
 
+pub fn lower_tv_reduce(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, r_tps: vector<ir::TypeT>) -> ir::Node {
+  saved_fp = e.first_pass;
+  e.first_pass = false;
+  is_vec = el_types::peel_link(r_tps[0]!) is TyVector;
+  if !is_vec || ((el_ir::unspan(ops[2]!) is NdInt) && reduce_is_special(e, r_tps)) {
+    rc = reduce_call(e, vars, e.at, ops, r_tps);
+    e.first_pass = saved_fp;
+    return rc.code;
+  }
+  rd = el_ex_member::find_fn(e, "reduce", r_tps[0]!);
+  if rd >= 0 {
+    ca = el_ex_call::call_args(e, vars, rd, ops, r_tps);
+    e.first_pass = saved_fp;
+    if ca != null {
+      return ca!.code;
+    }
+  }
+  e.first_pass = saved_fp;
+  ir::NdNull
+}
+
 // `Parser::parse_reduce`: `src.reduce(init, f)` folds in place — the accumulator seeded in an
 // independent store from `init`, then updated per element — in a "reduce" block answering it.
 #long "inherited"
@@ -3571,6 +3593,10 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   if el_types::is_unknown(acc_type) {
     el::refuse(e, "a `reduce` with an unresolved accumulator type");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if el_types::type_var(e, el_types::peel_link(acc_type)) >= 0 {
+    carried = ir::TyTuple { elems: [types[0]!, acc_type, types[2]!] };
+    return ex(el_ir::v_block(list, carried, "tvreduce"), acc_type);
   }
   ab = el_types::base(acc_type);
   text_acc = (ab is TyText) && !(acc_type is TyOptional);
@@ -3836,19 +3862,23 @@ pub fn format_for_carried(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         return true;
       }
       sv = match e.p.nodes[sr] { SName { name: sn, member: sm } => if sm == "" { el_vars::var(vars, sn) } else { -1 }, _ => -1 };
-      sv >= 0 && (link_as_vector(el_vars::tp(vars, sv)) is TyVector || el_vars::tp(vars, sv) is TyText || el_vars::tp(vars, sv) is TyHash || el_vars::tp(vars, sv) is TySorted || el_vars::tp(vars, sv) is TyIndex)
+      lt = link_as_vector(el_vars::tp(vars, sv));
+      sv >= 0 && (lt is TyVector || lt is TyText || lt is TyHash || lt is TySorted || lt is TyIndex)
     },
     _ => false
   }
 }
 
-// `@FR-B-Ref-Uniform` × `@FR-I-Done` — a `&vector`
-// is walked exactly as the vector it links: hoisted, and ended on its length, never on a null
+// `@FR-B-Ref-Uniform` × `@FR-I-Done` — a `&vector`, `&text`, or `&keyed`
+// is walked exactly as the value it links: hoisted, and ended on its length, never on a null
 // element (loft#2906).  The one home for the comprehension and the format string's `for`; any
 // other type is answered as it is.
 pub fn link_as_vector(t: ir::TypeT) -> ir::TypeT {
   match t {
-    TyRefVar { inner } => if el_types::base(inner) is TyVector { el_types::base(inner) } else { t },
+    TyRefVar { inner } => {
+      b = el_types::base(inner);
+      if (b is TyVector || b is TyText || b is TyHash || b is TySorted || b is TyIndex || b is TyTrie || b is TyRadix) { b } else { t }
+    },
     _ => t
   }
 }

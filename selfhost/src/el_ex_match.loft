@@ -757,6 +757,19 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           // change which store the value borrows); this arm's own borrows join below.
           sje = ir::TyEnum { n: struct_enum_of(e, el_types::base(b.tp)), is_ref: true, dep: el_types::deps(result) };
           result = if b.tp is TyOptional || result is TyOptional { ir::TyOptional { inner: sje } } else { sje };
+        } else if !unsettled(result) && (el_ex_base::is_nullable_wrapper(e, result) != el_ex_base::is_nullable_wrapper(e, b.tp)) && !(b.tp is TyNull) && !(b.tp is TyNever) {
+          mslot = if el_ex_base::is_nullable_wrapper(e, result) { result } else { b.tp };
+          mptr = if el_ex_base::is_nullable_wrapper(e, result) { b.tp } else { result };
+          mpay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(mslot));
+          if mpay >= 0 && struct_ref(e, el_types::base(mptr)) == mpay {
+            mdeps = el_types::deps(mslot);
+            for mx in outside_deps(e, b.code, el_types::deps(mptr)) {
+              if !mdeps.contains(mx) {
+                mdeps += [mx];
+              }
+            }
+            result = ir::TyOptional { inner: ir::TyReference { n: mpay, dep: mdeps } };
+          }
         } else if arm_settles(result, b.tp) {
           // An arm's dep on a store it mints itself (a literal's work ref) is no borrow of the
           // join (`arm_join_type`).
@@ -1018,6 +1031,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
   for a in rev(out) {
     ac = if a#index > first_answer && a.tp is TyNever && !(result is TyNever) && !(result is TyVoid) && a.code is NdBlock { el_ex_if::block_typed(a.code, result) } else { a.code };
+    if !e.first_pass && el_ex_base::is_nullable_wrapper(e, a.tp) && !el_ex_base::is_nullable_wrapper(e, result) {
+      atl = el_ex_return::tag_leaves(e, vars, ac, a.tp, result);
+      if atl != null {
+        ac = atl!;
+      }
+    }
     if a.cond == null {
       chain = ac;
     } else {

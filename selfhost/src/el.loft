@@ -225,6 +225,25 @@ pub struct LambdaFrame {
   pub frame: integer
 }
 
+pub struct LateCallJoin {
+  pub ctx: integer,
+  pub v: integer,
+  pub callee: text,
+  pub line: integer
+}
+
+pub struct LateLambdaRet {
+  pub lambda: integer,
+  pub callee: text,
+  pub set_param0: boolean
+}
+
+pub struct VarNullLine {
+  pub ctx: integer,
+  pub v: integer,
+  pub line: integer
+}
+
 // loft#2886: slot `slot` of union closure record `rec` belongs to frame `frame`
 // (`Parser::union_slot_frames`).
 pub struct SlotFrame {
@@ -578,6 +597,11 @@ pub struct El {
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
+  pub last_forward_call: text = "",
+  pub pending_reduce_fwd_init: text = "",
+  pub late_call_joins: vector<LateCallJoin> = [],
+  pub late_lambda_returns: vector<LateLambdaRet> = [],
+  pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],

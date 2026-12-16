@@ -50,7 +50,6 @@ registered	loft#1804	The port refuses a bare narrowing cast that no constant ans
 registered	loft#2209	The port builds a record's default from its definition number (`el_ex_object::object_fresh` in `el_ex_null::postfix`), with no source sub-parse that a module could misname.
 registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it
 registered	@FR-B-Ref-Intro	the port owes it: the loft-in-loft holdout loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft shows it
-registered	@FR-B-Ref-Lvalue	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Lvalue/a-place-asserted-present-is-a-place-a-link-names.loft shows it
 registered	@FR-Const-Compose	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	@FR-Const-Foreign	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Foreign/a-write-into-foreign-data-is-refused-through-the-value-a-view-or-a-link.loft shows it
 registered	@FR-G-Own	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it

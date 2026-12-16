@@ -1519,6 +1519,8 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
           TyReference { n: mrd } => {
             if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
               items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
+            } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+              items += [ir::NdNull];
             } else {
               el::refuse(e, "a tuple field with a member that is no plain scalar or text");
               return null;
@@ -3967,6 +3969,9 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   // A function value is stored as its four-byte definition number (`vector<int<0,false>>`).
   if t is TyFunction {
     return el_schema::vector_type(e, el_schema::content_type(e, t));
+  }
+  if t is TyIterator {
+    return el_schema::vector_type(e, el::def(e, el::source_nr(e, 0, "iterator")).known_type);
   }
   // A `vector<i32?>` has a nullable four-byte row of its own (`vector<int<-2147483647,true>>`).
   match t {

@@ -2723,6 +2723,7 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
         TyIndex { n: _, keys: _, dep: _ } => "OpGetStackRef",
         TyRadix { n: _, names: _, dep: _ } => "OpGetStackRef",
         TyTrie { n: _, key: _, dep: _ } => "OpGetStackRef",
+        TyIterator { step: _, inner: _ } => "OpGetStackRef",
         TyTuple { elems: _ } => "tuple",
         _ => "other",
       };

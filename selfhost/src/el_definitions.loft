@@ -358,6 +358,56 @@ pub fn resolve_adopted_stubs(e: el::El) {
   }
   el_ex_link::declare_tagged_place_returns(e);
   el_ex_link::record_forward_ref_tuple_links(e);
+  resolve_late_lambda_returns(e);
+  widen_late_call_joins(e);
+}
+
+fn resolve_late_lambda_returns(e: el::El) {
+  items = e.late_lambda_returns;
+  e.late_lambda_returns = [];
+  for lr in items {
+    cd = el::def_nr(e, lr.callee);
+    if cd < 0 || lr.lambda < 0 || lr.lambda >= len(e.b.data.definitions) {
+      continue;
+    }
+    raw = el_types::without_deps(el_types::unrewritten(el::def(e, cd).returned[0] ?? ir::TyVoid));
+    if el_types::is_unknown(raw) || (el_types::base(raw) is TyVoid) || (el_types::base(raw) is TyNever) {
+      continue;
+    }
+    if lr.set_param0 && len(el::def(e, lr.lambda).attributes) > 0 && el_types::is_unknown(el::def(e, lr.lambda).attributes[0]!.typedef[0] ?? ir::TyVoid) {
+      e.b.data.definitions[lr.lambda].attributes[0].typedef = [raw];
+    }
+    cur_ret = el::def(e, lr.lambda).returned[0] ?? ir::TyVoid;
+    if (el_types::base(cur_ret) is TyVoid) || el_types::is_unknown(cur_ret) {
+      boxed = el_ex_tuple::tuple_return_rewrite(e, raw, false, ir::Position { ..el::def(e, lr.lambda).position });
+      e.b.data.definitions[lr.lambda].returned = [boxed];
+    }
+  }
+}
+
+fn widen_late_call_joins(e: el::El) {
+  items = e.late_call_joins;
+  e.late_call_joins = [];
+  for j in items {
+    cd = el::def_nr(e, j.callee);
+    if cd < 0 || j.ctx < 0 || j.ctx >= len(e.b.data.definitions) {
+      continue;
+    }
+    inner = match el::def(e, cd).returned[0] ?? ir::TyVoid { TyOptional { inner: oi } => oi, _ => ir::TyVoid };
+    if inner is TyVoid {
+      continue;
+    }
+    fvars = el::def(e, j.ctx).variables.variables;
+    if j.v < 0 || j.v >= len(fvars) {
+      continue;
+    }
+    cur = fvars[j.v]!.type_def[0] ?? ir::TyVoid;
+    if (cur is TyOptional) || (cur is TyNull) || (cur is TyRefVar) || el_types::is_unknown(cur) || !el_types::is_equal(e, inner, cur) {
+      continue;
+    }
+    e.b.data.definitions[j.ctx].variables.variables[j.v].type_def = [ir::TyOptional { inner: cur }];
+    e.late_null_lines += [el::VarNullLine { ctx: j.ctx, v: j.v, line: j.line }];
+  }
 }
 
 // `Function::rewrite_unknown`: `t` with `Unknown(stub)` replaced by `target` at any depth of a
@@ -2599,8 +2649,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   for sn in short_names {
     ht = hint_args[sn#index];
     if ht == null || el_types::is_unknown(ht!) {
-      el::refuse(e, "a short lambda parameter its hint does not type");
-      return "";
+      if !e.first_pass {
+        el::refuse(e, "a short lambda parameter its hint does not type");
+        return "";
+      }
+      arguments += [Argument { name: sn, typedef: ir::TyUnknown { n: 0 }, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
+      continue;
     }
     arguments += [Argument { name: sn, typedef: ht!, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
   }
@@ -2951,6 +3005,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     for up in e.unresolved_pass1 {
       if up / 65536 == e.context {
         vars.unresolved_pass1 += [up % 65536];
+      }
+    }
+    for lnl in e.late_null_lines {
+      if lnl.ctx == e.context {
+        el_vars::note_nullable_line(vars, lnl.v, lnl.line);
       }
     }
   }
@@ -3724,7 +3783,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
       rt = el_ex_base::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
       rb = el_types::base(rt);
       heap = rb is TyReference || rb is TyVector || match rb { TyEnum { is_ref } => is_ref, _ => false };
-      if rb is TyTuple || keyed(rb) {
+      if rb is TyTuple {
         el::refuse(e, "a bound method answering a tuple, a keyed collection or a nullable heap value");
         return false;
       }
@@ -3754,7 +3813,7 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
         // (A `-> Self?` answer borrows the buffer the same way, behind its `?`.)
         rbd = el_types::with_deps(el_types::without_deps(rb), [len(el::def(e, sd).attributes) - 1]);
         rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
-      } else if c.returned_ref && heap && len(c.attributes) > 0 {
+      } else if c.returned_ref && (heap || keyed(rb)) && len(c.attributes) > 0 {
         rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
         rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
       }
@@ -4190,6 +4249,34 @@ pub fn reserve_late_return_buffers(e: el::El) {
     el_vars::become_argument(vars, v);
     el_vars::in_use(vars, v, true);
     e.b.data.definitions[d#index].variables = el_vars::stored(vars);
+  }
+  for ed in e.b.data.definitions {
+    if ed.synthetic == "enum_dispatcher" && len(ed.attributes) > 0 && ed.attributes[-1]!.hidden && ed.attributes[-1]!.name == "__retbuf" && !(el_ir::is_null(ed.code[0] ?? ir::NdNull)) {
+      rv = len(ed.variables.variables) - 1;
+      if rv >= 0 {
+        e.b.data.definitions[ed#index].code = [forward_enum_dispatch_retbuf(e, ed.code[0]!, rv)];
+      }
+    }
+  }
+}
+
+fn forward_enum_dispatch_retbuf(e: el::El, n: ir::Node, rv: integer) -> ir::Node {
+  match n {
+    NdBlock { block } => {
+      b0 = block[0]!;
+      ir::NdBlock { block: [ir::Block { name: b0.name, operators: [for op in b0.operators { forward_enum_dispatch_retbuf(e, op, rv) }], result: b0.result, scope: b0.scope }] }
+    },
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpIf" && len(args) == 3 {
+        ir::NdCall { def_nr: def_nr, args: [args[0]!, forward_enum_dispatch_retbuf(e, args[1]!, rv), args[2]!] }
+      } else if len(args) + 1 == len(el::def(e, def_nr).attributes) && el::def(e, def_nr).attributes[-1]!.hidden {
+        ir::NdCall { def_nr: def_nr, args: args + [ir::NdVar { n: rv }] }
+      } else {
+        n
+      }
+    },
+    NdReturn { inner } => ir::NdReturn { inner: forward_enum_dispatch_retbuf(e, inner, rv) },
+    _ => n
   }
 }
 

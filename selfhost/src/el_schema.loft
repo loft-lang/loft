@@ -531,6 +531,7 @@ pub fn pushed_vector_row(e: el::El, t: ir::TypeT) {
 pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
   kt = match t {
     TyReference { n } => el::def(e, n).known_type,
+    TyIterator { step: _ } => el::def(e, el::source_nr(e, 0, "iterator")).known_type,
     _ => known(e, nm)
   };
   if kt >= 0 && kt != NO_TYPE {

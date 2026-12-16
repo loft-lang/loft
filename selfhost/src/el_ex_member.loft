@@ -1250,6 +1250,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   built: vector<ir::TypeT> = [];
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
+  rfi = "";
   for a in args {
     match e.p.nodes[a] {
       SArg { at: aat, name: an, e: ae } => {
@@ -1288,7 +1289,18 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         if el_trace::on() {
           el_trace::state(e, vars, "arg", aat, ae!);
         }
+        prev_rfi = e.pending_reduce_fwd_init;
+        e.pending_reduce_fwd_init = if e.first_pass && source < 0 && name == "reduce" && len(list) == 2 { rfi } else { "" };
+        if e.first_pass && source < 0 && name == "reduce" && len(list) == 2 {
+          rfi = "";
+        }
+        e.last_forward_call = "";
         x = argument_view(e, vars, el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hd, i: len(list), sofar: types));
+        e.pending_reduce_fwd_init = prev_rfi;
+        if e.first_pass && source < 0 && name == "reduce" && len(list) == 1 && el_types::is_unknown(x.tp) {
+          rfi = e.last_forward_call;
+          e.last_forward_call = "";
+        }
         // A tuple handed to a TEMPLATE has its `__tuple<…>` record made where the call's
         // statement ends (`ensure_tuple_defs`): the instance is keyed and laid out by it.
         if !e.first_pass && hd >= 0 && el::def(e, hd).def_type == el::DT_GENERIC {
@@ -1304,6 +1316,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       _ => {}
     }
   }
+  e.last_forward_call = "";
   el_ex_link::note_pending_tuple_args(e, vars, name, list);
   // loft#1147 (`parse_call`): `assert_eq` / `assert_ne` take the CALLER's position — an empty
   // label where none is given, then the call's file and line — and are ordinary calls of the
@@ -1395,7 +1408,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
   }
-  if source < 0 && name == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+  if source < 0 && name == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, first) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
   if source < 0 && ((name == "map" && len(list) == 2) || (name == "filter" && len(list) == 2) || (name == "reduce" && len(list) == 3)) && el_dispatch::own_set(e, name) < 0 && el::written_nr(e, "n_{name}") < 0 && el_ex_loop::combinator_source_elem(e, first) == null && !(first is TyOptional) && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
@@ -1508,6 +1521,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if e.first_pass || (el_types::is_unknown(first) && len(types) > 0) {
       if e.first_pass && !(source < 0 && len(types) == 1 && !el_types::is_unknown(first) && by_receiver_type(e, name, list, first) != null) {
         note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
+        if source < 0 {
+          e.last_forward_call = "n_{name}";
+        }
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1920,6 +1936,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       }
     }
   }
+  mrfi = "";
   for a in args {
     match e.p.nodes[a] {
       SArg { at: aat, name: an, e: ae } => {
@@ -1944,7 +1961,18 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hint_nr, len(list), ae!);
+        prev_mrfi = e.pending_reduce_fwd_init;
+        e.pending_reduce_fwd_init = if e.first_pass && name == "reduce" && len(list) == 2 { mrfi } else { "" };
+        if e.first_pass && name == "reduce" && len(list) == 2 {
+          mrfi = "";
+        }
+        e.last_forward_call = "";
         y = el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hint_nr, i: len(list), sofar: types);
+        e.pending_reduce_fwd_init = prev_mrfi;
+        if e.first_pass && name == "reduce" && len(list) == 1 && el_types::is_unknown(y.tp) {
+          mrfi = e.last_forward_call;
+          e.last_forward_call = "";
+        }
         built += [eh];
         vars.lambda_node = -1;
         list += [y.code];
@@ -1953,6 +1981,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       _ => {}
     }
   }
+  e.last_forward_call = "";
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -2013,7 +2042,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if name == "reduce" && len(list) == 3 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
-  if name == "reduce" && len(list) == 3 && !(el_types::peel_link(x.tp) is TyVector) && el_ex_loop::combinator_source_elem(e, x.tp) != null && (el_types::base(types[2]!) is TyFunction) && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+  if name == "reduce" && len(list) == 3 && !(el_types::peel_link(x.tp) is TyVector) && el_ex_loop::combinator_source_elem(e, x.tp) != null && (el_types::base(types[2]!) is TyFunction) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, x.tp) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
   if ((name == "map" && len(list) == 2) || (name == "filter" && len(list) == 2) || (name == "reduce" && len(list) == 3)) && el_dispatch::own_set(e, name) < 0 && el::written_nr(e, "n_{name}") < 0 && el_ex_loop::combinator_source_elem(e, x.tp) == null && !(x.tp is TyOptional) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyNever) {

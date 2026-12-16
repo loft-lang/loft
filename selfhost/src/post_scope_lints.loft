@@ -1179,7 +1179,22 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
       if hi != null { check_reads_of_spent(cx, hi!, moved_vars, spent_seen, ""); }
     }
     SIterWrap { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, spent_seen, ""); } }
-    SVarAttr { arg } => { if arg != null { check_reads_of_spent(cx, arg!, moved_vars, spent_seen, ""); } }
+    SVarAttr { at: va_at, var: va_nm, arg } => {
+      if va_nm != "" && va_nm != skip_lhs_name {
+        for mv in moved_vars {
+          if mv.name == va_nm {
+            rln = el::start_pos_at(cx, va_at).line;
+            key = "{rln}:{mv.moved_line}:{va_nm}";
+            if !spent_seen.contains(key) {
+              spent_seen += [key];
+              el::diag_error_coded(cx, "read-after-move", va_at, "`{va_nm}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now");
+            }
+            return;
+          }
+        }
+      }
+      if arg != null { check_reads_of_spent(cx, arg!, moved_vars, spent_seen, ""); }
+    }
     SComprehension { source, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
       if filter != null { check_reads_of_spent(cx, filter!, moved_vars, spent_seen, ""); }

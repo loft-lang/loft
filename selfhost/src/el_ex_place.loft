@@ -870,6 +870,15 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       }
       return ex(el_ir::v_block(ns_pre + el_ex_into::nullable_slot_write(e, vars, syn, place, x.code), ir::TyVoid, "nullable_elem_convert"), ir::TyVoid);
     }
+    if el_types::struct_enum_def(el_types::base(x.tp)) == syn {
+      if e.first_pass {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      kt_syn = el::def(e, syn).known_type;
+      src_syn = staged_place_source(e, vars, place, x.code, syn, kt_syn);
+      cp_syn = el::cl(e, "OpCopyRecord", [src_syn, place, ir::NdInt { n: kt_syn }]);
+      return ex(if len(ns_pre) == 0 { cp_syn } else { ir::NdInsert { items: ns_pre + [cp_syn] } }, ir::TyVoid);
+    }
     refuse_known(e, x.tp, "a nullable record slot assigned {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1511,6 +1520,8 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       true
     } else if p_ed >= 0 {
       x_ed == p_ed || x_vp == p_ed
+    } else if el_types::base(pt) is TyIterator {
+      el_types::base(x.tp) is TyIterator
     } else {
       match el_types::base(x.tp) { TyReference { n } => n == struct_ref(e, el_types::base(pt)), _ => false }
     };
@@ -3041,6 +3052,16 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         }
         return ex(copy_keeping_keys(e, vars, crx.code, crc.code, crt), ir::TyVoid);
       }
+      if op == "+=" && keyed_kind(crt) && !(crt is TyVector) && !(crx.tp is TyOptional) {
+        cx = el_ex_assign::expression(e, vars, rhs);
+        if match el_types::base(el_types::peel_link(cx.tp)) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(crt), _ => false } && !(el_ir::unspan(cx.code) is NdInsert) {
+          if e.first_pass {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          ckkt = el_schema::keyed_type(e, el_types::without_deps(crt));
+          return ex(ir::NdInsert { items: [el::cl(e, "OpFillKeyed", [crx.code, cx.code, ir::NdInt { n: ckkt }, ir::NdInt { n: ckkt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
+        }
+      }
     }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
@@ -3063,7 +3084,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // `absent_append_mint` (`@FR-Col-Insert-Absent`): an append onto a nullable vector LOCAL
   // builds the empty vector first where the local holds null, in a backing of its own.
   opt_elem = match vt { TyOptional { inner: oi } => match oi { TyVector { inner: oe } => oe, _ => ir::TyVoid }, _ => ir::TyVoid };
-  if !(opt_elem is TyVoid) && !vars.vec_links.contains(v) && bin == "+" && e.p.nodes[rhs] is SVecLit && !vars.vars[v].argument {
+  if !(opt_elem is TyVoid) && !vars.vec_links.contains(v) && !vars.amp_vectors.contains(v) && bin == "+" && e.p.nodes[rhs] is SVecLit && !vars.vars[v].argument {
     el_vars::drop_use(vars, v);
     if e.first_pass {
       return el_ex_literal::vector_append(e, vars, v, rhs);
@@ -3096,13 +3117,9 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     ax = el_ex_literal::vector_append(e, vars, v, rhs);
     return ex(ir::NdInsert { items: [guard, ax.code] }, ir::TyVoid);
   }
-  if (vt is TyVector || linked_vec || (!(opt_elem is TyVoid) && vars.vec_links.contains(v))) && bin == "+" && e.p.nodes[rhs] is SVecLit {
+  if (vt is TyVector || linked_vec || (!(opt_elem is TyVoid) && (vars.vec_links.contains(v) || vars.amp_vectors.contains(v)))) && bin == "+" && e.p.nodes[rhs] is SVecLit {
     el_vars::drop_use(vars, v);
-    vapp = el_ex_literal::vector_append(e, vars, v, rhs);
-    if !e.first_pass && !(opt_elem is TyVoid) && vars.vec_links.contains(v) {
-      return ex(ir::NdInsert { items: [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), vapp.code] }, ir::TyVoid);
-    }
-    return vapp;
+    return el_ex_literal::vector_append(e, vars, v, rhs);
   }
   if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension && !(vars.vec_links.contains(v) && (el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, v)) || (starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)))) {
     el_vars::drop_use(vars, v);
@@ -3126,10 +3143,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     el_vars::drop_use(vars, v);
-    if opt_keyed_local && !e.first_pass {
-      if vars.amp_keyed.contains(v) {
-        return ex(ir::NdInsert { items: [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])] + ops! }, ir::TyVoid);
-      }
+    if opt_keyed_local && !vars.amp_keyed.contains(v) && !e.first_pass {
       kdb = el_schema::keyed_type(e, el_types::without_deps(el_types::base(vt)));
       return ex(ir::NdInsert { items: [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]), ir::NdNull)] + ops! }, ir::TyVoid);
     }
@@ -4402,6 +4416,14 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     return sb;
   }
   // A declared local copies a whole record or vector local as an inferred one does.
+  if is_nullable_wrapper(e, x.tp) && !el_ex_bind::is_link(e, rhs!) {
+    dkept_deps = el_types::deps(x.tp);
+    drx = el_ex_into::read_through_tag(e, vars, x);
+    if drx == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    x = ex(drx!.code, el_types::with_deps(drx!.tp, dkept_deps));
+  }
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
   if v >= 0 && !el_ex_bind::is_link(e, rhs!) {
@@ -4435,6 +4457,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if ux != null {
     x = ux!;
   }
+  x = el_ex_tuple::unbox_tuple_bind(e, vars, v, x);
   // `parse_declared`: `if !narrow_store_checks(…) { convert(…) }` — a `??` the narrow slot guards
   // inside is not converted again, so its subject takes one checked cast.
   pre = if e.first_pass { null } else { el_convert::guard_discharge(e, vars, x.code, declared!) };

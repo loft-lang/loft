@@ -862,6 +862,22 @@ fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defini
   }
 }
 
+fn report_bare_amp(cx: el::El, idx: integer) -> boolean {
+  match cx.p.nodes[idx]! {
+    SUnary { at, op: uop, e: ue } => {
+      if uop == "&" {
+        uname = if ue == null { "a" } else {
+          match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
+        };
+        el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&{uname}` discards the reference. Drop it, or write `name = &{uname}` to bind one");
+        return true;
+      }
+    }
+    _ => {}
+  }
+  false
+}
+
 #long "inherited"
 fn walk_fn_syn_diags(
   cx: el::El,
@@ -912,17 +928,8 @@ fn walk_fn_syn_diags(
     SStmt { e: se, semi } => {
       if se != null {
         // Check bare `&a;` or block-final `&a` statement discarding a reference (`@FR-B-Ref-AnnotationOnly`):
-        match cx.p.nodes[se!]! {
-          SUnary { at, op: uop, e: ue } => {
-            if uop == "&" {
-              uname = if ue == null { "a" } else {
-                match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
-              };
-              el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&{uname}` discards the reference. Drop it, or write `name = &{uname}` to bind one");
-              return;
-            }
-          }
-          _ => {}
+        if report_bare_amp(cx, se!) {
+          return;
         }
         walk_fn_syn_diags(cx, b, def, se!, is_gen, semi == false && false, st);
       }
@@ -946,7 +953,9 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "a generator has no `return` — use `break` to end it early, or forward another generator's values with `for v in <generator>() {{ yield v; }}`");
       }
       if je != null {
-        walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
+        if !(kind == "return" && report_bare_amp(cx, je!)) {
+          walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
+        }
       }
       clear_all_unread(st);
     }
@@ -1387,7 +1396,9 @@ fn walk_fn_syn_diags(
     }
     SHole { at, e: he, spec, spec_end } => {
       if he != null {
-        walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
+        if !report_bare_amp(cx, he!) {
+          walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
+        }
         if spec < spec_end {
           sp = hole_spec_text(cx.p, spec, spec_end);
           k = infer_simple_syn_kind(cx, b, def, he);
