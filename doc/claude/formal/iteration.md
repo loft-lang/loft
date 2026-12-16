@@ -53,7 +53,11 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
                removal in the body on the walked vector moves x#index with x where it lies
                before x — the compiler writes the fix-up beside the move, so a use reads
                nothing at run time; the removal of x itself leaves x#index the position x
-               was removed at.  A move inside a callee is not followed.  (A text's or text
+               was removed at.  A removal inside a callee handed the walked vector is
+               followed alike where the callee removes from it once, outside a loop, and
+               does nothing else to it: the callee runs in a form that moves x#index and
+               the walk's cursor beside its removal, and x is read again after the call
+               (C13 step 4).  Any other move inside a callee is not followed.  (A text's or text
                slice's c#index and c#after are its byte offsets in the underlying text t,
                (I-Text).)  The word is the loop's on every value a loop walks: on a File loop
                variable f, f#index is the loop's position, and the File's own offset is
@@ -243,7 +247,11 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         beside the move, so a write through it lands in its
                                         element.  A removal of x's own element leaves x a copy
                                         of it: x can be read and changed, and the changes land
-                                        nowhere (C14).  x follows only where every
+                                        nowhere (C14).  A call to a callee whose removal
+                                        is followed (I-Index) is such a move: x is read again
+                                        after the call, or names the copy where the callee
+                                        removed x's own element; a call inside a condition
+                                        leaves x the copy.  x follows only where every
                                         disturbance in the body is such a move and no move can
                                         run after a removal in one step — no move written
                                         after it, no removal inside a loop of the body;
