@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A `&` parameter handed on as itself.
+fn fill(n: integer, out: &integer) { if n > 0 { out += 1; fill(n - 1, out); } }
+fn main() { t = 0; fill(100000, t); println("{t}"); }
+// EXPECT: 100000

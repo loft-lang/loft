@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// MATCH (P7): the same list as an enum, the tail call's argument a pattern capture.
+enum L { Nil, Cons { v: integer, next: L } }
+fn total(l: L, acc: integer) -> integer { match l { Nil => acc, Cons { v, next } => total(next, acc + v) } }
+fn main() { h: L = Nil; for i in 0..100000 { h = Cons { v: i, next: h }; } println("{total(h, 0)}"); }
+// EXPECT: 4999950000

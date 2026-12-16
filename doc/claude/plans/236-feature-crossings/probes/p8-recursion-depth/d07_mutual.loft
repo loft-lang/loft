@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// Two functions calling each other in tail position: not a SELF-call, so calls.  100 000 deep.
+fn even(n: integer) -> boolean { if n == 0 { true } else { odd(n - 1) } }
+fn odd(n: integer) -> boolean { if n == 0 { false } else { even(n - 1) } }
+fn main() { println("{even(100000)}"); }
+// EXPECT: true
+// TODAY: as documented — `error: call stack overflow — exceeded 10000 stack frames` on the interpreter and
+// `--native`; the answer on `--ship`.

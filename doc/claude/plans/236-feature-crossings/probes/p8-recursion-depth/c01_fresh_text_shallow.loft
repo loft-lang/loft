@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// An argument that makes a fresh value stays a call (`tail-call-not-jumped`).  100 deep it answers.
+fn grow(n: integer, acc: text) -> integer { if n == 0 { len(acc) } else { grow(n - 1, acc + "x") } }
+fn main() { println("{grow(100, "")}"); }
+// EXPECT: 100
