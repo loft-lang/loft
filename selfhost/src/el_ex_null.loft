@@ -1252,6 +1252,7 @@ pub fn node_start(e: el::El, n: integer) -> integer {
     SStmt { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SPostfix { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SMember { e: x } => if x == null { 0 } else { node_start(e, x!) },
+    STupleGet { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SIndex { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SAs { e: x } => if x == null { 0 } else { node_start(e, x!) },
     SCall { f } => if f == null { 0 } else { node_start(e, f!) },

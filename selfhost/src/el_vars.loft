@@ -1287,6 +1287,10 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     },
     _ => {}
   }
+  if cur is TyUnknown && !(t is TyUnknown) {
+    set_type(v, nr, t);
+    return true;
+  }
   if el_types::is_unknown(t) || el_types::is_equal(e, cur, t) {
     // `depend_all`: the local borrows what the value borrows.
     ds = el_types::deps(t);

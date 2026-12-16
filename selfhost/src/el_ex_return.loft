@@ -648,7 +648,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
     }
-    if e.first_pass && el_types::is_unknown(result) {
+    if e.first_pass && el_types::is_unknown(el_types::base(result)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {

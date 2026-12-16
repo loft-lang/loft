@@ -246,6 +246,13 @@ pub struct SubruleCallSite {
   pub at: integer,
 }
 
+pub struct ForwardGenericSite {
+  pub fn_nr: integer,
+  pub attr_nr: integer,
+  pub stub: integer,
+  pub args: vector<ir::TypeT>,
+}
+
 pub struct AmbigImport {
   pub into: integer,
   pub key: text,
@@ -451,6 +458,10 @@ pub struct El {
   pub match_subject_roots: vector<integer> = [],
   pub guard_checks: vector<GuardCheck> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
+  pub in_return_type: boolean = false,
+  pub in_param_attr: integer = -1,
+  pub pending_param_stubs: vector<ForwardGenericSite> = [],
+  pub forward_generic_sites: vector<ForwardGenericSite> = [],
   // `Attribute::lexeme` (@PLN35): the `#lexeme` fields of token-enum variants, `"<def>:<field>"`
   // — parse-time only, as Rust's is (no image carries it).
   pub lexeme_fields: vector<text>,

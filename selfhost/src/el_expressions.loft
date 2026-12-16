@@ -1392,7 +1392,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         el::refuse(e, "a function returning a record from something other than a literal: {kind}");
       }
     }
-  } else if rb >= 0 && e.first_pass && !renamed_now {
+  } else if rb >= 0 && e.first_pass && !renamed_now && generic_promote_ok(e) {
     // (`materialize_view_return` at a tail viewing a local, the buffer already renamed by an
     // earlier exit: its work ref is minted and substituted out, on this pass as on the next.)
     tail_view_work_ref(e, vars, code, result);
@@ -1410,7 +1410,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
       }
     }
-  } else if rb >= 0 && !e.first_pass && !renamed_now {
+  } else if rb >= 0 && !e.first_pass && !renamed_now && generic_promote_ok(e) {
     // Delivered in the renamed buffer: the body answers a record of the placeholder's.
     match code {
       NdBlock { block } => {

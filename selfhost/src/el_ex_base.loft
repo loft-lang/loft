@@ -878,13 +878,13 @@ pub fn projection_op(nm: text) -> boolean {
 // A refusal of a value whose type is unknown on the second pass is a cascade: the refusal that
 // left it unknown already stands.
 pub fn refuse_known(e: el::El, t: ir::TypeT, what: text) {
-  if !el_types::is_unknown(t) {
+  if !el_types::is_unknown(el_types::base(t)) {
     el::refuse(e, what);
   }
 }
 
 pub fn stored(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> ir::Node? {
-  if el_types::is_unknown(x.tp) || el_types::is_unknown(to) {
+  if el_types::is_unknown(el_types::base(x.tp)) || el_types::is_unknown(el_types::base(to)) {
     return if e.first_pass { x.code } else { null };
   }
   if x.tp is TyNever {
@@ -2243,7 +2243,7 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
       // I9-vec: an element read baked with the variable's marker (or a legacy 0) takes the
       // bound element's stride and the value read its twin uses (`wrap_vector_get_val`).
       nm = el::def(e, def_nr).name;
-      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(sa) == 3 && (sa[1] == ir::NdInt { n: -1 - h } || sa[1] == ir::NdInt { n: 0 }) {
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(sa) == 3 && sa[1] == ir::NdInt { n: -1 - h } {
         if el_types::base(bound) is TyTuple {
           stelems = [for sm in (match el_types::base(bound) { TyTuple { elems: se0 } => se0, _ => [] }) { el_types::without_deps(sm) }];
           std = el_types::tuple_def_of(e, stelems);
@@ -2909,10 +2909,14 @@ pub fn promote_value_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
       continue;
     }
     shadow = el_vars::add_variable(vars, "__tp_{nm}", el_types::without_deps(el_vars::tp(vars, p)), el_vars::Made);
+    vars.promoted_params += [p];
+    vars.promoted_shadows += [shadow];
     if vars.vars[p]!.captured {
       el_vars::set_captured(vars, shadow, "a value-struct parameter's shadow");
     }
     out = rename_var(out, p, shadow);
+    el_vars::set_name(vars, nm, shadow);
+    el_vars::set_defined(vars, shadow);
     seed = value_param_statement(e, vars, shadow, p);
     match out {
       NdBlock { block } => {
@@ -3795,10 +3799,13 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
   }
   md = el_schema::wrapper_def_of(e, t, nm);
   tk = el::def(e, td).known_type;
+  if !e.first_pass && md >= 0 && el_types::is_open_instance(e, td) {
+    return VecRows { main_def: md, main_known: el_schema::NO_TYPE, vec_known: el_schema::NO_TYPE };
+  }
   if e.first_pass || md < 0 || tk == el_schema::NO_TYPE || el::def(e, md).known_type == el_schema::NO_TYPE {
     return null;
   }
-  vname = "vector<{el::def(e, td).name}>";
+  vname = "vector<{e.b.types[tk].name}>";
   vk = el_schema::schema_type(e, vname);
   if vk < 0 {
     return null;

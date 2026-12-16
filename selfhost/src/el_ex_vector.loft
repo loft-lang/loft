@@ -5,6 +5,7 @@
 //
 // Expression elaboration, part: appends, slices, vector element reads and views.
 use el_ex_base::*;
+use binds;
 use el_vp_census;
 use ir;
 use syntax::*;
@@ -1193,6 +1194,15 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   if record && pk >= 0 && !e.first_pass && !linked_record(e, inner) {
     code = el::cl(e, "OpGetField", [code, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
+  match el_types::base(inner) {
+    TyTuple { elems: ote } => {
+      otd = el_types::tuple_def_of(e, ote);
+      if !e.first_pass && otd >= 0 && el_types::is_open_instance(e, otd) {
+        code = el_ir::v_block([code], el_types::base(inner), "tvtupleread");
+      }
+    },
+    _ => {}
+  }
   if !e.first_pass {
     code = ir::NdSpan { pos: el::pos_at(e, at), inner: code };
   }
@@ -2039,6 +2049,27 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       lv = match a.code { NdVar { n: x } => x, _ => -1 };
       inner_dep = el_types::with_deps(el_types::without_deps(el_types::base(a.tp)), [lv]);
       return ex(el::cl(e, "OpCreateStack", [a.code]), ir::TyRefVar { inner: if a.tp is TyOptional { ir::TyOptional { inner: inner_dep } } else { inner_dep } });
+    }
+    // `@FR-G-Mono`, `@FR-B-Ref-Repoint`: `&` on an open generic field (`tvfield`) is allowed only
+    // when a `&` slot-link parameter steps into its own child (`slot = &slot.next`).
+    match el_ir::unspan(a.code) {
+      NdBlock { block: tvfb } => {
+        if tvfb[0].name == "tvfield" {
+          atg = vars.assign_target;
+          repoint_ok = atg >= 0 && atg < len(vars.vars) && vars.vars[atg].argument
+            && binds::slot_link_def(e.b, el_vars::tp(vars, atg)) != null
+            && len(tvfb[0].operators) > 0
+            && el_ir::unspan(tvfb[0].operators[-1]!) == ir::NdVar { n: atg };
+          if repoint_ok {
+            return ex(el_ir::v_block([el_ir::unspan(a.code)], a.tp, "tvslotfield"), ir::TyRefVar { inner: a.tp });
+          }
+          if !e.first_pass {
+            el::diag_error(e, e.at, "inside a generic function a `&` link to a field of a generic type is taken only by a `&` parameter stepping into its own child (`slot = &slot.next`) — take this link in a function written for the concrete type");
+          }
+          return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
+        }
+      },
+      _ => {}
     }
     // A link to a text in a store — a record's field, a vector's element — is that place
     // (`OpGetField(r, pos)`, `OpGetVector(v, 4, i)`), typed as a text link borrowing the place's

@@ -502,8 +502,11 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
       }
       ctx = e.context;
+      in_generic = ctx >= 0 && el::def(e, ctx).def_type == el::DT_GENERIC;
       tvs = e.type_vars;
-      e.type_vars = [];
+      if !in_generic {
+        e.type_vars = [];
+      }
       saved_caps = e.captures;
       saved_rec = e.closure_rec;
       saved_var = e.closure_var;
@@ -545,6 +548,10 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.context = ctx;
       e.type_vars = tvs;
       d = if key == "" { -1 } else { el::made_nr(e, key) };
+      if e.first_pass && d >= 0 && in_generic {
+        e.b.data.definitions[d].def_type = el::DT_GENERIC;
+        e.b.data.definitions[d].bounds = el::def(e, ctx).bounds;
+      }
       // (`@FR-L-CapOwn`, loft#2886: the frame the lambda is written in, `lambda_frames`.)
       if e.first_pass && d >= 0 && el::lambda_frame(e, d) < 0 {
         e.lambda_frames += [el::LambdaFrame { lambda: d, frame: ctx }];
@@ -553,7 +560,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       if len(caps) == 0 {
-        return ex(ir::NdInt { n: d }, lambda_value_type(e, d));
+        ltp = lambda_value_type(e, d);
+        return ex(if el::def(e, d).def_type == el::DT_GENERIC { ir::NdFnRef { def_nr: d, var: 65535, t: [ltp] } } else { ir::NdInt { n: d } }, ltp);
       }
       outer_assign_target = vars.assign_target;
       vars.assign_target = -1;
@@ -741,7 +749,7 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
 // `Parser::emit_lambda_code`: the lambda's closure record, built and filled here at the
 // definition — a read-only scalar capture is the value it has now (@C38).
 #long "inherited"
-pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, caps: vector<el::Capture>, body: integer, written: vector<text>) -> Ex {
+pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, caps: vector<el::Capture>, body: integer, written: vector<text>, reuse_w: integer = -1) -> Ex {
   for cn in caps {
     if !vars.cap_names.contains(cn.name) {
       vars.cap_names += [cn.name];
@@ -804,13 +812,42 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   }
   kt = if rd < 0 { el_schema::NO_TYPE } else { el::def(e, rd).known_type };
   if kt == el_schema::NO_TYPE {
+    if el::def(e, d).def_type == el::DT_GENERIC && rd >= 0 {
+      rt_t = ir::TyReference { n: rd, dep: [] };
+      wt = if reuse_w >= 0 { reuse_w } else { el_vars::create_unique(vars, "__clos", rt_t) };
+      el_vars::set_defined(vars, wt);
+      if reuse_w < 0 {
+        el_vars::register_work_ref(vars, wt);
+      }
+      vars.last_closure_w = wt;
+      ft_t = el_types::with_deps(closure_fn_type(e, d), [wt]);
+      match el::def(e, e.context).returned[0] ?? ir::TyVoid {
+        TyFunction { args: r_args, result: _, dep: _, consts: r_consts } => {
+          lr_t = match closure_fn_type(e, d) { TyFunction { result: r0 } => r0, _ => ir::TyVoid };
+          el::set_returned(e, e.context, ir::TyFunction { args: r_args, result: lr_t, dep: [el_ex_assign::CALLEE_FRAME + wt], consts: r_consts });
+        },
+        _ => {}
+      }
+      bt_t = match ft_t {
+        TyFunction { args: _, result: br0, dep: bdep, consts: bcs } => ir::TyFunction { args: [for a in el::def(e, d).attributes if own::attr_label(a) != "__closure" { a.typedef[0] ?? ir::TyVoid }], result: br0, dep: bdep, consts: bcs },
+        _ => ft_t
+      };
+      return ex(el_ir::v_block([el_ir::v_set(wt, ir::NdNull), ir::NdFnRef { def_nr: d, var: wt, t: [] }], bt_t, "fn_ref_with_closure"), ft_t);
+    }
     el::refuse(e, "a lambda's closure record with no layout");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   rt = ir::TyReference { n: rd, dep: [] };
-  w = el_vars::create_unique(vars, "__clos", rt);
+  w = if reuse_w >= 0 {
+    el_vars::set_var_type(vars, reuse_w, rt);
+    reuse_w
+  } else {
+    el_vars::create_unique(vars, "__clos", rt)
+  };
   el_vars::set_defined(vars, w);
-  el_vars::register_work_ref(vars, w);
+  if reuse_w < 0 {
+    el_vars::register_work_ref(vars, w);
+  }
   ops: vector<ir::Node> = [];
   // A record capture a previous build of this closure shared is released first, where it is not
   // the record this build shares (`OpFreeRefIfDistinct`).  A record that owns a droppable is

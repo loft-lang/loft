@@ -483,6 +483,11 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     },
     _ => {}
   }
+  td = el_types::tuple_def_of(e, elems);
+  if td >= 0 && el_types::is_open_instance(e, td) {
+    dense_open = match el_ir::unspan(x.code) { NdCall { def_nr: odd, args: oda } => if el::def(e, odd).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", oda) } else { el_ir::unspan(x.code) }, _ => x.code };
+    return ex(el_ir::v_block([dense_open], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tvtupleread"), x.tp);
+  }
   // (A member that is itself a tuple of plain scalars and texts is read at its members'
   // offsets inside the record, one level deep: `((OpGetInt(r, 0), OpGetText(r, 8)), …)`.)
   flat = fn(t: ir::TypeT) -> boolean { el_convert::plain_scalar(el_types::base(t)) || el_types::base(t) is TyText };
@@ -490,7 +495,6 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   if root < 0 || len([for um in elems if !(flat(um) || plain_struct_member(e, um) || match el_types::base(um) { TyTuple { elems: une } => len([for un in une if !flat(un) { 1 }]) == 0, _ => false }) { um }]) > 0 {
     return null;
   }
-  td = el_types::tuple_def_of(e, elems);
   if td < 0 {
     return null;
   }
@@ -555,6 +559,9 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 
 // port: fields.rs unbox_tuple_from_dbref + unboxed_member_types
 pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false) -> Ex? {
+  if td >= 0 && el_types::is_open_instance(e, td) {
+    return ex(el_ir::v_block([dbref], ir::TyTuple { elems: elems }, "tvtupleread"), ir::TyTuple { elems: elems });
+  }
   if e.first_pass {
     if force_p1 {
       _ = unbox_cursor(e, vars, td, dbref);
@@ -1201,6 +1208,20 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
               vars.absent_member = true;
             }
           },
+          NdBlock { block: oxb } => {
+            if oxb[0].name == "tvtupleread" && len(oxb[0].operators) == 1 {
+              match el_ir::unspan(oxb[0].operators[0]!) {
+                NdCall { def_nr: oxd2, args: oxa2 } => {
+                  oxn2 = el::def(e, oxd2).name;
+                  if oxn2 == "OpGetVectorNullable" || oxn2 == "OpGetVector" {
+                    x = ex(el_ir::v_block([el::cl(e, "OpGetVector", oxa2)], oxi, "tvtupleread"), oxi);
+                    vars.absent_member = true;
+                  }
+                },
+                _ => {}
+              }
+            }
+          },
           _ => {}
         }
       }
@@ -1214,6 +1235,23 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
       td = el_types::tuple_def_of(e, ee);
       elem_read = match el_ir::unspan(x.code) { NdCall { def_nr: xd } => el::def(e, xd).name == "OpGetVector", _ => false };
       mt = ee[index] ?? ir::TyVoid;
+      match el_ir::unspan(x.code) {
+        NdBlock { block: tvrb } => {
+          if tvrb[0].name == "tvtupleread" && len(tvrb[0].operators) == 1 && td >= 0 && el_types::is_open_instance(e, td) && index >= 0 && index < len(ee) {
+            tvro = el_ir::unspan(tvrb[0].operators[0]!);
+            if calls(e, tvro, "OpGetVector") {
+              if e.first_pass {
+                return ex(ir::NdNull, mt);
+              }
+              og = field_get(e, td, index, tvro);
+              if og != null {
+                return ex(og!, mt);
+              }
+            }
+          }
+        },
+        _ => {}
+      }
       // Direct tuple literal (`(a, b).1`, `operators.rs:3064`): short-circuit to its built item.
       match el_ir::unspan(x.code) {
         NdTuple { items: elems_v } => {
@@ -1225,7 +1263,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
       // (`pair().1`): the tuple held in a work ref first (`tuple_tmp`).
       // (A generic's call is, on the first pass, its predicted type over no code, `pair(40).0`,
       // loft#1365: Rust's temporary-tuple arm takes the work ref there too.)
-      tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), NdNull => e.first_pass, _ => false };
+      tcall_subj = match el_ir::unspan(x.code) { NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"), NdNull => e.first_pass && (e.p.nodes[te!] is SCall || match e.p.nodes[te!] { SMember { call: smc } => smc, _ => false }), _ => false };
       if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, mt) >= 0) || el_convert::struct_enum(el_types::base(mt))) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {
@@ -1237,7 +1275,23 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
         return ex(el_ir::v_block([el_ir::v_set(tw, x.code), ir::NdTupleGet { var: tw, idx: index }], tmt, "tuple_tmp"), tmt);
       }
       // A record member of an element is read where it lies, a view of the vector's local.
-      rsd = struct_ref(e, mt);
+      rsd = struct_ref(e, el_types::base(mt));
+      if td >= 0 && elem_read && index >= 0 && index < len(ee) && rsd >= 0 && (mt is TyOptional) && el_ex_object::literal_def(e, rsd) {
+        uw2_opt = unbox_cursor(e, vars, td, x.code);
+        if e.first_pass {
+          return ex(ir::NdNull, mt);
+        }
+        ta_opt = el::def(e, td).attributes[index]!.typedef[0] ?? ir::TyVoid;
+        if is_nullable_wrapper(e, ta_opt) {
+          nsyn_e = el_types::struct_enum_def(ta_opt);
+          rroot_opt = place_root(e, x.code);
+          nslot_e = el::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, td, "_{index}") }, ir::NdInt { n: el::def(e, nsyn_e).known_type }]);
+          nrt_e = el_ex_into::read_through_tag(e, vars, ex(nslot_e, el_types::with_deps(ta_opt, if rroot_opt >= 0 { [rroot_opt] } else { [] })));
+          if nrt_e != null {
+            return nrt_e!;
+          }
+        }
+      }
       if td >= 0 && elem_read && index >= 0 && index < len(ee) && rsd >= 0 && !(mt is TyOptional) && el_ex_object::literal_def(e, rsd) {
         uw2 = unbox_cursor(e, vars, td, x.code);
         if e.first_pass {
@@ -1300,6 +1354,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
         pos = field_position(e, td, "_{index}");
         root = place_root(e, x.code);
         return ex(el::cl(e, read_op(mt), [x.code, ir::NdInt { n: pos }]), if mt is TyText && root >= 0 { ir::TyText { dep: [root] } } else { mt });
+      }
+      if e.first_pass && (el_ir::unspan(x.code) is NdNull) && index >= 0 && index < len(ee) {
+        return ex(ir::NdNull, mt);
       }
     },
     _ => {}

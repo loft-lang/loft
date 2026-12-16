@@ -876,7 +876,11 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   }
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE {
     tparent = el::def(e, d).parent;
-    exp_ed = match el_types::base(vars.expect) { TyEnum { n: een } => een, TyReference { n: ern } => ern, _ => -1 };
+    exp_ed = if vars.enum_hint >= 0 && el::def(e, vars.enum_hint).instance_of == tparent {
+      vars.enum_hint
+    } else {
+      match el_types::peel_link(vars.expect) { TyEnum { n: een } => een, TyReference { n: ern } => ern, _ => -1 }
+    };
     if exp_ed >= 0 && el::def(e, exp_ed).instance_of == tparent {
       evd = el::variant_of(e, exp_ed, name);
       if evd >= 0 {
@@ -1163,44 +1167,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         }
         el_vars::in_use(vars, e.closure_var, true);
         cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
-        a = attr_nr(el::def(e, e.closure_rec), cslot);
-        got = if a < 0 { null } else { field_get(e, e.closure_rec, a, ir::NdVar { n: e.closure_var }) };
-        if got == null {
-          el::refuse(e, "a captured local with no field in its closure record");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        if el::def(e, e.context).def_type == el::DT_GENERIC {
+          ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
+          return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: cslot }], ctp_dep, "tvcapture"), ctp_dep);
         }
-        // A captured cell reads its value through the shared pointer.
-        cc = el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid);
-        if cc >= 0 {
-          return el_cell::read(e, got!, cc);
-        }
-        // An inline `V?` (`@FR-L-CapScalar`) is the record's tagged slot, read as a struct's `V?`
-        // field is: its `__nullable<V>` type, which `!`, `?.` and `??` read through.
-        cat = el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
-        if el_ex_base::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, e.closure_rec, cslot) {
-          return ex(got!, el_types::with_deps(cat, [e.closure_var]));
-        }
-        // A shared record or vector reads as the captured value's own type; a NULLABLE one as
-        // its closure-record field, the dense pointer borrowing `__closure` (`closure_capture_read`).
-        // A heap capture is shared as its dense twin is (`@FR-L-CapHeap`), a collection through the
-        // record's pointer (@PLN93), and the body sees the collection the source wrote, never the
-        // attribute's element reference — a `vector<T>?` through `base` (loft#1209), a `&vector<T>`
-        // because the capture holds its pointee (`@FR-L-CapRef`).
-        if el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
-          if c.tp is TyOptional {
-            return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(c.tp)), [e.closure_var]));
-          }
-          // (A keyed capture is a view of the closure record: what walks it borrows `__closure`.)
-          // (So is a vector capture: `t.depending(closure_param)` replaces the outer local's
-          // borrows — a loop or an element read over it borrows `__closure`.)
-          if keyed_kind(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector {
-            return ex(got!, el_types::with_deps(c.tp, [e.closure_var]));
-          }
-          return ex(got!, el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]));
-        }
-        // (`t.depending(closure_param)`: a captured text read borrows the closure record, whose
-        // store holds it — `-> text["__closure", …]` where a lambda answers one.)
-        return ex(got!, el_types::with_deps(el::def(e, e.closure_rec).attributes[a]!.typedef[0], [e.closure_var]));
+        return closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
       }
     }
   }
@@ -1589,6 +1560,10 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
         x = el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
         vars.lit_hint_node = prev_hn;
         vars.lit_hint = prev_ht;
+        if el_ex_literal::is_empty_literal(x.code) && el_types::base(atp) is TyVector {
+          ev_tp = el_types::without_deps(el_types::base(atp));
+          x = ex(el_ex_literal::empty_literal_to(e, vars, ev_tp), ev_tp);
+        }
         ops += [el_ir::v_block([ir::NdText { s: fname }, x.code], x.tp, "tvobjectfield")];
       },
       _ => {}
@@ -1637,6 +1612,37 @@ fn close_open_def(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> intege
     }
   }
   cd
+}
+
+// A heap capture is shared as its dense twin is (`@FR-L-CapHeap`), a collection through the
+// record's pointer (@PLN93), and the body sees the collection the source wrote, never the
+// attribute's element reference — a `vector<T>?` through `base` (loft#1209), a `&vector<T>`
+// because the capture holds its pointee (`@FR-L-CapRef`).
+pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: integer, cslot: text, cap_tp: ir::TypeT) -> Ex {
+  a = attr_nr(el::def(e, rec), cslot);
+  got = if a < 0 { null } else { field_get(e, rec, a, ir::NdVar { n: cvar }) };
+  if got == null {
+    el::refuse(e, "a captured local with no field in its closure record");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  cc = el_cell::cell_of(e, el::def(e, rec).attributes[a]!.typedef[0] ?? ir::TyVoid);
+  if cc >= 0 {
+    return el_cell::read(e, got!, cc);
+  }
+  cat = el::def(e, rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
+  if el_ex_base::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, rec, cslot) {
+    return ex(got!, el_types::with_deps(cat, [cvar]));
+  }
+  if el_ex_closure::record_type(e, cap_tp) || el_convert::struct_enum(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector || keyed_kind(el_types::base(cap_tp)) {
+    if cap_tp is TyOptional {
+      return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(cap_tp)), [cvar]));
+    }
+    if keyed_kind(el_types::base(cap_tp)) || el_types::base(cap_tp) is TyVector {
+      return ex(got!, el_types::with_deps(cap_tp, [cvar]));
+    }
+    return ex(got!, el_types::with_deps(el_types::without_deps(cap_tp), [cvar]));
+  }
+  ex(got!, el_types::with_deps(cat, [cvar]))
 }
 
 pub fn lower_open_field(e: el::El, bl: ir::Block, h: integer, bound: ir::TypeT) -> ir::Node {
@@ -1798,6 +1804,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
     }
   }
   found: vector<text> = [];
+  fills: vector<ir::Node> = [];
   for op in bl.operators[3..] {
     match el_ir::unspan(op) {
       NdBlock { block: fbk } => {
@@ -1872,17 +1879,25 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
                 list += [tw1!];
               }
             } else {
-              if el_types::base(at) is TyVector {
-                list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
-              }
-              conv = if el_types::is_pointer(at) {
-                if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }
-              } else if el_types::base(at) is TyVector || (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
-                fval
+              if el_types::base(at) is TyVector && !el_schema::out_of_line(e, cd, a) {
+                if !(el_ir::unspan(fval) is NdInsert) && !(el_ir::unspan(fval) is NdNull) {
+                  sf = el_ex_object::set_field(e, cd, a, r, fval);
+                  list += [sf];
+                  match el_ir::unspan(sf) {
+                    NdCall { args: sfa } => if len(sfa) > 0 { fills += [sfa[0]!]; },
+                    _ => {}
+                  }
+                }
               } else {
-                stored(e, vars, ex(fval, ftp), at) ?? fval
-              };
-              list += [el_ex_object::set_field(e, cd, a, r, conv)];
+                conv = if el_types::is_pointer(at) {
+                  if ftp is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { fval }
+                } else if (el_types::base(at) is TyReference) || el_types::struct_enum_def(el_types::base(at)) >= 0 {
+                  fval
+                } else {
+                  stored(e, vars, ex(fval, ftp), at) ?? fval
+                };
+                list += [el_ex_object::set_field(e, cd, a, r, conv)];
+              }
             }
             found += [fname];
           }
@@ -1902,6 +1917,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
       }
     }
   }
+  list += fills;
   obj_tp = if el::def(e, cd).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, cd).parent, is_ref: true, dep: [w] } } else if el::def(e, cd).def_type == el::DT_ENUM { ir::TyEnum { n: cd, is_ref: true, dep: [w] } } else { ir::TyReference { n: cd, dep: [w] } };
   el_ir::v_block(list + [r], obj_tp, "Object")
 }

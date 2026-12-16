@@ -266,6 +266,18 @@ pub fn vector_append(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> 
   b.x
 }
 
+pub fn open_field_vector_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
+  inner = match el_types::base(p.tp) { TyVector { inner: i } => i, _ => ir::TyUnknown { n: 0 } };
+  deps = el_types::deps(p.tp);
+  v = el_vars::create_unique(vars, "vec", el_types::with_deps(el_types::base(p.tp), deps));
+  el_vars::set_defined(vars, v);
+  b = vector_build(e, vars, v, n, inner, append: true, value: true, borrows: deps, seed: [el_ir::v_set(v, el_ir::unspan(p.code))]);
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  ex(b.x.code, ir::TyVoid)
+}
+
 // The struct a plain struct literal names, or -1.
 // A literal of a struct enum's variant (`DIce { n: 8 }`): the record it builds, as a struct
 // literal's is.
@@ -410,7 +422,7 @@ pub fn variant_literal_def(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SStructLit { name: _ } => {
       d = literal_variant(e, n);
-      if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 { d } else { -1 }
+      if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && !(el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE) { d } else { -1 }
     },
     _ => -1
   }
@@ -447,6 +459,10 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
         if (el_types::is_collection(at) || opt_keyed) && e.p.nodes[fe!] is SVecLit {
           match e.p.nodes[fe!] {
             SVecLit { items } => {
+              if len(items) == 0 && (el_types::is_open_instance(e, d) || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent))) && el_types::base(at) is TyVector {
+                _ = empty_literal_to(e, vars, el_types::base(at));
+                continue;
+              }
               // The field literal's element temp is minted on this pass too (`unique_elm_var`),
               // so the variables number as Rust's do — a call through a function value names
               // its temporary by that number.
@@ -768,7 +784,7 @@ fn type_placeholder_element(e: el::El, vars: el_vars::Vars, elm: integer, in_t: 
 }
 
 #long "inherited"
-pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT, append: boolean = false, value: boolean = false, hinted: boolean = true, at_close: boolean = false, borrows: vector<integer> = [], typed: boolean = false, elm_made: integer = -1) -> Built {
+pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT, append: boolean = false, value: boolean = false, hinted: boolean = true, at_close: boolean = false, borrows: vector<integer> = [], typed: boolean = false, elm_made: integer = -1, seed: vector<ir::Node> = []) -> Built {
   if el_trace::on() {
     el_trace::route(e, "parse_vector");
   }
@@ -1013,11 +1029,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // local — are carried the same way, each other value copied into its fresh element.)
   mixed_enum = -1;
   if mixed {
-    all_variants = len([for it in recs if variant_literal_def(e, it) < 0 { it }]) == 0;
+    iw_me = if el_types::is_unknown(declared) { held_elem } else { declared };
+    all_variants = len([for it in recs if item_literal_def(e, vars, it, iw_me) < 0 || el::def(e, item_literal_def(e, vars, it, iw_me)).def_type != el::DT_ENUM_VALUE { it }]) == 0;
     if all_variants {
-      mixed_enum = el::def(e, variant_literal_def(e, recs[0]!)).parent;
+      mixed_enum = el::def(e, item_literal_def(e, vars, recs[0]!, iw_me)).parent;
       for it in recs {
-        if el::def(e, variant_literal_def(e, it)).parent != mixed_enum {
+        if el::def(e, item_literal_def(e, vars, it, iw_me)).parent != mixed_enum {
           mixed_enum = -1;
         }
       }
@@ -1228,7 +1245,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
     }
-    if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (el_types::struct_enum_def(in_t) >= 0 && el_ex_deliver::variant_parent(e, x.tp) == el_types::struct_enum_def(in_t)) {
+    in_sed = el_types::struct_enum_def(el_types::base(in_t));
+    if el_types::is_unknown(x.tp) || el_types::is_equal(e, in_t, x.tp) || (in_sed >= 0 && (el_ex_deliver::variant_parent(e, x.tp) == in_sed || ((in_t is TyOptional) && el_types::struct_enum_def(x.tp) == in_sed))) {
       conv += [x];
       continue;
     }
@@ -1316,7 +1334,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // primitives or `#pure`, each such item is evaluated into a `_build_val_N` before anything
   // grows (@PLN157 § V-w); the staging of a call that may write the vector and the whole-vector
   // snapshot (`_build_src`) are not carried yet.
-  staged: vector<ir::Node> = [];
+  staged: vector<ir::Node> = seed;
   // Route 4 of `snapshot_read_destination` (`stage_literal_parts`), ahead of route 5: a part
   // that reads the destination through a call that is neither primitive nor `#pure`
   // (`v += [last(v) + i]`, `g += [a_mk(g[0]?, 50)]`) — every non-constant part of a scalar or
@@ -1815,6 +1833,16 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     td = el_types::tuple_def_of(e, elems);
     fs = el_schema::struct_fields(e, el::def(e, td).known_type);
     at = ir::NdVar { n: elm };
+    if td >= 0 && el_types::is_open_instance(e, td) {
+      for x in xs {
+        ls += [
+          el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
+          el_ir::v_block([at, x.code], in_t, "tvtupleelem"),
+          el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
+        ];
+      }
+      xs = [];
+    }
     for x in xs {
       parts = match el_ir::unspan(x.code) { NdTuple { items } => items, _ => [] };
       if len(fs) != len(elems) {
@@ -1855,6 +1883,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // appended into its field.
         mt_el = elems[m#index] ?? ir::TyVoid;
         m_val = m;
+        ta_tp = el::def(e, td).attributes[m#index]!.typedef[0] ?? ir::TyVoid;
+        if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, mt_el) {
+          nsyn = el_types::struct_enum_def(ta_tp);
+          nslot = el::cl(e, "OpGetField", [at, ir::NdInt { n: fs[m#index]!.position }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
+          ls += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, m_val, fresh: true);
+          continue;
+        }
         if (mt_el is TyOptional) && (el_ir::unspan(m) is NdNull) {
           mt_b = el_types::base(mt_el);
           if mt_b is TyText {
@@ -2064,6 +2099,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     return Built { x: ex(el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, oblk, ir::NdInt { n: orow }]), ir::TyVoid), items: codes, elem: in_t };
   }
   if value {
+    if append && len(borrows) > 0 && elm >= 0 {
+      el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), borrows));
+    }
     ls += [w];
     bt = if len(borrows) > 0 { el_types::with_deps(el_vars::tp(vars, v), borrows) } else { el_vars::tp(vars, v) };
     return Built { x: ex(el_ir::v_block(ls, bt, "Vector"), bt), items: codes, elem: in_t };
@@ -2193,7 +2231,8 @@ pub fn empty_literal_to(e: el::El, vars: el_vars::Vars, t: ir::TypeT, borrows: v
   // `parse_vector` with the element type known mints the literal's `elm` too (`unique_elm_var`);
   // `empty_vector_value`, the `[]` then arm built from its `else`, mints none.
   if elm {
-    _ = el_vars::create_unique(vars, "elm", empty_elm_type(e, t, v));
+    ee = el_vars::create_unique(vars, "elm", empty_elm_type(e, t, v));
+    el_vars::mark_inline(vars, ee, "unique_elm_var");
   }
   // The first pass makes the buffer only; its store is minted on the second, in that pass's
   // order.
