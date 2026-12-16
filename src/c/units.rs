@@ -166,13 +166,43 @@ fn split_runtime(runtime: &str) -> (String, String, HashSet<String>) {
     (hot, cold, callbacks)
 }
 
-/// Every identifier `text` holds — a token of letters, digits and `_` not starting with a digit.
-/// Strings and comments are not skipped: a name only they mention brings a prototype the unit does
-/// not need, which costs nothing but its line.
+/// Every identifier `text`'s code holds — a token of letters, digits and `_` not starting with a
+/// digit, outside string and character literals and comments.  A name only a literal or a comment
+/// mentions is no use of it, and taking it would make a unit's text depend on the program's other
+/// files: the copy of a function the program calls elsewhere, named in a string here, would come
+/// along in the whole build's cut and not in the file built alone (@PLN249 B10c).
 fn identifiers(text: &str) -> HashSet<&str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|t| !t.is_empty() && !t.starts_with(|c: char| c.is_ascii_digit()))
-        .collect()
+    let b = text.as_bytes();
+    let mut out = HashSet::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = text[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i = text[i..].find('\n').map_or(b.len(), |e| i + e);
+            }
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != q {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            c if c.is_ascii_alphanumeric() || c == b'_' => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                if !b[start].is_ascii_digit() {
+                    out.insert(&text[start..i]);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out
 }
 
 /// One top-level item of the head after the runtime: a declaration, a definition, a macro.
