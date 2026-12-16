@@ -1118,6 +1118,13 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     // make the element that enum, including inside an inferred tuple element (`widen_variant_members`).
     // (One variant alone makes the enum the element as well: `[Vn { rs: 4 }]` is a
     // `vector<W>`.)
+    // (A first item that is a tuple's stored record — a tuple local a `&` names, built as its
+    // `__tuple<…>` — makes the element that tuple, each item unboxed into it below: a vector's
+    // element is the tuple, never the record, `@FR-T-Ref-Rep`.)
+    rtd = if e.first_pass { -1 } else { match el_types::base(in_t) { TyReference { n: rtn } => if rtn >= 0 && starts_with(el::def(e, rtn).name, "__tuple<") { rtn } else { -1 }, _ => -1 } };
+    if rtd >= 0 {
+      in_t = ir::TyTuple { elems: [for ra in el::def(e, rtd).attributes { el_types::without_deps(ra.typedef[0] ?? ir::TyVoid) }] };
+    }
     pe = el_ex_deliver::variant_parent(e, in_t);
     if pe >= 0 {
       in_t = ir::TyEnum { n: pe, is_ref: true, dep: [] };
