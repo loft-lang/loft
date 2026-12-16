@@ -193,6 +193,9 @@ fn a_per_file_build_runs_again_only_what_an_edit_moved() {
 /// program that does not load `b` is refused, on every build: a header the refused build left
 /// behind is not placed in the next.  Answers by hand: `3 * 10 + 4 + 1` is 35; the edit makes
 /// it `+ 2`, 36.
+/// @falsified-at c6a9b3555f two ways: the driver not reading `@reaches` (`a` built alone refuses
+/// `S.bump`); a failed build's header kept (the next build asks for `a`'s unit, which no build
+/// wrote).
 #[test]
 fn a_file_built_with_the_files_its_methods_come_from() {
     let loft = env!("CARGO_BIN_EXE_loft");
