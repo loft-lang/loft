@@ -242,6 +242,12 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    value, a capture's included; the records read every vector value call with no known target
    as the call's own store.  Guard: `O-Opaque/a-lambda-forwarding-…`.  B over the suite: 8633 →
    3126, of which 3070 are 4b's (2001) and the rest 4c's and a few small frames.
+   *Found on the way, fixed before 4b*: a closure chosen by a branch released twice (#2923), a
+   captured fn local chosen by a branch refused by the C backend (#2925).  Still open, next: one
+   closure record adopted by TWO lambda records (`pick = fwd; g = fn(q) { pick(q) }; both =
+   fwd; g2 = fn(q) { both(q) }`; `pick = fwd` captured, then `pick = fwd2`; several branch-bound
+   names of `fwd` captured in one frame) — a double free on both backends, which the store
+   records already report.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
