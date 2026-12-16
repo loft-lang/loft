@@ -379,6 +379,58 @@ function value and travels with it the way that rule's does, and that the five c
 ask it.  It is a compile-time fact; P17-R1 needs the same one to decide whether a
 capture is a link.
 
+## The re-run on the build (2026-12-16)
+
+The batch was run again on `tuxedo-loft2` at `12ce2a3f23`, before any P17 build, to see
+what the cycle's merges moved.  Three groups of cells had gone stale and were restated:
+
+- `gen/g04`, `g06`, `g09`, `g11`, `g11b` stepped a generator with `next(a)`; the step is
+  `a#next` now (C23-R9).
+- `par/p14` bound a closure field by pattern, `Call { f } => f()`, which
+  `(L-FieldCall)` (loft#2873) refuses.  It is matched `f: _` and called `c.f()`.
+- The ownership matrix's `field-copy` and `field-return` edges keep a closure read out of a
+  struct field, in a local or a return.  `(L-FieldCall)` refuses both, so each now wants
+  that refusal (`refused: …` in `own_matrix.py`).
+
+| Batch | 2026-12-08 on `main` | Now | What moved |
+|---|---|---|---|
+| capture matrix | 119 of 171 as ruled | 122 | the value struct a closure only reads is copied at the build (P5-R1's capture half) |
+| ownership matrix | 122 of 128 | 122 | — the same six: P17-G4 (5), P17-D3's loop |
+| cells | 81 of 105 | 87 | P17-D7's scalar column (fixed 12-09); `gen/` restated |
+
+**The capture matrix, cell by cell, against the rulings.**  The 49 cells not as ruled:
+
+- 14 heap cells (struct, `struct?`, vector, records, `hash`, `sorted`, `index`;
+  `outer-count`, `count-outer-count`) answer by rule C.  P17-R1 is not built.
+- 8 tuple, 4 enum with fields and 6 function-value cells write the closure's own copy:
+  P17-D1, P17-D2 and P17-D9, the same ruling unbuilt.
+- 2 value-struct cells (`outer-count`, `count-outer-count`) are P5-R1's write half.
+- 3 enum cells stop on P17-D3's double free.
+- 5 scalar `reader-and-counter` cells are refused as decided (@C74).
+- 8 heap `parameter` cells are refused.  VP-R1 and VP-R9 rule that `=` on a captured
+  parameter is refused ([value-or-place.md](value-or-place.md)), so P17-G1 is answered:
+  the refusal is the ruled answer.  Its scalar twins are still admitted, until
+  value-or-place step 9 is built.
+
+**The cells still wrong:**
+
+- P17-D3: `cross/x07` (the static checker reports it), and the matrix's enum loop.
+- P17-D4: `x08`.
+- P17-D5: `x04`.
+- P17-D10: `x09`.
+- P17-D6: `par/p13`, `p13b` and `p14`–`p17`, and `library/l08`.  The interpreter panics
+  on a run-time lock; `--native` and `--ship` lose updates.
+- P17-D7: `generic/t09` panics in `store.rs`; `--native` refuses it.
+- P17-D8: `gen/g10`, `g11`.
+- The gaps: P17-G2 (`i09`), P17-G3 (`r10`), P17-G4 (`r11`) and P17-G5 (`l09`).
+  `l09`'s message is now `(L-FnLocal)`'s, a closure held in a variable stored into a
+  field, and is still addressed at the library's line.
+- `docs/` holds, 18 of 18.
+
+**Found on the way — P17-N1.**  `(L-FieldCall)` names its cure: match the field
+`f: _` and call it on the matched value.  That cure draws `variant-field-unchecked`:
+`match c { Call { f: _ } => c.f() … }` does not narrow `c` to `Call` inside the arm.
+
 ## Found
 
 | ID | Kind | What | Cells | Owner |

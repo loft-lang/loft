@@ -9,6 +9,6 @@ fn main() {
   r = R { v: 0 };
   bump = fn() -> integer { r.v += 1; r.v };
   a = gen(bump, 2); b = gen(bump, 2);
-  s = "{next(a) ?? -1} {next(b) ?? -1} {next(a) ?? -1} {next(b) ?? -1}";
+  s = "{a#next ?? -1} {b#next ?? -1} {a#next ?? -1} {b#next ?? -1}";
   println("{s} {r.v}");
 }

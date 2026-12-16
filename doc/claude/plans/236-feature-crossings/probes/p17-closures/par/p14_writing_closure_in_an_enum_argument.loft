@@ -4,7 +4,7 @@
 // (@C93) the same closure carried in a variant's field.
 // EXPECT: error: par
 enum Cb { None, Call { f: fn() -> integer } }
-fn work(a: integer, c: Cb) -> integer { match c { Call { f } => f() + a * 100, None => 0 } }
+fn work(a: integer, c: Cb) -> integer { match c { Call { f: _ } => c.f() + a * 100, None => 0 } }
 fn main() {
   vs = [1, 2, 3, 4]; n = 0;
   c: Cb = Call { f: fn() -> integer { n += 1; n } };
