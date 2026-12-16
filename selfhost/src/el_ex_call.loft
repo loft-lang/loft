@@ -1864,6 +1864,15 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   el_ex_generic::scalar_type(b) || b is TyText || plain_enum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple
 }
 
+// `element_write_destination`'s `is_element_read`: an element read, or a call of a `-> &T`
+// place return (`returned_ref`).
+fn element_read(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: id } => id >= 0 && id < len(e.b.data.definitions) && (el::def(e, id).name == "OpGetVector" || el::def(e, id).name == "OpGetVectorNullable" || el::def(e, id).returned_ref),
+    _ => false
+  }
+}
+
 // `rewrite_vector_write_triplets`: `Set(elm, OpNewRecord(out, t, MAX)); OpCopyRecord(src, elm,
 // row of T); OpFinishRecord(out, elm, t, MAX)` — the element write a template lowers against
 // its variable's placeholder — becomes the bound type's: the element reserved at its size
@@ -1883,9 +1892,8 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
         // (The substitution read the element as the bound value: the write names the element.)
         dst = el_ir::unspan(a2[1]!);
         elem = match dst {
-          NdCall { def_nr: dd, args: da } => {
-            dn = el::def(e, dd).name;
-            if dn == "OpGetVector" || dn == "OpGetVectorNullable" { dst } else if len(da) > 0 && match el_ir::unspan(da[0]!) { NdCall { def_nr: id } => el::def(e, id).name == "OpGetVector" || el::def(e, id).name == "OpGetVectorNullable", _ => false } { el_ir::unspan(da[0]!) } else { ir::NdNull }
+          NdCall { def_nr: _, args: da } => {
+            if element_read(e, dst) { dst } else if len(da) > 0 && element_read(e, da[0]!) { el_ir::unspan(da[0]!) } else { ir::NdNull }
           },
           _ => ir::NdNull
         };

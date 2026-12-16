@@ -662,15 +662,44 @@ fn prepend_scope_inits(code: ir::Node, inits: vector<integer>) -> ir::Node {
 // The analyses `run_scan_phase` runs before the scan that change the body or the table there:
 // each refuses where its Rust gate can fire.
 fn pre_scan_refusals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) {
-  // `collect_views_to_materialise` — a group-write view (`group_write_views` is not in the image)
-  // refuses where materialised.
+  // loft#1664 `group_write_views` (not in the image): a `_mv_` payload binding some group write
+  // names through its element, with the collection type its own bind reads the field as —
+  // the `known_tp` / `keyed_known_type` the parser records (`vectors.rs`).
   for v in 0..scope_fn::count(f) {
-    if scope_scan::get(s.views_to_materialise, v) >= 0 {
-      if scope_fn::fn_label(f, v).starts_with("_mv_") && (scope_fn::base(scope_fn::tp(f, v)) is TyVector) && has_group_write_for(b, code, f, v) {
-        scope_scan::refuse(s, "scan::respelled_group_write: a materialised group-member vector view");
+    if scope_fn::fn_label(f, v).starts_with("_mv_") && has_group_write_for(b, code, f, v) {
+      gt = mv_bind_type(b, code, v);
+      if gt >= 0 {
+        scope_scan::put(s.group_write_views, v, gt);
       }
     }
   }
+}
+
+// The collection type of the field read binding `v` is first bound to (`v = OpGetField(_, _, T)`),
+// -1 where it has no such bind.
+fn mv_bind_type(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => if var == v {
+      match scope_fn::unspan(inner) {
+        NdCall { def_nr, args } => if len(args) == 3 && b.data.definitions[def_nr]!.name == "OpGetField" {
+          match scope_fn::unspan(args[2]!) {
+            NdInt { n: t } => { return t; },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    t2 = mv_bind_type(b, c, v);
+    if t2 >= 0 {
+      return t2;
+    }
+  }
+  -1
 }
 
 // A `OpNewRecord` / `OpFinishRecord` whose element names `v` in its deps, while `args[0]` is not

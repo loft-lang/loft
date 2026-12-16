@@ -310,6 +310,9 @@ pub struct Scopes {
   pub handle_views: vector<integer>,
   // @PLN130 F2/F8 — view bindings live across a disturbance of their container.
   pub views_to_materialise: vector<integer>,
+  // loft#1664 — `Function::group_write_views`: per group-member payload binding, the collection
+  // type its own spelling passes (`respelled_group_write`), -1 for none.
+  pub group_write_views: vector<integer> = [],
   // @PLN236 value-or-place census: per variable, the census line a copy of it out of its
   // container owes (`scope_view_walk::vp_census_table`), "" where it owes none.  Census only.
   pub vp_views: vector<text> = [],
@@ -1192,6 +1195,48 @@ fn is_insert_call_tail(n: ir::Node) -> boolean {
 
 // The scan of one node, by its kind; `scan` wraps it.
 #long "inherited"
+// `Scopes::respelled_group_write` (loft#1664, `@FR-B-View` with `@FR-Col-Group`): the binding
+// spelling of a group write resolved to its origin field, where that binding is materialised —
+// `OpNewRecord(owner, T, f)` bound to an element of the binding becomes `OpNewRecord(binding, V,
+// 65535)`, and `OpFinishRecord(owner, elm, T, f)` the same, `V` the collection type the binding's
+// own spelling passes (`group_write_views`).  Null for anything else, including a write whose
+// destination already is the binding.
+fn respelled_group_write(s: Scopes, b: ir::Bundle, elm_in: integer, value: ir::Node, f: ir::Function) -> ir::Node? {
+  match scope_fn::unspan(value) {
+    NdCall { def_nr: d, args } => {
+      name = b.data.definitions[d]!.name;
+      elm = -1;
+      if name == "OpNewRecord" && elm_in >= 0 && len(args) == 3 {
+        elm = elm_in;
+      } else if name == "OpFinishRecord" && elm_in < 0 && len(args) == 4 {
+        elm = match scope_fn::unspan(args[1]!) { NdVar { n: ev } => ev, _ => -1 };
+      }
+      if elm < 0 {
+        return null;
+      }
+      binding = -1;
+      for dp in scope_fn::deps(f, elm) {
+        if binding < 0 && get(s.group_write_views, dp) >= 0 {
+          binding = dp;
+        }
+      }
+      if binding < 0 || get(s.views_to_materialise, binding) < 0 {
+        return null;
+      }
+      if match scope_fn::unspan(args[0]!) { NdVar { n: x } => x == binding, _ => false } {
+        return null;
+      }
+      out = [for a in args { a }];
+      n = len(out);
+      out[0] = ir::NdVar { n: binding };
+      out[n - 2] = ir::NdInt { n: get(s.group_write_views, binding) };
+      out[n - 1] = ir::NdInt { n: 65535 };
+      ir::NdCall { def_nr: d, args: out }
+    },
+    _ => null
+  }
+}
+
 pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ir::Node {
   // @PLN239 P4 S5 — a bound move's let-go (`scope_variants::LET_GO`): the local handed its store
   // to the callee and lets it go with a bare null, which releases nothing.  No re-init and no
@@ -1222,6 +1267,10 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
   match val {
     NdVar { n: ov } => ir::NdVar { n: mapped(s, ov) },
     NdSet { var: ov, inner } => {
+      rw = respelled_group_write(s, b, ov, inner, f);
+      if rw != null {
+        return scope_scan_set::scan_set(s, b, ov, rw!, f);
+      }
       first = !in_scope(s, mapped(s, ov));
       // loft#2674 — …except where the call DELIVERS the construction it was handed: the binding
       // adopts that store.  `LOFT_NO_DELIVERED_FIRST_ADOPT=1` hoists it again.
@@ -1363,7 +1412,13 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       ir::NdInsert { items: scope_free_vars::free_vars(s, b, true, expr, f, ret, 1) }
     },
     NdBlock { block } => scan_block(s, b, block[0], f),
-    NdCall { def_nr, args } => scan_call(s, b, def_nr, args, f),
+    NdCall { def_nr, args } => {
+      rwc = respelled_group_write(s, b, -1, val, f);
+      if rwc != null {
+        return scan_inner(s, b, rwc!, f);
+      }
+      scan_call(s, b, def_nr, args, f)
+    },
     NdCallRef { var: v_nr, args } => {
       pre: vector<ir::Node> = [];
       cls: vector<ir::Node> = [];

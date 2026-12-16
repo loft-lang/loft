@@ -1041,7 +1041,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (The first pass's element read is not built yet: the projection test of `mv_tail` decides.)
   // (On the second pass a slot rooted at a local, or read off a call's answer — named first,
   // `enum_slot_name`.)
-  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || enum_view_local_tail(e, vars, code, result) || match el_ir::unspan(raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, raw_tail(code)) >= 0 && !vars.vars[place_root(e, raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
+  mv_result = el_ex_copy::record_result(result) || (result is TyOptional && el_types::struct_enum_def(result) >= 0 && (e.first_pass || enum_view_local_tail(e, vars, code, result) || (tail_is_join(raw_tail(code)) && len(el_types::deps(b.tp)) > 0 && (ls_views_local(e, vars, el_types::deps(b.tp)) || !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result))) || match el_ir::unspan(raw_tail(code)) { NdCall { def_nr: mvd, args: mva } => el::def(e, mvd).name == "OpGetField" && (place_root(e, raw_tail(code)) >= 0 && !vars.vars[place_root(e, raw_tail(code))]!.argument || len(mva) == 3 && el_ir::unspan(mva[0]!) is NdCall), _ => false }));
   vars.mv_tail = mv_tail && rb >= 0 && !lambda && expr_tail && mv_result;
   if !(el_types::base(result) is TyVector) {
     vars.ret_src = raw_tail(code);
@@ -2985,11 +2985,15 @@ pub fn rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, x: ir::N
     return -1;
   }
   x0 = match x {
-    NdBlock { block: nb } => if nb[0].name == "ncr" && len(nb[0].operators) > 0 { el_ir::unspan(el_ir::last(nb[0].operators)) } else { x },
+    NdBlock { block: nb } => if (nb[0].name == "ncr" || nb[0].name == "Formatted object") && len(nb[0].operators) > 0 { el_ir::unspan(el_ir::last(nb[0].operators)) } else { x },
     _ => x
   };
   match x0 {
     NdVar { n } => {
+      // (A template's builder `__fmt_N` is the record the string literal makes: renamed.)
+      if !vars.vars[n].argument && starts_with(el_vars::label(vars, n), "__fmt_") {
+        return n;
+      }
       // (A parameter's shadow, `__tp_<name>`, is the program's own local under a made name:
       // Rust's `classify_ret_promotion` renames it as it would the name it stands for.)
       // (`@FR-L-CapHeap` with `@FR-O-Buffer`: a record local a closure built here captures is
@@ -3751,6 +3755,13 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
   call_arm = false;
   call_arm_var = -1;
   for arm in join_arms(tail) {
+    nroot = ncr_join_root(e, vars, arm);
+    if nroot >= 0 {
+      if !ps.contains(nroot) && nroot != dflt {
+        ps += [nroot];
+      }
+      continue;
+    }
     leaf = el_ir::unspan(join_leaf(arm));
     ok = match leaf {
       NdVar { n: lv } => (vars.vars[lv].argument && !hidden_param(e, vars, lv)) || (is_ncc_tail && starts_with(el_vars::label(vars, lv), "__ncc_") && len([for lvd in el_types::deps(el_vars::tp(vars, lv)) if lvd >= 0 && lvd < len(vars.vars) && vars.vars[lvd].argument && !hidden_param(e, vars, lvd) { 1 }]) > 0),
@@ -3981,6 +3992,30 @@ fn enum_arms(e: el::El, n: ir::Node, et: ir::TypeT) -> ir::Node {
       }
     },
     _ => n
+  }
+}
+
+// The visible parameter an arm's `!` unwrap (an `ncr` block) projects out of, or -1: the
+// unwrap's first op binds `_ncr_N` to the place, under a null test on the second pass.
+fn ncr_join_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => ncr_join_root(e, vars, inner),
+    NdInsert { items } => if len(items) == 0 { -1 } else { ncr_join_root(e, vars, items[-1]!) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) == 0 || bl.name == "Object" || bl.name == "EnumUnitLit" || bl.name == "join-arm-owner" {
+        return -1;
+      }
+      if bl.name != "ncr" {
+        return ncr_join_root(e, vars, bl.operators[-1]!);
+      }
+      r = match el_ir::unspan(bl.operators[0]!) {
+        NdSet { inner: rhs } => match el_ir::unspan(rhs) { NdIf { cond: _, t: _, f: rf } => place_root(e, el_ir::unspan(rf)), _ => place_root(e, rhs) },
+        _ => place_root(e, el_ir::unspan(bl.operators[0]!))
+      };
+      if r >= 0 && r < len(vars.vars) && vars.vars[r].argument && !hidden_param(e, vars, r) { r } else { -1 }
+    },
+    _ => -1
   }
 }
 

@@ -125,6 +125,14 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           late_tail = true;
         }
       },
+      // (A tail local bound from such a call: the first pass could not type it, so the rename
+      // `vector_return` makes onto a tail local there waits for this pass.)
+      NdVar { n: ltv } => {
+        ltd = defining_call_def(bl.operators, ltv);
+        if ltd >= d && !vars.vars[ltv].argument && !starts_with(el_vars::label(vars, ltv), "_") && el_vars::tp(vars, ltv) is TyVector && len(el::def(e, d).returned) > 0 && len(el_types::deps(el::def(e, d).returned[0]!)) == 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && !el_expressions::buffer_bound(e) && call_buffer_of(e, vars, bl.operators, ltv) >= 0 && el_ex_copy::returns_in(bl.operators[0..len(bl.operators) - 1]) == 0 {
+          rename_onto(e, vars, rb, ltv);
+        }
+      },
       _ => {}
     }
     // A `return` before the body's end delivers into the buffer itself
@@ -2266,6 +2274,22 @@ fn defining_call_node(n: ir::Node) -> ir::Node? {
     },
     _ => null
   }
+}
+
+// The definition the call binding local `v` names (`v = f(…)`, `defining_call_node`), or -1.
+fn defining_call_def(ops: vector<ir::Node>, v: integer) -> integer {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => if var == v {
+        dc = defining_call_node(inner);
+        if dc != null {
+          return match el_ir::unspan(dc!) { NdCall { def_nr } => def_nr, _ => -1 };
+        }
+      },
+      _ => {}
+    }
+  }
+  -1
 }
 
 fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
