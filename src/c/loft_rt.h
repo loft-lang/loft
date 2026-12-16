@@ -1136,6 +1136,9 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
  * byte as its status; under the test runner it ends the test as a failure, named as the
  * interpreter names it (`RuntimeErrorKind::Exit`, `exit(<code>)`) on the `error:` line the
  * runner reads a native test's reason from (`test_runner::native_failure`). */
+/* `exit(code)` (`@FR-F-Exit`, @C208): what was printed is flushed and the process ends with the
+ * code's low byte; no program code runs after it, a release hook included.  Under a test it ends
+ * the test as a failure naming the code. */
 static void loft_exit(loft_cx *cx, int64_t code) {
     if (cx->in_test) {
         char m[48];

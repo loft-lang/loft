@@ -149,6 +149,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C196](DESIGN_DECISIONS_FAILURE.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner) — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 - [C200](DESIGN_DECISIONS_FAILURE.md#c200--the-exit-code-names-the-phase-that-stopped-the-run-several-outcomes-give-the-most-severe) — The exit code names the phase that stopped the run; several outcomes give the most severe
 - [C202](DESIGN_DECISIONS_FAILURE.md#c202--a-shipped-build-carries-no-assertion-what-it-skips-has-no-effect) — A shipped build carries no assertion; what it skips has no effect
+- [C208](DESIGN_DECISIONS_FAILURE.md#c208--exitn-ends-the-program-at-the-call-what-was-written-is-out-no-program-code-runs-after-it) — `exit(n)` ends the program at the call: what was written is out, no program code runs after it
 
 ## Backends, execution and libraries — [DESIGN_DECISIONS_PLATFORM.md](DESIGN_DECISIONS_PLATFORM.md)
 
