@@ -3,7 +3,8 @@
 //
 // @FR-F-Spec-Exec — a spec part the value's type cannot execute is refused: `0N` zero-pads a
 // NUMBER, so `{b:05}` on a boolean has no digits to put the zeros in front of; `.N` sets
-// fractional digits, which only `float` and `single` have, so `{t:.2}` on a text is refused.
+// fractional digits, which only `float` and `single` have, so `{c:.2}` on a character is refused
+// (on a text `.N` is a maximum width: it cuts).
 //
 // Plan 246 W41: the self-hosted front end rendered `[true0]` and `[xyz]`.
 //
@@ -16,9 +17,9 @@ fn test_zero_padding_on_a_boolean_is_refused() {
   assert("[{b:05}]" == "[true]", "unreachable");
 }
 
-// @EXPECT_ERROR: a precision has no effect on text — `.N` sets fractional digits, which only `float` and `single` have
+// @EXPECT_ERROR: a precision has no effect on character
 #test
-fn test_a_precision_on_text_is_refused() {
-  t = "xyz";
-  assert("[{t:.2}]" == "[xyz]", "unreachable");
+fn test_a_precision_on_a_character_is_refused() {
+  c = 'x';
+  assert("[{c:.2}]" == "[x]", "unreachable");
 }

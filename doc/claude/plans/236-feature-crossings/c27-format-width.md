@@ -173,3 +173,34 @@ Measured: `f01`–`f10` on both backends; the four languages run; the definition
 library, `time`, defines a spec-taking `to_text`; 12 suite files).  Assumed: C's cost — one more
 admitted shape, and the parser handing over the width it already parses — is estimated, not
 built; rules 3 and 5 are proposals.
+
+## Built
+
+The owner took C, with E beside it (2026-12-16): C hands the width to the type, and E keeps the
+padding after it sound for a table that answers narrower than the field.  E was found re-measuring
+the premises: a 10-wide, 3-line table in `{t:>40}` moved only its first line, on both backends,
+as Python and Rust do too — so "padding after is a no-op" held only for a type that fills every
+line to the width.
+
+| Rule | What holds now | Guard (suite) |
+|---|---|---|
+| `(F-Spec)` | `operator to_text(self, spec: text, width: integer)` receives the hole's width — digits, or an integer variable in scope (a local or a capture), `0` for none; the language still pads.  A nested value and `x as text` get `""` and `0`.  A generic instance hands the spec and width on (`f05` fixed). | `F-Spec/a-types-own-to-text-receives-the-holes-width.loft` |
+| `(F-Spec-Block)` | a text of more than one line pads as a block: as wide as its widest line, placed by the alignment, every line filled to the field | `F-Spec-Block/a-multi-line-text-pads-as-a-block.loft` |
+| `(F-Spec-One)` | a type has one `operator to_text`; a second is refused (`f06`) | `F-Spec-One/a-type-has-one-operator-to-text.loft` |
+| `(F-Spec-Radix)` | `.P` on a text cuts its rendering to P characters, then the width pads | `F-Spec/a-precision-cuts-a-text.loft` |
+
+Two things the build changed on the way: the scratch rendering that pads a record with no padded
+op of its own zeroed the width before the call, so a type with its own `to_text` no longer takes
+it (its text append pads); and a hole on a type variable keeps its spec as written, which the
+instance reads when the concrete type owns its spec.  The self-hosted front end mirrors each
+change; its two instance resolvers share one reading (`instance_spec`).
+
+Left, and not C27's:
+
+- **The self-hosted VM renders a nested record by its fields**, not by its own `to_text`, for
+  every shape (`[{n:1}]` where Rust prints `[<1:>]`) — the `(F-Mode)` display walk, older than
+  this change.
+- **A column width is not a character count**: `{"漢字":6}` pads by code points (2) though the
+  text takes 4 columns, and a combining accent counts 1 where it takes 0 (Python and Rust count
+  the same way).  A `display_width(text)` needs a Unicode width table, and a terminal width a
+  platform call; where they live (the standard library or a text library) is the owner's call.
