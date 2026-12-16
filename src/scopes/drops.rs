@@ -189,8 +189,8 @@ impl Scopes<'_> {
     /// delivered binding), so once the local names the new value nothing names the old one.
     /// Before the statement, a local whose value lives in one of its call buffers (store
     /// identity) is aliased into a displaced temp.  Where the statement's own call is handed that
-    /// same buffer, the buffer is detached, so the callee mints a fresh one rather than clearing
-    /// the elements still owed their release.  After the new value, the temp's elements are
+    /// same buffer, the buffer is detached and given a fresh store, so the callee fills that
+    /// one rather than clearing the elements still owed their release.  After the new value, the temp's elements are
     /// released, every buffer sharing its store is set to the sentinel (the sweep would free it
     /// again), and the store is freed.
     pub(super) fn vector_call_rebind(
@@ -254,7 +254,11 @@ impl Scopes<'_> {
                 Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(v)]),
             )];
             if Some(b) == incoming {
+                // Detached, then given a store of its own: a callee that fills the buffer it
+                // was handed (a returned local built in place) owes the caller nothing for a
+                // sentinel, so the call would answer an empty vector (`@FR-O-Buffer`).
                 take.push(v_set(b, sentinel()));
+                take.push(v_set(b, Value::Null));
             }
             pre.push(v_if(distinct(v, b), Value::Null, Value::Insert(take)));
         }
@@ -290,9 +294,11 @@ impl Scopes<'_> {
     /// buffers.  `@FR-O-Owner` holds by construction: one producer names the value, every other
     /// holds the sentinel, so the release is by NAME and asks nothing at run time.
     ///
-    /// Before the call `b` is taken aside and set to the sentinel: it holds the value displaced
-    /// here when this site bound it last, and the sentinel otherwise, and a sentinel buffer
-    /// makes the callee mint, so the value `f` reads is never the one it clears.  After the
+    /// Before the call `b` is taken aside and given a store of its own: it holds the value
+    /// displaced here when this site bound it last, and the sentinel otherwise.  The fresh store
+    /// keeps the value `f` reads apart from the one it clears, and is the live buffer a callee
+    /// that fills its buffer in place needs: handed the sentinel, that callee answers an empty
+    /// vector (`@FR-O-Buffer`).  After the
     /// call `b` is pointed at the new value (its record, which the binding names — on the
     /// interpreter a filled buffer can still name the empty record it held) by a raw slot write, then the taken
     /// value and every other buffer of `v` are released through their own cascade and set to
@@ -341,7 +347,12 @@ impl Scopes<'_> {
         let tmp = function.add_temp_var(&format!("__vdisp_{}", self.lift_counter), &tp);
         self.var_scope.insert(tmp, self.scope);
         self.var_order.push(tmp);
-        let pre = vec![v_set(tmp, sentinel()), put(tmp, b), v_set(b, sentinel())];
+        let pre = vec![
+            v_set(tmp, sentinel()),
+            put(tmp, b),
+            v_set(b, sentinel()),
+            v_set(b, Value::Null),
+        ];
         let mut post = vec![put(b, v)];
         post.extend(release(tmp));
         for &o in bufs {
