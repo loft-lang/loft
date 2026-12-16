@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a move (`@FR-B-Ref-Reshape`, @C191).
+// a link to a vector field, its own element removed by a variable position
+// EXPECT: kept [3,9] | 1:[1] 2:[2]
+struct R { n: integer, xs: vector<integer> }
+fn show(v: vector<R>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.n}:{e.xs}"; } r }
+fn mk3() -> vector<R> { [R { n: 1, xs: [1] }, R { n: 2, xs: [2] }, R { n: 3, xs: [3] }] }
+fn main() { v = mk3(); k = 1; p = &v[2].xs; if len(v) > 2 { k = 2; } v.remove(k); p += [9]; println("kept {p} | {show(v)}"); }
