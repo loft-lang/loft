@@ -225,6 +225,42 @@ lambda's number.  A variable it was assigned from carries the same closure.
 **What stays admitted.**  A closure that only reads (`p05`, `l08b`).  A closure a
 worker makes over its own locals (`p02`).  A closure an arm makes (`p06`).
 
+### The build (P17-D3, D2, D4)
+
+**The cause.**  `(L-CapHeap)` shares a captured record, and an enum with fields is a
+record in a store, but `Parser::closure_attr_type` mapped a struct, a vector and every
+keyed collection to the shared `DbRef` and let the struct-enum fall through to an inline
+copy.  Each D3, D2 and D4 symptom follows from that one copy:
+
+| Symptom | Through |
+|---|---|
+| a rebind of the local frees a store twice, or leaks (`x07`) | the local stayed `captured`, so the move hand-off and the in-place rebind both stood down, while no record held its store |
+| the loop form frees twice on the interpreter only | the pass's rebuild released the displaced capture as `OpGetDbRef` from a slot that held the enum inline |
+| a write inside the closure, or through the variable after the build, is not seen (D2) | each side had its own copy |
+| `x = A { a: ea(x) + 1 }` inside the closure answers null (D4, `x08`) | the variant reset cleared the copy before its value read it |
+
+**The cure, at the storage decision.**  The struct-enum is shared like a struct
+(`LOFT_NO_ENUM_CAPTURE_SHARE` copies it again).  Four sites read the same fact, and each
+now treats the enum as it treats a struct:
+
+- the body reads the capture back as the enum, so a variant literal converts;
+- a capture read is not taken for a `reference<E>` field (`is_stored_ref_read`), so a rebind
+  inside the closure does not repoint;
+- the capture slot is a place whose self-reading literal stages first (`capture_slot_place`);
+- the closure record adopts the local's store when the closure outlives the frame
+  (`capture_adoption_owns_free`), and @C185 and the captured-parameter refusal ask
+  `closure_attr_type` (or the same type list) rather than `Reference` alone.
+
+**The checker.**  The records report a closure build that releases through a capture slot
+holding its value inline (`release_through_inline_slot`).  The heap graphs do not follow
+a slot's storage form, so they cannot veto that finding.  With the cure off, `x07`, the
+literal, variable, call and `E?` rebinds, and the loop form all read CAUGHT.
+
+**Measured.**  The enum row of `capture_matrix.py` went from 2 to 6 of 9 as ruled.
+`count-outer-count` and `outer-count` give the struct's rule-C answers (P17-R1's build).
+`parameter` is now refused as the struct is (P17-G1).  The 20-cell matrix behind the
+suite cell answers its hand-computed values on both backends, with the store checks on.
+
 ## A lambda that answers a generic's type
 
 `make_adder` with the type a parameter:
@@ -474,9 +510,9 @@ a reading closure in the same field type as a writing one (`1028`).
 | P17-R1 | **Ruling (owner, 2026-12-08)** | **A written capture is a link**: a name the closure only reads is taken at the build as an argument is; one it writes is a link to the outer variable | [§](#what-a-captured-name-is--ruled-p17-r1); `capture_matrix.py`, 119 of 171 as ruled | the rule's text, its `@C` id and guard: with the build |
 | P17-C1 | Rule conflict | `(L-CapWrite)` and LOFT_DESIGN.md say the outer's later write is not seen; LOFT_LITERALS.md says both ways; the build does both ways | `count-outer-count`, `outer-count`, 5 scalar kinds | settled by P17-R1: both ways; the two texts follow the build |
 | P17-D1 | Defect (silent) | a tuple written inside a closure — whole or one member — is the closure's own; the outer tuple is unchanged and no lost write is told.  Wrong under A, B and C | 8 matrix cells | the compiler |
-| P17-D2 | Defect (silent) | an enum with fields written whole inside a closure is the closure's own | `enum inner-whole`, `count-twice`, `reader-and-counter`, `parameter` | the compiler |
-| P17-D3 | Defect (the run stops) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the static checker reports it.  The same enum written by a closure built on each pass of a loop frees twice in the interpreter only, and the static checker is silent | `cross/x07`; 3 matrix cells; `own_matrix.py enum loop-count` | the compiler: `(L-CapRebind)`, `(L-CapOwn)`; the checker |
-| P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08` | the compiler: `(E-Record)`, P4-D2's form |
+| P17-D2 | Defect (silent) | an enum with fields written whole inside a closure is the closure's own | `enum inner-whole`, `count-twice`, `reader-and-counter`, `parameter` | **fixed** with P17-D3; `parameter` is refused as a struct's is (P17-G1) |
+| P17-D3 | Defect (the run stops) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the static checker reports it.  The same enum written by a closure built on each pass of a loop frees twice in the interpreter only, and the static checker is silent | `cross/x07`; 3 matrix cells; `own_matrix.py enum loop-count` | **fixed**: [§ The build](#the-build-p17-d3-d2-d4); suite cells `L-CapHeap/a-captured-struct-enum-is-shared-as-a-struct-is`, `L-CapHeap/a-captured-struct-enum-a-callee-may-give-a-new-record-is-refused` |
+| P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08` | **fixed** with P17-D3: the capture slot stages as a place |
 | P17-D5 | Defect (silent) | a closure's whole write to a record that was absent at the build does not reach the outer name | `cross/x04` | the compiler; `(L-CapHeap)` shares nothing when there is no record |
 | P17-D6 | **Defect (silent on the compiled build)** | **a closure that writes its capture runs in a parallel worker**, by five routes the compile-time check does not follow.  The interpreter stops on a run-time lock with a Rust panic; `--native` runs and loses updates — 400,000 counted as 190,306 | `par/p13`–`p17`, `library/l08` | **fixed** (`8ff3285c9e`, `36b9dca3aa`): [§ The build](#the-build-p17-d6); suite cells `C-Det/a-closure-that-writes-its-capture-reaches-no-par-worker`, `C-Arms/an-arm-running-a-closure-that-writes-enclosing-state-is-refused` |
 | P17-D7 | Defect (crash; and silent) | in a generic function, a lambda that answers a `T` it captured crashed the interpreter for a scalar, a text, a tuple and a plain enum, and `--native` refused it: fixed (d7de684c5e), the lambda's return now reads its type variables off the return type.  Open: a lambda that answers a record `T` answers the argument itself and the record is freed twice, a vector `T` is freed twice, and a lambda that WRITES a captured `T` (`t09`) writes into the constant store | `generic/t05`, `t06`, `t08`, `t09`, `t10`, `t11`; `generic_matrix.py`, 43 of 48 | the compiler: `(G-Mono)`, `(B-Copy)` |
@@ -488,12 +524,13 @@ a reading closure in the same field type as a writing one (`1028`).
 | P17-G3 | Gap, and its message | two counters, each over a variable of its own, kept in two values of ONE struct type are refused; the message says each variable is *"captured by 2 closures"*, which it is not.  Two struct types are admitted | `refused/r10`, `r10b` | the compiler; the message |
 | P17-G4 | Gap | @C74 counts the closures in a function's text: two that cannot both be built — an arm that returns, and the code after it — are refused, where `(L-CapOne)` already knows they are exclusive | `refused/r11`; 5 `arms-return` cells | the compiler; the decided limit is wider than its reason |
 | P17-G5 | Gap, addressed to the wrong side | a caller that builds a library's struct with a capturing closure in its field makes the library's own function — one that fills the field from a parameter, not called — stop compiling, at a line of the library, with a plan tag and *"not yet supported"* in the message | `library/l09` | the compiler; DIAGNOSTICS.md § Who a diagnostic is addressed to |
+| P17-G6 | Gap, and its message | a capture handed to a `&` parameter inside its closure (`g = fn() { bump(x); … }`) is refused with *"Cannot pass a literal or expression to a '&' parameter"*, for a struct and an enum with fields alike; `(L-CapHeap)` shares the record, so the call writes it | the D3 matrix's `m8` | the compiler; the message |
 | P17-L1 | Doc | LOFT_LITERALS.md § Who frees a shared capture and the `loft-write` skill's second trap describe a bind of a struct element as a view; since P2-R1's build it is a copy | `docs/d09` | the docs |
 | — | Known | a captured value struct is a struct | `cross/x06`; 4 matrix cells | P5-R1's build |
 
 **The static store checker** was run on the 105 cells and the 128 cells of the ownership
-matrix.  It reports `cross/x07` and misses the other three store faults: P17-D3's loop
-form, P17-D7's record freed twice (`generic/t10`) and P17-D8.
+matrix.  It reports `cross/x07` and misses two other store faults: P17-D7's record freed
+twice (`generic/t10`) and P17-D8.  It now also reports P17-D3's loop form.
 
 ## Not crossed
 

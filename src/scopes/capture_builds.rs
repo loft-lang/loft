@@ -132,11 +132,11 @@ pub(crate) fn capture_adoption_owns_free(
     // local is found through `built_with`, and the direct half, which asking `is_captured`
     // alone kept suppressing whatever the local named LAST, so `s = S{…}; h = |i| { s.a + i };
     // s = build(h)` leaked the store `s` ends up holding, once per reassignment.
-    // A struct-enum is captured as an inline COPY (`OpCopyRecord` into the record's field — the
-    // shared-reference encoding is a struct reference's alone), so no record adopts the store
-    // the local names and the frame's release stands; suppressed, the local's store leaked
-    // (`c: E = V { … }` then a closure reading `c`).
-    let copied = matches!(function.tp(v).base(), Type::Enum(_, true, _));
+    // A struct-enum is shared as a struct is (`Parser::closure_attr_type`), so its record
+    // adopts the local's store the same way; copied in (`LOFT_NO_ENUM_CAPTURE_SHARE`), no
+    // record adopts it and the frame's release stands.
+    let copied = crate::keys::enum_capture_share_off()
+        && matches!(function.tp(v).base(), Type::Enum(_, true, _));
     let rebound_fn_in_loop = !crate::env_once!(crate::keys::env_set(
         "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
     )) && matches!(function.tp(v).base(), Type::Function(..))

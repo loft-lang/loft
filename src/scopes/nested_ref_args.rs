@@ -489,8 +489,8 @@ fn keyed_link_refusal(
 /// record where the local was null — a record the capture, which named nothing, never
 /// releases.  The closure shares the record the local held when it was built, and which record
 /// that is after such a call is a run-time fact; refused at the call.  A write into a non-null
-/// place lands in the record the closure shares, and runs.  A struct-enum is captured as a
-/// copy and shares nothing.
+/// place lands in the record the closure shares, and runs.  A struct-enum is shared as a
+/// struct is, so it is asked the same.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call argument with the facts of the call and of its frame"
@@ -514,7 +514,7 @@ fn captured_local_refusal(
         return None;
     };
     let nullable = matches!(**inner, Type::Optional(_));
-    if !matches!(inner.base(), Type::Reference(_, _)) {
+    if !matches!(inner.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
         return None;
     }
     let (root, steps) = place_path(arg, data, function, env, 0)?;

@@ -89,7 +89,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  a nullable place — is refused while a closure built before it (its own
                  arguments, a loop around it) captures the local: which record the local holds
                  after it is a run-time fact (@C185).  A write INTO a non-null place lands in
-                 the shared record and runs.
+                 the shared record and runs.  An enum with fields is a record in a store, and
+                 is shared exactly as a struct is.
   (L-CapWrite)   a captured SCALAR the closure REASSIGNS is SHARED IN THE WRITE DIRECTION:
                  the closure's write reaches the outer variable, and a later call sees what
                  the previous one wrote.  This does not weaken (L-CapScalar) — the closure
