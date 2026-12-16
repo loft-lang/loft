@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — D21 — the walk over the aliased parameter, then a write through it: the write follows the place (5), the walk does not (null); a caller-side copy would lose the write (7).
+// EXPECT: 60 5
+struct R { items: vector<integer>, n: integer }
+struct Hold { r: R }
+fn g(e: vector<integer>, h: Hold, go: boolean) -> integer {
+  t = 0;
+  for x in e { if go && t == 0 { h.r = R { items: [7], n: 9 }; } t += x; }
+  e[0] = 5;
+  t
+}
+fn main() { h = Hold { r: R { items: [10, 20, 30], n: 2 } }; a = g(h.r.items, h, true); print("{a} {h.r.items[0]}"); }
