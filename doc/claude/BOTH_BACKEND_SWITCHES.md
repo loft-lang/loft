@@ -506,6 +506,13 @@ its own, so its hook runs at the end of that statement (`@FR-H-Drop`);
 **`LOFT_NO_DISCARD_SCOPE=1`** keeps the plain `drop`: the value then lives to the end of the <!-- doc-lint: ok -->
 enclosing block, or to the function's end for a literal's work reference.  Guards
 `loft-suite/rules/heap/H-Drop/2861-a-discarded-value-runs-its-hook-at-the-end-of-its-statement.loft`.
+A fresh value whose type owns a droppable and which the program only READS — `len(mk())`,
+`mk().h.n`, `for x in mk() { … }`, an `if` or `while` test — is bound to a hidden local in a
+block around the expression, so its hook runs when that expression ends (`@FR-H-Drop`).  A value
+handed on is not: a bind, a field store, an append, a copy that takes its source over, a return,
+and a projection whose result is kept (`e = mk()[1]`).  **`LOFT_NO_READ_SCOPE=1`** leaves the <!-- doc-lint: ok -->
+value to the end of the function.  Guards
+`loft-suite/rules/heap/H-Drop/2917-a-value-only-read-dies-at-the-end-of-its-expression.loft`.
 A record update reads a `&` name as the record it links and writes through it
 (`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
 the caller's record, and an update bound to a `&` parameter is built apart and copied into the
