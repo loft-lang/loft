@@ -2474,6 +2474,7 @@ mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
+pub(crate) mod walk_replace_args;
 mod width32;
 pub(crate) mod work_buffer;
 
