@@ -30,12 +30,15 @@ Open, in order:
 3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
    `selfhost/bench/scratch.py::cached_tool` included.
 4. **The header image** — mapped, a sidecar in the image, decoded lazily.
-5. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
+5. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
+   store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
+   nothing above and keeps `loft-libs-world`'s `hex_ground` guide inside its CI bound.
+6. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
    plan's static table (it holds type numbers), **B12** (a library rebuilt per file), **B13**
    (the costliest files; lil's first per-file test is byte-identical) and **B11** (the
    loft-in-loft twin: lil's unit and header byte-identical to Rust's, the twins it owes, the
    crossing pass).
-6. The Documentation lines below, then the close.
+7. The Documentation lines below, then the close.
 
 [probe.md](probe.md) holds what a build cost before; the scripts are in [probes/](probes/).
 
@@ -76,7 +79,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10`, `Q12` and `Q13` are open, `Q11` is answered)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` and `Q12` are open, `Q11` and `Q13` are answered)
 
 ## The design in one rule
 
@@ -220,6 +223,7 @@ whole-program build, on the interpreter's image and in the C.
 | **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Built (B9) |
 | **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Driver built (B10a–d); the default is open |
 | **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open (B11) |
+| **P8** — an interpreted run starts at once (loft#2903) | a run builds no library unit before it starts; it adopts a fresh one or interprets; the store guard does not key a unit apart; a unit build names its phase | design.md B14: a cold `--interpret` run writes no `native-auto/` and answers as `--native`; the `hex_ground` guide cold | Open (B14) |
 
 ## Phase ordering
 
@@ -330,9 +334,9 @@ bodies are 95 % of a used file — so the plan does not count on it.
     `c::hosted::build_artifact`); on an empty cache that is the whole cost of the run
     (`hex_ground`'s guide: 40 s cold, 1.65 s without the units, about four minutes on CI),
     while the test runner's `--interpret --tests` on the same libraries takes 9–10 s.  B12
-    makes a rebuild after an edit cheap; it does not remove the first build.  Open: why the
-    test runner does not pay it, and whether an interpreted run should build units lazily, in
-    the background, or not at all.
+    makes a rebuild after an edit cheap; it does not remove the first build.  Answered by
+    design.md B14 (loft#2903): the test runner interprets the libraries and builds nothing,
+    and an interpreted run does the same unless a fresh unit is in the cache.
 
 ## Cross-arc dependencies
 

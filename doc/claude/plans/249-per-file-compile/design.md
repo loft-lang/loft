@@ -661,9 +661,35 @@ library before it starts (`loft-libs-world`'s `hex_ground` guide: seven units, `
 - **Guard:** one body edited in a library: one file compiled; the program's output with the
   per-file objects equals the one-unit build's over the library's own tests; a cold build's
   wall time measured against the one-unit build's.
+- **The tier:** a library unit built for development is the semantics tier (per file, `-O1`,
+  named frames), as a program's is; today it is one `-O3` unit (`c::hosted::build_artifact`).
 - **What it does not cure:** a run with an empty cache still compiles every file once; the
-  gain there is the parallel compile.  An interpreted run that builds no unit before it
-  starts is its own question (README `Q13`).
+  gain there is the parallel compile.  An interpreted run builds no unit before it starts by
+  B14, not by this step.
+
+### B14 — an interpreted run starts at once (S) — README `Q13`, loft#2903
+
+A plain `loft --interpret prog.loft` builds a C unit for every library it loads from the
+package's own tree before the program starts (`src/main.rs`, `pending_native_compile` →
+`native_artifact::cached_or_build_shared_cdylib`); the test runner interprets the same
+libraries and builds nothing (`test_runner.rs`, only a hand-written library is loaded).  On an
+empty cache the build is the whole run: `hex_ground`'s guide, seven units, 48 s cold against
+4 s interpreted, and about four minutes on CI, where every runner is cold.
+
+- **A — the cure.**  An interpreted run never builds a unit before it starts.  It adopts a
+  library's unit when a fresh one is in the cache, and otherwise interprets the library, as
+  the test runner does.  Which builds then make the unit for a later run (one started beside
+  the run, or only an explicit build) is decided by the measurement below, not assumed.
+- **B — the guard's key.**  `LOFT_STORE_GUARD` keys a library unit apart though the unit's C
+  is the same with it and without it (all seven units compared, `LOFT_KEEP_NATIVE_C=1`): it
+  becomes inert for `EnvKey::Unit` and stays keyed for `EnvKey::Parse`, whose cached parse
+  would skip the checks the guard adds to the scope pass (`@FR-Art-Inert`, `src/cache.rs`).
+- **C — the phase a timeout names.**  The unit build sets `timeout::checkpoint_phase`, so a
+  run that times out while building says so, not the last phase set before it.
+- **Guard:** a cold `--interpret` run of a program over an in-tree library writes no
+  `native-auto/` and answers as `--native` does; with a fresh unit in the cache it adopts it;
+  the guard switched on reuses the unit built without it; a build stopped by the bound names
+  its phase.  Measured: the `hex_ground` guide cold, against the 4 s of an interpreted run.
 
 ### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
 
