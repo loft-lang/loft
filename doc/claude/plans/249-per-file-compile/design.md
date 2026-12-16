@@ -703,6 +703,14 @@ pass gave it.  So the same function compiles to different text by the order `mai
 text of the other order.  Probe: `probes/use_cycle/run.sh LOFT` (two files, both orders, the C diffed: `sum_in`'s
 closure record differs; empty output once B15 holds).
 
+A `use` cycle is not needed.  A file's body is parsed on the first pass before the bodies of
+the libraries it uses, so a callee of another file has no signature fact the first pass adds at
+its definition: `narrow::slot_of`'s hidden return buffer (a `Slot` record) is missing at
+`el_types::same_element_storage`'s first-pass call, and the second pass mints the caller's
+buffer after every first-pass local.  Placed from its header, `slot_of` has the buffer from the
+start, and the same call mints it in source order (`el_types`, 90 lines, every one a local's
+number; loading `narrow` first from `main` changes nothing).
+
 The cure is @PLN250's header sweep (its P1): no body is read before every item's header is
 declared, so a swept cycle and a placed one reach the body sweep in the same state.  A patch at
 the pass boundary (rebuilding the closure record in the second pass, dropping the unused
