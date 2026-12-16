@@ -1444,6 +1444,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     elems += [elem_tp];
   }
   vars = el_vars::load(el::def(e, d_nr).variables);
+  before_work = [for bw in vars.work_texts { bw }];
   ids: vector<integer> = [];
   built: vector<ir::Node> = [];
   for s in sites {
@@ -1492,7 +1493,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     if empty_body(body_node) {
       discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
       ids += [s.id];
-      built += [el_ir::v_block([fill, discard], ir::TyVoid, "par_discard")];
+      built += [el_ex_base::text_dest(e, vars, el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"))];
       continue;
     }
     i = ir::NdVar { n: idx };
@@ -1531,8 +1532,22 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
       ir::NdCall { def_nr: el::def_nr(e, ln.drop), args: [] }
     ];
     ids += [s.id];
-    built += [el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})")];
+    built += [el_ex_base::text_dest(e, vars, el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"))];
   }
+  new_work = [for nw in vars.work_texts if !before_work.contains(nw) { nw }];
   e.b.data.definitions[d_nr].variables = el_vars::stored(vars);
-  e.b.data.definitions[d_nr].code = [replace_deferred_par_sites(code0, marker, ids, built)];
+  code1 = replace_deferred_par_sites(code0, marker, ids, built);
+  match code1 {
+    NdBlock { block: cb } => {
+      cb0 = cb[0];
+      inits: vector<ir::Node> = [];
+      for wt in new_work {
+        inits = [el_ir::v_set(wt, ir::NdText { s: "" })] + inits;
+      }
+      cb0.operators = inits + cb0.operators;
+      code1 = ir::NdBlock { block: [cb0] };
+    },
+    _ => {}
+  }
+  e.b.data.definitions[d_nr].code = [code1];
 }

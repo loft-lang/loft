@@ -4443,6 +4443,8 @@ fn forward_enum_dispatch_retbuf(e: el::El, n: ir::Node, rv: integer) -> ir::Node
       }
     },
     NdReturn { inner } => ir::NdReturn { inner: forward_enum_dispatch_retbuf(e, inner, rv) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: forward_enum_dispatch_retbuf(e, t, rv), f: forward_enum_dispatch_retbuf(e, f, rv) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: forward_enum_dispatch_retbuf(e, inner, rv) },
     _ => n
   }
 }

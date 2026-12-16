@@ -485,7 +485,20 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         } else if !el_types::is_unknown(result) && !(result is TyVoid) {
           vars.wide_lit_ok = el_types::is_wide_expect(result);
         }
+        // (`seed_leaving_value_hint`'s interpolation leg, `@FR-O-Buffer`: a string statement
+        // under a result that takes a template is built as that result.)
+        keep_en = vars.expect_node;
+        keep_ex = vars.expect;
+        seeded = e.p.nodes[se!] is SString && el_ex_format::interpolation_target(e, result) >= 0;
+        if seeded {
+          vars.expect = result;
+          vars.expect_node = se!;
+        }
         x = el_ex_store::statement(e, vars, se ?? 0, orelse);
+        if seeded {
+          vars.expect = keep_ex;
+          vars.expect_node = keep_en;
+        }
         vars.enum_hint = keep_block_hint;
         vars.wide_lit_ok = stmt_prev_wlo;
         vars.stmt_pending = false;

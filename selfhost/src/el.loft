@@ -390,6 +390,21 @@ pub struct RefMember {
   pub k: integer
 }
 
+// One construct's record in `El::writes_ahead`: its key and the locals it writes.
+pub struct WritesAhead {
+  pub key: text,
+  pub written: vector<integer> = []
+}
+
+// A loop open on pass 1 (`El::loop_writes_open`): its key, its function, and what its body wrote
+// so far.  Its own element type: shared with `WritesAhead` the two collections would be one
+// record set (`@FR-Col-Group`).
+pub struct OpenLoop {
+  pub key: text,
+  pub ctx: integer,
+  pub written: vector<integer> = []
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
