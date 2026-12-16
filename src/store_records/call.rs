@@ -21,6 +21,12 @@ impl Run<'_> {
     /// answer and frees nothing leaves that store live at its exit, which is the leak.
     /// A call whose target is known (`use_analysis::callee_of`) is lowered from that target's
     /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.
+    /// A VECTOR through a fn-typed PARAMETER (`@FR-O-Opaque`'s vector exception, loft#2922):
+    /// the buffer the call hands its target, a store of its own and never an argument's, since
+    /// every function made a value answers its vector there; so the caller frees it.  A place
+    /// return (`-> &…`) answers a place, and stays unknown, as does a call through a local or a
+    /// capture: there a target's answer may still be a store an inner call minted outside the
+    /// buffer, which only the run-time hand-up releases (`@PLN239` P4 S7 step 4).
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -30,23 +36,40 @@ impl Run<'_> {
         st: &mut State,
     ) -> Val {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some())
-            || crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_none()
             || crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
         {
+            return Val::unknown();
+        }
+        let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
+        if !keyed && !self.vector_value_call(g) {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
         let k = Self::fresh(st, site);
         let mut pts: Pts = [Pt::Store(k)].into();
-        pts.extend(
-            vals.iter()
-                .flat_map(|v| v.pts.iter().copied())
-                .filter(|p| *p != Pt::Null),
-        );
+        if keyed {
+            pts.extend(
+                vals.iter()
+                    .flat_map(|v| v.pts.iter().copied())
+                    .filter(|p| *p != Pt::Null),
+            );
+        }
         Val {
             pts,
             corr: [k].into(),
         }
+    }
+
+    /// Does a call through `g` answer a vector in the buffer it hands (no place return)?
+    fn vector_value_call(&self, g: u16) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        g < vars.count()
+            && vars.is_argument(g)
+            && matches!(
+                vars.tp(g).base(),
+                crate::data::Type::Function(_, ret, _, consts)
+                    if matches!(ret.base(), crate::data::Type::Vector(..)) && !consts.ret_ref()
+            )
     }
 
     /// `OpFreeRecordIn` releases one record: a store of its own only where the record is

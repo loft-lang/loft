@@ -982,6 +982,26 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   if tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0) {
     return code;
   }
+  // `classify_vector_delivery`'s `ForwardCopy` for a tail calling through a fn-typed PARAMETER
+  // for a vector (`tail_calls_through_a_parameter`, `@FR-O-Opaque`'s vector exception): the call
+  // answers the buffer it hands its target, never this function's, so it runs into `__fwd` and
+  // the buffer adopts it (`emit_forward_copy_409`).
+  tcr = match tail { NdCallRef { var: tcv } => tcv, _ => -1 };
+  if tcr >= 0 && rb >= 0 && ba >= 0 && vars.vars[tcr].argument && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, tcr)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && (tfc & (1 << 32)) == 0, _ => false } {
+    fc_elm = match el_types::base(result) { TyVector { inner: fce } => fce, _ => ir::TyVoid };
+    fc_tp = el_ex_vector::append_row(e, fc_elm);
+    fc_fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fc_elm, dep: [] }, el_vars::Made);
+    el_vars::set_defined(vars, fc_fwd);
+    bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ir::v_block([
+      el_ir::v_set(fc_fwd, tail),
+      el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]),
+      el::cl(e, "OpAdoptVector", [ir::NdVar { n: rb }, ir::NdVar { n: fc_fwd }, ir::NdInt { n: fc_tp }]),
+      ir::NdVar { n: rb }
+    ], ir::TyVector { inner: fc_elm, dep: [rb] }, "fwd_copy_409"));
+    e.b.data.definitions[d].returned = [el_types::with_deps(el_types::without_deps(ret), [ba])];
+    bl.result = [ir::TyVector { inner: fc_elm, dep: [rb] }];
+    return ir::NdBlock { block: [bl] };
+  }
   if match tail { NdBlock { block: stb2 } => stb2[0].name == "iter_vec" || stb2[0].name == "reading file", NdReturn { inner: rfi2 } => match el_ir::unspan(rfi2) { NdBlock { block: rfb2 } => rfb2[0].name == "iter_vec" || rfb2[0].name == "reading file", _ => false }, _ => false } {
     bl.result = [el_types::without_deps(el_types::base(result))];
     return ir::NdBlock { block: [bl] };
