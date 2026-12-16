@@ -5,7 +5,6 @@ port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_op_def.loft
 registered	@C132	Only a standard-library `Op…` backs an operator, and the cure a refusal names is `operator_cure`'s, both in the port's operator call.	selfhost/src/el_ex_base.loft
 registered	@FR-C-Int	Two vectors of different number widths meet in the port's `sound_vector_eq`, beside the content comparison.	selfhost/src/el_ex_operator.loft
-registered	@FR-C-Num	Two vectors of `float`, `single` and integers meet in the port's `sound_vector_eq`, beside the content comparison.	selfhost/src/el_ex_operator.loft
 registered	@FR-Cap-Read	The port's sandbox admission walks the syntax tree and reads both operands of a `==` / `!=` there, not at the operator.	selfhost/src/sandbox.loft
 registered	@FR-F-Order	The first-pass deferral of an operand with no type yet is the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Back	A form on the program's own type is judged on the second pass in the port's `call_op`.	selfhost/src/el_ex_base.loft
