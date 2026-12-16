@@ -74,22 +74,31 @@ impl Parser {
     /// whole walk of the files the program reaches; in one walk for the standard library or
     /// under `LOFT_NO_HEADER_SWEEP=1`.
     pub(super) fn first_pass_walks(&mut self, filename: &str, content: Option<&str>) {
+        self.sweep_walks(|p| {
+            p.data.source = crate::data::MAIN_SOURCE;
+            Self::load_main_file(&mut p.lexer, filename, content);
+        });
+    }
+
+    /// Pass 1 as the two sweeps, `reload` putting the entry's text back in the lexer between
+    /// them; one walk for the standard library or under `LOFT_NO_HEADER_SWEEP=1`.
+    pub(super) fn sweep_walks(&mut self, reload: impl Fn(&mut Self)) {
         if self.default || crate::env_once!(std::env::var_os("LOFT_NO_HEADER_SWEEP").is_some()) {
             self.parse_file();
             return;
         }
         self.header_sweep = 1;
         self.swept_fns.clear();
+        self.swept_items.clear();
         self.parse_file();
         if self.lexer.diagnostics().level() != crate::diagnostics::Level::Fatal {
             // The same walk again: each `use` binds the source number the header sweep gave
             // its file (`use_add_file`), and the imports are applied again as they are reached.
             self.header_sweep = 2;
             self.data.reset();
-            self.data.source = crate::data::MAIN_SOURCE;
             self.pending_imports.clear();
             self.applied_imports.clear();
-            Self::load_main_file(&mut self.lexer, filename, content);
+            reload(self);
             self.parse_file();
         }
         self.header_sweep = 0;

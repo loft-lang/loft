@@ -2813,7 +2813,7 @@ impl Parser {
         self.param_locks.clear();
         self.sandbox_param_overrides.clear();
         self.pending_param_locks.clear();
-        self.parse_file();
+        self.sweep_walks(|p| p.lexer.parse_string(text, filename));
         self.resolve_deferred_unknowns();
         self.between_passes();
         let lvl = self.lexer.diagnostics().level();

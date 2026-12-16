@@ -820,3 +820,14 @@ reach it — `LOFT_NO_WALK_PLAIN`, the apart measures, the holder form, the fix-
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and
 clears, the free tree — and the test ledger (`LOFT_LEDGER`) are in
 [BOTH_BACKEND_RUNTIME_SWITCHES.md](BOTH_BACKEND_RUNTIME_SWITCHES.md).
+
+## Parse order: the header sweep
+
+Pass 1 reads a program in two walks (`@FR-F-Order`, `src/parser/header_sweep.rs`): the header
+sweep declares every item of every file the program reaches and steps over each function body,
+and the body sweep reads each body into the definition the header sweep made.  The standard
+library is read in one walk.  **`LOFT_NO_HEADER_SWEEP=1`** reads every file in one walk, items in
+file order, on both the Rust side and loft in loft: a program that answers differently with it
+answers differently by the order its items are declared in.  Guards
+`loft-suite/rules/calls/F-Order/` (each shape in both orders, and a `use` cycle entered from
+either file).
