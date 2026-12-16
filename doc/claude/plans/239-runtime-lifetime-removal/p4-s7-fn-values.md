@@ -145,6 +145,22 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    through a value answers a store its caller owns, and the keyed bind frees it outright,
    with no witness.  (d) is sound only when no keyed body is left uncopied, so a body the walk
    cannot copy is a refusal of (d)'s premise and is counted before (d) lands.
+   *Record (2026-12-16) — what M11 still does, and the order that follows.*  A usage sentinel
+   on M11's three EFFECTS (`probes/p4s7/m11-effect-sentinel.patch`, `LOFT_M11_SENTINEL=<file>`):
+   A1 a caller's free refused on a copy bind, A2 a copy where `bind_fn_ref_result` would adopt,
+   B the hand-up loop freeing a live store.  Positive control: a `fn(H) -> In` projection
+   through a parameter fires A2 300 times with `LOFT_NO_VALUE_BODY=1`, and nothing with value
+   bodies on.  Over the language suite (2346 programs, interpreter) A1 and A2 fire **0** times:
+   the borrowed-answer half of M11 is dead.  B fires 10945 times, in 16 programs, and nearly
+   all are a VECTOR answered through a `fn(…)` parameter (`O-Move/1327`, `O-Latest/1323`,
+   `O-NoDiverge/1328`, `R-WorkBuffer/2001`): the lambda already answers `__retbuf` on every arm,
+   but the caller types the answer as borrowing its arguments (`u: vector<integer>["a"] =
+   fn_ref(a)`), never frees the buffer its call site allocated, and the hand-up releases it at
+   the frame's exit.  Keyed answers never reach M11 (no return buffer; the witness lift frees
+   them, `a5-named-keyed-through-a-value.loft`: right and clean on both backends, where main
+   leaks 1200 stores on the interpreter).  So (a)–(d) above remove the keyed WITNESS, a
+   separate run-time decider, and are not on M11's path; M11's path is the vector answer typed
+   owned at the call through a value, measured by B falling to 0.
 
 3. **The caller adopts.**  With every value body answering its buffer, the call site's buffer
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound

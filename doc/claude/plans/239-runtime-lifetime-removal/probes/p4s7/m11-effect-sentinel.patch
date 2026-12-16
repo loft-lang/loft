@@ -1,0 +1,46 @@
+diff --git a/src/state/io.rs b/src/state/io.rs
+index 44b7b1a02d..53e95955c3 100644
+--- a/src/state/io.rs
++++ b/src/state/io.rs
+@@ -2353,6 +2353,7 @@ impl State {
+         };
+         let raw_tp = match self.take_fnref_borrowed_return() {
+             Some(b) if b.store_nr == src.store_nr && !crate::keys::no_fnref_borrowed_return() => {
++                if raw_tp & crate::keys::COPY_FREE_SOURCE != 0 { crate::state::m11_sentinel("A1"); }
+                 raw_tp & !crate::keys::COPY_FREE_SOURCE
+             }
+             _ => raw_tp,
+@@ -2458,6 +2459,7 @@ impl State {
+             .take_fnref_borrowed_return()
+             .is_some_and(|b| b.store_nr == src.store_nr);
+         if borrowed && src.rec != 0 {
++            crate::state::m11_sentinel("A2");
+             self.alloc_record_at(pos, tp, code_pos);
+             let new_dst = self.get_var::<DbRef>(pos);
+             self.do_copy_record(src, new_dst, tp);
+diff --git a/src/state/mod.rs b/src/state/mod.rs
+index 065db64ec3..52ce5c3f79 100644
+--- a/src/state/mod.rs
++++ b/src/state/mod.rs
+@@ -2163,6 +2163,7 @@ impl State {
+             {
+                 continue;
+             }
++            m11_sentinel("B");
+             self.free_ref_db(buf);
+         }
+         if depth > 0 {
+@@ -10735,3 +10736,13 @@ mod fast_table_tests {
+         assert!(std::ptr::eq(s.op_table(), crate::fill::OPERATORS_FAST));
+     }
+ }
++
++pub(crate) fn m11_sentinel(kind: &str) {
++    if let Some(p) = std::env::var_os("LOFT_M11_SENTINEL") {
++        use std::io::Write;
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
++            let prog = std::env::args().filter(|a| a.ends_with(".loft")).last().unwrap_or_default();
++            let _ = writeln!(f, "{prog}\t{kind}");
++        }
++    }
++}
