@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+# The split and per-file builds
+
+Two ways a development build of a native program spends less of its time in the C compiler: the
+split build writes one C unit per source file and compiles only the units whose C changed; the
+per-file build also runs the compiler's front end per file, so an edit to one library file parses
+that file alone.  Both are for the edit–build–test loop.  `--ship`, a hosted unit, a page and a
+wasm module always build one unit.  The C backend itself: [C_BACKEND.md](C_BACKEND.md).
+
+## The split build: one unit per source file
+
+A big program's edit–build–test loop spends most of its gcc time recompiling C that did not
+change.  `LOFT_C_UNITS=1` writes one C unit per `.loft` file, plus a shared unit and a unit for
+the cold runtime.  The C driver compiles each unit to an object and links the objects
+(`src/c/units.rs`, `c_driver::split_build`).  It is for DEVELOPMENT passes.  It gives up
+inlining between files and whole-program optimisation (`-flto`), so a program built this way
+can run somewhat slower.  `--ship`, a hosted unit, a page and a wasm module always build one
+unit, whatever the switch says.
+
+- **What a unit holds:** its file's functions, and only the head items it names: types,
+  tables, constants and prototypes, and what those name in turn.  Every unit carries the hot
+  runtime (its types, macros and inline-hinted helpers).  The cold runtime, the plain `static`
+  functions, is one unit of its own: the exception to @C169.  An item the cut misses is a
+  compile error in that unit, never a different program.
+- **The runtime's state is one:** a file-scope variable is declared through `LOFT_STATE`. It is
+  defined in the shared unit (`-DLOFT_SPLIT_OWN`) and `extern` in every other unit
+  (`-DLOFT_SPLIT_USE`).  A pointer to constant data (`static const T *p`) is state too.  A
+  mutable `static` left outside `LOFT_STATE` stops the build with an `#error` that names it.
+- **The object cache:** each object is kept in `.loft/cache/units/` beside the program.  It is
+  keyed by the unit's C text, the compiler and its identity, every flag and the unit's role.
+  Only a unit whose C changed is compiled.  The key is the C, never the sources it came from: a
+  unit carries other files' types and prototypes, so an edit to one file changes the C of every
+  unit that names what it changed.  A unit's source is written as `u-<key>.c`, so the same
+  program links the same bytes whatever the cache held.  The directory keeps the 4096 most
+  recently used objects.  `LOFT_NO_CACHE` and a lint (`LOFT_C_LINT`) compile every unit.
+- **What each file cost:** every unit compiled writes its file's row in `times.tsv`: the C
+  compile's wall time, its peak resident size (the compiler's own and its `cc1`'s, reported
+  by the kernel at the reap, `platform::process::Ran::peak_kib`), the unit's size and the
+  program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
+  the object cache; a unit served from the cache keeps its last row.
+  `scripts/unit_times.py <dir> --by cc_kib` lists the costliest files (`src/unit_times.rs`).
+- **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
+  compile at once (default 4, largest first); a single large build sets it to its cores.
+- **Guards:** `units::tests` (the cut, the linkage, the state check),
+  `a_split_build_compiles_only_the_units_a_change_reaches` in `tests/c_emit.rs`, and the
+  language suite run with `LOFT_C_UNITS=1`.
+
+## The per-file build: each file built apart
+
+`LOFT_PER_FILE=1` builds a native program file by file (@PLN249).  The program's directory
+keeps, per program, the headers of its library files and each library file's C unit
+(`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
+file uses).  A build then runs:
+
+1. **The files that moved.**  A library file whose source changed, and a file that uses a
+   header whose `@api` stamp changed, is built in a process of its own: a root that only uses
+   it, every other library placed from its header.  It writes the file's header and its unit.
+   Files that use each other are one job; jobs whose files use nothing still to be built run
+   side by side, `LOFT_C_UNITS_JOBS` at a time.  Each front end's time and peak memory go to
+   the file's row of `times.tsv`.
+2. **The program's own file**, parsed in the program's process with every library placed.  Its
+   front end runs in every build: its build writes the link unit, which defines what the other
+   units name by constant — each type's number and its row of the type table, each function
+   value's number and dispatcher arm, each dispatcher a unit calls (`src/c/link.rs`).
+3. **The link.**  Each placed file's stored unit takes the place of what the build wrote for it
+   (`per_file_build::splice`), and the units compile as the split build's do.  A function no
+   one file owns (a standard-library function, a generic instance) is copied into each unit
+   that reaches it; two copies that differ refuse the build by name.
+
+A fresh state, or one written by another loft, is a whole build that writes every header and
+unit.  So one body edit of a library file costs that file's front end and one compile; a body
+edit of the program's file costs its unit's compile.  A library process names every file as
+the program does: by the program's label for it and from the program's roots, so its unit's C
+names agree with every other unit's.
+
+- **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build that is not emitted,
+  shipped, debugged or built for a page, wasm or tests.  `LOFT_TRACE_PER_FILE=1` names, on
+  stderr, each library front end the build runs and each unit it compiles.  The build hands its
+  library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
+  labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
+  and the header directories (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`).  `LOFT_C_LINK_SEED=<file>`
+  hands a link build the `extern const` lines and dispatcher prototypes of the units it links,
+  when a build is driven by hand.
+- **Guard:** `a_per_file_build_runs_again_only_what_an_edit_moved` in
+  `tests/per_file_build.rs`.
+- **Open:** the plan's own gate (every self-hosted file built alone equals its cut; the suite
+  under the per-file build) — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).

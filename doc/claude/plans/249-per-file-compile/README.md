@@ -345,7 +345,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 - [design.md](design.md) — the steps, the quick path first, and the self-hosted elaborator's costs.
 - [probe.md](probe.md) — the measurements.
-- [C_BACKEND.md § The split build](../../C_BACKEND.md#the-split-build-one-unit-per-source-file-opt-in).
+- [SPLIT_BUILD.md](../../SPLIT_BUILD.md).
 - [STARTUP_CACHE.md](../../STARTUP_CACHE.md) — the image format the header reuses.
 - [229-c-release-size.md](../229-c-release-size.md) — the size of a large program's units.
 - [loft-lang/plans#249](https://github.com/loft-lang/plans/issues/249).

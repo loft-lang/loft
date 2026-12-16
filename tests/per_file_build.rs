@@ -27,8 +27,9 @@ fn build(loft: &str, dir: &Path) -> Step {
         .env("LOFT_PER_FILE", "1")
         .env("LOFT_TRACE_PER_FILE", "1")
         .env_remove("LOFT_NO_CACHE")
-        // A unit cache of its own: an object another run compiled is not compiled again.
-        .env("XDG_CACHE_HOME", dir.join("cache"))
+        // The program's own object cache, not the harness's shared one: an object another run
+        // compiled is not compiled again.
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg("--lib")
         .arg("lib")
