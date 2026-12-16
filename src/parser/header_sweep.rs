@@ -103,6 +103,12 @@ impl Parser {
         self.swept_fns.clear();
         self.swept_items.clear();
         self.parse_file();
+        #[cfg(test)]
+        {
+            self.swept_declarations = (0..self.data.definitions())
+                .map(|d| crate::headers::declaration(self.data.def(d)))
+                .collect();
+        }
         if self.lexer.diagnostics().level() != crate::diagnostics::Level::Fatal {
             // The same walk again: each `use` binds the source number the header sweep gave
             // its file (`use_add_file`), and the imports are applied again as they are reached.

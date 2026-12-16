@@ -1682,6 +1682,9 @@ pub struct Parser {
     /// Where the header sweep's reading of each other item ended, by where it started: the
     /// body sweep steps over the item to there.
     swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// What the header sweep declared, read by `header_sweep_tests` against the finished parse.
+    #[cfg(test)]
+    swept_declarations: Vec<crate::data::Definition>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -2585,6 +2588,8 @@ impl Parser {
             header_sweep: 0,
             swept_fns: HashMap::new(),
             swept_items: HashMap::new(),
+            #[cfg(test)]
+            swept_declarations: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
             data,
@@ -4823,6 +4828,8 @@ pub(crate) fn rename(op: &str) -> &str {
 }
 #[cfg(test)]
 mod h5_changed_source_tests;
+#[cfg(test)]
+mod header_sweep_tests;
 #[cfg(test)]
 mod plan86_admission_tests;
 #[cfg(test)]
