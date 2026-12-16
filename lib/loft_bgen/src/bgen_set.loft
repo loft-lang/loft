@@ -151,7 +151,11 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
     TyVector { inner: _, dep } => len(dep) == 0,
     _ => false,
   };
-  if null_value && var.lazy_buffer && owned_vector {
+  // `bind_lowering::vector_null_mints_at`: a null written to a vector that owns its store, or to
+  // a lazy buffer, is a fresh store, at its first init and after (`@FR-O-Buffer`, loft#2919).
+  f = bgen::def_of(g, g.d).variables;
+  owns = !(own::is_skip_free(f, v) || binds::is_inline_ref(f, v));
+  if null_value && (var.lazy_buffer || owns) && owned_vector {
     bgen::owned_vector_store(g, v);
     return;
   }
