@@ -1,0 +1,27 @@
+diff --git a/src/c/loft_rt.h b/src/c/loft_rt.h
+index 40e4f15002..ed6a0a7836 100644
+--- a/src/c/loft_rt.h
++++ b/src/c/loft_rt.h
+@@ -1140,6 +1140,7 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
+  * code's low byte; no program code runs after it, a release hook included.  Under a test it ends
+  * the test as a failure naming the code. */
+ static void loft_exit(loft_cx *cx, int64_t code) {
++    if (cx) return;
+     if (cx->in_test) {
+         char m[48];
+         sprintf(m, "exit(%lld)", (long long) code);
+diff --git a/src/native.rs b/src/native.rs
+index 0c3584d839..5467fd30af 100644
+--- a/src/native.rs
++++ b/src/native.rs
+@@ -773,9 +773,7 @@ fn n_panic(stores: &mut Stores, stack: &mut DbRef) {
+ /// `logged_in_production`: ending the program is what was asked for, in every mode.
+ /// No program code runs after the halt, a release hook included (`@FR-F-Exit`, @C208).
+ fn n_exit(stores: &mut Stores, stack: &mut DbRef) {
+-    let v_code = stores.get::<i64>(stack);
+-    stores.raise_runtime_error(Box::new(crate::runtime_error::RuntimeError::exit(v_code)));
+-    stores.had_fatal = true;
++    let _ = stores.get::<i64>(stack);
+ }
+ 
+ /// The test ledger's instrumented operator (`loft::ledger::op`).

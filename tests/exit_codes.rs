@@ -166,6 +166,8 @@ fn an_exit_in_a_test_names_its_code_on_both_backends() {
 /// worker, a release hook itself) and under `--production`, which demotes `assert` but not
 /// `exit`.  The last cell is the control: the same hooks run on a normal end, so a cell that
 /// finds no `drop` line is measuring something.  Every expected value is counted by hand.
+/// @falsified-at: b02ff7fc43 — by hand with `tests/falsified/an-exit-ends-the-test-where-it-is-called.patch`
+/// (exit returns): the interpreter's `flush` cell answered status 0 and `line-a\npartial-bnever\n`.
 #[test]
 fn an_exit_ends_the_program_where_it_is_called_on_both_backends() {
     const HOOK: &str = "struct R { tag: text }\n\
