@@ -48,6 +48,8 @@ struct Lib {
 struct Keys {
     source_len: u64,
     build: String,
+    /// The files the file depends on, each as its label and file: those it uses (`@use`) and
+    /// those its bodies call into without using (`@reaches`).
     uses: Vec<(String, String)>,
     api: String,
 }
@@ -65,7 +67,10 @@ fn read_keys(path: &Path) -> Option<Keys> {
             keys.source_len = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = line.strip_prefix("@build ") {
             keys.build = v.to_string();
-        } else if let Some(v) = line.strip_prefix("@use ") {
+        } else if let Some(v) = line
+            .strip_prefix("@use ")
+            .or_else(|| line.strip_prefix("@reaches "))
+        {
             if let Some((l, p)) = v.split_once('\t') {
                 keys.uses.push((l.to_string(), fa::plain_canonical_str(p)));
             }
@@ -145,11 +150,13 @@ pub(crate) fn prepare(
     };
     let mut libs = known_libs(&state, &hdr);
     let build = loft::cache::build_signature();
-    if libs
-        .iter()
-        .any(|l| l.keys.as_ref().is_some_and(|k| k.build != build))
+    if !fa::exists(state.join("main.uses"))
+        || libs
+            .iter()
+            .any(|l| l.keys.as_ref().is_some_and(|k| k.build != build))
     {
-        // Written by another loft: every header and unit is the whole build's to write again.
+        // No build finished here, or another loft wrote it: every header and unit is the
+        // whole build's to write again.
         let _ = fa::remove_dir_all(&state);
         for d in [&prepared.hdr, &prepared.units] {
             fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
@@ -157,9 +164,14 @@ pub(crate) fn prepare(
         return Ok(prepared);
     }
     libs.retain(|l| fa::exists(&l.path));
+    forget_unknown_headers(&hdr, &libs);
     let groups = ordered_groups(&libs);
+    // A file with no stored unit is built again too: a build that failed may have written its
+    // header and nothing else.
     let mut dirty: HashSet<usize> = (0..libs.len())
-        .filter(|&i| !fresh(&hdr, &libs[i]))
+        .filter(|&i| {
+            !fresh(&hdr, &libs[i]) || !fa::exists(unit_file(&prepared.units, &libs[i].path))
+        })
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let level_of = levels_of(&libs, &groups);
@@ -340,6 +352,26 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
             Lib { label, path, keys }
         })
         .collect()
+}
+
+/// Remove each header in `hdr` of a file no library of `libs` is: one a failed build wrote, which
+/// has no stored unit, would be placed and leave the link without the file's code.
+fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
+    let known: HashSet<PathBuf> = libs.iter().map(|l| header_file(hdr, &l.label)).collect();
+    let Ok(entries) = fa::read_dir(hdr) else {
+        return;
+    };
+    for e in entries {
+        let Some(name) = e.file_name() else {
+            continue;
+        };
+        let path = hdr.join(&name);
+        if path.extension().is_some_and(|x| x == "hdr") && !known.contains(&path) {
+            for p in [with_ext(&path, "keys"), with_ext(&path, "dschema"), path] {
+                let _ = fa::remove_file(&p);
+            }
+        }
+    }
 }
 
 /// The libraries in groups of files that use each other, each group after the groups it uses.

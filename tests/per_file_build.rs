@@ -118,12 +118,19 @@ fn a_per_file_build_runs_again_only_what_an_edit_moved() {
     assert_eq!(again.answer, format!("{first} él"));
     assert!(again.fronts.is_empty(), "nothing moved: {:?}", again.fronts);
 
-    edit(&dir, "lib/ld.loft", "t.char_slice(1, 3)", "t.char_slice(1, 4)");
+    edit(
+        &dir,
+        "lib/ld.loft",
+        "t.char_slice(1, 3)",
+        "t.char_slice(1, 4)",
+    );
     let body = build(loft, &dir);
     assert_eq!(body.answer, format!("{first} éll"), "a library body edit");
     assert_eq!(body.fronts, ["lib/ld.loft"], "its file's front end alone");
     assert!(
-        body.compiled.iter().all(|u| u == "lib/ld.loft" || u == "shared"),
+        body.compiled
+            .iter()
+            .all(|u| u == "lib/ld.loft" || u == "shared"),
         "its unit, and no other file's: {:?}",
         body.compiled
     );
@@ -151,14 +158,90 @@ fn a_per_file_build_runs_again_only_what_an_edit_moved() {
 
     edit(&dir, "main.loft", "println(\"{ld", "println(\"={ld");
     let own = build(loft, &dir);
-    assert_eq!(own.answer, format!("={first} éll"), "a body edit of the program");
-    assert!(own.fronts.is_empty(), "no library front end: {:?}", own.fronts);
+    assert_eq!(
+        own.answer,
+        format!("={first} éll"),
+        "a body edit of the program"
+    );
+    assert!(
+        own.fronts.is_empty(),
+        "no library front end: {:?}",
+        own.fronts
+    );
     assert_eq!(own.compiled, ["main.loft"], "its unit alone");
 
-    edit(&dir, "lib/ld.loft", "t.char_slice(1, 4)", "t.char_slice(1, 3)");
+    edit(
+        &dir,
+        "lib/ld.loft",
+        "t.char_slice(1, 4)",
+        "t.char_slice(1, 3)",
+    );
     let back = build(loft, &dir);
     assert_eq!(back.answer, format!("={first} él"));
     assert_eq!(back.fronts, ["lib/ld.loft"]);
-    assert_eq!(back.compiled, ["lib/ld.loft"], "the link unit kept its text");
+    assert_eq!(
+        back.compiled,
+        ["lib/ld.loft"],
+        "the link unit kept its text"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A file may call a method another file declares on its type without using that file
+/// (`(Disp-Trigger)`): `a` calls `b`'s `bump`.  Built alone, `a` would refuse the call, so its
+/// header names `b` as a file its bodies reach (`@reaches`), and the two build as one job.  A
+/// program that does not load `b` is refused, on every build: a header the refused build left
+/// behind is not placed in the next.  Answers by hand: `3 * 10 + 4 + 1` is 35; the edit makes
+/// it `+ 2`, 36.
+#[test]
+fn a_file_built_with_the_files_its_methods_come_from() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("reaches");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "pub struct S { pub n: integer }\n\npub fn run(s: S) -> integer {\n  s.bump(4) + 1\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\n\npub fn bump(self: a::S, k: integer) -> integer {\n  self.n * 10 + k\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\n\nfn main() {\n  println(\"{a::run(a::S { n: 3 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let refused = |what: &str| {
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --native");
+        let err = String::from_utf8_lossy(&run.stderr).to_string();
+        assert!(
+            !run.status.success() && err.contains("Unknown field S.bump"),
+            "{what}: the program is refused as the language refuses it: {err}"
+        );
+    };
+    refused("the whole build");
+    refused("the next build");
+    edit(&dir, "main.loft", "use a;\n", "use a;\nuse b;\n");
+    assert_eq!(build(loft, &dir).answer, "35");
+    assert_eq!(build(loft, &dir).answer, "35");
+    edit(&dir, "lib/a.loft", "+ 1", "+ 2");
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "36");
+    assert_eq!(
+        moved.fronts,
+        ["lib/a.loft", "lib/b.loft"],
+        "one job of both"
+    );
     let _ = fa::remove_dir_all(&dir);
 }

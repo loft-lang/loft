@@ -573,6 +573,10 @@ pub struct Header {
     /// The libraries the file uses, each as the label it had and the file it was read from:
     /// a reader loads them before the file.
     pub uses: Vec<(String, String)>,
+    /// The files the file's bodies call into without using them, each as its label and file: a
+    /// method another file of the package declares, reached by `(Disp-Trigger)`.  A build of
+    /// the file alone needs them parsed beside it; they are no part of its namespace.
+    pub reaches: Vec<(String, String)>,
     /// The imports applied into the file: a used library's label, the name and the name it
     /// is bound as (`None` for `::*`), and whether it passes on (`pub use`).
     pub imports: Vec<(String, Option<(String, String)>, bool)>,
@@ -718,6 +722,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
             .map_or(0, |m| m.len()),
         build: crate::cache::build_signature(),
         uses: uses_of(data, source),
+        reaches: reaches_of(data, source),
         imports: imports_of(data, source),
         aliases: aliases_of(data, source),
         package: file_of(data, source).is_some_and(|f| data.file_shares_package(f)),
@@ -1126,6 +1131,35 @@ fn uses_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The files whose functions the bodies of file `source` call without the file using them
+/// ([`Header::reaches`]), by label and file.
+fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
+    let used = data.uses_of(source);
+    let mut sources: Vec<u16> = (0..data.definitions())
+        .filter(|&d| data.def(d).source == source)
+        .flat_map(|d| crate::debugger::callees(data, d))
+        .map(|c| data.def(c).source)
+        .filter(|&s| {
+            s != source
+                && s != crate::data::STD_SOURCE
+                && s != crate::data::MAIN_SOURCE
+                && !used.contains(&s)
+        })
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    sources
+        .into_iter()
+        .filter_map(|lib| {
+            let file = file_of(data, lib)?;
+            Some((
+                data.source_label(lib),
+                crate::file_access::plain_canonical_str(file),
+            ))
+        })
+        .collect()
+}
+
 /// The `use` imports applied into file `source`: the label of the file each names, the name
 /// (all when `None`) and whether it is re-exported.
 fn imports_of(data: &Data, source: u16) -> Vec<(String, Option<(String, String)>, bool)> {
@@ -1482,6 +1516,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (label, file) in &header.uses {
         let _ = writeln!(keys, "@use {label}\t{file}");
     }
+    for (label, file) in &header.reaches {
+        let _ = writeln!(keys, "@reaches {label}\t{file}");
+    }
     for (label, name, public) in &header.imports {
         let (name, bind) = name.clone().unwrap_or_else(|| ("*".into(), "*".into()));
         let _ = writeln!(keys, "@import {label}\t{name}\t{bind}\t{public}");
@@ -1570,6 +1607,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         source_len: 0,
         build: String::new(),
         uses: Vec::new(),
+        reaches: Vec::new(),
         imports: Vec::new(),
         aliases: Vec::new(),
         package: false,
@@ -1595,6 +1633,9 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         } else if let Some(u) = line.strip_prefix("@use ") {
             let (label, file) = u.split_once('\t').unwrap_or((u, ""));
             header.uses.push((label.to_string(), file.to_string()));
+        } else if let Some(u) = line.strip_prefix("@reaches ") {
+            let (label, file) = u.split_once('\t').unwrap_or((u, ""));
+            header.reaches.push((label.to_string(), file.to_string()));
         } else if let Some(i) = line.strip_prefix("@import ") {
             let f: Vec<&str> = i.split('\t').collect();
             if let [label, name, bind, public] = f[..] {
