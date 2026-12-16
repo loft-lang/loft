@@ -4730,17 +4730,26 @@ impl Parser {
         })
     }
 
-    /// `@FR-O-Opaque`'s vector exception — does the tail call through a fn-typed PARAMETER for a
-    /// vector?  Such a call answers the buffer it hands its target (every function made a value
-    /// answers there), never this function's own `__retbuf`, so the tail delivers a store of its
-    /// own as a `#native` callee does and is copied in (`Delivery::ForwardCopy`).  Left as it
-    /// was, the answer was a store outside the buffer that only the run-time hand-up released.
-    /// Pass-stable: the call's shape and the parameter's type are the same on both passes.
-    fn tail_calls_through_a_parameter(&self, tail: &Value) -> bool {
+    /// `@FR-O-Opaque`'s vector exception — does the tail call through a function value for a
+    /// vector, its answer owned (the classifier asks this only of a tail whose deps are empty)?
+    /// Such a call answers the buffer it hands its target (every function made a value answers
+    /// there), never this function's own `__retbuf`, so the tail delivers a store of its own as
+    /// a `#native` callee does and is copied in (`Delivery::ForwardCopy`).  Left as it was, the
+    /// answer was a store outside the buffer that only the run-time hand-up released: a named
+    /// function forwarding a parameter (`forward_it(f, v) { f(v) }`) and a lambda forwarding a
+    /// capture (`fwd = fn(q) { inner(q) }`, `@PLN239` P4 S7 step 4a).
+    fn tail_calls_through_a_value(&self, tail: &Value) -> bool {
+        // A call through a CAPTURE is a block that reads the value out of the closure record,
+        // then calls it (`captured_fn_ref_call`).
+        let tail = match tail.unspan() {
+            Value::Block(bl) if bl.name == "captured_fn_ref_call" => {
+                bl.operators.last().unwrap_or(tail)
+            }
+            other => other,
+        };
         !crate::parser::vector_value_body_off()
             && matches!(tail.unspan(), Value::CallRef(v, _)
-                if self.vars.is_argument(*v)
-                    && matches!(Self::fn_slot_type(self.vars.tp(*v)),
+                if matches!(Self::fn_slot_type(self.vars.tp(*v)),
                         Type::Function(_, ret, _, consts)
                             if matches!(ret.base(), Type::Vector(..)) && !consts.ret_ref()))
     }
@@ -4785,7 +4794,7 @@ impl Parser {
             let callee_forwards = matches!(last.unspan(), Value::Call(d, _)
                 if self.callee_forwards_foreign_store(*d));
             let native_forwarder = Self::tail_forwards_own_store(last, &self.data)
-                || self.tail_calls_through_a_parameter(last);
+                || self.tail_calls_through_a_value(last);
             if !extra.is_empty() && !callee_forwards {
                 Delivery::Rename(extra)
             } else if native_forwarder {
@@ -17470,7 +17479,15 @@ impl Parser {
         }
         let v_nr = self.vars.var(VarName::written(name));
         // Through the LINK as well as bare (`@FR-B-Ref-Uniform`) — see the zero-argument twin.
-        let slot_tp = Self::fn_slot_type(self.vars.tp(v_nr)).clone();
+        // A CAPTURE is typed as the outer scope types it NOW: its local here was made on the
+        // first pass and keeps that pass's type, when the captured lambda's answer could still
+        // name its parameter where its published type names none (`@PLN239` P4 S7 step 4a).
+        let slot_tp = match &outer_fnref_type {
+            Some(t) if !self.first_pass && !crate::parser::vector_value_body_off() => {
+                Self::fn_slot_type(t).clone()
+            }
+            _ => Self::fn_slot_type(self.vars.tp(v_nr)).clone(),
+        };
         let through_link = matches!(self.vars.tp(v_nr), Type::RefVar(_));
         let Type::Function(param_types, ret_type, _, param_consts) = slot_tp.clone() else {
             return None;

@@ -77,10 +77,12 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `wrong-end` finding, since the caller frees the answer and the closure frees it again.
   `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
   is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
-- **Call through a fn-typed parameter, a vector** — answers a store of its own, the buffer the
-  call hands its target, and never an argument's (`@FR-O-Opaque`'s vector exception, loft#2922):
-  a caller that binds or lifts the answer and frees nothing leaves it live, a leak.  A place
-  return (`-> &…`) and a call through a local or a capture stay unknown.
+- **Call through a function value, a vector** — answers a store of its own, the buffer the
+  call hands its target, and never an argument's (`@FR-O-Opaque`'s vector exception, loft#2922),
+  whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
+  nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
+  whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
+  borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
 - **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
   every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
   call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is

@@ -215,6 +215,33 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    is the result: its bind takes it (no `CopyRefOrNull` from a borrowed source), and an unbound
    result is freed plainly.  Then M11's interpreter half goes, then the C half, the `par`
    workers with it, one commit each, each against the cells below.
+   *What the hand-up still frees* (the B sentinel naming the frame that held each store,
+   `probes/p4s7/m11-b-frame-sentinel.patch`, over the four cells that carry B):
+   - **(4a) a lambda forwarding a captured value** (`fwd = fn(q) { inner(q) }`; 1323 3804, 1328
+     1400, 2922 300).  The captured `inner` is typed from the FIRST pass inside `fwd` (the
+     variable made then is kept, `try_fn_ref_call`), when `inner`'s answer still named `q`;
+     its published type names nothing.  So `fwd` reads as returning a parameter, gets a
+     forwarder, and `inner`'s buffer is handed up into it.  The cure: the call through a
+     captured value is typed from the capture's type as the second pass sees it, and a
+     body whose tail is ANY call through a value answering a vector copies that answer into
+     its own buffer (`Delivery::ForwardCopy`, widening `tail_calls_through_a_parameter`);
+     the store records read every such answer as the call's own store.
+   - **(4b) work buffers** (2001: `n_tally`, `n_summed`, `n_mk1`).  A function called through
+     a value with hidden WORK buffers (`R-WorkBuffer`) gets them from `fn_call_ref`; nothing
+     returns them, so the hand-up frees them at the callee's return.  The cure is the call's
+     own: the op that allocated them frees them when the call returns — they are never the
+     answer, so this decides nothing at run time.
+   - **(4c) a known target's answer bound into a local that also borrows** (`r = fresh(7)` then
+     `r = get_field(q)`: 1332, 1333, attic 1183; and the null answer of a `-> vector?` lambda,
+     1328): a direct call hands the frame's work buffer `__ref_N`, which `r` reads; a value
+     call hands nothing, so its answer has no holder but the hand-up.  The records read such a
+     call unknown until it does — read fresh, they report exactly these 13 sites.
+   Then B is 0 and the hand-up is removed.
+   *4a built*: the capture is typed from the outer scope on the second pass
+   (`try_fn_ref_call`), and `tail_calls_through_a_value` copies a tail through any function
+   value, a capture's included; the records read every vector value call with no known target
+   as the call's own store.  Guard: `O-Opaque/a-lambda-forwarding-…`.  B over the suite: 8633 →
+   3126, of which 3070 are 4b's (2001) and the rest 4c's and a few small frames.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
