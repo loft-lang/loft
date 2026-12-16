@@ -130,6 +130,11 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    fix-up at the callee's removals.  The part for a `&` parameter is built on the mode *by
    index*: a call handed an element and the container the callee removes from takes the
    form, whose own frame follows the removal (@C191), the keep a local of the form (guard:
-   `an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal`).  Open: the
-   walk's position by `&` across such a call (`follow/u3`)
+   `an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal`).  The
+   walk's position by `&` across such a call is built too (2026-12-16): a callee that removes
+   once from the walked vector it is handed runs in its walk-followed form (`<callee>@wf<p>`,
+   twin tag `Assumption::WalkFollowed`), which takes the walk's index and cursor, and where the
+   loop variable keeps its element the keep and an own flag, by `&` (`follow/u3`; guard: the
+   section `a-walk-follows-a-removal-its-callee-makes` of
+   `a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function`)
    ([236 § A removal followed at compile time](../236-feature-crossings/p3-element-links.md#a-removal-followed-at-compile-time-2026-12-06)).
