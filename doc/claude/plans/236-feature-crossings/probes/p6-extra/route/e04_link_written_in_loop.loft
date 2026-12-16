@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// A link bound before the loop; the body reads `x`, then writes through the link (P6-D3 by a link).
+// The second round reads null: the proof ends at the loop's head.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { x = get(true); l = &x; if x == null { return; } for i in 0..2 { println("{i} {f(x)}"); l = null; } println("{f(x)}"); }

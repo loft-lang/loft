@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// KIND: a `text?` proven, null written through a link.
+// EXPECT: null
+// WARNS: 1
+fn say(t: text) -> text { t }
+fn pick(b: boolean) -> text? { if b { "a" } else { null } }
+fn main() { x = pick(true); l = &x; if x == null { return; } l = null; println("{say(x)}"); }

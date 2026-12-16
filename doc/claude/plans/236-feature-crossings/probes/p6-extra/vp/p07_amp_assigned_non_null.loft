@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// Does an assignment of a non-null value prove a `&integer?` parameter?  `x = 0; x + 1` into an `integer`.
+// EXPECT: 1 0
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn zero(x: &integer?) -> integer { x = 0; x + 1 }
+fn main() { a = get(false); r = zero(a); println("{r} {a}"); }
