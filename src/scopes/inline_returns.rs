@@ -194,19 +194,8 @@ impl Scopes<'_> {
                 };
                 let (returned, opt) = ret.peel_optional();
                 self.pending_join_witness.set(u16::MAX);
-                // A KEYED answer has no run-time bind to decide adopt or copy, so the lift's
-                // free is guarded by witnesses instead, as the keyed `??` lift's is: it
-                // declines where the answer is an argument's store.  The arguments are every
-                // store the answer can share (`use_analysis::value_call_signature`: a keyed
-                // lambda copies a capture it answers), so a complete set makes the free right
-                // on both arms — a minted answer is released, an argument's is left.
                 if crate::parser::vectors::is_keyed(returned) {
-                    let bases = crate::use_analysis::value_call_witnesses(data, self.d_nr, val)?;
-                    if let Some((&first, rest)) = bases.split_first() {
-                        self.pending_join_witness.set(first);
-                        *self.pending_extra_witnesses.borrow_mut() = rest.to_vec();
-                    }
-                    return Some(Self::reopt(opt, returned.with_deps(&Deps::frame(bases))));
+                    return self.keyed_value_call_lift(val, data, returned, opt);
                 }
                 return match returned {
                     Type::Reference(d, _) => {
@@ -411,6 +400,28 @@ impl Scopes<'_> {
     /// the temp may legitimately hold the null sentinel, and it is the bound
     /// form — not the non-optional one — that proves this type flows correctly
     /// through slot assignment, `get_free_vars`, and both backends' codegen.
+    /// The lift of a KEYED answer of a call through an unresolved function value.  A keyed
+    /// answer has no run-time bind to decide adopt or copy, so the lift's free is guarded by
+    /// witnesses instead, as the keyed `??` lift's is: it declines where the answer is an
+    /// argument's store.  The arguments are every store the answer can share
+    /// (`use_analysis::value_call_signature`: a keyed lambda copies a capture it answers), so
+    /// a complete set makes the free right on both arms — a minted answer is released, an
+    /// argument's is left.  `None` where the set is incomplete: no lift.
+    fn keyed_value_call_lift(
+        &self,
+        val: &Value,
+        data: &Data,
+        returned: &Type,
+        opt: bool,
+    ) -> Option<Type> {
+        let bases = crate::use_analysis::value_call_witnesses(data, self.d_nr, val)?;
+        if let Some((&first, rest)) = bases.split_first() {
+            self.pending_join_witness.set(first);
+            *self.pending_extra_witnesses.borrow_mut() = rest.to_vec();
+        }
+        Some(Self::reopt(opt, returned.with_deps(&Deps::frame(bases))))
+    }
+
     pub(super) fn reopt(was_optional: bool, tp: Type) -> Type {
         if was_optional { Type::optional(tp) } else { tp }
     }
