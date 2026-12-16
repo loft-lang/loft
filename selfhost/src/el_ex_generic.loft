@@ -39,6 +39,8 @@ use el_diag;
 use diagnostics;
 use el_ex_operator;
 use el_ex_if;
+use el_ex_object;
+use el_ex_tuple;
 
 // `argument_hint` of `callee_param_hint(d, i)`, for a short lambda: the `fn(…)` parameter `i` of
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,

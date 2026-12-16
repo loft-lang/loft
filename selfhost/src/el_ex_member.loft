@@ -44,6 +44,9 @@ use el_ex_object;
 use el_ex_generic;
 use el_ex_store;
 use el_head_cells;
+use binds;
+use el_ex_closure;
+use el_ex_null;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The

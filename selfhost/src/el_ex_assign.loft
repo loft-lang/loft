@@ -59,6 +59,9 @@ use el_diag;
 use el_ex_parallel;
 use el_standard;
 use el_loop_walk;
+use el_ex_copy;
+use el_ex_deliver;
+use el_expressions;
 
 // `Deps::callee_frame1`'s tag: a dep naming a slot of the callee's frame, not the caller's.
 pub CALLEE_FRAME = 32768;

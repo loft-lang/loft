@@ -44,6 +44,7 @@ use el_ex_link;
 use el_ex_operator;
 use el_ex_if;
 use el_head_cells;
+use el_diag;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct link as the referent borrowing the

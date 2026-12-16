@@ -41,6 +41,12 @@ use diagnostics;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_generic;
+use el_ex_bind;
+use el_ex_closure;
+use el_ex_copy;
+use el_ex_deliver;
+use el_ex_tuple;
+use el_ex_vector;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a

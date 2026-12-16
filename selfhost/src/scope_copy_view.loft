@@ -14,6 +14,7 @@ use scope_fn;
 use binds;
 use ir_pass_tree;
 use scope_inline_returns;
+use own;
 
 // (The bundle and the frame are handed as parameters: a struct field takes a COPY of what it is
 // given, and the frame's types are written in place.)

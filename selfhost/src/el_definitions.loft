@@ -49,6 +49,12 @@ use el_def_package;
 use diagnostics;
 use el_keys;
 use el_head_cells;
+use el_convert;
+use el_diag;
+use el_ex_call;
+use el_ex_literal;
+use el_ex_null;
+use el_length;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic

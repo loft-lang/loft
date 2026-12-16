@@ -41,6 +41,7 @@ use el_ex_iter_attr;
 use el_ex_literal;
 use el_loop_walk;
 use el_diag;
+use el_ex_tuple;
 
 fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);

@@ -15,6 +15,7 @@ use scope_closure_keep;
 use scope_capture_adoption;
 use scope_handles;
 use opt_vr_leaves;
+use ir_pass_tree;
 
 // The `__ref_N` an inline record literal
 // built and answers, -1 for none.

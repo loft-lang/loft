@@ -25,6 +25,7 @@ use el_ex_member;
 use el_ex_generic;
 use el_ex_base;
 use el_definitions;
+use diagnostics;
 
 // `Data::identity_spelling`: what tells one type from another in a definition key — the alias
 // or the range of an integer with its forced width, a struct or an enum by its name, a vector by

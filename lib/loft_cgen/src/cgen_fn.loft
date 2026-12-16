@@ -83,6 +83,9 @@ use opt_append_twin;
 use cgen_rotate;
 use opt_hand_over;
 use opt_apart;
+use cgen_parse;
+use opt_apart_records;
+use opt_apart_vector;
 
 // Is `code` one identifier: letters, digits and underscores only?
 fn identifier(code: text) -> boolean {

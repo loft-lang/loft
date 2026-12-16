@@ -37,6 +37,11 @@ use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_into;
 use el_ex_name;
+use el_ex_call;
+use el_ex_closure;
+use el_ex_literal;
+use el_ex_object;
+use el_retpromo;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built

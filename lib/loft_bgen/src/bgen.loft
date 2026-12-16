@@ -24,6 +24,7 @@ use narrow;
 use bgen_text;
 use opt_text_borrow;
 use opt_store_text_borrow;
+use types;
 
 // The bytes of one function while they are written.
 pub struct Out {

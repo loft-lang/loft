@@ -39,6 +39,8 @@ use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
 use el_ex_for;
+use el_ex_closure;
+use el_ex_tuple;
 
 // `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
 // laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).

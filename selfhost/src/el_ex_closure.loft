@@ -44,6 +44,8 @@ use el_ex_copy;
 use scope_fn;
 use opt_length;
 use el_vp_census;
+use diagnostics;
+use el_ex_into;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it

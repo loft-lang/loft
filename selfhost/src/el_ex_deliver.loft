@@ -34,6 +34,7 @@ use el_ex_copy;
 use el_retpromo;
 use ir_pass_tree;
 use scope_fn;
+use el_ex_literal;
 
 // A `vector<T>?` local's type.
 fn nullable_vector(t: ir::TypeT) -> boolean {

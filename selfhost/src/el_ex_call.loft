@@ -53,6 +53,8 @@ use opt_length;
 use el_ex_proof;
 use el_ex_format;
 use el_walk_replace;
+use el_compare;
+use el_ex_tuple;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {

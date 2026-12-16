@@ -14,6 +14,7 @@ use scope_fn;
 use scope_scan;
 use scope_args;
 use ir_pass_tree;
+use opt_names;
 
 // The calls at the VALUE positions of a branch, whose buffers
 // the binding adopts (`@FR-O-Buffer`).

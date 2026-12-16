@@ -36,6 +36,7 @@ use el_ex_deliver;
 use el_ex_match;
 use el_ex_tuple;
 use el_expressions;
+use diagnostics;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain` — is the caller's too, so a

@@ -21,6 +21,7 @@ use cgen_names;
 use cgen_w::*;
 
 use cgen_value;
+use cgen_vr;
 // What `cold_finish` answers when the body named a variable the plan gave to an arm: the
 // function is then written again with the clause off.
 COLD_ESCAPED = "a cold exit's variable named outside its arm";

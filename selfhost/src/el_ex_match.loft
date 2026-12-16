@@ -40,6 +40,8 @@ use el_ex_tuple;
 use el_ex_proof;
 use el_ex_member;
 use el_diag;
+use el_ex_object;
+use el_ex_place;
 
 // One parsed arm: its condition (null for a wildcard), its code and its type.
 // The pattern a `name @ <pattern>` or `name: <pattern>` capture tests, or -1 for any other

@@ -15,6 +15,7 @@ use ir;
 use frame;
 use lower;
 use scope_wrapper;
+use own;
 
 // The scope pass over every function of the program; a refusal names its function and reason.
 pub fn scope_bundle(b: ir::Bundle) -> vector<text> {

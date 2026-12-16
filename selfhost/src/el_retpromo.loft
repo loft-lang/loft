@@ -27,6 +27,7 @@ use el_length;
 use el_ex_base;
 use el_expressions;
 use binds;
+use el_ex_closure;
 
 // `RetSite`: where the candidate's value leaves the function.
 pub const BLOCK_TAIL = 0;

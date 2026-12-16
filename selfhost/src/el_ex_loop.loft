@@ -45,6 +45,7 @@ use el_ex_iter_attr;
 use el_walk_replace;
 use el_loop_walk;
 use el_yield_fn;
+use el_ex_object;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`

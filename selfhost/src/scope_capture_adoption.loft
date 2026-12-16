@@ -27,6 +27,7 @@ use scope_backings;
 use scope_handles;
 use scope_view_walk;
 use scope_closure_keep;
+use binds;
 
 // port: capture_adoption.rs fn capture_attr_is_cascade_relevant
 pub fn capture_attr_is_cascade_relevant(b: ir::Bundle, record: integer, a: integer) -> boolean {

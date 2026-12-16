@@ -47,6 +47,7 @@ use el_ex_tuple;
 use el_walk_replace;
 use el_vp_census;
 use diagnostics;
+use el_cell;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record

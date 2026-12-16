@@ -10,6 +10,7 @@ use el;
 use el_types;
 use el_ex_base;
 use el_walk_rec;
+use el_ir;
 
 pub struct VarName {
   pub name: text,

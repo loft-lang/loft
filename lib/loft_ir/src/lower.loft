@@ -23,6 +23,7 @@ use frame;
 use eq;
 use ret_adopt;
 use char_walk;
+use crt;
 
 // What kind of value a node, a variable or a result is, and so which stack holds it.
 pub enum Kind {

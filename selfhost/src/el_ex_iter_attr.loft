@@ -23,6 +23,10 @@ use el_ex_loop;
 use el_ex_walk;
 use el_ex_store;
 use el_head_cells;
+use el_convert;
+use el_ex_name;
+use el_ex_null;
+use el_ex_object;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
