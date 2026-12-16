@@ -3468,19 +3468,29 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
     let (Value::Call(_, args) | Value::CallRef(_, args)) = call.unspan() else {
         return (Vec::new(), false);
     };
-    let Some(fn_nr) = callee_of(data, d_nr, call) else {
-        return (Vec::new(), false);
+    let (params, returned): (Vec<Type>, Type) = match callee_of(data, d_nr, call) {
+        Some(fn_nr) => (
+            data.def(fn_nr)
+                .attributes()
+                .iter()
+                .map(|a| a.typedef.clone())
+                .collect(),
+            data.def(fn_nr).returned().clone(),
+        ),
+        None => match value_call_signature(data, d_nr, call) {
+            Some(sig) => sig,
+            None => return (Vec::new(), false),
+        },
     };
-    let attrs = data.def(fn_nr).attributes();
     // A record answer of a known type: a generic's `T` is a placeholder that may be a tuple.
-    let returns_record = match data.def(fn_nr).returned().base() {
+    let returns_record = match returned.base() {
         Type::Reference(r, _) | Type::Enum(r, true, _) => !data.is_type_var_placeholder(*r),
         _ => false,
     };
     let mut protectable = Vec::new();
     let mut covers_all = true;
     for (i, arg) in args.iter().enumerate() {
-        let Some(tp) = attrs.get(i).map(|a| &a.typedef) else {
+        let Some(tp) = params.get(i) else {
             continue;
         };
         // Can the callee's return borrow THIS argument's store?  `heap_dep` is the
@@ -6090,6 +6100,41 @@ pub fn callee_of(data: &Data, d_nr: u32, value: &Value) -> Option<u32> {
         }),
         _ => None,
     }
+}
+
+/// The parameters and return a call through a function value declares, when no definition
+/// behind the value is known (a `fn(…)` parameter) and the answer is a keyed collection.
+///
+/// A function value reaches a store only through its arguments, its captures and what it
+/// mints.  A keyed lambda's answered capture is copied (`Parser::capture_read_root`), so the
+/// arguments are every store its answer can share, and the witness set they make is complete:
+/// the keyed bind frees a minted answer and spares an argument's.  Without it the set read
+/// incomplete and a minted answer was never freed, one store per call (@PLN239 P4 S7, probe
+/// `a4-keyed-mint-through-a-parameter`).  `LOFT_NO_VALUE_CALL_WITNESS=1` answers none.
+pub(crate) fn value_call_signature(
+    data: &Data,
+    d_nr: u32,
+    call: &Value,
+) -> Option<(Vec<Type>, Type)> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_WITNESS").is_some()) {
+        return None;
+    }
+    let Value::CallRef(v, _) = call.unspan() else {
+        return None;
+    };
+    let Type::Function(params, ret, _, _) = data.def(d_nr).variables.tp(*v).base() else {
+        return None;
+    };
+    crate::parser::vectors::is_keyed(ret.base()).then(|| (params.clone(), (**ret).clone()))
+}
+
+/// The witnesses a keyed answer of an unresolved value call is guarded by — the slots of its
+/// arguments, every store it can share ([`value_call_signature`]) — or `None` where the call
+/// is no such call or an argument names no slot.  Every keyed lift of such a call reads this.
+pub(crate) fn value_call_witnesses(data: &Data, d_nr: u32, call: &Value) -> Option<Vec<u16>> {
+    value_call_signature(data, d_nr, call)?;
+    let (bases, complete) = protectable_ref_args(data, d_nr, call);
+    complete.then_some(bases)
 }
 
 /// Does this lambda's return borrow its CLOSURE — a captured store no caller variable
