@@ -195,9 +195,8 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
             if crd >= 0 && crd != td && starts_with(el::def(e, crd).name, "__tuple<") {
               cbuf = if len(sca) > 0 { match el_ir::unspan(sca[-1]!) { NdVar { n: cbn } => if starts_with(el_vars::label(vars, cbn), "__ref_") { cbn } else { -1 }, _ => -1 } } else { -1 };
               cw = el_vars::work_ref_p2(vars, ir::TyReference { n: crd, dep: if cbuf >= 0 { [cbuf] } else { [] } });
-              if cbuf >= 0 {
-                el_vars::set_skip_free(vars, cw, "boxed_tail_into");
-              }
+              // (Released below, once its members are copied out.)
+              el_vars::set_skip_free(vars, cw, "boxed_tail_into");
               stash_ops += [el_ir::v_set(cw, n)];
               for ca in el::def(e, crd).attributes {
                 members += [el_ex_base::field_get(e, crd, ca#index, ir::NdVar { n: cw }) ?? ir::NdNull];
@@ -295,6 +294,23 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       mval = mconv!;
     }
     ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, mval)];
+  }
+  // (The other tuple's record the call answered is released once its members are copied out —
+  // unless the call adopted the buffer it was handed, which that buffer's own free releases.)
+  if !e.first_pass {
+    match el_ir::unspan(n) {
+      NdCall { def_nr: fcd, args: fca } => match el_types::base(el::def(e, fcd).returned[0] ?? ir::TyVoid) {
+        TyReference { n: fcrd } => if fcrd >= 0 && fcrd != td && starts_with(el::def(e, fcrd).name, "__tuple<") {
+          fcw = match el_ir::unspan(stash_ops[-1] ?? ir::NdNull) { NdSet { var: fsv } => fsv, _ => -1 };
+          fbuf = if len(fca) > 0 { match el_ir::unspan(fca[-1]!) { NdVar { n: fbn } => if starts_with(el_vars::label(vars, fbn), "__ref_") { fbn } else { -1 }, _ => -1 } } else { -1 };
+          if fcw >= 0 {
+            ops += [if fbuf >= 0 { el::cl(e, "OpFreeRefIfDistinct", [ir::NdVar { n: fcw }, ir::NdVar { n: fbuf }]) } else { el::cl(e, "OpFreeRef", [ir::NdVar { n: fcw }]) }];
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
   }
   ops += [ir::NdVar { n: w }];
   el_ir::v_block(ops, owned, "synthetic_tuple_return")
