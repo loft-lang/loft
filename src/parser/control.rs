@@ -17498,9 +17498,19 @@ impl Parser {
         // reads the empty deps this leaves alone.  A local assigned two different lambdas is
         // opaque too and is NOT covered here — the parser cannot see that, and the same free
         // reaches it.
+        //
+        // A VECTOR answer is the exception, and owned: every function made a value answers its
+        // vector in the buffer this call hands it (`@PLN239` P4 S7 — a lambda copies its tail,
+        // a value body or a lambda whose answer may borrow forwards and copies,
+        // `variants::vector_forwarder`), so `u` owns that buffer and its scope exit frees it in
+        // the iteration, where the borrow reading held one store per call to the frame's return
+        // (loft#2922).  A place return (`-> &…`) answers a place, not a buffer, and stays here.
         if self.vars.is_argument(v_nr)
             && crate::data::is_dbref(ret_type.base())
             && ret_type.depend().is_empty()
+            && !(matches!(ret_type.base(), Type::Vector(..))
+                && !param_consts.ret_ref()
+                && !crate::parser::vector_value_body_off())
         {
             let borrows: Vec<u16> = list
                 .iter()

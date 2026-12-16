@@ -76,8 +76,17 @@ impl Parser {
     /// with a `&` parameter, and under `LOFT_NO_VALUE_BODY=1`.
     fn value_body(&mut self, d_nr: u32) -> u32 {
         let def = self.data.def(d_nr);
+        // A vector answer's value body forwards (`variants::vector_forwarder`): it calls `d_nr`
+        // and copies the answer, so it needs no body of `d_nr`'s own.
+        let vector = matches!(def.returned().base(), Type::Vector(..));
+        if vector && crate::parser::vector_value_body_off() {
+            return d_nr;
+        }
         let borrows = def.hidden_return_buffer_attr().is_some()
-            && matches!(def.returned().base(), Type::Reference(..))
+            && matches!(
+                def.returned().base(),
+                Type::Reference(..) | Type::Vector(..)
+            )
             && def.returned().depend().into_iter().any(|d| {
                 d != u16::MAX
                     && def
@@ -87,7 +96,7 @@ impl Parser {
             });
         if self.first_pass
             || !borrows
-            || def.variables.done
+            || def.variables.done && !vector
             || def.name.starts_with("n___lambda")
             || def.closure_record() != u32::MAX
             || def.returned_ref

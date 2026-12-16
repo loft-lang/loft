@@ -70,7 +70,13 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 then read as *"the callee minted this"* — the one reading that licenses a
                 free — and the caller releases its own argument on the arm where the closure
                 handed it back.  Where the type cannot record, the caller assumes the return
-                BORROWS every heap argument it passed.  Nor can it record what its target
+                BORROWS every heap argument it passed — EXCEPT a VECTOR answer, which the
+                caller OWNS: every function made a value answers a vector in the buffer the
+                call hands it (a lambda copies its tail; a value body or a lambda whose answer
+                may be a parameter's store calls its origin with a buffer of its own and copies
+                the answer, `variants::vector_forwarder`), so no target can hand an argument
+                back, and the buffer is released in the iteration that made it (loft#2922).  A
+                place return (`-> &…`) answers a place and still borrows.  Nor can it record what its target
                 GROWS or REMOVES: where the value can hold any function, the call is taken to
                 grow or remove from every argument that reaches a collection or a record
                 field, and a reference into one handed beside it is refused
