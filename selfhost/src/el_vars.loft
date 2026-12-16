@@ -2090,6 +2090,39 @@ pub fn load(f: ir::Function) -> Vars {
   for x in f.variables {
     v.vars += [x];
     v.defined += [x.argument];
+    if starts_with(x.name, "__ref_") && !starts_with(x.name, "__ref_p2_") {
+      kx = (x.name[6..] as integer?) ?? -1;
+      if kx > v.work_ref {
+        v.work_ref = kx;
+      }
+    }
+    if starts_with(x.name, "__vdb_") {
+      kx = (x.name[6..] as integer?) ?? -1;
+      if kx > v.work_vdb {
+        v.work_vdb = kx;
+      }
+    }
+    if starts_with(x.name, "__work_c") {
+      kx = (x.name[8..] as integer?) ?? -1;
+      if kx > v.work_ctext {
+        v.work_ctext = kx;
+      }
+    }
+    if starts_with(x.name, "__work_") && !starts_with(x.name, "__work_c") && x.name != "__work_ret" {
+      kx = (x.name[7..] as integer?) ?? -1;
+      if kx > v.work_text {
+        v.work_text = kx;
+      }
+      if x.made && !v.work_texts.contains(x#index) {
+        v.work_texts += [x#index];
+      }
+    }
+    if starts_with(x.name, "__ref_p2_") {
+      kx = (x.name[9..] as integer?) ?? -1;
+      if kx > v.work_ref_p2 {
+        v.work_ref_p2 = kx;
+      }
+    }
   }
   for n in f.names {
     bind(v, n.name, kind_of(n.made), n.nr);

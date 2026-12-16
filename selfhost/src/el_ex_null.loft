@@ -1219,7 +1219,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       // (loft#2567: the default is a fresh expression — it never takes the subject chain's
       // borrows, and builds a store of its own whatever the subject is.)
       vt = el_types::without_deps(b);
-      return coalesce_with(e, vars, x, ex(el_ex_literal::empty_literal_to(e, vars, vt, borrows: []), vt));
+      lit = el_ex_literal::empty_literal_to(e, vars, vt, borrows: []);
+      return coalesce_with(e, vars, x, ex(lit, match el_ir::unspan(lit) { NdBlock { block: lb } => lb[0].result[0] ?? vt, _ => vt }));
     }
     // A keyed collection defaults to that collection, empty (`build_default`'s collection arm,
     // as `x ?? []` builds it): a `__kvb_N` of its own, nulled at the head, given its store.
@@ -1498,7 +1499,7 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
     w_empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: w_es }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
     return el_ir::v_block([el_ir::v_set(w_es, x), el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: w_es }]), ir::NdBoolean { b: true }, w_empty)], ir::TyBoolean, "enum slot call null-test");
   }
-  holds_slot = match ux { NdVar { n: sv } => views_nullable_element_slot(vars, vb) || vars.amp_places.contains(sv), _ => false };
+  holds_slot = match ux { NdVar { n: sv } => var_holds_enum_slot(vars, sv, vb), _ => false };
   if !holds_slot {
     match ux {
       NdCall { def_nr, args } => {
@@ -1515,6 +1516,10 @@ pub fn enum_null_test(e: el::El, vars: el_vars::Vars, x: ir::Node, vb: ir::TypeT
   }
   empty = el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [x, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]);
   el_ir::v_if(el::cl(e, "OpRefIsNull", [x]), ir::NdBoolean { b: true }, empty)
+}
+
+pub fn var_holds_enum_slot(vars: el_vars::Vars, v: integer, t: ir::TypeT) -> boolean {
+  views_nullable_element_slot(vars, t) || (v >= 0 && v < el_vars::count(vars) && (vars.amp_places.contains(v) || vars.vars[v]!.amp_link || (vars.vars[v]!.argument && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))))
 }
 
 // `views_a_nullable_element_slot`: does a value of type `t` view the slot of a `vector<τ?>`?

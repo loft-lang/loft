@@ -554,6 +554,11 @@ fn typed_null(g: Gen, tp: ir::TypeT) {
       put_i64(g.o, null);
       push_sentinel(g);
     }
+    TyTuple { elems } => {
+      for e in elems {
+        typed_null(g, e);
+      }
+    }
     _ => push_sentinel(g),
   }
 }
@@ -3427,7 +3432,21 @@ fn size_code(g: Gen, n: ir::Node) -> integer {
     }
     NdInsert { items } => if len(items) == 0 { 0 } else { size_code(g, items[len(items) - 1]!) },
     NdCall { def_nr, args: _ } => frame::width(def_of(g, def_nr).returned[0] ?? ir::TyVoid, true),
-    NdIf { cond: _, t, f: _ } => size_code(g, t),
+    NdIf { cond: _, t, f } => {
+      st = size_code(g, t);
+      if st > 0 { st } else { size_code(g, f) }
+    }
+    NdTuple { items } => {
+      st = 0;
+      for it in items {
+        st += frame::stepped(size_code(g, it));
+      }
+      st
+    }
+    NdTupleGet { var, idx } => {
+      es = bgen_tuple::elems_of(var_of(g, var).type_def[0] ?? ir::TyVoid);
+      frame::width(es[idx] ?? ir::TyVoid, true)
+    }
     NdText { s: _ } => 16,
     NdVar { n: v } => frame::width(var_of(g, v).type_def[0] ?? ir::TyVoid, true),
     NdSpan { pos: _, inner } => size_code(g, inner),

@@ -623,6 +623,19 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
             t = ir::TyVoid;
           }
         } else {
+          if context != "return from block" && s#index == len(stmts) - 1 && !semi && !(result is TyVoid) && (el_types::base(t) is TyTuple) {
+            b_elems = match el_types::base(t) { TyTuple { elems: bte } => bte, _ => [] };
+            b_td = el_types::tuple_def_of(e, [for btm in b_elems { el_types::without_deps(btm) }]);
+            b_ve = if e.first_pass { se != null && (e.p.nodes[se!] is SIndex) } else { calls(e, el_ir::unspan(x.code), "OpGetVector") || calls(e, el_ir::unspan(x.code), "OpGetVectorNullable") };
+            if b_ve && b_td >= 0 {
+              b_dense = match el_ir::unspan(x.code) { NdCall { def_nr: bvd, args: bva } => if el::def(e, bvd).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", bva) } else { el_ir::unspan(x.code) }, _ => x.code };
+              b_ub = el_ex_tuple::unbox_tuple_dbref(e, vars, b_dense, b_td, b_elems, force_p1: true);
+              if b_ub != null {
+                x = ex(el_ir::respan(x.code, b_ub!.code), b_ub!.tp);
+                t = x.tp;
+              }
+            }
+          }
           l += [x.code];
         }
         if bracket_walk_write {
@@ -1684,8 +1697,8 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
 pub fn copied_place(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdVar { n: _ } => true,
-    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) >= 3 { place_root(e, block[0].operators[2]!) >= 0 } else { binds::projection_container_var(e.b, el_ir::unspan(n)) != null },
-    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetText" { len(args) > 0 && copied_place(e, args[0]!) } else { binds::projection_container_var(e.b, el_ir::unspan(n)) != null },
+    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) >= 3 { place_root(e, block[0].operators[2]!) >= 0 } else if (block[0].name == "place_ref_call" || block[0].name == "place_ref_ret") && len(block[0].operators) > 0 { place_root(e, el_ir::unspan(n)) >= 0 } else { binds::projection_container_var(e.b, el_ir::unspan(n)) != null },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetText" || el::def(e, def_nr).returned_ref { len(args) > 0 && copied_place(e, args[0]!) } else { binds::projection_container_var(e.b, el_ir::unspan(n)) != null },
     _ => binds::projection_container_var(e.b, el_ir::unspan(n)) != null
   }
 }
@@ -2334,10 +2347,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       // sits in a loop.  `LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through, as Rust's does.
       // (A local declared with its type may hold a narrow member, range-checked on a write —
       // not carried: refused by name.)
-      if tvar >= 0 && vars.narrow_tuples.contains(tvar) && !e.first_pass {
-        el::refuse(e, "a write to a member of a tuple local declared with a narrow member");
-        return ex(ir::NdNull, ir::TyVoid);
-      }
       // (A tuple parameter of scalars alone is written in place, `p.0 = …` — Rust shadows a
       // text-carrying one, above, and a heap-carrying one at entry.)
       scalar_param = tvar >= 0 && vars.vars[tvar].argument && el_ex_bind::scalar_tuple(el_vars::tp(vars, tvar));
@@ -2417,7 +2426,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           el::refuse(e, "a vector literal appended to a keyed tuple member");
           return ex(ir::NdNull, ir::TyVoid);
         }
+        saved_itm_a = vars.in_tuple_member;
+        vars.in_tuple_member = true;
         tx = expression(e, vars, rhs!);
+        vars.in_tuple_member = saved_itm_a;
         // `q.1 += "b"`: built in a work text of its own — cleared, the member and the value
         // appended — then stored (each `+=` takes its own `__work_N`).
         // (Minted on the second pass alone: the first pass's work texts are numbered without it,
@@ -2483,7 +2495,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             put_val = if mt is TyText {
               el_ex_tuple::text_member_put_copy(e, vars, rhs_val, mt, pre_ops)
             } else {
-              el_convert::guard_range(e, rhs_val, mt, tx.tp, false)
+              el_convert::guard_range(e, rhs_val, mt, tx.tp, mt is TyOptional)
             };
             put = ir::NdTuplePut { var: tvar, idx: tix, inner: put_val };
             if len(pre_ops) == 0 {
@@ -2492,11 +2504,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             return ex(ir::NdInsert { items: pre_ops + [put] }, ir::TyVoid);
           }
         }
-        if op != "=" && el_convert::plain_scalar(mt) {
+        if op != "=" && el_convert::plain_scalar(el_types::base(mt)) {
           cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
           if !el_types::is_unknown(cx.tp) {
-            // (`guard_declared_range`: a narrow member takes its default outside its range.)
-            return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: el_convert::guard_range(e, cx.code, mt, ir::TyInteger { spec: i32_spec() }, false) }, ir::TyVoid);
+            cx = el_ex_call::width32_op(e, op[..-1], mt, tx.tp, cx);
+            guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);
+            return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: guarded }, ir::TyVoid);
           }
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -3030,7 +3043,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // with no store, as its declaration does; a vector local gets a fresh one of its element.
   if el_ex_place::vec_lit_len(e, rhs!) == 0 {
     cur = el_vars::tp(vars, v);
-    if keyed_kind(el_types::base(cur)) && !(el_types::base(cur) is TyVector) {
+    if keyed_kind(el_types::base(cur)) && !(el_types::base(cur) is TyVector) && !vars.amp_keyed.contains(v) && !link {
       el_vars::drop_use(vars, v);
       if vars.vars[v].argument {
         if e.first_pass {
@@ -4329,7 +4342,7 @@ fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, c
 
 fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, rhs: integer) -> Ex? {
   vt = el_vars::tp(vars, v);
-  vb = el_types::base(vt);
+  vb = el_types::base(el_types::peel_link(vt));
   if op == "=" && is_nullable_wrapper(e, vb) {
     return assign_nullable_link_var(e, vars, v, vb, rhs);
   }
@@ -4421,7 +4434,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
   }
   xbase = el_types::base(x.tp);
   is_var_rec = match xbase { TyReference { n: fvn } => fvn >= 0 && el::def(e, fvn).def_type == el::DT_ENUM_VALUE && el::def(e, fvn).parent == sed, _ => false };
-  if x.tp is TyOptional && (vt is TyOptional) {
+  if x.tp is TyOptional && ((el_types::peel_link(vt) is TyOptional) || vars.amp_places.contains(v)) {
     src = x.code;
     pre: vector<ir::Node> = [];
     if !(el_ir::unspan(x.code) is NdVar) {

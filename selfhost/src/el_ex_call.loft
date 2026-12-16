@@ -303,7 +303,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
     at = el_types::close_open(e, at, tbinds);
     // (`box_fn_tuple_return`: a callback the binding made answer a lifetime-bearing tuple
     // names its `__tuple<…>` record, as its concrete twin's type does.)
-    at = el_types::box_fn_tuple_return(e, at);
+    at = el_ex_generic::inst_attr_type(e, at, ir::Position { ..el::def(e, g).position });
     na = el::attribute(a.name, at);
     na.name_made = a.name_made;
     na.value = a.value;
@@ -1714,6 +1714,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         tpt = bl.result[0] ?? ir::TyVoid;
         tb0 = el_types::base(tpt);
         if tb0 is TyTuple {
+          if ctx_d >= 0 && (el_types::base(el::def(e, ctx_d).returned[0] ?? ir::TyVoid) is TyReference) {
+            return el::cl(e, "OpNullRefSentinel", []);
+          }
           bl.operators = ops;
           return ir::NdBlock { block: [bl] };
         }
@@ -4521,7 +4524,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     // (Rust's first pass reads the `[]` — its `_vec_N` minted — before it holds the subject in
     // `__ncc_N`: the literal's buffer is minted here on the first pass too, its code unused.)
     lit = el_ex_literal::empty_literal_to(e, vars, vt, borrows: []);
-    d = ex(if e.first_pass && !fresh_native_call(e, x.code) { ir::NdNull } else { lit }, vt);
+    d = ex(if e.first_pass && !fresh_native_call(e, x.code) { ir::NdNull } else { lit }, match el_ir::unspan(lit) { NdBlock { block: lb } => lb[0].result[0] ?? vt, _ => vt });
     // (`build_null_coalesce_default_inner` decides the literal's flags on the first pass too, on
     // that pass's subject type — the flags are cumulative: a subject that borrows nothing yet
     // leaves the buffer never freed, and the second pass then keeps the backing's free.)

@@ -337,6 +337,8 @@ pub struct Scopes {
   // Confined `__vdb`/local → block scope on the rescan (-1: none).
   pub confined: vector<integer>,
   pub vector_call_buffers: vector<VarList>,
+  pub producer_owned: vector<VarList>,
+  pub self_dropping_buffers: vector<integer>,
   // Per path, so an arm that bound an earlier backing releases its own (loft#1607).
   pub bind_backing: vector<integer>,
   pub promoted_filled: vector<integer>,

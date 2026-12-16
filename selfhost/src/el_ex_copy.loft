@@ -811,7 +811,7 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
   }
-  rd = match el_types::base(t) { TyReference { n } => n, _ => -1 };
+  rd = heap_def(el_types::base(t));
   if rd < 0 || el_types::type_var(e, el_types::base(t)) >= 0 || seen.contains(v) {
     return false;
   }

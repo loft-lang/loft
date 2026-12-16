@@ -794,6 +794,9 @@ fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
 pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex {
   rb = el_vars::var(vars, "__retbuf", el_vars::Made);
   if rb < 0 {
+    if !e.first_pass && v.tp is TyNull && result is TyOptional && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::type_var(e, el_types::base(result)) >= 0 {
+      return ex(ir::NdReturn { inner: el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(result), "tvnull") }, ir::TyNever);
+    }
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // `return null` from a `τ?` record result answers the null sentinel and delivers nothing.
@@ -805,12 +808,13 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // `__tuple<…>` work ref of its own (`synthetic_tuple_return`), minted on the second pass as the
   // tail's is — `boxed_tail_into`, the tail's walk.
   rbtd = match el_types::base(result) { TyReference { n: rbn } => if starts_with(el::def(e, rbn).name, "__tuple<") { rbn } else { -1 }, _ => -1 };
-  if rbtd >= 0 && (el_ir::unspan(v.code) is NdTuple || el_ir::unspan(v.code) is NdIf) {
+  rv0 = if rbtd >= 0 && (el_types::base(v.tp) is TyTuple) { el_ex_tuple::unbox_tuple_element(e, vars, v) ?? v } else { v };
+  if rbtd >= 0 && (el_ir::unspan(rv0.code) is NdTuple || el_ir::unspan(rv0.code) is NdIf || (el_types::base(rv0.tp) is TyTuple)) {
     if e.first_pass {
-      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+      return ex(ir::NdReturn { inner: rv0.code }, ir::TyNever);
     }
     rbw = el_vars::work_ref(vars, ir::TyReference { n: rbtd, dep: [] });
-    rnt = el_expressions::boxed_tail_into(e, vars, el_ir::unspan(v.code), rbw, rbtd);
+    rnt = el_expressions::boxed_tail_into(e, vars, el_ir::unspan(rv0.code), rbw, rbtd);
     if rnt != null {
       return ex(ir::NdReturn { inner: rnt! }, ir::TyNever);
     }
@@ -1032,7 +1036,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if ncr_root >= 0 {
     proot = ncr_root;
   }
-  if w < 0 && (x is NdCall || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
+  if w < 0 && (x is NdCall || x is NdTupleGet || match x { NdBlock { block: pmp } => pmp[0].name == "tuple_tmp", _ => false } || ncr_root >= 0) && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       ret = el::def(e, d).returned[0];
@@ -1313,7 +1317,8 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // (…or the `inline_container` a call was lifted into for its subscript, `cells(3)[i]`.)
   lroot = el_expressions::read_root(e, x);
   lifted_src = match lroot { NdBlock { block: lrb } => lrb[0].name == "inline_container", _ => false };
-  if w < 0 && x is NdCall && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || el_ex_assign::call_rooted(e, vars, x) || dbref_src || lifted_src) {
+  tuple_proj_src = (x is NdTupleGet) || match x { NdBlock { block: tpb } => tpb[0].name == "tuple_tmp", _ => false };
+  if w < 0 && (x is NdCall || tuple_proj_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src) {
     src = x;
     pre: vector<ir::Node> = [];
     // (`bind_return_source`: a read off a lifted container is read whole, once, into a `τ?`

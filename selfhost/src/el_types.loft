@@ -1408,6 +1408,11 @@ pub fn nameable_members(e: el::El, elems: vector<ir::TypeT>) -> boolean {
       TyText { dep: _ } => true,
       TyEnum { n } => el::def(e, n).def_type == el::DT_ENUM,
       TyReference { n } => (el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") && type_var(e, m) < 0) || is_type_var_placeholder(e, n),
+      TyHash { n } => el::def(e, n).def_type == el::DT_STRUCT,
+      TySorted { n } => el::def(e, n).def_type == el::DT_STRUCT,
+      TyIndex { n } => el::def(e, n).def_type == el::DT_STRUCT,
+      TyRadix { n } => el::def(e, n).def_type == el::DT_STRUCT,
+      TyTrie { n } => el::def(e, n).def_type == el::DT_STRUCT,
       TyVector { inner } => nameable_members(e, [inner]),
       TyTuple { elems: inner } => nameable_members(e, inner),
       _ => false
@@ -1426,7 +1431,7 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     if m == "" {
       // (A type variable's placeholder is spelled as its row is registered, `__typevar_<name>`,
       // as `elem_name` spells a bare one: `vector<(__typevar_T#4, __typevar_U#1)>`.)
-      m = match t { TyReference { n, dep } => if n >= 0 && !dep.contains(MARKER) && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
+      m = match t { TyReference { n } => if n >= 0 && el::def(e, n).def_type == el::DT_STRUCT && !starts_with(el::def(e, n).name, "__") { if type_var(e, t) >= 0 { "__typevar_{el::def(e, n).name}" } else { el::def(e, n).name } } else { "" }, _ => "" };
     }
     // A narrow integer member is spelled by its range (`integer(0, 255)`), a sized integer (`i32`) as `integer`.
     if m == "" {
@@ -1457,6 +1462,16 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     // A generator handle member (`iterator<integer>`).
     if m == "" {
       m = match t { TyIterator { step: _ } => key_name(e, t), _ => "" };
+    }
+    if m == "" {
+      m = match t {
+        TyHash { n: _ } => key_name(e, t),
+        TySorted { n: _ } => key_name(e, t),
+        TyIndex { n: _ } => key_name(e, t),
+        TyRadix { n: _ } => key_name(e, t),
+        TyTrie { n: _ } => key_name(e, t),
+        _ => ""
+      };
     }
     if m == "" {
       return "";
@@ -1555,6 +1570,10 @@ fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
     TyOptional { inner } => ir::TyOptional { inner: tuple_member_stored(inner) },
     _ => t
   }
+}
+
+pub fn normalize_stored_tuple_type(t: ir::TypeT) -> ir::TypeT {
+  if base(t) is TyTuple { tuple_member_stored(t) } else { t }
 }
 
 // Is any part of `t` a type not resolved yet?

@@ -1871,7 +1871,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // into the element's slot, which its first member would otherwise consume (loft#942).
   if in_t is TyTuple && len(xs) > 0 {
     elems = match in_t { TyTuple { elems: es } => es, _ => [] };
-    td = el_types::tuple_def_of(e, elems);
+    td = el_types::tuple_def_of(e, [for em in elems { el_types::without_deps(em) }]);
     fs = el_schema::struct_fields(e, el::def(e, td).known_type);
     at = ir::NdVar { n: elm };
     if td >= 0 && el_types::is_open_instance(e, td) {
@@ -1948,7 +1948,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           }
         }
         narrow = match el_types::base(mt_el) { TyInteger { spec: ns } => el_types::narrow_width(ns) > 0, _ => false };
-        if struct_ref(e, mt_el) >= 0 || narrow || el_types::base(mt_el) is TyVector || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
+        if struct_ref(e, el_types::base(mt_el)) >= 0 || narrow || el_types::base(mt_el) is TyVector || keyed_kind(el_types::base(mt_el)) || el_schema::out_of_line(e, td, m#index) || el_convert::struct_enum(el_types::base(mt_el)) || (el_types::base(mt_el) is TyEnum) {
           ls += [el_ex_object::set_field(e, td, m#index, at, m_val)];
         } else {
           ls += [el::cl(e, el_ex_object::tuple_set_op(mt_el), [at, ir::NdInt { n: fs[m#index]!.position }, m_val])];

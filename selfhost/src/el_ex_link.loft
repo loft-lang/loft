@@ -1151,7 +1151,7 @@ pub fn is_place_return_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> b
       TyFunction { consts } => ((consts >> 32) & 1) != 0,
       _ => false
     },
-    NdBlock { block } => (block[0].name == "amp arg setup" || block[0].name == "amp slot write-back" || block[0].name == "captured_fn_ref_call") && len(block[0].operators) > 0 && is_place_return_call(e, vars, block[0].operators[-1]!),
+    NdBlock { block } => (block[0].name == "amp arg setup" || block[0].name == "amp slot write-back" || block[0].name == "captured_fn_ref_call" || block[0].name == "place_ref_call" || block[0].name == "place_ref_ret") && len(block[0].operators) > 0 && is_place_return_call(e, vars, block[0].operators[-1]!),
     _ => false
   }
 }
