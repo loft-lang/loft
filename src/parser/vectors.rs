@@ -1957,16 +1957,12 @@ impl Parser {
                 continue;
             }
             let tp = self.vars.tp(v_nr).clone();
-            if !matches!(
-                tp.base(),
-                Type::Vector(_, _)
-                    | Type::Sorted(_, _, _)
-                    | Type::Hash(_, _, _)
-                    | Type::Index(_, _, _)
-                    | Type::Radix(_, _, _)
-                    | Type::Trie(_, _, _)
-                    | Type::Reference(_, _)
-            ) {
+            // A capture the record SHARES — the one home that decides it is
+            // `closure_attr_type`, so a struct-enum, shared as a struct is, is asked too.  A `&`
+            // parameter is excluded before it: that function asks it of its pointee.
+            if matches!(tp.base(), Type::RefVar(_))
+                || !matches!(self.closure_attr_type(&tp), Type::Reference(_, d) if !d.is_empty())
+            {
                 continue;
             }
             self.lexer.to(self.vars.var_source(v_nr));
@@ -4246,6 +4242,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             | Type::Trie(c, _, _) => Type::Reference(*c, Deps::share_sentinel()),
             Type::Vector(elm, _) => {
                 Type::Reference(self.data.type_elm(elm), Deps::share_sentinel())
+            }
+            // A STRUCT-ENUM is a record in a store like a struct, so it is shared like one.
+            // Copied in, the closure missed a write through the variable, its own rebind
+            // reached nowhere, and the local stayed a capture while no record held its store,
+            // so a rebind freed that store twice (P17-D3).
+            Type::Enum(d, true, _) if !crate::keys::enum_capture_share_off() => {
+                Type::Reference(*d, Deps::share_sentinel())
             }
             _ => tp.clone(),
         }

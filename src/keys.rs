@@ -4138,6 +4138,16 @@ pub fn tail_jump_frees_buffer() -> bool {
     *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_FREES_BUFFER"))
 }
 
+/// `LOFT_NO_ENUM_CAPTURE_SHARE=1` — `@FR-L-CapHeap`: a struct-enum capture is copied into the
+/// closure record at its creation again, instead of shared as a struct capture is
+/// (`Parser::closure_attr_type`).  The bisect step for a closure over an enum with fields that
+/// misses a write, or a rebind of its variable that frees a store twice or leaks.
+#[must_use]
+pub fn enum_capture_share_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_ENUM_CAPTURE_SHARE"))
+}
+
 /// `LOFT_NO_VALUE_CAPTURE_COPY=1` — a value-struct capture the closure does not write is shared
 /// with the variable again, as every heap capture is, instead of copied into the closure record
 /// at its creation (`Parser::capture_storage`, `@FR-L-CapScalar`).

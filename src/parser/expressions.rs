@@ -5364,8 +5364,14 @@ use a separate collection or add after the loop"
     /// FALLBACK is `false`: a place this does not recognise is treated as holding its record,
     /// and a `&` into it is refused rather than stored — the conservative answer, since a
     /// refusal names its cure and a stored stack address names nothing.
+    ///
+    /// A closure's shared capture is read with the same op from the lambda's `__closure`
+    /// record, and it is the variable, not a link: `x = A { … }` inside the closure rebinds
+    /// the captured enum (`@FR-L-CapHeap`) rather than repointing a `reference<E>`.
     pub(crate) fn is_stored_ref_read(&self, place: &Value) -> bool {
-        matches!(place.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetDbRef")
+        matches!(place.unspan(), Value::Call(d, a) if self.data.def(*d).name() == "OpGetDbRef"
+            && !(self.closure_param != u16::MAX
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(r)) if *r == self.closure_param)))
     }
 
     pub(crate) fn refuse_link_into_record_place(&mut self, at: &crate::lexer::Position) {
@@ -9049,22 +9055,34 @@ use a separate collection or add after the loop"
         //
         // The capture read is `OpGetDbRef(__closure, off)`, a pure read of a record field, so
         // evaluating it in the test and again in the copy is a duplicate load and nothing else.
+        // A struct-enum is shared as a struct is (`Parser::closure_attr_type`), so its bind
+        // copies the same way, and the binding keeps the enum's type.
         let capture_src_shape = s_type.base().clone();
+        let capture_record = match capture_src_shape {
+            Type::Reference(td, _) => Some((td, false)),
+            Type::Enum(td, true, _) => Some((td, true)),
+            _ => None,
+        };
         if op == "="
             && var_nr != u16::MAX
             && self.reads_a_capture_whole(code)
-            && let Type::Reference(td, _) = capture_src_shape
+            && let Some((td, an_enum)) = capture_record
         {
+            let shaped = |deps: Deps| {
+                if an_enum {
+                    Type::Enum(td, true, deps)
+                } else {
+                    Type::Reference(td, deps)
+                }
+            };
             let kt = self.data.def(td).known_type();
-            let w = self
-                .vars
-                .work_refs(&Type::Reference(td, Deps::none()), &mut self.lexer);
+            let w = self.vars.work_refs(&shaped(Deps::none()), &mut self.lexer);
             let copy_d = self.data.def_nr("OpCopyRecord");
             let db = self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]);
             let src = std::mem::replace(code, Value::Null);
             let test = self.cl("OpRefIsNull", std::slice::from_ref(&src));
             let sentinel = self.cl("OpNullRefSentinel", &[]);
-            let copied = Type::Reference(td, Deps::frame1(w));
+            let copied = shaped(Deps::frame1(w));
             let copy = crate::data::v_block(
                 vec![
                     crate::data::v_set(w, Value::Null),

@@ -754,6 +754,9 @@ every copy; **`LOFT_TRACE_PARAM_VALUE_COPY=1`** prints each function's verdict a
 Guards `loft-suite/rules/calls/F-ParamValue/`.  A value-struct capture no closure writes is copied
 at the build only where a write can follow it (`@FR-L-CapScalar`, `rules/closures/L-CapScalar/`):
 **`LOFT_NO_VALUE_CAPTURE_COPY=1`** shares every one, **`LOFT_NO_VALUE_CAPTURE_SHARE=1`** copies all.
+A struct-enum capture is shared as a struct is (`@FR-L-CapHeap`,
+`rules/closures/L-CapHeap/a-captured-struct-enum-is-shared-as-a-struct-is.loft`):
+**`LOFT_NO_ENUM_CAPTURE_SHARE=1`** copies it into the record at the build instead.
 
 ## Lowering: adopting and minting call buffers
 

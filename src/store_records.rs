@@ -1435,6 +1435,10 @@ struct Run<'a> {
     /// a read of the holder at that line is one they judge clean.  `LOFT_RECORDS_VETO_POINT_READS=1`
     /// lets them veto the reads again.
     points_found: BTreeSet<Finding>,
+    /// A release read through a capture slot that holds its value inline
+    /// (`Run::release_through_inline_slot`).  The heap graphs follow no slot's storage form,
+    /// so they veto none of them.
+    inline_slot_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1529,6 +1533,7 @@ impl Run<'_> {
             || self.yield_shared.contains(&f.site)
             || self.stop_found.contains(f)
             || self.points_found.contains(f)
+            || self.inline_slot_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1951,6 +1956,7 @@ fn run_fn<'a>(
         freed_temps: BTreeSet::new(),
         elem_hosts: BTreeMap::new(),
         points_found: BTreeSet::new(),
+        inline_slot_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,

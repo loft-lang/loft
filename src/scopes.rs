@@ -138,6 +138,7 @@ pub(crate) use witness::witnessed_mix_locals;
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
 pub(crate) use capture_builds::CaptureBuilds;
+pub(crate) use capture_builds::capture_slot;
 use closure_keep::ClosureKeep;
 pub(crate) use closure_keep::pass_confined_records;
 pub use closure_keep::{ClosureClass, closure_classes, closure_param_facts};
