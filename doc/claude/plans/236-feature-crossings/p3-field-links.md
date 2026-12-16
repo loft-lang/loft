@@ -832,7 +832,7 @@ built as `@C192`**:
    write-back channel"* and names no moment; the implementation does both, by layout (D5).
    **Ruled (owner, 2026-12-03): at the write**
    ([§ The owner's ruling on D5](#the-owners-ruling-on-d5-and-what-it-reaches-2026-12-03)).
-   Owed: the sentence in `(F-ParamRef)` and its `@C` entry.
+   **Written** with C18 (@C185): `(F-ParamRef)` says a write lands when the callee makes it.
 2. **Two `&` arguments, one inside the other.**  `(B-Ref-Reshape)` names `f(v[i], v)`;
    the pair of two `&` places is not written, and the vector twin is already refused
    (D4).  Ruled: refused when the callee writes the outer whole —
@@ -844,9 +844,12 @@ built as `@C192`**:
    a field, and the clause names the locals that keep their frame slot.
 4. **What `&` can name.**  `(B-Ref-Lvalue)` lists a variable, a field and an element with
    no exception; G1 and G2 are exceptions by layout.  They are fixed, or the rule lists
-   them and `(B-OutOfLine)` drops *"not observable"*.
+   them and `(B-OutOfLine)` drops *"not observable"*.  **Settled by the fixes:** G1 and G2
+   are fixed (C18), so the rule lists no exception and the layout stays not observable.
 5. **A `&` parameter through a function value** — `(O-Opaque)` × `(F-ParamRef)` has no
-   sentence and no cell; D2 is its first.
+   sentence and no cell; D2 is its first.  **Written:** closures.md `(L-Apply)` binds a
+   function value's parameters as a direct call does, and D2 is fixed (`alias/q15`–`q17` run);
+   its cell is `F-ParamRef/a-ref-parameter-reached-through-a-function-value-writes-a-field-stored-in-line`.
 6. **Which events end a link to an element?**  `(B-Disturb)` lists GROWING, and with it
    an insert and a removal, for the reason that elements move.  Under the owner's
    direction (C13) a move is not an event for an element link — the link follows — and
@@ -855,8 +858,12 @@ built as `@C192`**:
    of a walk; `(B-Disturb)`, `(B-Ref-Reshape)` and `(I-Item)` owe the same text.  What the
    last event means is C14
    ([README.md § C14](README.md#c14--a-link-whose-own-element-is-removed-ruled)).
+   **Written:** `(B-Ref-Reshape)` names the moves a link follows, `(I-Position)` and `(I-Item)`
+   those a walk follows, and `(B-Disturb)` says a followed move ends no place.
 7. **A callee the call cannot see.**  `(O-Opaque)` says what a caller assumes of a
    function value's RETURN; what it assumes of the DISTURBANCES is not written (D13).
+   **Written** (@C187): `(O-Opaque)` and `(B-Ref-Reshape)` take a value that may hold any
+   function to grow or remove from every argument that reaches a collection.
 
 ## Features wanted
 
