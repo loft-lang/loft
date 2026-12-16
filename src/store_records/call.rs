@@ -877,8 +877,10 @@ impl Run<'_> {
         // `OpFnRefDetachShared(old, new)` (loft#1609): the closure half of `old` is nulled where
         // it shares a store with `new` — the rebind or link write handed that closure on, so
         // the release of `old` that follows finds nothing.  Followed where the share is
-        // certain: `old` names exactly the one store `new` names.  Elsewhere `old` keeps its
-        // stores, which can only keep a finding, never invent one.
+        // certain: `old` names exactly the one store `new` names; and where `new` names exactly
+        // one store `old` may hold among others, `old` lets go of that one.  Elsewhere `old`
+        // keeps its stores, which can only keep a finding, never invent one.
+        // `LOFT_RECORDS_NO_DETACH_PART=1` reads the partial case as keeping every store.
         if self.data.def(d).name() == "OpFnRefDetachShared"
             && let (Some(old), Some(new)) = (Self::first_var(args, 0), Self::first_var(args, 1))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_SHARED").is_some())
@@ -942,6 +944,21 @@ impl Run<'_> {
             }
             if one || same || copy {
                 self.bind(&mut s, old, &Val::null());
+            } else if let [k] = Self::stores_of(&named)[..]
+                && named.iter().all(|p| *p == Pt::Store(k))
+                && held.contains(&Pt::Store(k))
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_PART").is_some())
+            {
+                // …or `new` names exactly one store `old` MAY hold among others (`pick = if c {
+                // fwd } else { inner }`, loft#2923): on the path where `old` names it the detach
+                // nulls `old`, so after it `old` names that store on no path and keeps the rest.
+                let mut rest = held;
+                rest.remove(&Pt::Store(k));
+                rest.insert(Pt::Null);
+                s.vars.insert(old, rest);
+                if let Some(info) = s.stores.get_mut(&k) {
+                    forget_holder(info, old);
+                }
             }
             return Some((s, Val::null()));
         }
