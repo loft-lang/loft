@@ -1516,6 +1516,19 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
       }
     }
   }
+  // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms (the block's type
+  // names the copy, `keyed_field_copy_out`) hands that copy up to the frame: homed at the body
+  // scope, with a null at its entry.  `LOFT_NO_KEYED_TAIL_HOME=1` leaves it in the block.
+  if hoisted_ref < 0 && s.scope >= 1 && scope_fn::is_keyed(bl.result[0] ?? ir::TyVoid) && env_variable("LOFT_NO_KEYED_TAIL_HOME") == null {
+    for kd in scope_fn::depend(bl.result[0] ?? ir::TyVoid) {
+      kv = mapped(s, kd);
+      if kv >= 0 && kv < scope_fn::count(f) && !in_scope(s, kv) && !scope_fn::is_argument(f, kv) && !scope_fn::is_skip_free(f, kv) && scope_fn::is_keyed(scope_fn::tp(f, kv)) {
+        set_scope_of(s, kv, 1);
+        s.var_order += [kv];
+        s.entry_inits += [kv];
+      }
+    }
+  }
   result = bl.result[0] ?? ir::TyVoid;
   def_returned = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
   is_body_return = s.scope == 0 && len(bl.operators) > 0 && !(result is TyVoid) && !(def_returned is TyVoid);
