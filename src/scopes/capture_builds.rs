@@ -867,6 +867,21 @@ pub(super) fn join_capture_witness(
         })
 }
 
+/// The store captured local `c` holds, as a store operand: a fn-ref's closure half
+/// (`OpFnRefClosure(c)`), any other capture itself.  [`join_capture_witness`]'s release compares
+/// `v` against it, and a fn-ref is no store reference: read as one, the comparison is a pun the
+/// interpreter tolerates and the C backend refuses (`pick = if c { fwd } else { inner }`
+/// captured by a lambda).  `LOFT_NO_CAPTURE_STORE_CLOSURE=1` passes the fn-ref itself.
+pub(super) fn capture_store(function: &Function, c: u16, data: &Data) -> Value {
+    if matches!(function.tp(c).base(), Type::Function(..))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_STORE_CLOSURE").is_some())
+    {
+        call("OpFnRefClosure", c, data)
+    } else {
+        Value::Var(c)
+    }
+}
+
 /// Is captured local `w` released by the closure record that adopts it, so a literal work-ref
 /// whose store `w` adopted at its bind (`r = { …; S { … } }`, `r = id(S { … })` — the buffer
 /// `pair_literal_buffers` pairs with `w`) releases only where it holds another store?

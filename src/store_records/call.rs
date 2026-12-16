@@ -878,9 +878,11 @@ impl Run<'_> {
         // it shares a store with `new` — the rebind or link write handed that closure on, so
         // the release of `old` that follows finds nothing.  Followed where the share is
         // certain: `old` names exactly the one store `new` names; and where `new` names exactly
-        // one store `old` may hold among others, `old` lets go of that one.  Elsewhere `old`
-        // keeps its stores, which can only keep a finding, never invent one.
-        // `LOFT_RECORDS_NO_DETACH_PART=1` reads the partial case as keeping every store.
+        // one store `old` may hold among others, `old` lets go of that one; where `new` names
+        // that one store or null, the two are its alternative holders.  Elsewhere `old` keeps
+        // its stores, which can only keep a finding, never invent one.
+        // `LOFT_RECORDS_NO_DETACH_PART=1` reads the partial case as keeping every store, and
+        // `LOFT_RECORDS_NO_DETACH_MAYBE=1` the alternative one.
         if self.data.def(d).name() == "OpFnRefDetachShared"
             && let (Some(old), Some(new)) = (Self::first_var(args, 0), Self::first_var(args, 1))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_SHARED").is_some())
@@ -958,6 +960,32 @@ impl Run<'_> {
                 s.vars.insert(old, rest);
                 if let Some(info) = s.stores.get_mut(&k) {
                     forget_holder(info, old);
+                }
+            } else if let [k] = Self::stores_of(&named)[..]
+                && named.iter().all(|p| *p == Pt::Store(k) || *p == Pt::Null)
+                && s.stores
+                    .get(&k)
+                    .is_some_and(|i| i.live.contains(&old) && i.alts.is_empty())
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_MAYBE").is_some())
+            {
+                // …or `new` names that one store or null (`pick = if c { fwd } else { inner }`,
+                // `inner` capturing nothing, loft#2925) while `old` holds it on every path: on
+                // each path exactly one of the two names it after the detach, so `old` keeps it
+                // as one alternative and `new` is the other, and a release of `old` ends it only
+                // where `old` still names it.
+                let mut maybe = held;
+                maybe.insert(Pt::Null);
+                s.vars.insert(old, maybe);
+                if let Some(info) = s.stores.get_mut(&k) {
+                    info.live.remove(&old);
+                    let with = |n: u16| {
+                        let mut a = info.live.clone();
+                        a.insert(n);
+                        a
+                    };
+                    let alts = vec![with(old), with(new)];
+                    let live = info.live.clone();
+                    info.alts = normal_alts(alts, &live);
                 }
             }
             return Some((s, Val::null()));

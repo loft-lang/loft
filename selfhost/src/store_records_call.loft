@@ -702,18 +702,32 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       named_ks = stores_of(named);
       if one || same || copy {
         bind_var(r, st, old, val_null());
-      } else if len(named_ks) == 1 && pts_has(held, pt_store(named_ks[0]!)) && !env_on("LOFT_RECORDS_NO_DETACH_PART") {
-        // …or `new` names exactly one store `old` MAY hold among others (loft#2923): after the
-        // detach `old` names that store on no path and keeps the rest.
+      } else if len(named_ks) == 1 {
         pk = pt_store(named_ks[0]!);
         all_k = true;
-        for p in named { if !pt_eq(p, pk) { all_k = false; } }
-        if all_k {
+        k_or_null = true;
+        for p in named {
+          if !pt_eq(p, pk) {
+            all_k = false;
+            if p.kind != PT_NULL { k_or_null = false; }
+          }
+        }
+        got = info_get(st.stores, named_ks[0]!);
+        if all_k && pts_has(held, pk) && !env_on("LOFT_RECORDS_NO_DETACH_PART") {
+          // …or `new` names exactly one store `old` MAY hold among others (loft#2923): after
+          // the detach `old` names that store on no path and keeps the rest.
           st.vars = vpts_put(st.vars, old, pts_add(pts_rem(held, pk), pt_null()));
-          got = info_get(st.stores, named_ks[0]!);
           if got != null {
             st.stores = stores_put(st.stores, forget_holder(got!, old));
           }
+        } else if k_or_null && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
+          // …or that one store or null while `old` holds it on every path (loft#2925): the
+          // two are its alternative holders after the detach.
+          st.vars = vpts_put(st.vars, old, pts_add(held, pt_null()));
+          ni = got!;
+          ni.live = iset_rem(ni.live, old);
+          ni.alts = normal_alts([AltSet { vars: iset_add(ni.live, old) }, AltSet { vars: iset_add(ni.live, new_v) }], ni.live);
+          st.stores = stores_put(st.stores, ni);
         }
       }
       return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };

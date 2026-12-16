@@ -337,7 +337,9 @@ impl Run<'_> {
     /// What a guarded free's witness names, and whether it is a capture slot of a record
     /// built inside another store (a fn field): under such a slot a shared store is never
     /// left live — where the slot names it the record took it over, everywhere else the
-    /// free ends it.  A slot of any closure record answers as the witness.
+    /// free ends it.  A slot of any closure record answers as the witness, and so does a
+    /// fn-ref's closure record.  `LOFT_RECORDS_NO_CLOSURE_WITNESS=1` reads the latter as naming
+    /// nothing, the free then plain.
     pub(super) fn guard_witness(
         &self,
         st: &State,
@@ -346,6 +348,19 @@ impl Run<'_> {
     ) -> (Pts, bool) {
         match (w, arg.map(Value::unspan)) {
             (Some(w), _) => (Self::pts(st, w), false),
+            // A fn-ref's closure record (`OpFnRefClosure(c)`, a join capture's witness,
+            // loft#2925): the stores the record may be, as `OpDistinctStore` reads it.
+            (None, Some(Value::Call(g, gargs)))
+                if *g == self.ops.fnref_closure
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_CLOSURE_WITNESS").is_some()
+                    ) =>
+            {
+                let pts = Self::first_var(gargs, 0)
+                    .and_then(|c| self.record_of(st, c))
+                    .unwrap_or_default();
+                (pts, false)
+            }
             (None, Some(Value::Call(g, gargs))) if *g == self.ops.get_dbref => {
                 let r = Self::first_var(gargs, 0);
                 let field = r.is_some_and(|r| st.field_captures.contains_key(&r));

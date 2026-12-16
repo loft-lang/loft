@@ -430,6 +430,12 @@ fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alon
 Where the other name holds exactly one store the standing-down fn-ref MAY hold among others (a
 branch's binding, `pick = if c { fwd } else { fwd2 }`), the fn-ref names that store on no path
 after it and keeps the rest (`LOFT_RECORDS_NO_DETACH_PART=1` reads it as keeping every store).
+Where the other name holds that one store or null (`inner` capturing nothing) while the fn-ref
+holds it on every path, the two are its alternative holders: a release of the fn-ref ends it only
+where the fn-ref still names it (`LOFT_RECORDS_NO_DETACH_MAYBE=1` keeps the fn-ref a certain
+holder).  A guarded free whose witness is a fn-ref's closure record (`OpFnRefClosure(c)`, a join
+capture's) declines where that record may be the store (`LOFT_RECORDS_NO_CLOSURE_WITNESS=1`
+reads the witness as naming nothing).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple

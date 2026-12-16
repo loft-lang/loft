@@ -11,9 +11,10 @@ use super::capture_adoption::{
     owning_record_locals, per_run_capture_owners,
 };
 use super::capture_builds::{
-    adoption_build_is_conditional, capture_adoption_owns_free, escaping_record_holds,
-    escaping_record_holds_buffer, free_unless_leaver_holds, free_unless_record_built,
-    join_capture_witness, reassigned_join_capture_slot, rebound_capture_slots,
+    adoption_build_is_conditional, capture_adoption_owns_free, capture_store,
+    escaping_record_holds, escaping_record_holds_buffer, free_unless_leaver_holds,
+    free_unless_record_built, join_capture_witness, reassigned_join_capture_slot,
+    rebound_capture_slots,
 };
 use super::free_vars::Delivered;
 use super::tuple_members::{MemberFacts, tuple_owned_elem_frees};
@@ -1166,7 +1167,7 @@ impl Scopes<'_> {
                         }
                         ls.push(Value::Call(
                             data.def_nr("OpFreeRefIfDistinct"),
-                            vec![Value::Var(v), Value::Var(c)],
+                            vec![Value::Var(v), capture_store(function, c, data)],
                         ));
                     } else if let Some((w, pos)) = reassigned_join_capture_slot(
                         data,
