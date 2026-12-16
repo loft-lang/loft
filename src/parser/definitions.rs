@@ -4165,7 +4165,7 @@ impl Parser {
             self.vars.mark_declared_parameters(&self.data, self.context);
             // `@FR-F-Order` — the header sweep declares; the body is read once every header is.
             if self.sweeping_headers() {
-                self.lexer.skip_group();
+                self.skip_body();
                 return self.end_swept_header();
             }
             let errors_before_body = self.lexer.diagnostics().error_count();
