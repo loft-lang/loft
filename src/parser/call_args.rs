@@ -854,10 +854,11 @@ impl Parser {
         def.synthetic() == Some("value_body")
             || def.name.starts_with("n___lambda")
                 && def.hidden_return_buffer_attr().is_some()
-                && matches!(
-                    def.returned().base(),
-                    Type::Reference(..) | Type::Vector(..)
-                )
+                && match def.returned().base() {
+                    Type::Reference(..) => true,
+                    Type::Vector(..) => !crate::parser::vector_value_body_off(),
+                    _ => false,
+                }
     }
 
     /// Is this body's tail a PLACE — a slot, or a field / element / capture read out of one?

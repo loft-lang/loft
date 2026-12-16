@@ -159,6 +159,21 @@ fn live_walk(l: Liveness, node: ir::Node) {
     NdDrop { inner } => live_walk(l, inner),
     NdYield { inner } => live_walk(l, inner),
     NdSpan { inner } => live_walk(l, inner),
+    // A call through a function value reads its arguments as a call does, and a tuple element
+    // read reads its base: the two spellings of a read that name no `NdVar`.  Missed, a store
+    // read only by such a call had no last read and was reclaimed before it.
+    NdCallRef { args } => {
+      for a in args {
+        live_walk(l, a);
+      }
+    },
+    NdTupleGet { var } => {
+      st = get(l.holds, var);
+      if st >= 0 {
+        put(l.last_read, st, s);
+      }
+    },
+    NdTuplePut { inner } => live_walk(l, inner),
     _ => {}
   }
 }

@@ -1562,13 +1562,59 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
   }
 }
 
+// `Parser::value_body`, its VECTOR half: the body a function value of `d` calls when `d`'s
+// vector answer may be one of its parameters' stores.  `scope_variants::fill_value_bodies` gives
+// it a forwarder (`vector_forwarder`) that calls `d` and copies the answer into the call's
+// buffer, so a call through the value answers a store its caller owns (`@FR-O-Opaque`,
+// loft#2922).  `d` itself on the first pass, for a lambda (its own body is its value body), a
+// closure, a place return, a `&` parameter, and under `LOFT_NO_VALUE_BODY=1` or
+// `LOFT_NO_VECTOR_VALUE_BODY=1`.
+pub fn value_body(e: el::El, d: integer) -> integer {
+  def = el::def(e, d);
+  if e.first_pass || own::vector_value_body_off() || env_variable("LOFT_NO_VALUE_BODY") != null {
+    return d;
+  }
+  ret = def.returned[0] ?? ir::TyVoid;
+  if !(el_types::base(ret) is TyVector) || ir_vr_shape::hidden_return_buffer_attr(def) < 0 {
+    return d;
+  }
+  borrows = false;
+  for x in el_types::deps(ret) {
+    if x >= 0 && x < len(def.attributes) && !def.attributes[x]!.hidden {
+      borrows = true;
+    }
+  }
+  if !borrows || def.name.starts_with("n___lambda") || def.closure_record != el::NONE || def.returned_ref {
+    return d;
+  }
+  for a in def.attributes {
+    if el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar {
+      return d;
+    }
+  }
+  nm = "__vb_{def.name}";
+  known = el::def_nr(e, nm);
+  if known >= 0 {
+    return known;
+  }
+  t = el::add_def(e, nm, def.position, el::DT_FUNCTION);
+  e.b.data.definitions[t] = e.b.data.definitions[d]!;
+  e.b.data.definitions[t].name = nm;
+  e.b.data.definitions[t].variables.name = nm;
+  e.b.data.definitions[t].parent = el::NONE;
+  e.b.data.definitions[t].pub_visible = false;
+  e.b.data.definitions[t].synthetic = "value_body";
+  t
+}
+
 // `answers_its_buffer`: a lambda answering a record into its return buffer answers a copy of
 // each parameter it hands back (`scope_variants::fill_value_bodies`), so the caller owns it.
 fn answers_its_buffer(def: ir::Definition) -> boolean {
   if env_variable("LOFT_NO_VALUE_BODY") != null || !def.name.starts_with("n___lambda") {
     return false;
   }
-  ir_vr_shape::hidden_return_buffer_attr(def) >= 0 && el_types::base(def.returned[0] ?? ir::TyVoid) is TyReference
+  rb = el_types::base(def.returned[0] ?? ir::TyVoid);
+  ir_vr_shape::hidden_return_buffer_attr(def) >= 0 && (rb is TyReference || rb is TyVector && !own::vector_value_body_off())
 }
 
 // `tail_is_a_place || tail_joins_with_a_place`: the body's tail is a variable or a projection
