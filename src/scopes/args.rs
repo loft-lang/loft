@@ -1339,13 +1339,16 @@ impl Scopes<'_> {
                 .iter()
                 .enumerate()
                 .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
-            let names = Self::names_of_text(x, function);
+            // The names are asked for last: most operands are no text taken by value, and the
+            // answer for one is a fresh vector.
             if !by_value
                 || !text_var
-                || !(linked_before
-                    || ls[j + 1..]
+                || !(linked_before || {
+                    let names = Self::names_of_text(x, function);
+                    ls[j + 1..]
                         .iter()
-                        .any(|later| names.iter().any(|&n| writes_var(later, n, data))))
+                        .any(|later| names.iter().any(|&n| writes_var(later, n, data)))
+                })
             {
                 continue;
             }
