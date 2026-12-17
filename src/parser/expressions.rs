@@ -9546,17 +9546,31 @@ use a separate collection or add after the loop"
             let clear = self.keyed_group_clear(to, kt, &lhs_parent_tp);
             if builds_into_dest {
                 // The construction is one opaque block: put the clear in front of it rather
-                // than inside it, or the clear erases what the block has just built.
+                // than at its end, or the clear erases what the block has just built.  A
+                // literal that stages its reads of the destination (`build_snapshot_len`) takes
+                // the clear right after them, ahead of its first element (P17-D10).
+                if let Value::Block(bl) = code
+                    && snapshot_len > 0
+                    && snapshot_len <= bl.operators.len()
+                {
+                    for (i, op) in clear.into_iter().enumerate() {
+                        bl.operators.insert(snapshot_len + i, op);
+                    }
+                    return Type::Void;
+                }
                 let mut ops = clear;
                 ops.push(code.clone());
                 *code = Value::Insert(ops);
                 return Type::Void;
             }
-            // A literal: run the clear FIRST, so the element-construction ops that follow
-            // build into an empty collection instead of appending to the old one.
+            // A literal: run the clear before the element-construction ops, so they build into
+            // an empty collection instead of appending to the old one — after the literal's
+            // staged reads of the destination (`build_snapshot_len`), which `(E-Asgn)` reduces
+            // before the write (P17-D10).
             if let Value::Insert(ls) = code {
+                let at = snapshot_len.min(ls.len());
                 for (i, op) in clear.into_iter().enumerate() {
-                    ls.insert(i, op);
+                    ls.insert(at + i, op);
                 }
             } else {
                 // `= null`: the clear, and then — for a nullable field — the ABSENT mark in its
