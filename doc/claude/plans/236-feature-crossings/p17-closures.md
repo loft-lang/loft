@@ -448,6 +448,22 @@ when a closure only reads them, so nothing but the writers and the outer name ev
 the cell.  A tuple with a text member and a fn value holding a closure record make the
 cell own what its value owns.
 
+**Stage 1, the fn value — what it needs beyond the tuple.**  Probed the same way
+(`LOFT_PROTO_FN_CELL`, removed): 2 of 9.  A call `x()` resolves a fn LOCAL
+(`try_fn_ref_call`) and finds a cell — "Unknown function x"; it has to call the cell's
+`value` as `h.f()` calls a field.  `x = nx(x)` writes a call's answer into a fn field,
+which `emit_fn_ref_field_write` refuses.  And a cell a program also stores a capturing
+closure in becomes a field that can hold one, which `(L-FieldCall)` then forbids to pass
+on — where the plain local may be passed today.  So the fn cell holds plain functions;
+a capturing closure written into a name another closure writes has no cell yet.
+
+**Stage 1, the generic `T` (`t09`).**  An instance substitutes types into the template's
+IR, lambdas included (`instantiate_template_lambda`); whether a capture takes a cell is
+decided while the TEMPLATE is parsed, where `x` is the type variable (`Reference` of
+`T`'s def), so no instance boxes it.  Either the template boxes a written capture of a
+type variable in a cell generic over `T`, substituted with the rest, or each instance
+rewrites its substituted IR to the cell form.
+
 **Stage 2 waits on a fork.**  A struct binding copies (`y = x; x.a = 50` leaves `y.a`), so
 for the outer function a cell overwritten in place cannot be told from a rebind.  But a
 closure that only READS a record shares it (`(L-CapHeap)`), and the ruling says it keeps
