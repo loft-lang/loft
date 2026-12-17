@@ -570,6 +570,55 @@ pub fn guard_source(vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> ir::T
   }
 }
 
+// `Parser::is_numeric_widening` (`@FR-C-Num`): the widenings the conversion table makes
+// implicit — an integer or a `single` into a `float`, an integer into a `single` — asked of the
+// BASE types, so a nullable side takes the same answer.
+pub fn numeric_widening(from: ir::TypeT, to: ir::TypeT) -> boolean {
+  match el_types::base(from) {
+    TyInteger { spec: _ } => match el_types::base(to) { TyFloat => true, TySingle => true, _ => false },
+    TySingle => el_types::base(to) is TyFloat,
+    _ => false
+  }
+}
+
+// `Parser::changes_representation`: converting `from` to `to` changes the value's
+// representation — a numeric widening at the top or inside a tuple member (`@FR-C-Tuple`); a
+// tuple in its stored spelling (`__tuple<…>`) is asked by its members as the stack one is.
+pub fn changes_representation(e: el::El, from: ir::TypeT, to: ir::TypeT) -> boolean {
+  a = representation_members(e, from);
+  b = representation_members(e, to);
+  if a != null && b != null {
+    if len(a!) != len(b!) {
+      return false;
+    }
+    for x in a! {
+      if changes_representation(e, x, b![x#index] ?? ir::TyVoid) {
+        return true;
+      }
+    }
+    return false;
+  }
+  numeric_widening(from, to)
+}
+
+fn representation_members(e: el::El, t: ir::TypeT) -> vector<ir::TypeT>? {
+  match el_types::base(t) {
+    TyTuple { elems } => elems,
+    TyReference { n } => if n >= 0 && el::def(e, n).name.starts_with("__tuple<") { [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] } else { null },
+    _ => null
+  }
+}
+
+// `parse_assign`'s seam before `change_var` (`@FR-C-Num`): a numeric widening into a variable
+// is the implicit conversion it is into an argument, a field, an element or a return — the
+// converted value, or null where the write changes no representation or has no conversion.
+pub fn variable_widening(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, target: ir::TypeT) -> ir::Node? {
+  if !changes_representation(e, src, target) {
+    return null;
+  }
+  convert(e, vars, code, src, target, false)
+}
+
 // `Parser::convert` (`@FR-T-Sub`: a value of one type accepted where another is expected): the
 // conversion (`convert_value`), then the range guard of a store into a
 // slot that declares one — a `??` in the value is guarded inside instead.

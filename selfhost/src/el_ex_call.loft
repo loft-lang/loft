@@ -637,7 +637,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   for v in tv.variables {
     orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
     t0 = el_ex_generic::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
-    t = el_types::close_open(e, t0, vbinds);
+    t = el_ex_generic::wrapper_element_plain(e, el_types::close_open(e, t0, vbinds));
     if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
       t = el_types::with_deps(t, orig_deps);
     }

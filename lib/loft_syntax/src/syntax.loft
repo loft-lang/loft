@@ -960,6 +960,8 @@ fn alias_size(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     ["size", LParen, Int { v }, RParen] => add(p, SInt { at: at, v: v, zero: false }),
+    // (Above `i32::MAX` the width lexes as a long; it is still the width the author wrote.)
+    ["size", LParen, Long { v }, RParen] => add(p, SInt { at: at, v: v, zero: false }),
     _ => null
   }
 }
@@ -1997,6 +1999,8 @@ fn member_step(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [Dot, Int { v }] => add(p, STupleGet { at: at, e: null, index: v }),
+    // (An index above `i32::MAX` lexes as a long; it is read, and refused as out of range.)
+    [Dot, Long { v }] => add(p, STupleGet { at: at, e: null, index: v }),
     [Dot, Ident { name }, a: call_args] => add(p, SMember { at: at, e: null, name: name, args: items(p, a), call: true }),
     [Dot, Ident { name }] => add(p, SMember { at: at, e: null, name: name, args: [], call: false }),
     [Quest] => add(p, SPostfix { at: at, op: "?", e: null }),

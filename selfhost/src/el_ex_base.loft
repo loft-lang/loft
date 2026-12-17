@@ -4338,6 +4338,12 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   if len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 && diagnostics::error_count(e.diags) > 0 {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `parse_operators`' nullable vector arm: `a + b` over a `vector<T>?` has no defined result
+  // for a null operand, so it is refused with the discharge that works.
+  if written == "+" && len(types) == 2 && (types[0]! is TyOptional) && el_types::base(types[0]!) is TyVector {
+    el::diag_error(e, -1, "cannot concatenate a nullable `{el_convert::source_type_name(e, types[0]!)}` — discharge the `?` first (`(a ?? []) + (b ?? [])`), since a null operand has no defined result for a vector");
+    return ex(ir::NdNull, types[0]!);
+  }
   if len(types) == 2 || len(types) == 1 {
     // `a > b` and `a >= b` are resolved as `b < a` and `b <= a`: the refusal names the
     // operands in the order the author wrote them.
