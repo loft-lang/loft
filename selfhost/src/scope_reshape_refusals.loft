@@ -375,6 +375,43 @@ fn arg_element_depth(b: ir::Bundle, arg: ir::Node) -> opt_vr_disturb::Place {
   found
 }
 
+// `names_a_keyed_element`: does `arg` name an element of a keyed collection (a `hash`, an
+// `index`, a `sorted`) — its element read, below any field steps, a lookup by key
+// (`OpGetRecord`)?  The answer chooses the cure's words (the key), never whether the call is
+// refused.
+fn names_a_keyed_element(b: ir::Bundle, arg: ir::Node) -> boolean {
+  t = target_var(b, arg);
+  if t < 0 {
+    return keyed_read(b, arg);
+  }
+  found = false;
+  la = sets_of(arg);
+  for x in la.vars {
+    if x == t {
+      found = keyed_read(b, la.rhs[x#index]!);
+    }
+  }
+  found
+}
+
+// An element read by key, under any field steps.
+fn keyed_read(b: ir::Bundle, v: ir::Node) -> boolean {
+  n = scope_fn::unspan(tail(v));
+  for _ in 0..64 {
+    match n {
+      NdCall { def_nr: d, args: a } => {
+        if op_name(b, d) == "OpGetField" && len(a) > 0 {
+          n = scope_fn::unspan(tail(a[0]!));
+        } else {
+          return op_name(b, d) == "OpGetRecord";
+        }
+      },
+      _ => return false
+    }
+  }
+  false
+}
+
 // A text handed as a place in a store.
 fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
   match scope_fn::unspan(arg) {
@@ -467,8 +504,9 @@ fn fn_value_target(cx: Ctx, fv: integer) -> integer {
 // (`heap_def_nr` peels `τ?`, `@FR-N-Shape`), and an argument naming exactly the record a whole
 // write lands in — a slot link's record handed beside the link (@C185) — reads the new value and
 // is spared.
+// `called` gains `[line, callee]` for each call refused with a known callee.
 #long "inherited"
-fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<ReshapeRefusal>) {
+fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, via: integer, out: vector<ReshapeRefusal>, called: &vector<integer>) {
   b = cx.b;
   f = cx.f;
   known = callee >= 0 && callee < len(b.data.definitions);
@@ -598,7 +636,10 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
         continue;
       }
       reported += [k * 65536 + j];
-      out += [ReshapeRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque, cleared) }];
+      if known {
+        called += [line, callee];
+      }
+      out += [ReshapeRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque, cleared, arg) }];
     }
   }
 }
@@ -626,7 +667,7 @@ fn param_dead(cx: Ctx, callee: integer, k: integer, j: integer, fld: integer) ->
   c >= 0 && scope_view_walk::param_dead(cx.b, cv!.code, cv!.vars, cx.dmap, j, c, fld)
 }
 
-fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>, cleared: vector<integer>) -> text {
+fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>, cleared: vector<integer>, arg: ir::Node) -> text {
   cname = scope_fn::name(cx.f, pv);
   captured = k >= opt_vr_fnvalue::CAPTURE;
   // The callee as the call names it, and its parameters as the reason names them.
@@ -671,23 +712,29 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
     "{fname} writes null into a slot of {cparam}, which frees the record that slot held while {vparam} still references it, so {vparam} would read a freed record. Pass a value that does not live inside `{cname}` instead"
   } else if pl.cause == opt_vr_disturb::OVERWRITTEN {
     "{fname} gives a part of {cparam} a whole new value, which releases what the old value owned while {vparam} still references part of it, so {vparam} would name a released record. Pass a value that does not live inside `{cname}` instead"
-  } else if pl.cause == opt_vr_disturb::GROWN {
-    "{fname} grows {cparam}, and a container that outgrows its allocation moves every element while {vparam} still references one, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the growth"
   } else {
-    "{fname} removes from {cparam}, which renumbers the remaining elements while {vparam} still references one, so a write through {vparam} would be lost. Pass the INDEX instead and read the element again after the removal"
+    // A keyed element is named again by its key, not a position.
+    keyed = names_a_keyed_element(cx.b, arg);
+    grown = pl.cause == opt_vr_disturb::GROWN;
+    does = if grown { "grows" } else { "removes from" };
+    why = if grown { "and a container that outgrows its allocation moves every element" } else if keyed { "which frees the record its key names" } else { "which renumbers the remaining elements" };
+    after = if grown { "growth" } else { "removal" };
+    by = if keyed { "KEY" } else { "INDEX" };
+    again = if keyed { "look the element up again" } else { "read the element again" };
+    "{fname} {does} {cparam}, {why} while {vparam} still references one, so a write through {vparam} would be lost. Pass the {by} instead and {again} after the {after}"
   };
   "{head} — {reason}"
 }
 
 // Every node with the source line in effect for it:
 // a block, loop or list re-reads it per statement from its `Line` markers.
-fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<ReshapeRefusal>) {
+fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<ReshapeRefusal>, called: &vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdCall { def_nr, args } => check_call(cx, def_nr, args, line, -1, out),
+    NdCall { def_nr, args } => check_call(cx, def_nr, args, line, -1, out, called),
     NdCallRef { var, args } => {
       if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
-        check_call(cx, fn_value_target(cx, var), args, line, var, out);
+        check_call(cx, fn_value_target(cx, var), args, line, var, out, called);
       }
     },
     _ => {}
@@ -698,7 +745,7 @@ fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<ReshapeRefusal>) 
     NdInsert { items } => items,
     _ => {
       for c in scope_fn::children(u) {
-        walk_lined(cx, c, line, out);
+        walk_lined(cx, c, line, out, called);
       }
       return;
     }
@@ -709,7 +756,7 @@ fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<ReshapeRefusal>) 
       NdLine { n: l } => { cur = l; },
       _ => {}
     }
-    walk_lined(cx, s, cur, out);
+    walk_lined(cx, s, cur, out, called);
   }
 }
 
@@ -799,8 +846,10 @@ fn no_collection(b: ir::Bundle, t: ir::TypeT, seen: vector<integer>) -> boolean 
 // droppable is refused because the copy it would be given is a second structure holding one
 // resource (`@FR-H-Lease`), so its cure is to read the value where it lives — never the `&`
 // cure's "bind without `&` to work on a copy", the copy `@FR-H-Copy-Refuse` rejects.
+// `temps` gains `[place in out, line, callee]` for each report of a compiler temporary handed
+// to a callee: the call-site check may refuse that call for the argument the author wrote.
 #long "inherited"
-fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>) {
+fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>, temps: &vector<integer>) {
   b = cx.b;
   f = cx.f;
   ends = scope_view_walk::view_ends(b, cx.body, f, cx.dmap, cx.defs, line, false);
@@ -901,6 +950,9 @@ fn view_refusals(cx: Ctx, line: integer, out: vector<ReshapeRefusal>) {
     } else {
       "cannot {what} while `{nm}` references a place inside it — {why}. Move it after the last use of `{nm}`, {cure}"
     };
+    if d.via >= 0 && d.via < len(b.data.definitions) && scope_fn::is_compiler_generated(f, view) {
+      temps += [len(out), d.line, d.via];
+    }
     out += [ReshapeRefusal { file: cx.file, line: d.line, message: message }];
   }
 }
@@ -923,9 +975,22 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
     code = def.code[0]!;
     defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
     cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs };
-    mine: vector<ReshapeRefusal> = [];
-    view_refusals(cx, def.position.line, mine);
-    walk_lined(cx, code, def.position.line, mine);
+    all: vector<ReshapeRefusal> = [];
+    temps: vector<integer> = [];
+    called: vector<integer> = [];
+    view_refusals(cx, def.position.line, all, temps);
+    walk_lined(cx, code, def.position.line, all, called);
+    // Producer (1)'s report of a compiler temporary is dropped where producer (2) refuses the
+    // same call on the same line, for the argument the author wrote.
+    dropped: vector<integer> = [];
+    for t in 0..len(temps) / 3 {
+      for c in 0..len(called) / 2 {
+        if called[c * 2]! == temps[t * 3 + 1]! && called[c * 2 + 1]! == temps[t * 3 + 2]! {
+          dropped += [temps[t * 3]!];
+        }
+      }
+    }
+    mine: vector<ReshapeRefusal> = [for r in all if !dropped.contains(r#index) { r }];
     // Sorted by line, then message; a repeat dropped.
     for i in 1..len(mine) {
       j = i;
