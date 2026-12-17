@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent): a keyed collection given a new value whole.
 //
 // A keyed collection given a new value whole: from a call answering one, from a join of arms
 // (an `if`, a `??`), or through a `&` link.  Each copies into the local's own store with
