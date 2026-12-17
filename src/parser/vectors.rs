@@ -11677,10 +11677,7 @@ fn walk_for_mutations(
             walk_for_mutations(step, captured_names, closure_param, variables, data, out);
             walk_for_mutations(body, captured_names, closure_param, variables, data, out);
         }
-        Value::Return(expr)
-        | Value::Drop(expr)
-        | Value::Yield(expr)
-        | Value::TuplePut(_, _, expr) => {
+        Value::Return(expr) | Value::Drop(expr) | Value::Yield(expr) => {
             walk_for_mutations(expr, captured_names, closure_param, variables, data, out);
         }
         _ => {}
