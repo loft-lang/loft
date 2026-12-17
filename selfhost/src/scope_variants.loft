@@ -1918,7 +1918,7 @@ pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
     if b.data.definitions[t]!.synthetic != VALUE_BODY || !name.starts_with(VALUE_BODY_PREFIX) {
       continue;
     }
-    of = scope_fn::def_nr(b, name[len(VALUE_BODY_PREFIX)..]);
+    of = scope_fn::def_nr(b, name[size(VALUE_BODY_PREFIX)..]);
     if answers_a_vector(b, of) && !own::vector_value_body_off() {
       refill_twin(b, of, t, VALUE_BODY);
       vector_forwarder(b, t, of);

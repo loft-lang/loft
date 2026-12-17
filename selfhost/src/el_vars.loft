@@ -325,6 +325,8 @@ pub struct Vars {
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
+  // The locals holding a count of a text's characters (`el_length::track_char_count`)
+  pub char_count_locals: vector<integer> = [],
   // Set when an index read was trusted through a length local (`Parser::length_local_read`)
   pub len_read: boolean = false,
   // The syntax node of the body being elaborated
@@ -1639,6 +1641,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
+  v.char_count_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
   v.sign_vars = [];

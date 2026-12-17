@@ -2634,7 +2634,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return pc!;
   }
   if op != "=" {
-    return el_ex_place::compound(e, vars, op, target, rhs!);
+    return el_ex_place::compound_counted(e, vars, op, target, rhs!);
   }
   match e.p.nodes[target] {
     SName { name, member } => {
@@ -3730,6 +3730,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), sunk!] }, ir::TyVoid);
     }
   }
+  el_length::track_char_count(e, vars, v, x.code, "=");
   // `length_locals`: a local given a vector's length, remembered with that vector.
   match el_ir::unspan(x.code) {
     NdCall { def_nr, args } => {

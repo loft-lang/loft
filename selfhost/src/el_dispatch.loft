@@ -1587,7 +1587,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       }
       // @PLN25 E2 — a synth `__nullable<S>` satisfies through `S`'s methods.
       if found < 0 && cdef.name.starts_with("__nullable<") && cdef.name.ends_with(">") {
-        s = el::def_nr(e, cdef.name[11..len(cdef.name) - 1]);
+        s = el::def_nr(e, cdef.name[11..size(cdef.name) - 1]);
         if s >= 0 {
           found = el_ex_member::find_fn(e, method, el::def(e, s).returned[0] ?? ir::TyVoid);
         }

@@ -1327,7 +1327,7 @@ fn as_tested(place: text) -> text {
   #decreases len(d)
   while d != "" && d != "/" {
     parent = dir_of(d);
-    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[len(parent) + 1..] };
+    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[size(parent) + 1..] };
     if last == "tests" {
       return if parent == "/" { "/src" } else if parent == "" { "src" } else { "{parent}/src" };
     }
@@ -1441,7 +1441,7 @@ pub fn exported_names(el: El, lib: integer) -> vector<DefName> {
   r: vector<DefName> = [];
   for n in el.names {
     if n.key.starts_with(prefix) {
-      name = n.key[len(prefix)..];
+      name = n.key[size(prefix)..];
       if passes_on(el, n.nr) && !is_private_import(el, lib, name, n.nr) {
         r += [DefName { key: name, nr: n.nr }];
       }
@@ -1504,7 +1504,7 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
     prefix = "{lib}\t";
     for n in el.names {
       if n.key.starts_with(prefix) {
-        name = n.key[len(prefix)..];
+        name = n.key[size(prefix)..];
         if shared_with(el, lib, name, n.nr, into) {
           r += [DefName { key: name, nr: n.nr }];
         }
@@ -1614,7 +1614,7 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     prefix = "{lib}\t";
     for n in el.names {
       if n.key.starts_with(prefix) {
-        k = n.key[len(prefix)..];
+        k = n.key[size(prefix)..];
         if method_name_of_key(k) == name && !is_private_import(el, lib, k, n.nr) && (def(el, n.nr).pub_visible || shared_with(el, lib, k, n.nr, into)) {
           methods += [DefName { key: k, nr: n.nr }];
         }
@@ -2095,12 +2095,12 @@ fn beneath(file: text, dir: text) -> text {
   dd = dir;
   #decreases len(dd)
   while dd.ends_with("/") {
-    dd = dd[..len(dd) - 1];
+    dd = dd[..size(dd) - 1];
   }
   if dd == "" || !file.starts_with("{dd}/") {
     return "";
   }
-  file[len(dd) + 1..]
+  file[size(dd) + 1..]
 }
 
 // `@FR-G-Iface` (`Data::expand_interface_bounds`): transitive superinterface closure, sub-first.

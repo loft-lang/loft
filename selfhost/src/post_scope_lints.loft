@@ -1915,7 +1915,7 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     candidates = ["n_{succ}"];
     if binds::split_key_kind(def.name) == binds::KEY_METHOD {
       rest = binds::split_key_rest(def.name);
-      candidates += ["{def.name[0..len(def.name) - len(rest)]}{succ}"];
+      candidates += ["{def.name[0..size(def.name) - size(rest)]}{succ}"];
     }
     y = -1;
     for c in candidates {

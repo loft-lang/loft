@@ -531,7 +531,7 @@ fn worker_def(e: el::El, worker: integer, elem: ir::TypeT) -> integer {
             tname = match el_types::base(elem) {
               TyEnum { n: ed } => {
                 enm = el::def(e, ed).name;
-                if starts_with(enm, "__nullable<") && ends_with(enm, ">") { enm[len("__nullable<")..len(enm) - 1] } else { enm }
+                if starts_with(enm, "__nullable<") && ends_with(enm, ">") { enm[size("__nullable<")..size(enm) - 1] } else { enm }
               },
               TyReference { n: rd } => el::def(e, rd).name,
               _ => ""

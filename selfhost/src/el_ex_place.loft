@@ -2883,6 +2883,17 @@ pub fn promotes_text_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolea
 }
 
 #long "inherited"
+// `compound`, keeping `char_count_locals`: a local a compound step gives a character count
+// (`i += len(pat)`) holds one after it.
+pub fn compound_counted(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
+  r = compound(e, vars, op, target, rhs);
+  match el_ir::unspan(r.code) {
+    NdSet { var: cv, inner: ci } => el_length::track_char_count(e, vars, cv, ci, op),
+    _ => {}
+  }
+  r
+}
+
 pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer, var_override: integer = -1) -> Ex {
   v = var_override;
   if v < 0 {
@@ -3453,7 +3464,7 @@ fn is_keyed_field_in_defs(e: el::El, d_nr: integer, fname: text) -> boolean {
       if dnm.starts_with(head) {
         rb = dnm.find("]");
         if rb != null && rb! > len(head) {
-          keys = dnm[len(head)..rb!];
+          keys = dnm[size(head)..rb!];
           for kp in keys.split(',') {
             kt = kp.trim();
             kn = if kt.starts_with("-") { kt[1..].trim() } else { kt };

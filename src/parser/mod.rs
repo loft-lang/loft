@@ -559,6 +559,11 @@ pub struct Parser {
     /// assignment to the local DROPS its entry, so an unclear binding yields a miss
     /// rather than a false warning.  Cleared per function.
     pub(crate) len_bound_locals: HashMap<u16, crate::parser::operators::VecKey>,
+    /// The locals that hold a count of a text's characters: assigned from a
+    /// `len(text)` or a sum with one (`n = len(p)`, `i += len(pat)`).  A text bound read
+    /// from one lands short on multi-byte text (`counts_text_chars`).  Another plain
+    /// assignment drops the local.  Cleared per function.
+    pub(crate) char_count_locals: HashSet<u16>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -2653,6 +2658,7 @@ impl Parser {
             param_locks: HashMap::new(),
             sandbox_param_overrides: HashMap::new(),
             len_bound_locals: HashMap::new(),
+            char_count_locals: HashSet::new(),
             pending_param_locks: Vec::new(),
             pending_param_facts: Vec::new(),
             type_fact: crate::data::AliasFact::Plain,

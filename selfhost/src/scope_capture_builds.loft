@@ -278,7 +278,7 @@ fn reference_def(f: ir::Function, w: integer) -> integer {
 pub fn capture_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer) -> text {
   nm = frame_local_name(b, f, record, a);
   if nm.ends_with("__clos") {
-    base = nm[0..len(nm) - 6];
+    base = nm[0..size(nm) - 6];
     if capture_slot(b, f, record, base) >= 0 {
       return base;
     }
@@ -354,7 +354,7 @@ fn frame_local_name(b: ir::Bundle, f: ir::Function, record: integer, a: integer)
 pub fn owner_slot_capture(b: ir::Bundle, record: integer, a: integer) -> text {
   nm = b.data.definitions[record]!.attributes[a]!.name;
   if nm.ends_with("__own") {
-    base = nm[0..len(nm) - 5];
+    base = nm[0..size(nm) - 5];
     if attr(b, record, base) >= 0 {
       return base;
     }
@@ -1869,7 +1869,7 @@ fn captures_of_displaced_records(f: ir::Function, code: ir::Node, set_dbref: int
     nm = scope_fn::name(f, t);
     #decreases len(nm)
     while nm.starts_with("_") {
-      nm = nm[1..len(nm)];
+      nm = nm[1..size(nm)];
     }
     if nm.starts_with("oldrec") {
       r = reference_def(f, t);

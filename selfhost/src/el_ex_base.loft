@@ -1888,7 +1888,7 @@ fn parse_iface_default_parts(name: text) -> vector<text> {
   if !name.starts_with("n___iface_dflt_") {
     return [];
   }
-  rest = name[15..len(name)];
+  rest = name[15..size(name)];
   digits = 0;
   #decreases len(rest) - digits
   while digits < len(rest) && "{rest[digits]}" >= "0" && "{rest[digits]}" <= "9" {
@@ -1902,7 +1902,7 @@ fn parse_iface_default_parts(name: text) -> vector<text> {
     return [];
   }
   iface_name = rest[digits..digits + ilen];
-  after = rest[digits + ilen + 1..len(rest)];
+  after = rest[digits + ilen + 1..size(rest)];
   us = -1;
   i = 0;
   #decreases len(after) - i
@@ -1916,7 +1916,7 @@ fn parse_iface_default_parts(name: text) -> vector<text> {
   if us <= 0 || us + 1 >= len(after) {
     return [];
   }
-  [iface_name, after[0..us], after[us + 1..len(after)]]
+  [iface_name, after[0..us], after[us + 1..size(after)]]
 }
 
 pub fn iface_default_iface(name: text) -> text {
@@ -1955,7 +1955,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
   if hash_at < 0 {
     return -1;
   }
-  tail = cdef.name[hash_at + 1..len(cdef.name)];
+  tail = cdef.name[hash_at + 1..size(cdef.name)];
   us = -1;
   ui = 0;
   #decreases len(tail) - ui
@@ -1973,7 +1973,7 @@ pub fn interface_default_fn(e: el::El, child_nr: integer) -> integer {
   if arity < 0 {
     return -1;
   }
-  method = tail[us + 1..len(tail)];
+  method = tail[us + 1..size(tail)];
   key = el::made_key(iface_default_fn_name(el::def(e, iface_nr).name, arity, method), true);
   src = el::def(e, iface_nr).source;
   d = el::source_nr(e, src, key);
@@ -2093,12 +2093,12 @@ fn iface_or_stub_method(name: text) -> text {
     #decreases len(name) - hi
     while hi < len(name) {
       if "{name[hi]}" == "#" {
-        tail = name[hi + 1..len(name)];
+        tail = name[hi + 1..size(name)];
         ui = 0;
         #decreases len(tail) - ui
         while ui < len(tail) {
           if "{tail[ui]}" == "_" {
-            return tail[ui + 1..len(tail)];
+            return tail[ui + 1..size(tail)];
           }
           ui += 1;
         }
@@ -2118,7 +2118,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   fname = iface_or_stub_method(sd.name);
   vis = visible_count(sd);
   form = if sd.operator_form || fname.starts_with("#") {
-    if fname.starts_with("#") { fname[1..len(fname)] } else { fname }
+    if fname.starts_with("#") { fname[1..size(fname)] } else { fname }
   } else if fname == "OpLt" && vis == 2 {
     "compare"
   } else if fname == "OpAdd" && vis == 2 {

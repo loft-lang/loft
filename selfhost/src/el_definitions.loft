@@ -1589,7 +1589,7 @@ fn const_initialiser_cost(e: el::El, val: ir::Node) -> text {
     NdCall { def_nr, args } => {
       df = el::def(e, def_nr);
       if df.def_type == el::DT_FUNCTION && starts_with(df.name, "n_") && (df.source != el::STD_SOURCE || df.purity >= 2) {
-        return "{df.name[2..len(df.name)]}()";
+        return "{df.name[2..size(df.name)]}()";
       }
       for a in args { c = const_initialiser_cost(e, a); if c != "" { return c; } }
       ""
@@ -3642,7 +3642,7 @@ pub fn c_param_count(sig: text) -> integer? {
   if open < 0 || !t.ends_with(")") {
     return null;
   }
-  inner = t[open + 1..len(t) - 1].trim();
+  inner = t[open + 1..size(t) - 1].trim();
   if inner == "" || inner == "void" {
     return 0;
   }

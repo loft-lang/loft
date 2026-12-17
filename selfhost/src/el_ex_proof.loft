@@ -677,7 +677,7 @@ pub fn guard_pairs_negated(e: el::El, test: ir::Node) -> vector<el_vars::Bound> 
 // An operator's name without the `Nullable` of its null-carrying twin (`original_name`'s
 // `strip_suffix("Nullable")`).
 pub fn plain_op(nm: text) -> text {
-  if nm.ends_with("Nullable") { nm[..len(nm) - 8] } else { nm }
+  if nm.ends_with("Nullable") { nm[..size(nm) - 8] } else { nm }
 }
 
 // `unwrap_cond`: a condition without its spans and boolean conversions.

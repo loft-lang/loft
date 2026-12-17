@@ -272,6 +272,13 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
     bf = el_ex_null::node_start(e, b[0]!);
     el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
+    // `@F97`: an end at its own text's `len` keeps that
+    // lint's message; any other bound that counts characters is named by its end.
+    if b#index == 1 && !e.first_pass && same_text_len(e, vars, x.code, y.code) {
+      el::diag_warn(e, "text-slice-char-bound", e.p.nodes[b[0]!].at, "a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text");
+    } else {
+      el_length::warn_char_count_bound(e, vars, e.p.nodes[b[0]!].at, y.code, if b#index == 0 { "a text slice's start" } else { "a text slice's end" });
+    }
     bounds += [if b#index == 1 && inclusive { el::cl(e, "OpAddInt", [y.code, ir::NdInt { n: 1 }]) } else { y.code }];
   }
   code = el::cl(e, "OpGetTextSub", [x.code] + bounds);
@@ -293,6 +300,20 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // A slice borrows what the text it is cut from borrows: a field read's record, a local read
   // the local (unless read first into a bind's destination, `parse_var`'s `into` arm).
   ex(code, ir::TyText { dep: el_types::deps(x.tp) })
+}
+
+// Whether `bound` is `len` of the local `subject`
+// slices, inline or held in a length local (`len_locals`).
+fn same_text_len(e: el::El, vars: el_vars::Vars, subject: ir::Node, bound: ir::Node) -> boolean {
+  sv = match el_ir::unspan(subject) { NdVar { n } => n, _ => -1 };
+  if sv < 0 {
+    return false;
+  }
+  match el_ir::unspan(bound) {
+    NdCall { def_nr, args } => len(args) == 1 && (el::def(e, def_nr).name == "t_4text_len" || el::def(e, def_nr).name == "OpLengthText") && match el_ir::unspan(args[0]) { NdVar { n } => n == sv, _ => false },
+    NdVar { n: bv } => len([for ll in vars.len_locals if ll.var == bv && match el_ir::unspan(ll.vec) { NdVar { n } => n == sv, _ => false } { 1 }]) > 0,
+    _ => false
+  }
 }
 
 // How a sliced subject that is no local is named (`parse_in_range_body`): 1 for a projection of
@@ -1059,6 +1080,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       el::refuse(e, "an index that is not an integer: {type_kind(i.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
     kf = el_ex_null::node_start(e, keys[0]);
     el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);

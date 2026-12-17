@@ -86,7 +86,7 @@ fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
   // (A nullable struct read off its `__nullable<S>` carrier names `S`'s field, `@FR-N-Shape`.)
   if el_ex_base::is_nullable_wrapper(e, nt) {
     cn = match el_types::base(nt) { TyEnum { n: cen } => el::def(e, cen).name, TyReference { n: crn } => el::def(e, crn).name, _ => "" };
-    rd = if len(cn) > 12 { el::def_nr(e, cn[11..len(cn) - 1]) } else { -1 };
+    rd = if len(cn) > 12 { el::def_nr(e, cn[11..size(cn) - 1]) } else { -1 };
   }
   if rd < 0 {
     return null;
@@ -469,7 +469,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   for avn2 in arm_names {
     aq = arm_quals[avn2#index]!;
     if aq.ends_with(".") {
-      aq = aq[..len(aq) - 1];
+      aq = aq[..size(aq) - 1];
       if !e.first_pass {
         el::diag_error(e, e.at, "qualify a variant in `is` with `::` (`{aq}::{avn2}`), or write bare `{avn2}`");
       }

@@ -1368,7 +1368,7 @@ fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt
     nm = leading_name(rest);
     if nm != "" && names_integer_variable(e, vars, nm) {
       f.width = el_ex_name::name_expression(e, vars, nm, "", false).code;
-      rest = rest[len(nm)..];
+      rest = rest[size(nm)..];
     }
   }
   f.spec = rest;
@@ -1414,7 +1414,7 @@ pub fn instance_spec(e: el::El, pf0: Fmt, bound: ir::TypeT) -> Fmt {
       if wd > 0 {
         pf.width = ir::NdInt { n: wd };
       } else if el_ir::unspan(pf.width) is NdVar && leading_name(rest) != "" {
-        rest = rest[len(leading_name(rest))..];
+        rest = rest[size(leading_name(rest))..];
       } else {
         pf.width = ir::NdInt { n: 0 };
       }

@@ -9198,6 +9198,15 @@ use a separate collection or add after the loop"
         } else {
             f_type
         };
+        // A local holding a character count (`n = len(p)`, `i += len(pat)`): a text
+        // bound read from it counts characters.  Another plain assignment ends that.
+        if let Value::Var(lhs) = to.unspan() {
+            if self.counts_text_chars(code) && matches!(op, "=" | "+=" | "-=") {
+                self.char_count_locals.insert(*lhs);
+            } else if op == "=" {
+                self.char_count_locals.remove(lhs);
+            }
+        }
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
         // bound.  Any OTHER assignment to `n` drops the entry: a miss is the right
         // failure for an advisory lint, a false warning is not.

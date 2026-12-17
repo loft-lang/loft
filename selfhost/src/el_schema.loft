@@ -1690,7 +1690,7 @@ fn named_keys(e: el::El, c: integer, name: text) -> vector<ir::KeyField> {
   if open == null {
     return r;
   }
-  inner = name[open! + 1..len(name) - 2];
+  inner = name[open! + 1..size(name) - 2];
   for k in inner.split(',') {
     asc = !starts_with(k, "-");
     f = field_nr(e, key_owner(e, c), if asc { k } else { k[1..] });
@@ -2235,7 +2235,7 @@ fn finish(e: el::El) {
           if linked.contains(content) {
             e.b.types[content].linked = true;
             e.b.types[f.content].parts = [ir::PtOrdered { content: content, keys: if len(keys) > 0 { keys } else { named_keys(e, content, e.b.types[f.content]!.name) } }];
-            e.b.types[f.content].name = "ordered{e.b.types[f.content]!.name[len("sorted")..]}";
+            e.b.types[f.content].name = "ordered{e.b.types[f.content]!.name[size("sorted")..]}";
           }
         },
         _ => {}

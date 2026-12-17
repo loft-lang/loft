@@ -245,7 +245,7 @@ fn compute_vs_copies(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   for v in 0..n {
     lbl = scope_fn::fn_label(f, v);
     if starts_with(lbl, "__vs_src_") {
-      parsed = lbl[9..len(lbl)] as integer ?? -1;
+      parsed = lbl[9..size(lbl)] as integer ?? -1;
       if parsed >= 0 && !out.contains(parsed) {
         out += [parsed];
       }
