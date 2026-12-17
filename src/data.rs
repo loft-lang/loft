@@ -13387,7 +13387,7 @@ impl Data {
             Type::Optional(inner) => format!("{}?", self.tuple_member_key(inner)),
             Type::Rewritten(inner) => self.tuple_member_key(inner),
             Type::RefVar(inner) => format!("&{}", self.tuple_member_key(inner)),
-            Type::Vector(inner, _) if !matches!(inner as &Type, Type::Unknown(_)) => {
+            Type::Vector(inner, _) if !matches!(inner.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", self.tuple_member_key(inner))
             }
             Type::Enum(d, _, _) | Type::Reference(d, _) if !self.is_type_var_placeholder(*d) => {
