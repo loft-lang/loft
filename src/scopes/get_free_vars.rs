@@ -1849,32 +1849,6 @@ pub(super) struct CapturedFnRefs {
     /// Per function-typed local, every record a fn-ref bound to it was built over — empty
     /// when there are no `sets` or the rebound clause is switched off.
     fn_records: super::HashMap<u16, Vec<u16>>,
-    /// Per function-typed local, every function-typed local it was bound to whole
-    /// (`pick = fwd`): a record that captured it may hold that one's closure.
-    fn_sources: super::HashMap<u16, Vec<u16>>,
-}
-
-impl CapturedFnRefs {
-    /// `h`, and every local it was bound to whole, transitively: a record that captured `h`
-    /// holds in its slot the closure `h` held at the build, which a later rebind of `h` leaves
-    /// with the local it came from (`@FR-L-CapKeep`, decided by store identity).
-    fn bound_from(&self, h: u16) -> Vec<u16> {
-        let mut names = vec![h];
-        let mut at = 0;
-        while at < names.len() {
-            for &w in self
-                .fn_sources
-                .get(&names[at])
-                .map_or(&[][..], Vec::as_slice)
-            {
-                if !names.contains(&w) {
-                    names.push(w);
-                }
-            }
-            at += 1;
-        }
-        names
-    }
 }
 
 fn captured_fnref_sets(data: &Data, function: &Function, d_nr: u32) -> CapturedFnRefs {
@@ -1914,27 +1888,7 @@ fn captured_fnref_sets(data: &Data, function: &Function, d_nr: u32) -> CapturedF
             }
         });
     }
-    let mut fn_sources: super::HashMap<u16, Vec<u16>> = super::HashMap::default();
-    if rebound_fix && !sets.is_empty() && crate::keys::alias_holder_stand_down() {
-        data.def(d_nr).code.walk(&mut |n| {
-            if let Value::Set(f, rhs) = n.unspan()
-                && let Value::Var(w) = rhs.unspan()
-                && w != f
-                && matches!(function.tp(*f).base(), Type::Function(..))
-                && matches!(function.tp(*w).base(), Type::Function(..))
-            {
-                let list = fn_sources.entry(*f).or_default();
-                if !list.contains(w) {
-                    list.push(*w);
-                }
-            }
-        });
-    }
-    CapturedFnRefs {
-        sets,
-        fn_records,
-        fn_sources,
-    }
+    CapturedFnRefs { sets, fn_records }
 }
 
 #[expect(
@@ -1966,14 +1920,13 @@ fn captured_record_stand_down(
         if !function.label(big).starts_with("___clos_") {
             continue;
         }
-        let mut candidates: Vec<u16> = Vec::new();
-        for x in found.bound_from(h) {
-            if x < function.count() {
-                candidates.extend(function.tp(x).depend());
-            }
-            candidates.extend(all_fn_records.get(&x).map_or(&[][..], Vec::as_slice));
-        }
-        for r in candidates {
+        let extra = all_fn_records.get(&h).map_or(&[][..], Vec::as_slice);
+        for r in function
+            .tp(h)
+            .depend()
+            .into_iter()
+            .chain(extra.iter().copied())
+        {
             if r != big
                 && r < function.count()
                 && function.label(r).starts_with("___clos_")
@@ -2028,18 +1981,14 @@ fn captured_record_stand_down(
     let mut holder_handovers: Vec<(u16, i32, u16)> = Vec::new();
     if rebound_fix {
         for &(big, off, h) in sets {
-            if !function.label(big).starts_with("___clos_") || h >= function.count() {
-                continue;
-            }
-            for x in found.bound_from(h) {
-                if x < function.count()
-                    && matches!(function.tp(x).base(), Type::Function(..))
-                    && plain_free(ls, x).is_some()
-                    && big_cascades(big, ls)
-                    && !holder_handovers.contains(&(big, off, x))
-                {
-                    holder_handovers.push((big, off, x));
-                }
+            if function.label(big).starts_with("___clos_")
+                && h < function.count()
+                && matches!(function.tp(h).base(), Type::Function(..))
+                && plain_free(ls, h).is_some()
+                && big_cascades(big, ls)
+                && !holder_handovers.contains(&(big, off, h))
+            {
+                holder_handovers.push((big, off, h));
             }
         }
     }
