@@ -1104,11 +1104,11 @@ fn index_columns_of_sql(sql: text) -> vector<IndexColumn> {
     one = part.trim();
     if one == "" { continue }
     desc = one.to_uppercase().ends_with(" DESC");
-    if desc { one = one[0..(len(one) - 5)].trim() }
-    if one.to_uppercase().ends_with(" ASC") { one = one[0..(len(one) - 4)].trim() }
+    if desc { one = one[0..(size(one) - 5)].trim() }
+    if one.to_uppercase().ends_with(" ASC") { one = one[0..(size(one) - 4)].trim() }
     // duckdb quotes a name only when it must; strip either spelling.
     if one.starts_with("\"") && one.ends_with("\"") && len(one) > 1 {
-      one = one[1..(len(one) - 1)];
+      one = one[1..(size(one) - 1)];
     }
     if one != "" { out += [IndexColumn { nm: one, ascending: !desc }] }
   }
