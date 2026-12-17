@@ -1961,7 +1961,7 @@ impl Parser {
             // `closure_attr_type`, so a struct-enum, shared as a struct is, is asked too.  A `&`
             // parameter is excluded before it: that function asks it of its pointee.
             if matches!(tp.base(), Type::RefVar(_))
-                || !matches!(self.closure_attr_type(&tp), Type::Reference(_, d) if !d.is_empty())
+                || !matches!(self.closure_attr_type(&tp).base(), Type::Reference(_, d) if !d.is_empty())
             {
                 continue;
             }
@@ -11091,6 +11091,9 @@ fn cell_stem(tp: &Type, data: &crate::data::Data) -> Option<String> {
         // P17-R1 stage 1 — a stack value a closure writes is a cell as a scalar is; the cell's
         // `value` is read and written as an ordinary field.
         Type::Tuple(_) if stack_kind_cells() => Some(format!("tuple_{}", stem_of(data, tp))),
+        // `@FR-N-Shape` — a nullable value type (`cell_value_type` keeps the wrapper) gets no
+        // cell of its own: its stem would name the non-null cell's storage.
+        Type::Optional(_) => None,
         _ => None,
     }
 }
@@ -11617,7 +11620,7 @@ fn walk_for_mutations(
                 data.def(*d)
                     .attributes()
                     .iter()
-                    .map(|a| matches!(a.typedef, Type::RefVar(_)))
+                    .map(|a| matches!(a.typedef.base(), Type::RefVar(_)))
                     .collect()
             } else {
                 Vec::new()

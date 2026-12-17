@@ -579,7 +579,7 @@ impl Parser {
             if report
                 && matches!(tp.base(), Type::RefVar(_))
                 && let Value::Var(v) = actual_code.unspan()
-                && matches!(self.vars.tp(*v), Type::RefVar(_))
+                && matches!(self.vars.tp(*v).base(), Type::RefVar(_))
             {
                 let v = *v;
                 self.end_proofs_of(v);

@@ -2614,7 +2614,7 @@ impl Function {
         }
         if (v as usize) < self.variables.len()
             && self.is_argument(v)
-            && let Type::RefVar(inner) = self.tp(v)
+            && let Type::RefVar(inner) = self.tp(v).base()
         {
             let place = |t: &Type| match t.base() {
                 Type::Reference(d, _) | Type::Enum(d, _, _) => {
@@ -2627,7 +2627,7 @@ impl Function {
                 if p != v
                     && self.is_argument(p)
                     && !out.contains(&p)
-                    && matches!(self.tp(p), Type::RefVar(t) if place(t) == mine)
+                    && matches!(self.tp(p).base(), Type::RefVar(t) if place(t) == mine)
                 {
                     out.push(p);
                 }

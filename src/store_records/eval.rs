@@ -179,7 +179,7 @@ impl Run<'_> {
             if a == usize::MAX {
                 continue;
             }
-            let held_as_pointer = matches!(self.data.attr_type(*rec, a), crate::data::Type::Reference(_, deps) if !deps.is_empty());
+            let held_as_pointer = matches!(self.data.attr_type(*rec, a).base(), crate::data::Type::Reference(_, deps) if !deps.is_empty());
             if !held_as_pointer {
                 found.push(name);
             }
