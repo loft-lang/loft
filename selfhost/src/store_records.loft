@@ -1032,6 +1032,7 @@ fn run_fn(
     dropped: [],
     dropped_unless: [],
     dropped_must: [],
+    placeholders: [],
     lease_copied: [],
     tagged: [],
     rel: [],

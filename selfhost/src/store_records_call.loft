@@ -315,6 +315,9 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
         return;
       }
     }
+    if iset_has(st.placeholders, sk) {
+      return;
+    }
   }
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
 }
@@ -877,6 +880,10 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           }
         }
         nk = fresh_store(st, site);
+        fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+        if x >= 0 && x < len(fvars) && fvars[x]!.caller_hidden_buf && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+          st.placeholders = iset_add(st.placeholders, nk);
+        }
         corr = iset_add(corr, nk);
         Val { pts: pts_add(kept2, pt_store(nk)), corr: corr }
       };
@@ -1261,6 +1268,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.dropped = joined.dropped;
                 s.dropped_unless = joined.dropped_unless;
                 s.dropped_must = joined.dropped_must;
+                s.placeholders = joined.placeholders;
                 s.lease_copied = joined.lease_copied;
                 s.tagged = joined.tagged;
                 s.rel = joined.rel;
@@ -1962,6 +1970,21 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
+  // A buffer's store stays a placeholder only through a callee that answers a store of its own;
+  // one that may answer the buffer, or answers what is not followed, fills it.
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  for a in args {
+    match binds::unspan_node(a) {
+      NdVar { n: bv } => if bv >= 0 && bv < len(fvars) && starts_with(fvars[bv]!.name, "__ref_") {
+        for k in stores_of(state_pts(s, bv)) {
+          if sum.kind != SUM_FRESH || pts_has(val.pts, pt_store(k)) {
+            s.placeholders = iset_rem(s.placeholders, k);
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }

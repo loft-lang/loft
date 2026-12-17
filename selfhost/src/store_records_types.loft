@@ -768,6 +768,11 @@ pub struct State {
   pub dropped: vector<integer>,
   pub dropped_unless: vector<integer>,
   pub dropped_must: vector<integer>,
+  // `@FR-H-Drop`, the placeholder clause: stores minted into a caller's hidden call buffer (the
+  // record pool's `@FR-R-Reuse` mint) that no call has answered on any path reaching here where they are live.  Such a store holds a
+  // record nobody built, so its bare free skips no hook.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads
+  // every such store as built.
+  pub placeholders: vector<integer>,
   // The stores whose lease a code-generator copy took, with the copy's variable: a hook run on
   // either later is the second drop of one value (`@FR-H-Lease`).
   pub lease_copied: vector<LeaseEntry>,
