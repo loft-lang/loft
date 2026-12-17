@@ -1728,7 +1728,7 @@ mod os {
                 )
             };
             (ok != 0 && info.peak_job_memory_used > 0)
-                .then(|| info.peak_job_memory_used as u64 / 1024)
+                .then_some(info.peak_job_memory_used as u64 / 1024)
         });
         Ok((status, peak))
     }
