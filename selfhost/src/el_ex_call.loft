@@ -3552,6 +3552,19 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // A parameter that takes the referent with no conversion op (a bare `vector`, a bare keyed
     // kind) takes the link too: `len(v)` on a `v: &vector<T>`.
     if !(pt is TyRefVar) && !(referent is TyVoid) && (el_types::is_equal(e, el_types::without_deps(el_types::base(pt)), el_types::without_deps(referent)) || takes(e, el_types::base(pt), el_types::base(referent))) {
+      // (`@FR-N-Store`: the link reads its referent, so a nullable one into a non-null parameter
+      // is the store `convert_call_arg` reports for a plain `τ?`.)
+      match referent {
+        TyOptional { inner: rin } => {
+          if !(pt is TyOptional) {
+            cn_r = el_dispatch::original_name(def.name);
+            what_r = "parameter {a#index + 1} of `{cn_r}`";
+            cure_r = if e.first_pass { "" } else { el_convert::null_cure(e, vars, arg, what_r, el_convert::source_type_name(e, rin), true) };
+            _ = el_convert::nstore_unwrap_report(e, rin, pt, what_r, e.at, cure_for: cure_r);
+          }
+        },
+        _ => {}
+      }
       conv += [arg];
       continue;
     }
