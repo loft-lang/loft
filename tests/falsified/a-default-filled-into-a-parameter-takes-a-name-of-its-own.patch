@@ -1,0 +1,214 @@
+diff --git b/src/lexer.rs a/src/lexer.rs
+index 9e40d89471..065840caa2 100644
+--- b/src/lexer.rs
++++ a/src/lexer.rs
+@@ -3396,19 +3396,6 @@ impl Lexer {
+     ///
+     /// Deliberately not [`recover_to`](Self::recover_to), whose depth walk this otherwise
+     /// mirrors: recovery is allowed to cross a string, and this is not.
+-    /// Does the expression about to be read start `name ??` — a default for that name?  The
+-    /// lexer is restored either way.
+-    pub fn peek_coalesce_of(&mut self, name: &str) -> bool {
+-        if !matches!(&self.peek.has, LexItem::Identifier(n) if n == name) {
+-            return false;
+-        }
+-        let saved = self.link();
+-        self.cont();
+-        let found = self.peek_token("??");
+-        self.revert(saved);
+-        found
+-    }
+-
+     pub fn peek_tuple_literal(&mut self) -> bool {
+         let saved = self.link();
+         let mut depth: i32 = 0;
+diff --git b/src/parser/binder_assign.rs a/src/parser/binder_assign.rs
+index 04c38c976c..03c16657f7 100644
+--- b/src/parser/binder_assign.rs
++++ a/src/parser/binder_assign.rs
+@@ -55,14 +55,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// Is this assignment to the parameter `v` the filling of a default: its value is
+-    /// `v ?? …`, or a test proved `v` null where it stands?  Asked with the lexer just past
+-    /// the `=`.
+-    fn fills_a_default(&mut self, v: u16) -> bool {
+-        let name = self.vars.written_name(v).to_string();
+-        self.lexer.peek_coalesce_of(&name) || self.narrowed_null.contains(&v)
+-    }
+-
+     fn refuse_param_assign(&mut self, v: u16, pos: &Position) {
+         // A written text parameter arrives as its shadow; the message names the parameter.
+         let v = self.vp_declared(v);
+@@ -77,18 +69,6 @@ impl Parser {
+                 "`{name}` is a `const` parameter and is not assigned: give the new value a name \
+                  of its own (`next = …`)"
+             );
+-        } else if self.fills_a_default(v) {
+-            // `@FR-F-ParamNoAssign` — `x = x ?? 0`, and an assignment where a test proved `x`
+-            // null, fill a default: `x: &τ?` would write it into the caller's variable and
+-            // refuse `f(null)`, the call the default is for.  The one cure, in the idiom's own
+-            // spelling.
+-            crate::diagnostic_at!(
+-                self.lexer,
+-                pos,
+-                Level::Error,
+-                "`{name}` is a parameter and is not assigned: give the value with its default a \
+-                 name of its own (`next = {name} ?? …`)"
+-            );
+         } else if self.is_lambda_context() {
+             // A lambda's parameter is typed by the call it is handed to, which takes no `&`.
+             crate::diagnostic_at!(
+diff --git b/src/parser/condition_facts.rs a/src/parser/condition_facts.rs
+index 2062f7f992..2202dfcf82 100644
+--- b/src/parser/condition_facts.rs
++++ a/src/parser/condition_facts.rs
+@@ -13,7 +13,7 @@ use super::{Parser, Value};
+ /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
+ #[must_use]
+ #[derive(Clone, Copy)]
+-pub(crate) struct FactMark([usize; 7]);
++pub(crate) struct FactMark([usize; 6]);
+ 
+ /// The fact stacks of one function, held aside while a lambda's body is parsed.
+ #[derive(Clone)]
+@@ -24,7 +24,6 @@ pub(crate) struct Facts {
+     signs: Vec<(u16, super::Sign)>,
+     variants: Vec<(Value, Vec<i32>)>,
+     indices: Vec<(u16, crate::variables::VecKey)>,
+-    null_side: Vec<u16>,
+ }
+ 
+ impl Parser {
+@@ -284,13 +283,6 @@ impl Parser {
+                 self.narrowed_non_null.push(v);
+             }
+         }
+-        // A single-name test's other side: the name is null there (`if x == null { … }`).
+-        if !matches!(test.unspan(), Value::If(..))
+-            && let Some((v, s)) = self.narrowing_from_condition(test)
+-            && s != side
+-        {
+-            self.narrowed_null.push(v);
+-        }
+         if let Some((e, s)) = self.projection_narrowing_from_condition(test)
+             && s == side
+         {
+@@ -368,7 +360,6 @@ impl Parser {
+             self.math_sign_proven.len(),
+             self.variant_proven.len(),
+             self.index_bounded.len(),
+-            self.narrowed_null.len(),
+         ])
+     }
+ 
+@@ -383,7 +374,6 @@ impl Parser {
+             signs: std::mem::take(&mut self.math_sign_proven),
+             variants: std::mem::take(&mut self.variant_proven),
+             indices: std::mem::take(&mut self.index_bounded),
+-            null_side: std::mem::take(&mut self.narrowed_null),
+         }
+     }
+ 
+@@ -395,7 +385,6 @@ impl Parser {
+         self.math_sign_proven = f.signs;
+         self.variant_proven = f.variants;
+         self.index_bounded = f.indices;
+-        self.narrowed_null = f.null_side;
+     }
+ 
+     /// A copy of every fact stack, for code that runs before what was parsed since: an update's
+@@ -408,7 +397,6 @@ impl Parser {
+             signs: self.math_sign_proven.clone(),
+             variants: self.variant_proven.clone(),
+             indices: self.index_bounded.clone(),
+-            null_side: self.narrowed_null.clone(),
+         }
+     }
+ 
+@@ -440,24 +428,13 @@ impl Parser {
+ 
+     /// Take back every fact assumed since `mark`.
+     pub(crate) fn forget_facts(&mut self, mark: FactMark) {
+-        let FactMark(
+-            [
+-                present,
+-                projections,
+-                divisors,
+-                signs,
+-                variants,
+-                indices,
+-                nulls,
+-            ],
+-        ) = mark;
++        let FactMark([present, projections, divisors, signs, variants, indices]) = mark;
+         self.narrowed_non_null.truncate(present);
+         self.narrowed_non_null_exprs.truncate(projections);
+         self.divisor_nonzero.truncate(divisors);
+         self.math_sign_proven.truncate(signs);
+         self.variant_proven.truncate(variants);
+         self.index_bounded.truncate(indices);
+-        self.narrowed_null.truncate(nulls);
+     }
+ 
+     /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
+@@ -507,11 +484,6 @@ impl Parser {
+                 *x = GONE;
+             }
+         }
+-        for x in &mut self.narrowed_null {
+-            if *x == v {
+-                *x = GONE;
+-            }
+-        }
+         for (slot, _) in &mut self.math_sign_proven {
+             if *slot == v {
+                 *slot = GONE;
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index d0a27df7d5..cf44d78f0c 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -1520,15 +1520,10 @@ impl Parser {
+                 && guard_cannot_fall_through(&self.data, &bl.operators)
+             {
+                 for d in disjuncts(test) {
+-                    match self.narrowing_from_condition(d) {
+-                        Some((v, false)) if !self.narrowed_non_null.contains(&v) => {
+-                            self.narrowed_non_null.push(v);
+-                        }
+-                        // `if v != null { return … }`: the fall-through is where `v` is null.
+-                        Some((v, true)) if !self.narrowed_null.contains(&v) => {
+-                            self.narrowed_null.push(v);
+-                        }
+-                        _ => {}
++                    if let Some((v, false)) = self.narrowing_from_condition(d)
++                        && !self.narrowed_non_null.contains(&v)
++                    {
++                        self.narrowed_non_null.push(v);
+                     }
+                 }
+             }
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index b92c949daa..3b630900da 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -2228,10 +2228,6 @@ pub struct Parser {
+     /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
+     /// push/truncate/invalidate discipline as `narrowed_non_null`.
+     pub(crate) divisor_nonzero: Vec<u16>,
+-    /// `@FR-N-Guard` — the names a single-name test proved NULL on the side being parsed
+-    /// (`if x == null { … }`), with the same push/truncate/put-out discipline as
+-    /// `narrowed_non_null`.  Read only to word a refusal: an assignment there fills a default.
+-    pub(crate) narrowed_null: Vec<u16>,
+     /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
+     /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
+     /// and `s.field` are checked directly when every proven discriminant supports them.
+@@ -3007,7 +3003,6 @@ impl Parser {
+             const_operands: std::collections::HashSet::new(),
+             narrowed_non_null_exprs: Vec::new(),
+             divisor_nonzero: Vec::new(),
+-            narrowed_null: Vec::new(),
+             variant_proven: Vec::new(),
+             math_sign_proven: Vec::new(),
+             text_payload_views: std::collections::HashMap::new(),

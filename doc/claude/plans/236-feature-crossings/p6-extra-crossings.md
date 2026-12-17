@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 session, with that tree's `default/`).  28 cells on four configurations; 19 right.  The nine
 that are not are one defect, silent: a proof outlives a write that reaches its name by ANOTHER
 name (P6-E1).  One question of a message (P6-E2) and one sentence of a rule (P6-E3).  Nothing
-in loft was changed.**  **P6-E1 is fixed** (§ P6-E1, The fix); P6-E2 and P6-E3 are open.
+in loft was changed.**  **P6-E1 and P6-E2 are fixed**; P6-E3 is open.
 
 The pass itself is `p6-presence-narrowing.md` on `tuxedo-loft2` (95 cells, eight defects
 fixed in `83050f4d12`).  This file crosses what that batch left: the routes a write can take
@@ -152,6 +152,8 @@ generator, so that crossing is closed by the refusal.
 ## For the builder stream
 
 1. **P6-E1** — done (§ The fix).
-2. **P6-E2**: the message, and `p03`/`p04` as its cells.
+2. **P6-E2** — done: a write that fills a default (`x = x ?? 0`, or `x` written where a test
+   proved it null) names one cure, `next = x ?? …` (`binder_assign.rs` `fills_a_default`);
+   guard `loft-suite/rules/calls/F-ParamNoAssign/a-default-filled-into-a-parameter-takes-a-name-of-its-own.loft`.
 3. **P6-E3**: `(C-Det)`'s condition, or a ruling.
 4. P6's remaining "not crossed" line, `--width 32` and the browser, was not run here either.
