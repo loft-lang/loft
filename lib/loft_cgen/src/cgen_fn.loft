@@ -2737,6 +2737,32 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
+// Does `v` yield no value: an operator declared with none (`OpClearVector`, the release a
+// vector local's scope end ends with), or a guarded run of such statements and binds
+// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value block's
+// value is never one, so the releases after it may be any of these.  A user call is answered
+// by its declared result too; anything else is taken as a value.
+fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid,
+    NdIf { cond: _, t, f } => loop_shape::unspan(f) is NdNull && (yields_nothing(b, t) || loop_shape::unspan(t) is NdSet),
+    NdInsert { items } => {
+      for i in items {
+        plain = match loop_shape::unspan(i) {
+          NdSet { var: _, inner: _ } => true,
+          NdLine { n: _ } => true,
+          _ => yields_nothing(b, i),
+        };
+        if !plain {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
 // `target = null` for a value of `shape` (`null_into`).
 fn null_into(w: W, target: text, shape: text, ind: integer) {
   if is_tuple(shape) {
@@ -2949,7 +2975,8 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
 }
 
 // A value block (`assign_seq`): the value is the last operator that is neither a line marker,
-// an assignment nor a free; what follows it runs once it is taken.
+// an assignment, a free nor a statement that yields nothing; what follows it runs once it is
+// taken.
 fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind: integer) {
   if tail_capture(x.b, w, ops) >= 0 {
     ops_stmt(x, w, ops, ind);
@@ -2960,7 +2987,7 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
     value = match loop_shape::unspan(o) {
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
-      _ => !is_free(x.b, o),
+      _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {
       at = o#index;
