@@ -969,27 +969,31 @@ impl Parser {
             }
             // The DECLARED parameters only, as pass 1 had them: a local the return rewrite
             // has since made the hidden result buffer is an argument too, and keeps its name.
-            let declared: Vec<(String, crate::variables::NameKind)> = self.data.definitions[d]
+            // Only the parameters that want a shadow are collected, by number: this runs over
+            // every definition, the stdlib's included, and nearly none qualifies.
+            let def = &self.data.definitions[d];
+            let vars = &def.variables;
+            let count = vars.count();
+            let wanting: Vec<u16> = def
                 .attributes
                 .iter()
                 .filter(|a| !a.hidden)
-                .map(|a| (a.name.clone(), a.name_kind()))
+                .filter_map(|a| {
+                    let v = vars.var(crate::variables::VarName::new(&a.name, a.name_kind()));
+                    (v != u16::MAX
+                        && vars.is_argument(v)
+                        && !vars.label(v).starts_with("__")
+                        && !matches!(vars.tp(v).base(), Type::RefVar(_))
+                        && self.is_value_param(vars.tp(v))
+                        // `@FR-Op-Hook`: the `self` of a hook is the value it acts on, never a
+                        // copy.
+                        && !(a.name == "self" && crate::data::Data::is_hook_key(&def.name))
+                        && !(0..count).any(|s| vars.promoted_from(s) == v))
+                    .then_some(v)
+                })
                 .collect();
-            let count = self.data.definitions[d].variables.count();
-            for (pname, kind) in declared {
+            for v in wanting {
                 let vars = &self.data.definitions[d].variables;
-                let v = vars.var(crate::variables::VarName::new(&pname, kind));
-                if v == u16::MAX
-                    || !vars.is_argument(v)
-                    || vars.label(v).starts_with("__")
-                    || matches!(vars.tp(v).base(), Type::RefVar(_))
-                    || !self.is_value_param(vars.tp(v))
-                    // `@FR-Op-Hook`: the `self` of a hook is the value it acts on, never a copy.
-                    || (pname == "self" && crate::data::Data::is_hook_key(&self.data.definitions[d].name))
-                    || (0..count).any(|s| vars.promoted_from(s) == v)
-                {
-                    continue;
-                }
                 let (name, tp) = (vars.name(v).to_string(), vars.tp(v).clone());
                 let (value_const, const_binding) =
                     (vars.is_value_const(v), vars.is_const_binding(v));
