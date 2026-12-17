@@ -2477,10 +2477,13 @@ fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
     )
     .expect("write");
     // No startup cache: writing the tool's entry costs minutes on a debug build, a run seconds.
+    // The listing's library runs interpreted: its native build is minutes of C compilation on a
+    // cold checkout (232 s of this test on CI), the listing itself seconds.
     let loft = |args: &[&std::ffi::OsStr]| {
         loft::platform::process::harness_command(loft_bin())
             .args(args)
             .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_NO_NATIVE_LIBS", "1")
             .current_dir(workspace_root())
             .output()
             .expect("run loft")
