@@ -2077,13 +2077,24 @@ pub(super) fn record_adopts_capture(
     // A nested lambda that relays a capture outward has no local binding of that
     // name and reads the handle from its enclosing closure record; adopting there
     // would free an outer cell when the enclosing lambda returns (loft#1236).
+    // The binding is this frame's only where a statement of it ASSIGNS it: a write through the
+    // capture inside the enclosing lambda, or one in a lambda nested in it, leaves a variable of
+    // the name behind that names the enclosing record's cell (P17-D11, the relay below).
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).label().starts_with("__cell_")
-        && function.var(crate::variables::VarName::written(
-            &data.attr_name(record, a),
-        )) != u16::MAX
     {
-        return true;
+        let bound = function.var(crate::variables::VarName::written(
+            &data.attr_name(record, a),
+        ));
+        if bound != u16::MAX
+            && (builds.assigned.contains(&bound)
+                || crate::env_once!(std::env::var_os("LOFT_NO_RELAY_CAPTURE_BORROW").is_some()))
+        {
+            return true;
+        }
+        if bound != u16::MAX {
+            return false;
+        }
     }
     // loft#1610 — a record confined to one loop pass outlives nothing it captured, so the frame
     // keeps every release it HAS (`@FR-L-CapOwn`'s "whichever outlives the other").  Asked after
