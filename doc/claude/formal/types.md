@@ -251,7 +251,11 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                zero, a math operand's sign (`(N-Domain)`) — with the same polarity.  An `||` of
                such tests in a guard is a list of them, as above; any other compound proves
                nothing.  The
-               proof ends at the block's `}` and at any write to `v`:
+               proof ends at the block's `}` and at any write to the place `v` names, by any
+               of its names — `v` itself, a `&` link bound to it or to a link of it (either
+               way: a proof made on the link ends at a write to `v`), and for a `&` parameter
+               every other `&` parameter whose declared type can be the same place, which a
+               caller may hand the same variable:
                  · an assignment, and a hand-off of `v` to a `&` parameter — the callee may
                    store anything there;
                  · a write inside the test itself: `v != null && clear(&v)` proves nothing
