@@ -14,11 +14,11 @@ those of [refusal-worklist.md](refusal-worklist.md), which keeps the Rust routin
 | # | section | items | programs |
 |---|---|---:|---:|
 | 1 | [Store lifetime](#1-store-lifetime) | 2 | 2 |
-| 2 | [Wrong answers and crashes](#2-wrong-answers-and-crashes) | 6 | 6 |
-| 3 | [Refusal topics](#3-refusal-topics) | 10 | 40 |
+| 2 | [Wrong answers and crashes](#2-wrong-answers-and-crashes) | 8 | 8 |
+| 3 | [Refusal topics](#3-refusal-topics) | 9 | 38 |
 | 4 | [Diagnostics the port does not give](#4-diagnostics-the-port-does-not-give) | 2 | 2 |
 | 5 | [Programs the port refuses or cannot read](#5-programs-the-port-refuses-or-cannot-read) | 12 | 14 |
-| 6 | [Single-program refusals](#6-single-program-refusals) | 53 | 60 |
+| 6 | [Single-program refusals](#6-single-program-refusals) | 52 | 60 |
 | 7 | [Timeouts](#7-timeouts) | 1 | 3 |
 
 ## 1. Store lifetime
@@ -27,7 +27,7 @@ A store-lifetime defect is fixed in three places (CLAUDE.md § Bug-filing): the 
 
 **1.1 calls/F-Order** — 1 program
 
-- `loft-suite/rules/calls/F-Order/items-used-above-their-declaration-tuple-signatures-below.loft` — error: a store was freed twice: store #251 (a defect in the loft compiler; please report it)
+- `loft-suite/rules/calls/F-Order/items-used-above-their-declaration-tuple-signatures-below.loft` — error: a store was freed twice: store #252 (a defect in the loft compiler; please report it)
 
 **1.2 tests/scripts** — 1 program
 
@@ -53,25 +53,31 @@ Silent first: each is a port that answers differently from Rust.  Matrix first, 
 
 - `loft-suite/rules/heap/H-Drop/a-compaction-of-droppable-elements-keeps-the-written-frees.loft` — fault FAIL test_every_record_released_once_in_written_order — assertion failed: originals once
 
-**2.5 interfaces/G-Iface** — 1 program
+**2.5 interfaces/G-Companion** — 1 program
+
+- `loft-suite/rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft` — unwritten (interpreter half only)
+
+**2.6 interfaces/G-Iface** — 1 program
 
 - `loft-suite/rules/interfaces/G-Iface/superinterfaces-companions-and-reflection-cross-par-combinators-and-width32.loft` — unwritten (interpreter half only)
 
-**2.6 iteration/I-Map** — 1 program
+**2.7 iteration/I-Map** — 1 program
 
 - `loft-suite/rules/iteration/I-Map/combinators-cross-closures-views-links-tuples-and-generators.loft` — unwritten
+
+**2.8 tests/scripts** — 1 program
+
+- `tests/scripts/75-native-stub.loft` — fault FAIL test_native_stub_panics — failed, but the error did not match @EXPECT_FAIL: asserti (interpreter half only)
 
 ## 3. Refusal topics
 
 The refusals one port clears together, largest first.  The site is the port's refusal; the Rust routine it stands in for is the one to port.
 
-**3.1 a record answered from something other than a literal** — 7 programs
+**3.1 a record answered from something other than a literal** — 6 programs
 
 - a `X` of a record that is not a literal: if (2)
   - `loft-suite/rules/heap/H-Free/a-discharged-call-answer-is-owned-by-its-binding.loft`
   - `loft-suite/rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft`
-- a `X` of a record that is not a literal: other (1)
-  - `loft-suite/rules/heap/H-Copy-Refuse/a-returned-tuple-member-is-not-the-return-buffer-refused.loft`
 - a function returning a record from something other than a literal: block Formatted string (1)
   - `tests/reference/interpolation-values.loft`
 - a function returning a record from something other than a literal: block scalar_match (1)
@@ -83,21 +89,21 @@ The refusals one port clears together, largest first.  The site is the port's re
 
 **3.2 keyed collections** — 6 programs
 
-- a removal from a keyed field whose holder is no local or field (2) — `selfhost/src/el_ex_place.loft:1174`
+- a removal from a keyed field whose holder is no local or field (2) — `selfhost/src/el_ex_place.loft:1175`
   - `loft-suite/rules/collections/Col-Inline/a-dense-table-crosses-views-copies-closures-and-workers.loft`
   - `loft-suite/rules/iteration/I-Index/2851-a-walk-follows-a-record-leaving-its-linked-group-through-a-keyed-member.loft`
-- a keyed local bound from something other than a local (1) — `selfhost/src/el_ex_assign.loft:1999`
+- a keyed local bound from something other than a local (1) — `selfhost/src/el_ex_assign.loft:2002`
   - `loft-suite/rules/collections/Col-Insert-Absent/an-insert-makes-an-absent-collection-present.loft`
-- a keyed write into a field or a nullable keyed local (1) — `selfhost/src/el_ex_place.loft:1204`
+- a keyed write into a field or a nullable keyed local (1) — `selfhost/src/el_ex_place.loft:1205`
   - `loft-suite/rules/operational/E-Asgn-Discharge/a-coalesce-on-the-left-of-an-assignment-is-refused-naming-it.loft`
-- a place assignment its type converts: Ty to Ty (1) — `selfhost/src/el_ex_place.loft:1590`
+- a place assignment its type converts: Ty to Ty (1) — `selfhost/src/el_ex_place.loft:1591`
   - `tests/reference/keyed-collections.loft`
 - an index through a length local the syntax cannot prove (1) — `selfhost/src/el_ex_vector.loft:1682`
   - `tests/reference/vector-index.loft`
 
 **3.3 generics** — 5 programs
 
-- a generic body calling a bound's method this binding answers with no builtin (2) — `selfhost/src/el_ex_call.loft:211`
+- a generic body calling a bound's method this binding answers with no builtin (2) — `selfhost/src/el_ex_call.loft:213`
   - `loft-suite/rules/calls/F-Order/items-used-above-their-declaration-enums-above.loft`
   - `loft-suite/rules/calls/F-Order/items-used-above-their-declaration-enums-below.loft`
 - a generic body holding a call over the variable (2)
@@ -108,7 +114,7 @@ The refusals one port clears together, largest first.  The site is the port's re
 
 **3.4 a vector answered from a tail** — 4 programs
 
-- a function returning a nullable vector from this tail: if (1) — `selfhost/src/el_ex_deliver.loft:1330`
+- a function returning a nullable vector from this tail: if (1) — `selfhost/src/el_ex_deliver.loft:1353`
   - `loft-suite/rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft`
 - a function returning a vector from this tail: a borrowing local (1)
   - `tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft`
@@ -119,24 +125,34 @@ The refusals one port clears together, largest first.  The site is the port's re
 
 **3.5 conversions and operators** — 4 programs
 
-- a compound assignment to a place that is not a known local (2) — `selfhost/src/el_ex_place.loft:3011`
+- a compound assignment to a place that is not a known local (2) — `selfhost/src/el_ex_place.loft:3012`
   - `loft-suite/rules/tuples/T-Record/a-tuple-member-holds-its-value-everywhere-a-narrow-one-or-a-text.loft`
   - `tests/reference/null-operators.loft`
-- an argument converted to its parameter: Ty to Ty (2) — `selfhost/src/el_ex_call.loft:3685`
+- an argument converted to its parameter: Ty to Ty (2) — `selfhost/src/el_ex_call.loft:3680`
   - `loft-suite/rules/operators/Op-Left/a-variant-on-the-left-with-an-operand-its-enum-does-not-take-is-refused.loft`
   - `tests/scripts/a-library-type-answers-its-operators-through-a-bare-use.loft`
 
 **3.6 lambdas and captures** — 4 programs
 
-- a lambda answering a record or a collection beside a shared capture (2) — `selfhost/src/el_ex_closure.loft:487`
+- a lambda answering a record or a collection beside a shared capture (2) — `selfhost/src/el_ex_closure.loft:490`
   - `loft-suite/rules/closures/L-CapOwn/2504-a-capture-relayed-by-a-nested-lambda-stays-its-owners.loft`
   - `loft-suite/rules/coroutines/G-Call/a-lambda-that-yields-or-returns-an-iterator-is-a-generator-in-every-position.loft`
-- a lambda that captures a local of its function: a parameter written by it (1) — `selfhost/src/el_ex_closure.loft:451`
+- a lambda that captures a local of its function: a parameter written by it (1) — `selfhost/src/el_ex_closure.loft:454`
   - `loft-suite/rules/closures/L-CapRef/a-closure-write-to-a-captured-ref-scalar-is-refused.loft`
-- a lambda that captures a local of its function: written by it, of this type Ty (1) — `selfhost/src/el_ex_closure.loft:447`
+- a lambda that captures a local of its function: written by it, of this type Ty (1) — `selfhost/src/el_ex_closure.loft:450`
   - `loft-suite/rules/iteration/I-Position/a-walk-follows-its-own-moves-beside-a-link-a-par-worker-a-closure-and-a-keyed-collection.loft`
 
-**3.7 nullable places and locals that change type** — 3 programs
+**3.7 tuples** — 4 programs
+
+- a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scal (2) — `selfhost/src/el_ex_object.loft:1758`
+  - `loft-suite/rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft`
+  - `loft-suite/rules/tuples/T-Destr/a-returned-tuple-is-destructured-once-into-any-place.loft`
+- a slice pattern element of this form: PTuple (1)
+  - `loft-suite/rules/matching/P-Point/a-match-streams-an-iterator-of-any-element.loft`
+- an argument converted to its parameter: Ty to Ty (1) — `selfhost/src/el_ex_call.loft:3680`
+  - `loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft`
+
+**3.8 nullable places and locals that change type** — 3 programs
 
 - an assignment to a nullable place: a field of Ty given Ty (2)
   - `loft-suite/rules/binding/B-Ref-Lvalue/2149-a-struct-enum-place-takes-a-write-through-a-link.loft`
@@ -144,28 +160,12 @@ The refusals one port clears together, largest first.  The site is the port's re
 - a local that changes type: `X` is void, the value vector<integer> (1)
   - `loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft`
 
-**3.8 record literals** — 3 programs
+**3.9 record literals** — 2 programs
 
 - a field value its type converts: text to Q (1)
   - `loft-suite/rules/formatting/F-Target-Pos/every-position-with-an-expected-type-builds-the-target.loft`
 - a literal of something other than a declared struct (1) — `selfhost/src/el_ex_into.loft:248`
   - `tests/scripts/c98-a-plain-use-in-a-library-passes-nothing-on.loft`
-- a record literal written into a field or an element: a field that is no plain scalar (1) — `selfhost/src/el_ex_place.loft:2228`
-  - `loft-suite/rules/rewrites/R-InPlaceLiteral/1571-a-literal-written-in-place-reads-the-old-value-through-any-view.loft`
-
-**3.9 tuples** — 3 programs
-
-- a comprehension of this element type: Ty (1) — `selfhost/src/el_ex_loop.loft:2311`
-  - `tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft` (interpreter half only)
-- a slice pattern element of this form: PTuple (1)
-  - `loft-suite/rules/matching/P-Point/a-match-streams-an-iterator-of-any-element.loft`
-- a tuple with a member of this type: Ty (1) — `selfhost/src/el_ex_tuple.loft:284`
-  - `loft-suite/rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft`
-
-**3.10 links: `&` and `reference<…>`** — 1 program
-
-- a `X` reference to something other than a scalar or a vector place: Ty (1) — `selfhost/src/el_ex_vector.loft:2269`
-  - `loft-suite/rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft` (interpreter half only)
 
 ## 4. Diagnostics the port does not give
 
@@ -176,7 +176,7 @@ The test expects Rust's error or warning; the site is the Rust check that writes
 | item | program | site |
 |---|---|---|
 | a diagnostic the port does not give: expected warning not found: 'k_field' is a view of the place it is written back int | `loft-suite/rules/binding/B-View/a-view-written-back-into-its-written-place-restores-nothing.loft` | `src/copy_manifest.rs:408` |
-| a diagnostic the port does not give: expected warning not found: never-read | `loft-suite/rules/types/N-Shape/a-record-local-reassigned-after-a-literal-build-releases-what-it-displaces.loft` | `src/data.rs:14099` |
+| a diagnostic the port does not give: expected warning not found: never-read | `loft-suite/rules/types/N-Shape/a-record-local-reassigned-after-a-literal-build-releases-what-it-displaces.loft` | `src/data.rs:14418` |
 
 ## 5. Programs the port refuses or cannot read
 
@@ -195,13 +195,13 @@ Rust accepts these; the port's check fires where Rust's does not, or it lacks th
 | the port does not resolve or parse: Syntax error: unexpected token at PATH:N:N | `loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft` |  |
 | the port does not resolve or parse: Unknown variable 'r' at PATH:N:N | `tests/reference/format-braces-refused.loft` |  |
 | the port does not resolve or parse: Unknown variable 'v' at PATH:N:N | `tests/comparisons/variables.loft` |  |
-| the port refuses a program Rust accepts: FAIL PATH — refused: a destructure of a boxed tuple into a place that is not a  | `loft-suite/rules/tuples/T-Destr/a-returned-tuple-is-destructured-once-into-any-place.loft` |  |
-| the port refuses a program Rust accepts: FAIL PATH — refused: an argument converted to its parameter: Ty to Ty | `loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft` |  |
 | the port refuses a program Rust accepts: Unknown field Tree.to_json at PATH:N:N | `loft-suite/rules/formatting/F-Render-Ref/2268-a-reference-renders-as-a-pointer-to-its-target-and-reads-back.loft` |  |
 | the port refuses a program Rust accepts: Unknown field gridlib::Tally<text>.n at PATH:N:N | `tests/scripts/a-library-carries-generic-types-across-the-boundary.loft` |  |
 | the port refuses a program Rust accepts: Variable 'y' cannot change type from (text, float) to __tuple<text,integer>; us | `loft-suite/rules/types/C-Num/a-numeric-widening-reaches-a-local-and-a-stored-tuple.loft` |  |
+| the port refuses a program Rust accepts: `X` names a library this file does not `X` — another file of the program loadin | `loft-suite/rules/calls/F-Surface/a-non-pub-function-is-refused-through-the-qualifier.loft` |  |
+| the port refuses a program Rust accepts: cannot call `X` while `X` references a place inside `X` — `X` would remove from | `loft-suite/rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft` |  |
 | the port refuses a program Rust accepts: cannot copy `X` here — `X` owns a resource, and a copy is a second structure th | `loft-suite/rules/heap/H-Drop/a-self-update-runs-its-hook-once-on-the-record-it-ends-with.loft` |  |
-| the port refuses a program Rust accepts: cannot pass both `X` and a reference into it to `X` — `X` grows `X`, and a cont | `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft` |  |
+| the port refuses a program Rust accepts: cannot pass both `X` and a reference into it to `X` — `X` grows `X`, and a cont | `loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft` |  |
 | the port refuses a program Rust accepts: expected vector<Idx<Tag>?>, got vector<__nullable<Idx<Tag>>> on argument N of c | `loft-suite/rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft` |  |
 
 ## 6. Single-program refusals
@@ -218,7 +218,7 @@ Site: `selfhost/src/el_ex_store.loft:126`
 
 **6.2 a formatted value of this type: Ty** — 2 programs
 
-Site: `selfhost/src/el_ex_format.loft:920`
+Site: `selfhost/src/el_ex_format.loft:935`
 
 - `loft-suite/rules/iteration/I-For/a-for-ends-where-its-source-ends-and-a-format-for-walks-what-a-statement-walks.loft` — a formatted value of this type: TyVoid
 - `loft-suite/rules/iteration/I-Text/a-text-slice-is-walked-in-its-text.loft` — a formatted value of this type: TyVoid
@@ -235,69 +235,74 @@ Site: `selfhost/src/el_ex_format.loft:920`
 
 **6.5 a vector of this element type: Ty** — 2 programs
 
-Site: `selfhost/src/el_ex_base.loft:3729`
+Site: `selfhost/src/el_ex_base.loft:3731`
 
 - `loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft` — a vector of this element type: TyVoid
 - `loft-suite/rules/types/T-Chk-Vec/a-comprehension-body-is-checked-against-the-declared-element.loft` — a vector of this element type: TyVoid
 
-**6.6 an overload set member with a parameter of a type no key spells here** — 2 programs
+**6.6 an `X` into a vector member of a linked collection group** — 2 programs
 
-Site: `selfhost/src/el_dispatch.loft:258`
+Site: `selfhost/src/el_ex_store.loft:141`
+
+- `loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft` — an `insert` into a vector member of a linked collection group
+- `loft-suite/rules/collections/Col-Group/1670-an-insert-writes-the-element-its-layout-holds.loft` — an `insert` into a vector member of a linked collection group
+
+**6.7 an overload set member with a parameter of a type no key spells here** — 2 programs
+
+Site: `selfhost/src/el_dispatch.loft:326`
 
 - `loft-suite/rules/dispatch/Disp-Hint/a-call-into-a-set-gives-no-type-hint-and-the-refusal-names-the-cure-refused.loft` — an overload set member with a parameter of a type no key spells here
 - `loft-suite/rules/dispatch/Disp-Hint/a-refused-lambda-that-reads-its-parameter-says-only-the-refusal.loft` — an overload set member with a parameter of a type no key spells here
 
-**6.7 one program each**
+**6.8 one program each**
 
 | item | program | site |
 |---|---|---|
-| a `X` default of another type: Ty for Ty | `loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft` | `selfhost/src/el_ex_call.loft:4643` |
-| a `X` default of this type: Ty | `loft-suite/rules/rewrites/R-ElemFirst/a-row-is-built-in-its-element-filling-its-own-vector.loft` | `selfhost/src/el_ex_into.loft:3329` |
+| a `X` default of another type: Ty for Ty | `loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft` | `selfhost/src/el_ex_call.loft:4638` |
+| a `X` default of this type: Ty | `loft-suite/rules/rewrites/R-ElemFirst/a-row-is-built-in-its-element-filling-its-own-vector.loft` | `selfhost/src/el_ex_into.loft:3332` |
 | a `X` from a vector member of a linked collection group | `loft-suite/rules/collections/Col-Group/a-write-through-any-member-of-a-linked-group-reaches-every-member.loft` | `selfhost/src/el_ex_builtin.loft:127` |
-| a `X` of a value this port sizes no element of | `loft-suite/rules/layout/L-Enum/an-enum-is-one-byte-a-variant-record-starts-with-its-tag-word-and-holds-254-variants.loft` | `selfhost/src/el_ex_store.loft:90` |
-| a `X` this port does not build in place | `loft-suite/rules/binding/B-Ref-Uniform/a-reference-parameter-reaches-the-whole-surface.loft` | `selfhost/src/el_ex_member.loft:1417` |
-| a call of `X` on a generator's handle | `loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft` | `selfhost/src/el_ex_member.loft:2265` |
-| a call of an overload set with an argument of this type: Ty | `loft-suite/rules/interfaces/G-Select/a-generic-ranks-below-a-concrete-match.loft` | `selfhost/src/el_dispatch.loft:2300` |
+| a `X` this port does not build in place | `loft-suite/rules/binding/B-Ref-Uniform/a-reference-parameter-reaches-the-whole-surface.loft` | `selfhost/src/el_ex_member.loft:1488` |
+| a call of `X` on a generator's handle | `loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft` | `selfhost/src/el_ex_member.loft:2336` |
+| a call of an overload set with an argument of this type: Ty | `loft-suite/rules/interfaces/G-Select/a-generic-ranks-below-a-concrete-match.loft` | `selfhost/src/el_dispatch.loft:2415` |
 | a call of an unknown function: c98_unit | `tests/scripts/c98-a-name-kept-below-a-facade-names-the-library-that-kept-it.loft` |  |
 | a call of an unknown function: pubvis_hidden | `tests/scripts/the-reference-import-forms-are-the-ones-that-compile.loft` |  |
-| a call that is not of a function by its bare name: SName | `loft-suite/rules/calls/F-Surface/a-non-pub-function-is-refused-through-the-qualifier.loft` |  |
-| a constant over an existing name | `tests/reference/skill-constants.loft` | `selfhost/src/el_definitions.loft:1669` |
-| a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest | `loft-suite/rules/matching/P-Seq/a-tail-after-a-repetition-follows-the-run.loft` | `selfhost/src/el_ex_pattern.loft:742` |
+| a constant over an existing name | `tests/reference/skill-constants.loft` | `selfhost/src/el_definitions.loft:1681` |
+| a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest | `loft-suite/rules/matching/P-Seq/a-tail-after-a-repetition-follows-the-run.loft` | `selfhost/src/el_ex_pattern.loft:744` |
 | a field append whose item hands its record to a call | `loft-suite/rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.loft` | `selfhost/src/el_ex_append.loft:687` |
 | a field append whose item reads the field: through a place that is no local | `loft-suite/rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft` |  |
-| a format spec this port does not read: a width written as an expression | `loft-suite/rules/formatting/F-Spec/a-format-spec-the-renderer-cannot-execute-is-refused.loft` | `selfhost/src/el_ex_format.loft:505` |
+| a field write of this type: Ty | `tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft` | `selfhost/src/el_ex_object.loft:1628` |
+| a format spec this port does not read: a width written as an expression | `loft-suite/rules/formatting/F-Spec/a-format-spec-the-renderer-cannot-execute-is-refused.loft` | `selfhost/src/el_ex_format.loft:512` |
 | a format target's `X` of another shape | `loft-suite/rules/formatting/F-Target/a-lit-of-the-wrong-shape-is-refused.loft` | `selfhost/src/el_ex_format.loft:244` |
-| a function of no parameters whose body ends in a repeat literal (its pass-N constant twin) | `loft-suite/rules/collections/Col-Vec/a-vector-literal-compiles-whatever-it-reaches-is-declared-below.loft` | `selfhost/src/el_definitions.loft:3381` |
-| a match arm that halts beside a record or collection result | `loft-suite/rules/types/C-Never/2260-a-halt-is-a-value-of-any-type-in-every-value-position.loft` | `selfhost/src/el_ex_match.loft:979` |
+| a function of no parameters whose body ends in a repeat literal (its pass-N constant twin) | `loft-suite/rules/collections/Col-Vec/a-vector-literal-compiles-whatever-it-reaches-is-declared-below.loft` | `selfhost/src/el_definitions.loft:3465` |
+| a match arm that halts beside a record or collection result | `loft-suite/rules/types/C-Never/2260-a-halt-is-a-value-of-any-type-in-every-value-position.loft` | `selfhost/src/el_ex_match.loft:981` |
 | a name that is not a variable: `X` is an unknown definition | `tests/scripts/36-parse-errors.loft` | `selfhost/src/el_diag.loft:2074` |
 | a name that is not a variable: `X` is not declared | `tests/scripts/c98-a-bare-variant-through-a-bare-use-names-the-import.loft` | `selfhost/src/el_diag.loft:2074` |
 | a named argument | `tests/scripts/947-feature-worked-examples.loft` | `selfhost/src/el_ex_builtin.loft:190` |
-| a projected repetition field of this type: Ty | `loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft` | `selfhost/src/el_ex_pattern.loft:944` |
-| a record tail that views its argument through a `X` read | `loft-suite/rules/heap/H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on.loft` | `selfhost/src/el_expressions.loft:1667` |
+| a projected repetition field of this type: Ty | `loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft` | `selfhost/src/el_ex_pattern.loft:946` |
+| a record tail that views its argument through a `X` read | `loft-suite/rules/heap/H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on.loft` | `selfhost/src/el_expressions.loft:1691` |
 | a slice pattern element of this form: PCap | `loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft` |  |
-| a struct pattern binding of this type: Ty | `loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-of-the-subjects-place-on-b-views-terms.loft` | `selfhost/src/el_ex_pattern.loft:1134` |
-| a value its declared type converts: Ty to Ty | `loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft` | `selfhost/src/el_ex_place.loft:4479` |
-| a variant field binding of this type: Ty | `loft-suite/rules/interfaces/G-Regular/a-template-that-names-itself-at-its-own-variables-compiles-on-its-own.loft` | `selfhost/src/el_ex_pattern.loft:1551` |
-| a vector `X` of a local with no literal backing, or of an element with no row | `loft-suite/rules/ownership/O-Move/1101-a-projection-bound-to-a-local-then-returned.loft` | `selfhost/src/el_ex_deliver.loft:1127` |
+| a struct pattern binding of this type: Ty | `loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-of-the-subjects-place-on-b-views-terms.loft` | `selfhost/src/el_ex_pattern.loft:1136` |
+| a value its declared type converts: Ty to Ty | `loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft` | `selfhost/src/el_ex_place.loft:4485` |
+| a variant field binding of this type: Ty | `loft-suite/rules/interfaces/G-Regular/a-template-that-names-itself-at-its-own-variables-compiles-on-its-own.loft` | `selfhost/src/el_ex_pattern.loft:1553` |
+| a vector `X` of a local with no literal backing, or of an element with no row | `loft-suite/rules/ownership/O-Move/1101-a-projection-bound-to-a-local-then-returned.loft` | `selfhost/src/el_ex_deliver.loft:1150` |
 | a vector `X` on something other than a local or a buffered loft call: other | `loft-suite/rules/calls/F-Return/a-function-answers-the-value-its-return-or-its-tail-names.loft` |  |
 | a vector answered at another element than the result names: integer for integer(N, N) | `loft-suite/rules/types/T-Chk-Vec/an-expected-element-type-reaches-every-literal-position.loft` |  |
-| a vector field of records written from a literal: an item that is no literal | `loft-suite/rules/types/N-Reserve/a-nullable-narrow-value-spends-its-top-code-on-null-in-every-place.loft` | `selfhost/src/el_ex_object.loft:504` |
+| a vector field built in a buffer of its own from a struct literal or a repeat | `loft-suite/rules/rewrites/R-InPlaceLiteral/1571-a-literal-written-in-place-reads-the-old-value-through-any-view.loft` | `selfhost/src/el_ex_object.loft:125` |
+| a vector field of records written from a literal: an item that is no literal | `loft-suite/rules/types/N-Reserve/a-nullable-narrow-value-spends-its-top-code-on-null-in-every-place.loft` | `selfhost/src/el_ex_object.loft:509` |
 | a vector field of this record bound whole: the value is nullable | `loft-suite/rules/collections/Col-Copy/a-vector-field-keeps-its-absence.loft` |  |
 | a vector field written from something other than a literal or a vector place: null | `loft-suite/rules/ownership/O-Buffer/2727-a-nullable-local-on-the-buffer-frees-its-store-at-an-exit-that-answers-another.loft` |  |
-| a vector literal rebinding a local it reads | `loft-suite/rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft` | `selfhost/src/el_ex_literal.loft:1541` |
+| a vector literal rebinding a local it reads | `loft-suite/rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft` | `selfhost/src/el_ex_literal.loft:1543` |
 | a vector of an element type the library has no rows for: vector<float?> | `loft-suite/rules/formatting/F-Render/1921-a-null-float-element-renders-as-null.loft` |  |
 | a vector slice bound to a local that has a store | `loft-suite/rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft` | `selfhost/src/el_ex_vector.loft:764` |
-| an `X` into a vector member of a linked collection group | `loft-suite/rules/collections/Col-Group/1670-an-insert-writes-the-element-its-layout-holds.loft` | `selfhost/src/el_ex_store.loft:141` |
 | an append to a collection that is not a field of a record: a value of Ty | `loft-suite/rules/collections/Col-Group/a-null-element-of-a-linked-group-is-in-no-keyed-view.loft` |  |
-| an appended record item that reads the vector it is appended to (a snapshot) | `loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft` | `selfhost/src/el_ex_literal.loft:1784` |
+| an appended record item that reads the vector it is appended to (a snapshot) | `loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft` | `selfhost/src/el_ex_literal.loft:1786` |
 | an assignment to a place that is not a plain local: NdBlock {block:[{nam | `loft-suite/rules/types/C-Var/2441b-a-write-to-a-field-the-variants-place-apart-is-refused.loft` |  |
 | an assignment to a place that is not a plain local: OpGetRecord | `loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft` |  |
-| an identity comparison of something other than two places of one heap type | `loft-suite/rules/operational/E-Eq/c91-an-identity-compare-refuses-what-it-cannot-ask.loft` | `selfhost/src/el_ex_call.loft:4263` |
-| an imported name the library does not pass on | `tests/scripts/an-import-list-refuses-a-kept-name-as-not-pub.loft` | `selfhost/src/el_def_package.loft:374` |
-| an out-of-line field given a value that is no literal, local or fresh call of its record | `loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-callers-through-every-hand-on.loft` | `selfhost/src/el_ex_into.loft:3092` |
-| an unresolved or ambiguous associated type `X` | `loft-suite/rules/interfaces/G-Companion/companion-type-misuse-in-generic-signature-refused.loft` | `selfhost/src/el_types.loft:1174` |
+| an identity comparison of something other than two places of one heap type | `loft-suite/rules/operational/E-Eq/c91-an-identity-compare-refuses-what-it-cannot-ask.loft` | `selfhost/src/el_ex_call.loft:4258` |
+| an imported name the library does not pass on | `tests/scripts/an-import-list-refuses-a-kept-name-as-not-pub.loft` | `selfhost/src/el_def_package.loft:375` |
+| an out-of-line field given a value that is no literal, local or fresh call of its record | `loft-suite/rules/ownership/O-Buffer/a-return-buffer-is-the-callers-through-every-hand-on.loft` | `selfhost/src/el_ex_into.loft:3095` |
+| an unresolved or ambiguous associated type `X` | `loft-suite/rules/interfaces/G-Companion/companion-type-misuse-in-generic-signature-refused.loft` | `selfhost/src/el_types.loft:1182` |
 | fault exit N | `loft-suite/rules/heap/H-ClearRelease/a-reused-vector-or-place-releases-what-it-held.loft` |  |
-| oracle-fail exit N | `tests/scripts/75-native-stub.loft` |  |
 
 ## 7. Timeouts
 
