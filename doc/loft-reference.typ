@@ -8661,25 +8661,25 @@ Where `self` stands against `other`, in the order `\<` uses.
 pub operator plus(self: integer, other: integer) -> integer
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: integer, other: integer) -> integer
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: integer, other: integer) -> integer
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: integer) -> integer
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: integer, other: integer) -> integer?
@@ -8697,25 +8697,25 @@ pub operator remainder(self: integer, other: integer) -> integer?
 pub operator plus(self: single, other: single) -> single
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: single, other: single) -> single
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: single, other: single) -> single
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: single) -> single
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: single, other: single) -> single?
@@ -8733,25 +8733,25 @@ pub operator remainder(self: single, other: single) -> single?
 pub operator plus(self: f64, other: f64) -> f64
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: f64, other: f64) -> f64
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: f64, other: f64) -> f64
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: f64) -> f64
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: f64, other: f64) -> f64?
