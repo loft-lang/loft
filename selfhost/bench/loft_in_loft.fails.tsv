@@ -6,7 +6,6 @@
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
 lib/loft_syntax/tests/loft_syntax_test.loft	fault timeout	refused (fault timeout)
 lib/loft_testkit/tests/loft_testkit_test.loft	fault timeout	refused (fault timeout)
-loft-suite/rules/binding/B-Ref-Uniform/a-reference-parameter-reaches-the-whole-surface.loft	refused a `sort` this port does not build in place	refused (refused a `sort` this port does not build in place)
 loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-of-the-subjects-place-on-b-views-terms.loft	refused a struct pattern binding of this type: TyOptional	refused (refused a struct pattern binding of this type: TyOptional)
 loft-suite/rules/calls/F-Return/a-function-answers-the-value-its-return-or-its-tail-names.loft	refused a vector `??` on something other than a local or a buffered loft call: other	refused (refused a vector `??` on something other than a local or a buffered loft call: other)
 loft-suite/rules/calls/F-Surface/a-non-pub-function-is-refused-through-the-qualifier.loft	refused a call that is not of a function by its bare name: SName	refused (refused a call that is not of a function by its bare name: SName)

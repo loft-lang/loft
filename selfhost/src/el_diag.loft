@@ -18,6 +18,7 @@ use el_vars;
 use el_ir;
 use diagnostics;
 use ir_tail_frame;
+use el_amp_advice;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -2323,6 +2324,8 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       _ => {}
     }
   }
+  // `Parser::warn_redundant_amp`: a `&` struct parameter never written whole only slows it down.
+  el_amp_advice::warn_redundant_amp(e, vars, d, body_at);
   // `@FR-L-CapWrite` (loft#2089): refuse a mutable boxed scalar captured by 2+ closures.
   if len(el::def(e, d).scalars_to_box) > 0 && vars.lambdas >= 2 {
     lroot = el::lambda_root(el::def(e, d).name, el::def(e, d).made);
