@@ -374,7 +374,8 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     };
     if slot_d != null && slot_kt != 0 {
       if e.first_pass {
-        fwv = el_vars::work_ref(vars, at);
+        // (The `?` of the field's read is peeled first, as `convert` peels a nullable source.)
+        fwv = el_vars::work_ref(vars, el_types::base(at));
         return ir::NdInsert { items: [el_ir::v_set(fwv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: fwv }])] };
       }
       cell = el_vars::work_ref_p2(vars, ir::TyReference { n: slot_d!, dep: [] });
@@ -458,7 +459,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // matches, the work ref holds what the place holds.)
     opt_both = at is TyOptional && inner is TyOptional && base_same;
     if (same || senum_opt_slot || opt_record || opt_both) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
-      wv = el_vars::work_ref(vars, if senum_opt_slot || opt_record { el_types::base(at) } else { at });
+      // (Typed as the place's read with its `?` peeled: `convert` peels a nullable source
+      // before it reaches the link arm, so the work ref is `ref(S)["t"]`, never `…?`.)
+      wv = el_vars::work_ref(vars, el_types::base(at));
       if !e.first_pass {
         el_vars::set_skip_free(vars, wv, reason);
         // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
