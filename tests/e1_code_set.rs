@@ -21,6 +21,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// THE GOLDEN: the frozen E1 code set + a minimal program that triggers each. Adding /
 /// renaming / removing a code must update this array (a reviewed diff).
 const CODES: &[(&str, &str)] = &[
+    // C207 — a value struct is copied at every call and every read out of a record, so an
+    // `operator drop` with no `operator copy` beside it would run once per copy.
+    (
+        "value-struct-drop-without-copy",
+        "value struct Dv { v: integer }\noperator drop(self: Dv) { print(\"d\"); }\nfn main() { d = Dv { v: 1 }; print(\"{d.v}\"); }",
+    ),
     // C179 — a write into a value exposed to the host, before its `release`: a release build
     // does not test it, so the host may read stale or moved bytes.
     (
