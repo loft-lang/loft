@@ -2994,7 +2994,8 @@ fn form_rewrite(e: el::El, f: &ir::Function, node: ir::Node, fs: FormSite, ids: 
 // first where the removal takes it (C14).  One form per callee, parameter and keep shape.
 fn walk_followed_form(e: el::El, callee: integer, param: integer, index_tp: ir::TypeT, lv: LoopViews, keep_tp: ir::TypeT, ids: FollowIds) -> integer {
   orig = el::def(e, callee);
-  name = "{orig.name}@wf{if lv.valid { "k" } else { "" }}{param}";
+  kmark = if lv.valid { "k" } else { "" };
+  name = "{orig.name}@wf{kmark}{param}";
   known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
   if known >= 0 {
     return known;
@@ -3020,7 +3021,7 @@ fn walk_followed_form(e: el::El, callee: integer, param: integer, index_tp: ir::
   slot = -1;
   own_p = -1;
   if lv.valid {
-    opt_tp = if keep_tp is TyOptional { keep_tp } else { ir::TyOptional { inner: keep_tp } };
+    opt_tp = if (keep_tp is TyOptional) { keep_tp } else { ir::TyOptional { inner: keep_tp } };
     slot = scope_pure_reuse::insert_param(e.b, form, count + 2, ir::TyRefVar { inner: opt_tp });
     own_p = scope_pure_reuse::insert_param(e.b, form, count + 3, ir::TyRefVar { inner: ir::TyBoolean });
   }
@@ -3102,7 +3103,7 @@ fn followed_call_node(
   }
   call = ir::NdCall { def_nr: form, args: cargs };
   answer = -1;
-  if result is TyVoid {
+  if (result is TyVoid) {
     ops += [call];
   } else {
     answer = add_unique_var(f, "walk_answer", result, scope);
