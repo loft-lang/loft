@@ -1,0 +1,346 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F21 — References `&T`: the `slow-reference-parameter` advice
+//
+// @PLN91 — `Parser::warn_redundant_amp` (src/parser/operators.rs) and the whole-write questions
+// it asks (`writes_whole`, `whole_var_links`, `writes_whole_through`,
+// `callee_param_whole_writes`, src/parser/closures.rs): a `&` on a heap struct parameter the
+// body never writes WHOLE gains nothing — a field write reaches the caller without it — and a
+// `&`-reference is double-indirect on every access.  A whole write is a reassignment (`p = …`),
+// a record copied into the place (`OpCopyRecord(src, p, kt)`, @C185), a whole write through a
+// local link to it, or a hand-off to a callee that writes it whole; a parameter linked whole or
+// handed on to a `&` parameter keeps its `&` too (`@FR-B-Ref-Source`, `@FR-F-ParamRef`).
+use ir;
+use el;
+use el_ir;
+use el_types;
+use el_vars;
+use diagnostics;
+
+// One callee's answer, per parameter (`callee_param_whole_writes`'s cache entry).
+struct CalleeWhole {
+  d: integer,
+  w: vector<boolean>
+}
+
+// `var_link_bind`: `link = &src` binding a local link to a whole variable — `OpCreateStack(src)`,
+// or `OpVarRef(src)` when `src` is itself a link.  `[link, src]`, or `[]`.
+fn var_link_bind(e: el::El, n: ir::Node) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdSet { var: link, inner } => match el_ir::unspan(inner) {
+      NdCall { def_nr, args } => {
+        if def_nr < 0 || def_nr >= len(e.b.data.definitions) || len(args) == 0 {
+          return [];
+        }
+        nm = el::def(e, def_nr).name;
+        if nm != "OpCreateStack" && nm != "OpVarRef" {
+          return [];
+        }
+        match el_ir::unspan(args[0]!) {
+          NdVar { n: src } => [link, src],
+          _ => []
+        }
+      },
+      _ => []
+    },
+    _ => []
+  }
+}
+
+fn collect_link_binds(e: el::El, n: ir::Node, out: &vector<integer>) {
+  lb = var_link_bind(e, n);
+  if len(lb) == 2 {
+    out += lb;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    collect_link_binds(e, c, out);
+  }
+}
+
+// `whole_var_links` (`@FR-B-Ref-Write`): the local links bound by `&` to the whole variable `v`,
+// through links of links (`c = &v; d = &c`).
+pub fn whole_var_links(e: el::El, code: ir::Node, v: integer) -> vector<integer> {
+  binds: vector<integer> = [];
+  collect_link_binds(e, code, binds);
+  reach = [v];
+  at = 0;
+  #decreases len(binds) + 1 - at
+  while at < len(reach) {
+    src = reach[at]!;
+    bi = 0;
+    #decreases len(binds) - bi
+    while bi + 1 < len(binds) {
+      link = binds[bi]!;
+      if binds[bi + 1]! == src && !reach.contains(link) {
+        reach += [link];
+      }
+      bi += 2;
+    }
+    at += 1;
+  }
+  [for r in reach if r#index > 0 { r }]
+}
+
+// Is `n` (this node, not its subtree) `OpCopyRecord(src, x, kt)` with `x` in `xs`?
+fn copies_record_into(e: el::El, n: ir::Node, xs: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(e.b.data.definitions) || el::def(e, def_nr).name != "OpCopyRecord" || len(args) < 2 {
+        return false;
+      }
+      match el_ir::unspan(args[1]!) {
+        NdVar { n: x } => xs.contains(x),
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// `writes_whole`: is `n` a whole write of `v` — `v = …`, or a record copied into what `v` names?
+fn writes_whole(e: el::El, n: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: x } => x == v,
+    _ => copies_record_into(e, u, [v])
+  }
+}
+
+fn any_writes_whole(e: el::El, n: ir::Node, v: integer) -> boolean {
+  if writes_whole(e, n, v) {
+    return true;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if any_writes_whole(e, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// `writes_whole_through`: is `n` a whole write through one of `links` — a write, not the link's
+// own bind or re-point?
+fn writes_whole_through(e: el::El, n: ir::Node, links: vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  writes = match u {
+    NdSet { var: x } => links.contains(x),
+    _ => copies_record_into(e, u, links)
+  };
+  writes && len(var_link_bind(e, n)) == 0
+}
+
+fn any_writes_whole_through(e: el::El, n: ir::Node, links: vector<integer>) -> boolean {
+  if writes_whole_through(e, n, links) {
+    return true;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if any_writes_whole_through(e, c, links) {
+      return true;
+    }
+  }
+  false
+}
+
+fn cached(cache: vector<CalleeWhole>, d: integer) -> integer {
+  for c in cache {
+    if c.d == d {
+      return c#index;
+    }
+  }
+  -1
+}
+
+fn has_code(e: el::El, d: integer) -> boolean {
+  d >= 0 && d < len(e.b.data.definitions) && !el_ir::is_null(el::def(e, d).code[0] ?? ir::NdNull)
+}
+
+// `collect_param_whole_writes`: mark each parameter slot `code` writes whole, directly or by
+// handing it on to a callee that does.
+fn collect_param_whole_writes(e: el::El, n: ir::Node, out: &vector<boolean>, cache: &vector<CalleeWhole>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: x } => if x >= 0 && x < len(out) {
+      out[x] = true;
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        if el::def(e, def_nr).name == "OpCopyRecord" && len(args) > 1 {
+          match el_ir::unspan(args[1]!) {
+            NdVar { n: x } => if x >= 0 && x < len(out) {
+              out[x] = true;
+            },
+            _ => {}
+          }
+        }
+        if has_code(e, def_nr) {
+          callee = callee_param_whole_writes(e, def_nr, cache);
+          for a in args {
+            if a#index < len(callee) && callee[a#index]! {
+              match el_ir::unspan(a) {
+                NdVar { n: x } => if x >= 0 && x < len(out) {
+                  out[x] = true;
+                },
+                _ => {}
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_param_whole_writes(e, c, out, cache);
+  }
+}
+
+// `callee_param_whole_writes`: for each parameter of `d`, is the WHOLE value written — the
+// binding reassigned, or a record copied into the place a `&R` parameter names — here or by a
+// callee it is handed on to?  A recursive cycle reads the placeholder (all false).
+pub fn callee_param_whole_writes(e: el::El, d: integer, cache: &vector<CalleeWhole>) -> vector<boolean> {
+  ci = cached(cache, d);
+  if ci >= 0 {
+    return cache[ci]!.w;
+  }
+  np = len(el::def(e, d).attributes);
+  none = [for _ in 0..np { false }];
+  cache += [CalleeWhole { d: d, w: none }];
+  if !has_code(e, d) || np == 0 {
+    return none;
+  }
+  code = el::def(e, d).code[0]!;
+  out = [for _ in 0..np { false }];
+  collect_param_whole_writes(e, code, out, cache);
+  for p in 0..np {
+    if !out[p]! {
+      links = whole_var_links(e, code, p);
+      if len(links) > 0 && any_writes_whole_through(e, code, links) {
+        out[p] = true;
+      }
+    }
+  }
+  ci = cached(cache, d);
+  prev = cache[ci]!.w;
+  merged = [for o in out { o || (prev[o#index] ?? false) }];
+  cache[ci].w = merged;
+  merged
+}
+
+// Is `v` handed on (as the bare variable) to a callee that writes that parameter whole?
+fn any_hands_to_whole_writer(e: el::El, n: ir::Node, v: integer, cache: &vector<CalleeWhole>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if has_code(e, def_nr) {
+        callee = callee_param_whole_writes(e, def_nr, cache);
+        for a in args {
+          if a#index < len(callee) && callee[a#index]! && el_ir::unspan(a) == ir::NdVar { n: v } {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if any_hands_to_whole_writer(e, c, v, cache) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `v` handed on (as the bare variable) to a `&` parameter (`@FR-B-Ref-Source`)?
+fn any_hands_to_ref_param(e: el::El, n: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        params = el::def(e, def_nr).attributes;
+        for a in args {
+          if el_ir::unspan(a) == ir::NdVar { n: v } && a#index < len(params) && el_types::base(params[a#index]!.typedef[0] ?? ir::TyVoid) is TyRefVar {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if any_hands_to_ref_param(e, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Definition::returned_ref_param`: the one parameter a `-> &T` answer borrows, or -1.
+fn returned_ref_param(e: el::El, d: integer) -> integer {
+  if !el::def(e, d).returned_ref {
+    return -1;
+  }
+  ds = el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  if len(ds) == 1 { ds[0]! } else { -1 }
+}
+
+// `Parser::warn_redundant_amp` (@PLN87 P3, W4): advise dropping a `&` on a heap struct parameter
+// the body never writes whole.  `self`, hidden parameters, the parameter a `-> &T` answer
+// borrows, a tuple, a value struct and a type variable keep their `&`.  `body_at` is the token
+// of the body's `{`: a parameter's source position is just after it (`Function::var_source`).
+pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: integer) {
+  nw = env_variable("LOFT_NO_WARN_RUNTIME") ?? "";
+  if nw == "1" || nw == "true" {
+    return;
+  }
+  dd = el::def(e, d);
+  body = dd.code[0] ?? ir::NdNull;
+  rrp = returned_ref_param(e, d);
+  for a in dd.attributes {
+    a_nr = a#index;
+    if a.hidden || a.name == "self" || (dd.returned_ref && rrp == a_nr) {
+      continue;
+    }
+    var = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+    if var < 0 || var >= len(vars.vars) {
+      continue;
+    }
+    vtp = el_vars::tp(vars, var);
+    // (Rust's census also asks a `&` collection here and only counts it, `vp_amp_collection`;
+    // the census lines `amp-same:*` are not said by the self-host.)
+    struct_ref = match vtp { TyRefVar { inner } => inner is TyReference, _ => false };
+    if vars.vars[var]!.uses == 0 || !struct_ref || (dd.returned_ref && (rrp == var || dd.def_type == el::DT_GENERIC)) {
+      continue;
+    }
+    // A `&(…)`, a type variable and a value struct: a plain parameter of those is a copy, so the
+    // `&` is what makes a write land (tuples.md T-Ref, `@FR-F-ParamValue`, @C198).
+    rd = match vtp { TyRefVar { inner } => match inner { TyReference { n: rn } => rn, _ => -1 }, _ => -1 };
+    if rd >= 0 && rd < len(e.b.data.definitions) && (starts_with(el::def(e, rd).name, "__tuple<") || el_types::is_type_var_placeholder(e, rd) || el::def(e, rd).value_struct) {
+      continue;
+    }
+    reassigned = any_writes_whole(e, body, var);
+    // A whole write through a local link to the parameter is the parameter's own whole write.
+    if !reassigned {
+      links = whole_var_links(e, body, var);
+      if len(links) > 0 {
+        reassigned = any_writes_whole_through(e, body, links);
+      }
+    }
+    // A FORWARDER's callee writes it whole (`@FR-F-ParamRef`: a forwarder needs its `&`).
+    if !reassigned {
+      cache: vector<CalleeWhole> = [];
+      reassigned = any_hands_to_whole_writer(e, body, var, cache);
+    }
+    // `@FR-B-Ref-Source`: linked whole, or handed on to a `&` parameter.
+    if !reassigned {
+      reassigned = len(whole_var_links(e, body, var)) > 0;
+    }
+    if !reassigned {
+      reassigned = any_hands_to_ref_param(e, body, var);
+    }
+    if reassigned {
+      continue;
+    }
+    at = el::pos_at(e, body_at);
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "slow-reference-parameter", "`&` on parameter `{a.name}` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it", at.file, at.line, at.pos);
+  }
+}
