@@ -45,7 +45,7 @@ use el_closure_flow;
 use el_contract;
 use ir;
 use scope;
-use scope_view_walk;
+use scope_by_index;
 use scope_check;
 use store_records;
 use ir_passes;
@@ -197,7 +197,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
-  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
   el_drop::synth_copy_cascades(e);
@@ -616,7 +616,7 @@ fn main() {
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
-  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);

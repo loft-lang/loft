@@ -322,6 +322,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     vp_tmp = el_vars::create_unique(vars, "_vplace", p.tp);
     el_vars::set_defined(vars, vp_tmp);
+    el_vars::set_amp_container_link(vars, vp_tmp);
     if el_types::base(p.tp) is TyVector {
       if !vars.amp_vectors.contains(vp_tmp) { vars.amp_vectors += [vp_tmp]; }
       if !vars.vec_links.contains(vp_tmp) { vars.vec_links += [vp_tmp]; }
@@ -4039,6 +4040,9 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
       el_vars::set_type(vars, v, x.tp);
     }
     el_ex_vector::link_origin(e, vars, v, x.code);
+    if !e.first_pass {
+      el_vars::set_amp_container_link(vars, v);
+    }
     if el_types::base(declared!) is TyVector && !e.first_pass {
       if !vars.vec_links.contains(v) {
         vars.vec_links += [v];

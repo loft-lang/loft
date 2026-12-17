@@ -893,15 +893,20 @@ pub fn after_statement(r: Reaim, b: ir::Bundle, f: ir::Function, stmt: ir::Node,
 }
 
 // `followable_link` (@PLN236 C13 steps 1 and 5) — a `&` link the re-aim mode follows: to an
-// element or a record field of one (`amp_link`, a text type excluded as before), or a `&text`
-// link to a text field or element (`store_text_link`).  The image carries no
-// `amp_container_link`, so a `&` link to a vector field is not followed here.
+// element or a record field of one (`amp_link`, a text type excluded as before), to a vector
+// field (`amp_container_link`), or a `&text` link to a text field or element (`store_text_link`).
 pub fn followable_link(f: ir::Function, e: integer) -> boolean {
   if e < 0 || e >= scope_fn::count(f) {
     return false;
   }
   vr = f.variables[e]!;
-  (vr.amp_link && !(scope_fn::base(scope_fn::tp(f, e)) is TyRefVar)) || vr.store_text_link
+  (vr.amp_link && !(scope_fn::base(scope_fn::tp(f, e)) is TyRefVar)) || vr.amp_container_link || vr.store_text_link
+}
+
+// `followable_vector_field`: a `&` link to a vector field — the container link flag on a local
+// typed as a vector.
+fn followable_vector_field(f: ir::Function, e: integer) -> boolean {
+  e >= 0 && e < scope_fn::count(f) && f.variables[e]!.amp_container_link && (scope_fn::base(scope_fn::tp(f, e)) is TyVector)
 }
 
 // Does `link` follow through its position state (`Reaim::moved`) rather than its projection?
@@ -1230,14 +1235,13 @@ pub fn element_container(b: ir::Bundle, rhs: ir::Node) -> ir::Node? {
 // or text field follows one where it is the element's own field; a link to a text element
 // follows one that keeps no copy.  Where no copy can be made, or the copy would own a droppable
 // (`@FR-H-Drop-Not`), the link follows a removal only where both positions are constants that
-// differ, at the bind's first move made once after it (`first`).  The image carries no
-// `amp_container_link`, so the vector-field case is never met here.
+// differ, at the bind's first move made once after it (`first`).
 pub fn follows_move(b: ir::Bundle, f: ir::Function, e: integer, rhs: ir::Node, container_tp: ir::TypeT, takes: ir::Node?, first: boolean) -> integer {
   place = link_place(b, rhs);
   if !place.ok {
     return -1;
   }
-  field_link = e >= 0 && e < scope_fn::count(f) && f.variables[e]!.store_text_link;
+  field_link = followable_vector_field(f, e) || (e >= 0 && e < scope_fn::count(f) && f.variables[e]!.store_text_link);
   kept_tp = ir::TyVoid;
   kept_keep = -1;
   match scope_fn::base(scope_fn::tp(f, e)) {

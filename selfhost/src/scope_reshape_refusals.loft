@@ -18,14 +18,16 @@
 // Where the port differs from Rust:
 // - producer (1)'s walk is `scope_view_walk`'s, which spares less than Rust's (that file's
 //   header): a sparing it lacks shows as a program the port refuses and Rust compiles;
-// - the image does not carry `is_amp_container_link`, so a `&` container link counts as a plain
+// - neither producer reads `amp_container_link`, so a `&` container link counts as a plain
 //   variable: producer (1) does not refuse it, and handed to a function value nothing is known
 //   of it is a copy;
 // - the places are `opt_vr_disturb::params_map`'s alone.  Rust also unions `removed_params_map`,
 //   the removals through a bare `&vector` parameter, which the disturbance map carries too
 //   while `LOFT_NO_CALLEE_DISTURB` is unset;
-// - `param_dead_at_disturbance` is `scope_view_walk::param_dead`, on the same walk;
-// - no growth hazards are kept for `by_index`, which the port does not have.
+// - `param_dead_at_disturbance` is `scope_view_walk::callee_param_dead`, on the same walk, which
+//   the view walk asks too (`dead_handed_views`);
+// - a call is named by its place in the walk's pre-order (`Ctx.calls`), where Rust keeps the
+//   node's address: `scope_by_index` retargets by that number, on the body the walk read.
 
 use ir;
 use scope_fn;
@@ -54,65 +56,8 @@ fn op_name(b: ir::Bundle, d: integer) -> text {
   if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
 }
 
-// The last statement of a block or a list, `Line` markers skipped.
-fn tail(n: ir::Node) -> ir::Node {
-  match n {
-    NdSpan { inner } => tail(inner),
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      for i in 0..len(ops) {
-        o = ops[len(ops) - 1 - i]!;
-        if !(scope_fn::unspan(o) is NdLine) {
-          return tail(o);
-        }
-      }
-      n
-    },
-    NdInsert { items } => {
-      for i in 0..len(items) {
-        o = items[len(items) - 1 - i]!;
-        if !(scope_fn::unspan(o) is NdLine) {
-          return tail(o);
-        }
-      }
-      n
-    },
-    _ => n
-  }
-}
-
-fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
-  nm = op_name(b, d);
-  nm == "OpCreateStack" || nm == "OpVarRef"
-}
-
-// The value an argument ultimately passes: the tail of
-// any lifting preamble, with the `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled.
-fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
-  inner = scope_fn::unspan(tail(arg));
-  match inner {
-    NdCall { def_nr: gf, args: gargs } => {
-      if op_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
-        cand = scope_fn::unspan(tail(gargs[0]!));
-        match cand {
-          NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  match inner {
-    NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 {
-      return scope_fn::unspan(tail(cargs[0]!));
-    },
-    _ => {}
-  }
-  inner
-}
-
 fn target_var(b: ir::Bundle, arg: ir::Node) -> integer {
-  match arg_target(b, arg) {
+  match scope_view_walk::arg_target(b, arg) {
     NdVar { n } => n,
     _ => -1
   }
@@ -262,7 +207,7 @@ fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::
   u = scope_fn::unspan(rhs);
   forwarded = match u {
     NdVar { n } => n,
-    NdCall { def_nr: d, args: cargs } => if is_stack_wrap(b, d) && len(cargs) > 0 {
+    NdCall { def_nr: d, args: cargs } => if scope_view_walk::is_stack_wrap(b, d) && len(cargs) > 0 {
       match scope_fn::unspan(cargs[0]!) { NdVar { n } => n, _ => -1 }
     } else { -1 },
     _ => -1
@@ -278,7 +223,7 @@ fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::
     },
     _ => {}
   }
-  match scope_fn::unspan(tail(rhs)) {
+  match scope_fn::unspan(scope_view_walk::tail(rhs)) {
     NdVar { n: w } => if scope_fn::is_compiler_generated(f, w) && !depends_on(f, w, pv) && !is_ref_var(f, w) {
       return true;
     },
@@ -294,7 +239,7 @@ fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: inte
   t = target_var(b, arg);
   if t < 0 {
     whole = match scope_fn::unspan(arg) {
-      NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 { cargs[0]! } else { arg },
+      NdCall { def_nr: cs, args: cargs } => if scope_view_walk::is_stack_wrap(b, cs) && len(cargs) > 0 { cargs[0]! } else { arg },
       _ => arg
     };
     return names_element_in(b, whole, pv, pf, f);
@@ -346,7 +291,7 @@ fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: inte
 // Every place the argument views is the
 // overwritten place itself, at the depth its record sits.
 fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, depth: integer, f: ir::Function) -> boolean {
-  views = scope_view_walk::value_view_places_depth(b, arg_target(b, arg), f);
+  views = scope_view_walk::value_view_places_depth(b, scope_view_walk::arg_target(b, arg), f);
   if pf == ANY || len(views) == 0 {
     return false;
   }
@@ -363,7 +308,7 @@ fn names_only_the_record(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer,
 fn arg_element_depth(b: ir::Bundle, arg: ir::Node) -> opt_vr_disturb::Place {
   t = target_var(b, arg);
   if t < 0 {
-    return opt_vr_disturb::named_place(b, tail(arg));
+    return opt_vr_disturb::named_place(b, scope_view_walk::tail(arg));
   }
   found = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
   la = sets_of(arg);
@@ -396,12 +341,12 @@ fn names_a_keyed_element(b: ir::Bundle, arg: ir::Node) -> boolean {
 
 // An element read by key, under any field steps.
 fn keyed_read(b: ir::Bundle, v: ir::Node) -> boolean {
-  n = scope_fn::unspan(tail(v));
+  n = scope_fn::unspan(scope_view_walk::tail(v));
   for _ in 0..64 {
     match n {
       NdCall { def_nr: d, args: a } => {
         if op_name(b, d) == "OpGetField" && len(a) > 0 {
-          n = scope_fn::unspan(tail(a[0]!));
+          n = scope_fn::unspan(scope_view_walk::tail(a[0]!));
         } else {
           return op_name(b, d) == "OpGetRecord";
         }
@@ -410,26 +355,6 @@ fn keyed_read(b: ir::Bundle, v: ir::Node) -> boolean {
     }
   }
   false
-}
-
-// A text handed as a place in a store.
-fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
-  match scope_fn::unspan(arg) {
-    NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name != "OpCreateStack" && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyReference),
-    _ => false
-  }
-}
-
-fn is_scalar(t: ir::TypeT) -> boolean {
-  match scope_fn::base(t) {
-    TyInteger => true,
-    TyFloat => true,
-    TySingle => true,
-    TyCharacter => true,
-    TyBoolean => true,
-    TyEnum { is_ref } => !is_ref,
-    _ => false
-  }
 }
 
 // `@C187`, `@FR-B-Copy` — the plain binds that hold their own copy: every bind is a plain bind
@@ -478,6 +403,23 @@ fn cplace_before(a: CPlace, c: CPlace) -> boolean {
   a.slot < c.slot || (a.slot == c.slot && (a.f < c.f || (a.f == c.f && ar < cr)))
 }
 
+// @C193, @PLN236 C13 step 2 — a call refused because a callee GROWS the container one argument
+// names while another argument names an element of it: the call (its place in the walk's
+// pre-order of calls), the element argument's position and the container's.  `scope_by_index`
+// hands such a call the callee's by-index form where the callee grows or removes from the
+// container (`grown`, `reshaped`).
+pub struct GrowthHazard {
+  pub call: integer,
+  // The definition the call reaches: its own callee, or the one function a function value it
+  // calls through is known to hold (@C187).
+  pub callee: integer,
+  pub elem: integer,
+  pub container: integer,
+  pub grown: boolean,
+  // @PLN236 C13 step 5 — the callee removes from the container (`ViewCause::Reshaped`).
+  pub reshaped: boolean
+}
+
 struct Ctx {
   b: ir::Bundle,
   dmap: vector<opt_vr_disturb::DPlace>,
@@ -487,7 +429,12 @@ struct Ctx {
   body: ir::Node,
   copies: vector<integer>,
   // `collect_fnref_targets` and `collect_fnref_captures` of the body (`own::function_defs`).
-  defs: own::Defs
+  defs: own::Defs,
+  // The calls the walk passed so far: the number of the call `check_call` asks about.
+  calls: integer,
+  // `def_reshape_hazards`' `hazards`: kept only when `keep`.
+  keep: boolean,
+  hazards: vector<GrowthHazard>
 }
 
 // The definition a function value holds, or -1 (none known, or two).
@@ -600,12 +547,7 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
         continue;
       }
       ptype = if known { cdef.attributes[j]!.typedef[0] ?? ir::TyVoid } else { unknown_params[j]! };
-      ref_inner = match scope_fn::base(ptype) { TyRefVar { inner } => inner, _ => ir::TyVoid };
-      is_link = scope_fn::base(ptype) is TyRefVar;
-      text_place_link = is_link && (scope_fn::base(ref_inner) is TyText) && is_store_text_arg(b, arg);
-      scalar_link = text_place_link || (is_link && is_scalar(ref_inner));
-      ptp = if is_link { ref_inner } else { ptype };
-      if own::heap_def_nr(ptp) == null && !scalar_link {
+      if !scope_view_walk::param_names_an_element(b, ptype, arg) {
         continue;
       }
       // `@FR-B-Disturb` — the overwritten place itself does not end.
@@ -632,12 +574,15 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
           continue;
         }
       }
-      if known && param_dead(cx, callee, k, j, pl.f) {
+      if known && scope_view_walk::callee_param_dead(cx.b, cx.dmap, callee, k, j, pl.f) {
         continue;
       }
       reported += [k * 65536 + j];
       if known {
         called += [line, callee];
+      }
+      if cx.keep && !captured && known {
+        cx.hazards += [GrowthHazard { call: cx.calls, callee: callee, elem: j, container: k, grown: pl.cause == opt_vr_disturb::GROWN, reshaped: pl.cause == opt_vr_disturb::REMOVED }];
       }
       out += [ReshapeRefusal { file: cx.file, line: line, message: message(cx, known, cdef, via, pl, k, j, pv, opaque, cleared, arg) }];
     }
@@ -647,24 +592,6 @@ fn check_call(cx: Ctx, callee: integer, args: vector<ir::Node>, line: integer, v
 // `view_walk::is_place_link`: a local `&` link to a scalar or text place.
 fn is_place_link(f: ir::Function, v: integer) -> boolean {
   !f.variables[v]!.argument && (scope_fn::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
-}
-
-// `param_dead_at_disturbance`: is parameter `j` of the callee dead wherever it disturbs place
-// `(k, fld)`?  A captured place is a variable of the closure's capture view.
-fn param_dead(cx: Ctx, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
-  cdef = cx.b.data.definitions[callee]!;
-  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
-    return false;
-  }
-  if k < opt_vr_fnvalue::CAPTURE {
-    return scope_view_walk::param_dead(cx.b, cdef.code[0]!, cdef.variables, cx.dmap, j, k, fld);
-  }
-  cv = opt_vr_fnvalue::capture_view(cx.b, callee);
-  if cv == null {
-    return false;
-  }
-  c = opt_vr_fnvalue::var_of_slot(cv!, k);
-  c >= 0 && scope_view_walk::param_dead(cx.b, cv!.code, cv!.vars, cx.dmap, j, c, fld)
 }
 
 fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPlace, k: integer, j: integer, pv: integer, opaque: vector<integer>, cleared: vector<integer>, arg: ir::Node) -> text {
@@ -731,11 +658,15 @@ fn message(cx: Ctx, known: boolean, cdef: ir::Definition, via: integer, pl: CPla
 fn walk_lined(cx: Ctx, n: ir::Node, line: integer, out: vector<ReshapeRefusal>, called: &vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdCall { def_nr, args } => check_call(cx, def_nr, args, line, -1, out, called),
+    NdCall { def_nr, args } => {
+      check_call(cx, def_nr, args, line, -1, out, called);
+      cx.calls += 1;
+    },
     NdCallRef { var, args } => {
       if env_variable("LOFT_NO_FN_VALUE_RESHAPE") == null {
         check_call(cx, fn_value_target(cx, var), args, line, var, out, called);
       }
+      cx.calls += 1;
     },
     _ => {}
   }
@@ -968,29 +899,8 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
   dmap = opt_vr_disturb::params_map(b);
   ops = own::ops_of(b);
   for d_nr in std_end..len(b.data.definitions) {
-    def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
-      continue;
-    }
-    code = def.code[0]!;
-    defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
-    cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs };
-    all: vector<ReshapeRefusal> = [];
-    temps: vector<integer> = [];
-    called: vector<integer> = [];
-    view_refusals(cx, def.position.line, all, temps);
-    walk_lined(cx, code, def.position.line, all, called);
-    // Producer (1)'s report of a compiler temporary is dropped where producer (2) refuses the
-    // same call on the same line, for the argument the author wrote.
-    dropped: vector<integer> = [];
-    for t in 0..len(temps) / 3 {
-      for c in 0..len(called) / 2 {
-        if called[c * 2]! == temps[t * 3 + 1]! && called[c * 2 + 1]! == temps[t * 3 + 2]! {
-          dropped += [temps[t * 3]!];
-        }
-      }
-    }
-    mine: vector<ReshapeRefusal> = [for r in all if !dropped.contains(r#index) { r }];
+    hz: vector<GrowthHazard> = [];
+    mine = def_reshape_hazards(b, d_nr, dmap, ops, false, hz);
     // Sorted by line, then message; a repeat dropped.
     for i in 1..len(mine) {
       j = i;
@@ -1011,6 +921,47 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
     }
   }
   out
+}
+
+// The refusals of definition `d_nr` (both producers), and with `keep` each call it refuses for an
+// argument inside another one the callee grows or removes from, into `hazards`
+// (`def_reshape_hazards`; `def_reshape_refusals` is this with `keep` false).
+pub fn def_reshape_hazards(b: ir::Bundle, d_nr: integer, dmap: vector<opt_vr_disturb::DPlace>, ops: own::Ops, keep: boolean, hazards: &vector<GrowthHazard>) -> vector<ReshapeRefusal> {
+  mine: vector<ReshapeRefusal> = [];
+  if !enabled() {
+    return mine;
+  }
+  def = b.data.definitions[d_nr]!;
+  if def.def_type != 1 || len(def.code) == 0 || (scope_fn::unspan(def.code[0]!) is NdNull) {
+    return mine;
+  }
+  code = def.code[0]!;
+  defs = if has_fn_var(def.variables) { own::function_defs(b, d_nr, ops) } else { own::new_defs() };
+  cx = Ctx { b: b, dmap: dmap, d_nr: d_nr, f: def.variables, file: def.position.file, body: code, copies: own_copies(b, code, def.variables), defs: defs, calls: 0, keep: keep, hazards: [] };
+  all: vector<ReshapeRefusal> = [];
+  temps: vector<integer> = [];
+  called: vector<integer> = [];
+  view_refusals(cx, def.position.line, all, temps);
+  walk_lined(cx, code, def.position.line, all, called);
+  for h in cx.hazards {
+    hazards += [GrowthHazard { call: h.call, callee: h.callee, elem: h.elem, container: h.container, grown: h.grown, reshaped: h.reshaped }];
+  }
+  // Producer (1)'s report of a compiler temporary is dropped where producer (2) refuses the
+  // same call on the same line, for the argument the author wrote.
+  dropped: vector<integer> = [];
+  for t in 0..len(temps) / 3 {
+    for c in 0..len(called) / 2 {
+      if called[c * 2]! == temps[t * 3 + 1]! && called[c * 2 + 1]! == temps[t * 3 + 2]! {
+        dropped += [temps[t * 3]!];
+      }
+    }
+  }
+  for r in all {
+    if !dropped.contains(r#index) {
+      mine += [r];
+    }
+  }
+  mine
 }
 
 // `@FR-H-View-Drop` — the refusal asks after the parse unit settled every fn field, so a struct

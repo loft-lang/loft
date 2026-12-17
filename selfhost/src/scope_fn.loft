@@ -562,6 +562,7 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.place_argument_link = v.place_argument_link;
   n.made = v.made;
   n.join_moved = v.join_moved;
+  n.amp_container_link = v.amp_container_link;
   n.owner_witness = v.owner_witness;
   n.rebind_orig = v.rebind_orig;
   n.scope = v.scope;

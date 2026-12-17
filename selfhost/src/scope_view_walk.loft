@@ -31,8 +31,9 @@
 //   no span) shakes the argument's variable, `ANY`;
 // - a loop body is always walked twice, and the state after it is the union of the state with
 //   and without the second walk; `callee_argument_uses` (loft#2349) is not discounted;
-// - a keyed binding is a candidate view (`keyed_views`, `amp_container_link` are not in the
-//   image; a function with a keyed local is refused by `scan_set` anyway).
+// - a keyed binding is a candidate view (`keyed_views` is not in the image and this walk does
+//   not read `amp_container_link`; a function with a keyed local is refused by `scan_set`
+//   anyway).
 
 use ir;
 use scope_fn;
@@ -189,7 +190,16 @@ struct VW {
   // nullable field's write-back copies from (-1 none, `temp_names`); the write-backs found.
   written: vector<integer>,
   temp_names: vector<integer>,
-  write_backs: vector<WriteBack>
+  write_backs: vector<WriteBack>,
+  // Whether a view handed to a callee whose parameter is dead at the callee's own growth or
+  // removal has that disturbance deferred past the statement (`dead_handed_views`).  Off in the
+  // walks that judge a callee's parameter dead (`param_dead`), so a recursive callee does not
+  // ask the question of itself again; it then keeps the read, the safe direction.
+  judge_dead: boolean,
+  // The disturbances deferred to the end of the statement being walked, as triples (view,
+  // `shaken`, `shaken_by`): a later read of the view is still a use across them, the argument
+  // read that handed it to the callee is not.
+  deferred: vector<integer>
 }
 
 struct RemKey {
@@ -366,9 +376,11 @@ pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<o
     return false;
   }
   plain = new_walk(b, code, f, dmap, false);
+  plain.judge_dead = false;
   walk_block(plain, b, [code]);
   seeded = new_walk(b, code, f, dmap, false);
-  seeded.open += [Entry { frame: 0, view: param, c: c, f: fld }];
+  seeded.judge_dead = false;
+  seeded.open +=[Entry { frame: 0, view: param, c: c, f: fld }];
   seeded.bound_at[param] = 0;
   seeded.view_depth[param] = 1;
   walk_block(seeded, b, [code]);
@@ -472,7 +484,9 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     rem_keys: [],
     written: [for _ in 0..n { -1 }],
     temp_names: [for _ in 0..n { -1 }],
-    write_backs: []
+    write_backs: [],
+    judge_dead: true,
+    deferred: []
   }
 }
 
@@ -1017,6 +1031,14 @@ fn leaf_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
     disturb_id(w, b, stmt, stmt_id);
     note_uses(w, b, stmt, []);
   }
+  for i in 0..len(w.deferred) / 3 {
+    v = w.deferred[i * 3]!;
+    if w.shaken[v]! < 0 {
+      w.shaken[v] = w.deferred[i * 3 + 1]!;
+      w.shaken_by[v] = w.deferred[i * 3 + 2]!;
+    }
+  }
+  w.deferred = [];
   record_target(w, b, stmt);
   w.wb.backs_here = [];
   reaim_after(w, b, stmt, stmt_id);
@@ -2354,11 +2376,226 @@ fn callees_established_walk(w: VW, b: ir::Bundle, n: ir::Node) {
 // (`disturb_via_calls`), and a `&` argument it reassigns (`established_stores`'s
 // `Establish::Callees`).
 fn callees_id(w: VW, b: ir::Bundle, n: ir::Node, stmt_id: integer) {
+  dead: vector<integer> = [];
+  for v in dead_handed_views(w, b, n) {
+    dead += [v, w.shaken[v]!, w.shaken_by[v]!];
+  }
   follow = w.reaim.on && callees_only_append(w, b, n);
   kept = if follow { hold_followed(w, b, n, stmt_id) } else { [] };
   via_calls_walk(w, b, n);
   release_followed(w, kept);
+  for i in 0..len(dead) / 3 {
+    v = dead[i * 3]!;
+    sh = w.shaken[v]!;
+    by = w.shaken_by[v]!;
+    if sh >= 0 && (sh != dead[i * 3 + 1]! || by != dead[i * 3 + 2]!) {
+      w.shaken[v] = dead[i * 3 + 1]!;
+      w.shaken_by[v] = dead[i * 3 + 2]!;
+      w.deferred += [v, sh, by];
+    }
+  }
   callees_established_walk(w, b, n);
+}
+
+// `@FR-B-Ref-Reshape` — LIVENESS is the condition, and the disturbance may be in a callee: the
+// views `stmt` hands to the ONE call in it that grows or removes, each as an argument whose
+// parameter the callee no longer reads where it disturbs (`callee_param_dead`, the question the
+// call-site refusal asks of the same argument).  The argument read is complete before the callee
+// runs, so it is no use across the disturbance; a read of the view after the statement still is
+// (`leaf_id` applies the deferred disturbance then).  Only a parameter that can name an element
+// is asked (`param_names_an_element`).  Empty for a statement with a loop, more than one such
+// call or a call through a function value, a view read anywhere else in the statement, a callee
+// that disturbs a place this argument's parameter is not shown dead at, and in the walks that
+// judge a callee's parameter (`judge_dead`).
+fn dead_handed_views(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if !w.judge_dead {
+    return out;
+  }
+  hc = HandedCalls { calls: [], other: false };
+  handed_calls(w, stmt, hc);
+  if len(hc.calls) != 1 || hc.other {
+    return out;
+  }
+  match scope_fn::unspan(hc.calls[0]!) {
+    NdCall { def_nr: d, args } => {
+      cdef = b.data.definitions[d]!;
+      for arg in args {
+        i = arg#index;
+        x = match arg_target(b, arg) {
+          NdVar { n } => n,
+          _ => -1
+        };
+        if x < 0 || i >= len(cdef.attributes) || !open_view(w, x) || reads_of(stmt, x) != reads_of(arg, x) || !param_names_an_element(b, cdef.attributes[i]!.typedef[0] ?? ir::TyVoid, arg) {
+          continue;
+        }
+        judged = 0;
+        all_dead = true;
+        for e in w.dmap {
+          if e.d != d || e.slot == i {
+            continue;
+          }
+          judged += 1;
+          if all_dead && !callee_param_dead(b, w.dmap, d, e.slot, i, e.f) {
+            all_dead = false;
+          }
+        }
+        if judged > 0 && all_dead {
+          out += [x];
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+struct HandedCalls {
+  calls: vector<ir::Node>,
+  other: boolean
+}
+
+// The calls in `n` to a callee that disturbs through its parameters; `other` for a loop or a
+// call through a function value.
+fn handed_calls(w: VW, n: ir::Node, hc: HandedCalls) {
+  match n {
+    NdLoop => {
+      hc.other = true;
+    },
+    NdCallRef => {
+      hc.other = true;
+    },
+    NdCall { def_nr } => if def_nr >= 0 && def_nr < len(w.dhas) && w.dhas[def_nr]! {
+      hc.calls += [n];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    handed_calls(w, c, hc);
+  }
+}
+
+fn reads_of(n: ir::Node, x: integer) -> integer {
+  c = match n {
+    NdVar { n: y } => if y == x { 1 } else { 0 },
+    _ => 0
+  };
+  for ch in scope_fn::children(n) {
+    c += reads_of(ch, x);
+  }
+  c
+}
+
+fn open_view(w: VW, x: integer) -> boolean {
+  for e in w.open {
+    if e.view == x {
+      return true;
+    }
+  }
+  false
+}
+
+// `param_dead_at_disturbance`: is parameter `j` of `callee` dead wherever the callee disturbs
+// place `(k, fld)`?  A captured place is a variable of the closure's capture view.  The one
+// question both the call-site refusal and `dead_handed_views` ask.
+pub fn callee_param_dead(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
+  cdef = b.data.definitions[callee]!;
+  if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
+    return false;
+  }
+  if k < opt_vr_fnvalue::CAPTURE {
+    return param_dead(b, cdef.code[0]!, cdef.variables, dmap, j, k, fld);
+  }
+  cv = opt_vr_fnvalue::capture_view(b, callee);
+  if cv == null {
+    return false;
+  }
+  c = opt_vr_fnvalue::var_of_slot(cv!, k);
+  c >= 0 && param_dead(b, cv!.code, cv!.vars, dmap, j, c, fld)
+}
+
+// `reshape_refusals::param_names_an_element` — can a parameter of type `ptype`, handed `arg`,
+// NAME an element, the only kind of parameter a callee's growth or removal pins to a position?
+// A plain scalar or a text copies.  A scalar `&` parameter links to the element itself
+// (@FR-B-Ref-Lvalue), and a `&text` parameter handed a text field or element links that place
+// too (@PLN167 C3).  A collection parameter names its container, not an element.
+pub fn param_names_an_element(b: ir::Bundle, ptype: ir::TypeT, arg: ir::Node) -> boolean {
+  is_link = scope_fn::base(ptype) is TyRefVar;
+  ref_inner = match scope_fn::base(ptype) {
+    TyRefVar { inner } => inner,
+    _ => ir::TyVoid
+  };
+  text_place_link = is_link && (scope_fn::base(ref_inner) is TyText) && is_store_text_arg(b, arg);
+  scalar_link = text_place_link || (is_link && is_scalar_param_type(ref_inner));
+  ptp = if is_link { ref_inner } else { ptype };
+  // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or struct-enum
+  // parameter aliases its element exactly as the dense one does.
+  own::heap_def_nr(ptp) != null || scalar_link
+}
+
+// A text handed as a place in a store.
+fn is_store_text_arg(b: ir::Bundle, arg: ir::Node) -> boolean {
+  match scope_fn::unspan(arg) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name != "OpCreateStack" && (scope_fn::base(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyReference),
+    _ => false
+  }
+}
+
+// `reshape_refusals::tail` — the last statement of a block or a list, `Line` markers skipped.
+pub fn tail(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => tail(inner),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for i in 0..len(ops) {
+        o = ops[len(ops) - 1 - i]!;
+        if !(scope_fn::unspan(o) is NdLine) {
+          return tail(o);
+        }
+      }
+      n
+    },
+    NdInsert { items } => {
+      for i in 0..len(items) {
+        o = items[len(items) - 1 - i]!;
+        if !(scope_fn::unspan(o) is NdLine) {
+          return tail(o);
+        }
+      }
+      n
+    },
+    _ => n
+  }
+}
+
+pub fn is_stack_wrap(b: ir::Bundle, d: integer) -> boolean {
+  nm = scope_args::def_name(b, d);
+  nm == "OpCreateStack" || nm == "OpVarRef"
+}
+
+// `reshape_refusals::arg_target` — the value an argument ultimately passes: the tail of any
+// lifting preamble, with the `OpCreateStack` or `OpVarRef` wrapper a `&` parameter adds peeled.
+pub fn arg_target(b: ir::Bundle, arg: ir::Node) -> ir::Node {
+  inner = scope_fn::unspan(tail(arg));
+  match inner {
+    NdCall { def_nr: gf, args: gargs } => {
+      if scope_args::def_name(b, gf) == "OpGetField" && len(gargs) > 1 && (match scope_fn::unspan(gargs[1]!) { NdInt { n } => n == 0, _ => false }) {
+        cand = scope_fn::unspan(tail(gargs[0]!));
+        match cand {
+          NdCall { def_nr: cs } => if is_stack_wrap(b, cs) { inner = cand; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  match inner {
+    NdCall { def_nr: cs, args: cargs } => if is_stack_wrap(b, cs) && len(cargs) > 0 {
+      return scope_fn::unspan(tail(cargs[0]!));
+    },
+    _ => {}
+  }
+  inner
 }
 
 struct Early {

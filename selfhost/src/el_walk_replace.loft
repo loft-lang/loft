@@ -2885,7 +2885,7 @@ fn add_hazard(all: &vector<FnHazards>, d: integer, hz: WalkHazard) -> boolean {
 // `local_binds`: the places each local of `f` may name.  A link is a `&` local, a local bound
 // with `&` at a record or a collection, or the carrier of a place handed to a `&` parameter
 // (`@FR-B-Ref-Alias`, `@FR-B-Ref-Lvalue`).  Any other bind is a copy (`@FR-B-Copy`) — the scope
-// pass makes it at the replace (`@FR-B-Disturb`) — so it names nothing.  The image carries no
+// pass makes it at the replace (`@FR-B-Disturb`) — so it names nothing.  This walk does not read
 // `amp_container_link`, so a `&` container link counts only where its type is a `&`.
 fn local_binds(e: el::El, f: ir::Function, code: ir::Node) -> vector<LocalBind> {
   out: vector<LocalBind> = [];

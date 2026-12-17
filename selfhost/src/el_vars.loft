@@ -1847,6 +1847,15 @@ pub fn set_amp_link(v: Vars, nr: integer) {
   }
 }
 
+// `Function::set_amp_container_link` (`@FR-B-Ref-Alias`): `nr` was bound with a `&` at a
+// COLLECTION (`d = &cv.data`, `a = &s.h`, a collection place a call returns); kept on the
+// variable, which the link re-aim reads (`Variable::amp_container_link`, @C191).
+pub fn set_amp_container_link(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].amp_container_link = true;
+  }
+}
+
 // `Function::set_owned_join`: mark (or clear) the `??` temp `tmp` as an owned join.
 pub fn set_owned_join(v: Vars, tmp: integer, owned: boolean) {
   v.owned_joins = [for x in v.owned_joins if x != tmp { x }];

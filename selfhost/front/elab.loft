@@ -29,7 +29,7 @@ use el_walk_replace;
 use el_refhome;
 use el_closure_flow;
 use el_contract;
-use scope_view_walk;
+use scope_by_index;
 
 fn main() {
   files = arguments();
@@ -147,7 +147,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
-  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
