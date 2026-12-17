@@ -639,8 +639,8 @@ pub struct Header {
 
 /// The header of file `source` of a compiled program.
 #[must_use]
-pub fn write(data: &Data, stores: &Stores, source: u16) -> Header {
-    write_with(&mut crate::scopes::FactCx::new(data, stores), source)
+pub fn write(data: &Data, stores: &Stores, source: u16, hooks: crate::scopes::FactHooks) -> Header {
+    write_with(&mut crate::scopes::FactCx::new(data, stores, hooks), source)
 }
 
 /// [`write`] with the whole-program summaries of `cx`, computed once for every file a run
@@ -2232,12 +2232,12 @@ fn save_in_place(header: &Header, path: &str) -> std::io::Result<()> {
 /// one line per file.
 #[cfg(feature = "mmap")]
 #[must_use]
-pub fn check_all(data: &Data, stores: &Stores) -> Vec<String> {
+pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) -> Vec<String> {
     let write_dir = crate::per_file::write_dir();
     let check_dir = std::env::var("LOFT_CHECK_HEADERS").ok();
     let mut out = Vec::new();
     let files = FileKeys::new(data);
-    let mut cx = crate::scopes::FactCx::new(data, stores);
+    let mut cx = crate::scopes::FactCx::new(data, stores, hooks);
     for (source, _) in files_of(data) {
         // A key's `::` is no part of a file name on every system.
         let label = files.of(data, source);

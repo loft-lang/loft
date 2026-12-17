@@ -93,16 +93,26 @@ fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> O
 pub(crate) struct FactCx<'a> {
     pub data: &'a Data,
     pub stores: &'a Stores,
+    hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
     _spans: [crate::data::ScopedSpan; 3],
 }
 
+/// The facts whose answer a layer above this one computes, handed in by the driver
+/// (`opt::fact_hooks`): the scope pass may not name the optimiser.
+#[derive(Clone, Copy)]
+pub struct FactHooks {
+    /// Does the function answer a non-sentinel value on every exit?
+    pub returns_non_sentinel: fn(&Data, u32) -> bool,
+}
+
 impl<'a> FactCx<'a> {
     #[must_use]
-    pub(crate) fn new(data: &'a Data, stores: &'a Stores) -> FactCx<'a> {
+    pub(crate) fn new(data: &'a Data, stores: &'a Stores, hooks: FactHooks) -> FactCx<'a> {
         FactCx {
             data,
             stores,
+            hooks,
             all: std::collections::HashMap::new(),
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
@@ -245,11 +255,7 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_RETURNS_NON_SENTINEL,
-        compute: Compute::One(|cx, d| {
-            flag(crate::opt::non_sentinel::callee_returns_non_sentinel(
-                cx.data, d,
-            ))
-        }),
+        compute: Compute::One(|cx, d| flag((cx.hooks.returns_non_sentinel)(cx.data, d))),
     },
     Fact {
         name: FACT_KEEPS_CLOSURE,
@@ -306,10 +312,10 @@ fn answer_of(cx: &mut FactCx, f: &Fact, d: u32) -> Option<String> {
 
 /// Take every fact of every function with a body here, before the scope pass: the answers a
 /// header written at the end of the compile carries for the parse's readers (@PLN249 B10).
-pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores) {
+pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) {
     let mut taken = std::collections::HashMap::new();
     {
-        let mut cx = FactCx::new(data, stores);
+        let mut cx = FactCx::new(data, stores, hooks);
         for d in 0..data.definitions() {
             if !data.has_loft_body(d) {
                 continue;
