@@ -980,7 +980,7 @@ fn tests_base_dir(dir: text) -> text {
 }
 
 // `Parser::unknown_library`: "Unknown library" for a qualifier `name` that names no loaded
-// library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C205) refusal
+// library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
 // with its cure, in whatever order the program loads it.  False when this port cannot tell (a
 // library only `LOFT_LIB`, an installed package or the registry could answer): the caller refuses.
 pub fn unknown_library(e: el::El, name: text, at: integer) -> boolean {

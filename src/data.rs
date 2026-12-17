@@ -16096,7 +16096,7 @@ impl Data {
         }
     }
 
-    /// `@FR-F-Reach` (@C205) — the libraries file `source` reaches: those it names in a `use` (or had
+    /// `@FR-F-Reach` (@C209) — the libraries file `source` reaches: those it names in a `use` (or had
     /// loaded for a qualifier, writing none), and those a library it reaches names in one.
     #[must_use]
     pub fn reached_from(&self, source: u16) -> std::collections::HashSet<u16> {

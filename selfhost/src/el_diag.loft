@@ -2938,7 +2938,7 @@ fn reached_from(e: el::El, source: integer) -> vector<integer> {
   seen
 }
 
-// `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C205): refuse each noted qualifier whose library its
+// `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C209): refuse each noted qualifier whose library its
 // file does not reach.  Asked after the second pass, when every file's `use`s are applied.
 pub fn check_qualifier_reach(e: el::El) {
   said: vector<text> = [];

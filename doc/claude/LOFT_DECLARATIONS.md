@@ -348,7 +348,7 @@ The rules are Rust's:
   bare `use self::module;`: a package's own module has no short qualifier (see below), so
   that form would bind nothing — write `use self::module::*;` or `use self::module as m;`.
 
-**A qualifier names only a library this file reaches (@C205).**  `lib::name` needs a `use` of
+**A qualifier names only a library this file reaches (@C209).**  `lib::name` needs a `use` of
 `lib` in this file, or in a library this file uses, and so on through what that one uses.
 Another file of the program loading `lib` does not count, in whatever order the program names
 its libraries: such a qualifier is refused with the cure, `add use lib; to this file`.  A file

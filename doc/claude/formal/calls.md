@@ -650,7 +650,7 @@ in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one
               (Disp-Trigger).  F's own package name and the standard library are reached.  A
               qualifier on a library F does not reach is refused where it is written, naming
               the cure (`use L;`), whatever other files of the program load L and in whatever
-              order (@C205).
+              order (@C209).
 ```
 
 **In words.** What a file can name is decided by the file and what it uses, never by the rest

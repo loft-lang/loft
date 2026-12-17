@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-F-Reach` (@C205) — a qualifier `L::` names a library its file reaches: one the file
+//! `@FR-F-Reach` (@C209) — a qualifier `L::` names a library its file reaches: one the file
 //! names in a `use`, or one a library it reaches names in a `use`.  Another file of the program
 //! loading `L` is no reach of this one, so whether a file compiles never depends on the order
 //! the program names its libraries, and a file built alone means what it means in the program.

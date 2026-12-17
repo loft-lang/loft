@@ -925,7 +925,7 @@ pub fn diag_at_coded(el: El, lvl: integer, code: text, at: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
 }
 
-// `@FR-F-Reach` (@C205) — `Parser::note_qualifier`: a qualifier `name` the second pass resolved
+// `@FR-F-Reach` (@C209) — `Parser::note_qualifier`: a qualifier `name` the second pass resolved
 // to library `lib`, noted for `check_qualifier_reach`.  None of the standard library's, and none
 // naming the file itself or the standard library: those are reached by definition.
 pub fn note_qualifier(el: El, name: text, lib: integer, at: integer) {

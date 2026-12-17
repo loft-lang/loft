@@ -739,7 +739,7 @@ Closed so far, each by one of the two answers:
   the moved and copy variants (`variants::in_reach`, `lower` and `opt_decode_view`): a callee
   of another file has its body in a unit compiled apart, so the per-file build reads none of it.
 
-### B17 — a file names only what its `use`s reach (S) — the lil gate, @C205
+### B17 — a file names only what its `use`s reach (S) — the lil gate, @C209
 
 A file built alone loads only what its own `use`s reach, so a qualifier `L::` on a library
 another file of the program happened to load was refused alone and accepted whole (five lil

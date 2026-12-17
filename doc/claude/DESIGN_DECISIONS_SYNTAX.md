@@ -606,7 +606,7 @@ Decided 2026-12-13 (owner, @PLN244 `coding-standard-build.md` step 3d).
 production row `decreases`).
 **Catalogue:** `formal/calls.md` (F-Decreases, F-Counted, F-Mark) · @PLN244.
 
-## C205 — A qualifier names only a library its file reaches through its `use`s
+## C209 — A qualifier names only a library its file reaches through its `use`s
 
 **Decision.** A qualifier `L::` in a file names `L` only when the file's own `use`s reach it,
 directly or through the libraries they use; a file that writes no `use` reaches what is loaded
