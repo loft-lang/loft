@@ -441,6 +441,9 @@ pub struct Vars {
   // The struct whose fn field that member is, as its read found it (`set_field_check`'s `d_nr`):
   // a local's record, a nested field's or a `&` parameter's alike; -1 when the place is none.
   pub field_place_host: integer = -1,
+  // The `n_assert` of a constrained field the place assignment being read writes
+  // (`parse_assign_op`'s field constraint), appended after the write.
+  pub field_check_at: vector<ir::Node> = [],
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
   // The hole a format is rendering, by its expression's node: the site its subject's temp is
@@ -492,6 +495,9 @@ pub struct Vars {
   // read again), taken by `call_args`.
   // `Parser::amp_present` (`@FR-B-Ref-Lvalue`): the halt check for `x = &E!`.
   pub amp_present: vector<ir::Node> = [],
+  // The local the assignment being parsed narrowed by `x = &E!`, or -1: the narrowing is made
+  // after the write's own `end_proofs_of`, as `parse_assign_inner` orders the two.
+  pub amp_present_var: integer = -1,
   pub arg_pres: vector<ir::Node> = [],
   pub arg_posts: vector<ir::Node> = [],
   // The syntax of the call's arguments, in `call_args`' order (-1 for a receiver): an untyped

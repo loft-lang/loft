@@ -1521,6 +1521,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
       }
       // A liveness / null test of the variable's value is the bound type's truth (`conv_bool_call`).
+      if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 && is_nullable_wrapper(e, bound) { return el_ex_null::wrapper_null_test(e, a2[0]!, nm == "OpRefIsNull"); }
       if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 {
         arg_cv = match el_ir::unspan(a2[0]!) { NdVar { n: cv0 } => cv0, _ => -1 };
         still_ref = arg_cv >= 0 && arg_cv < len(vars.vars) && (el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyReference || el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyVector || match el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) { TyEnum { is_ref } => is_ref, _ => false });
@@ -3640,7 +3641,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
+    } else if !e.first_pass && !(display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2) && ((((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector))) || ((plain_kind(at) || record_enum(e, at)) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry

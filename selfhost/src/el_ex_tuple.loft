@@ -120,8 +120,9 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       vars.enum_hint = el_types::enum_context(e, want_elems[n#index]!);
     }
     // (`seeds_tuple_member_hint`: an empty `[]` member against a declared vector member is
-    // that vector, empty — `convert` of the untyped literal, as a declared local's `[]` is.)
-    empty_vec_want = if n#index < len(want_elems) && !(want_elems[n#index]! is TyOptional) && el_types::base(want_elems[n#index]!) is TyVector && match e.p.nodes[n] { SVecLit { items: evi } => len(evi) == 0, _ => false } { el_types::without_deps(el_types::base(want_elems[n#index]!)) } else { ir::TyVoid };
+    // that vector, empty — `convert` of the untyped literal, as a declared local's `[]` is; a
+    // nullable vector member's `[]` too, which is present and empty, not absent.)
+    empty_vec_want = if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyVector && match e.p.nodes[n] { SVecLit { items: evi } => len(evi) == 0, _ => false } { el_types::without_deps(el_types::base(want_elems[n#index]!)) } else { ir::TyVoid };
     x = if empty_vec_want is TyVector {
       evc = el_ex_literal::empty_literal_to(e, vars, empty_vec_want, lit: n);
       ex(evc, match evc { NdBlock { block: evb } => if len(evb) > 0 && len(evb[0]!.result) > 0 { evb[0]!.result[0]! } else { empty_vec_want }, _ => empty_vec_want })
@@ -682,6 +683,7 @@ pub fn unbox_tuple_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex
 pub fn finish_amp_present(e: el::El, vars: el_vars::Vars, v: integer, out_node: ir::Node) -> ir::Node {
   ap_halt = vars.amp_present[0]!;
   vars.amp_present = [];
+  vars.amp_present_var = v;
   if !vars.present.contains(v) {
     vars.present += [v];
   }

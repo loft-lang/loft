@@ -252,6 +252,67 @@ fn scalar_read(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// src/parser/places.rs fn is_amp_place — does `n` name a place a `&` can link?  A variable, a
+// tuple member, a place return's block, a field, element or scalar read of a place, and a
+// `-> &T` call whose BORROWED argument is itself a place (`@FR-B-RefType-Return`).
+pub fn is_amp_place(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => is_amp_place(e, inner),
+    NdVar { n: _ } => true,
+    NdTupleGet { var: _ } => true,
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
+        for op in bl.operators[0..len(bl.operators) - 1] {
+          ok = match el_ir::unspan(op) {
+            NdSet { inner: rhs } => is_amp_place(e, rhs),
+            NdIf { t: it } => match el_ir::unspan(it) { NdBlock { block: tb } => tb[0]!.name == "slot_tag_repoint", _ => false },
+            _ => false
+          };
+          if !ok {
+            return false;
+          }
+        }
+        return true;
+      }
+      if bl.name == "nullable_slot_read" && len(bl.operators) > 0 {
+        return match el_ir::unspan(bl.operators[0]!) { NdSet { inner: rd } => is_amp_place(e, rd), _ => false };
+      }
+      false
+    },
+    NdCallRef { args } => len([for a in args if is_amp_place(e, a) { 1 }]) > 0,
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(e.b.data.definitions) {
+        return false;
+      }
+      if el::def(e, def_nr).returned_ref {
+        // (`returned_ref_param`: the one parameter the return type borrows.)
+        ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+        if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
+          return is_amp_place(e, args[ds[0]!]);
+        }
+        return len([for a in args if is_amp_place(e, a) { 1 }]) > 0;
+      }
+      nm = el::def(e, def_nr).name;
+      listed = nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord" || nm == "OpGetRef" || nm == "OpGetDbRef" || nm == "OpGetVectorNullable" || nm == "OpRefFromChildRec" || nm == "OpSlotTag" || nm == "OpGetText" || nm == "OpVarRef" || nm == "OpCreateStack" || nm == "OpGetStackRef" || nm == "OpGetSlotRef";
+      (listed || scalar_read(e, n)) && len(args) > 0 && is_amp_place(e, args[0])
+    },
+    _ => false
+  }
+}
+
+// `is_amp_place`'s call arm for a `-> &T` call however it is wrapped (`amp arg setup`, a place
+// return's block): false only for a place-returning call whose borrowed argument is a temporary
+// (`e = &first(mk_state())`) — no container outlives the link.
+pub fn place_return_borrows_place(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => place_return_borrows_place(e, inner),
+    NdBlock { block } => len(block[0]!.operators) == 0 || place_return_borrows_place(e, block[0]!.operators[-1]!),
+    NdCall { def_nr } => !(def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref) || is_amp_place(e, n),
+    _ => true
+  }
+}
+
 // `Parser::convert`'s `&text` arm for a text VALUE — no variable, place or tuple member (a text
 // place goes to the callee's store-text twin, `@st1`, not carried): the
 // value is copied into a work text, which is linked (a "text_ref"); the callee reads it, and its

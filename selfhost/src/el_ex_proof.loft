@@ -648,6 +648,23 @@ pub fn end_proofs_of(e: el::El, vars: el_vars::Vars, v: integer) {
   }
 }
 
+// The assignment about to be parsed narrows no local by `x = &E!` yet; the caller's mark is
+// answered, to be handed back to `end_write_proofs`.
+pub fn open_amp_present(vars: el_vars::Vars) -> integer {
+  keep = vars.amp_present_var;
+  vars.amp_present_var = -1;
+  keep
+}
+
+// `parse_assign_inner`'s tail (`@FR-N-Guard`, `@FR-B-Ref-Lvalue`): the write to `v` ends every
+// proof about it, and THEN a `x = &E!` this assignment made narrows `x` present — the halt check
+// past the bind is the guard clause's narrowing, so the rest of the block reads `x` present.
+pub fn end_write_proofs(e: el::El, vars: el_vars::Vars, v: integer, keep: integer) {
+  end_proofs_of(e, vars, v);
+  push_present(vars, vars.amp_present_var);
+  vars.amp_present_var = keep;
+}
+
 // The local an index proof's vector is read off (`VecKey::Var`, `Field`, `OpenField`): the vector
 // local itself, or the record local whose field it is; -1 for any other read.
 fn bound_base(vec: ir::Node) -> integer {

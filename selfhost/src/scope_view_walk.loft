@@ -79,6 +79,16 @@ pub struct Dist {
   pub prov: integer
 }
 
+// `view_walk::WriteBack` — `view-written-back` (`@FR-B-View`, `@FR-B-Disturb`): view `view` of a
+// place inside `container` written back into that place at line `line`, after line `written_at`
+// wrote the place while the view was open.
+pub struct WriteBack {
+  pub view: integer,
+  pub container: integer,
+  pub written_at: integer,
+  pub line: integer
+}
+
 struct Entry {
   frame: integer,
   view: integer,
@@ -173,7 +183,13 @@ struct VW {
   // `@C191` — the re-aim mode.
   reaim: scope_link_reaim::Reaim,
   wb: scope_write_back::WBState,
-  rem_keys: vector<RemKey>
+  rem_keys: vector<RemKey>,
+  // `view-written-back`: per variable, the line of the first write into the place it views since
+  // it was bound (-1 none, `written`); the compiler temp last bound to a plain variable, which a
+  // nullable field's write-back copies from (-1 none, `temp_names`); the write-backs found.
+  written: vector<integer>,
+  temp_names: vector<integer>,
+  write_backs: vector<WriteBack>
 }
 
 struct RemKey {
@@ -203,7 +219,8 @@ struct Snap {
   shaken: vector<integer>,
   shaken_by: vector<integer>,
   maybe_own: vector<boolean>,
-  plain_binds: vector<boolean>
+  plain_binds: vector<boolean>,
+  written: vector<integer>
 }
 
 // `resolve_view_root`'s answer: the root place, the element reads the followed views add, and
@@ -244,6 +261,14 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
     }
   }
   res
+}
+
+// `collect_views_to_materialise`'s second answer: the views written back into their own place
+// after that place was written (`view-written-back`, `@FR-B-View`, `@FR-B-Disturb`).
+pub fn written_backs(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>) -> vector<WriteBack> {
+  w = new_walk(b, code, f, dmap, (env_variable("LOFT_NO_COPY_RULE") ?? "") == "");
+  walk_block(w, b, [code]);
+  w.write_backs
 }
 
 // @PLN236 value-or-place census, `report_materialised_view`'s rows: per variable, for a view the
@@ -444,7 +469,10 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     alias_moved: alias_moved,
     reaim: scope_link_reaim::empty_reaim(),
     wb: scope_write_back::empty_wb(),
-    rem_keys: []
+    rem_keys: [],
+    written: [for _ in 0..n { -1 }],
+    temp_names: [for _ in 0..n { -1 }],
+    write_backs: []
   }
 }
 
@@ -488,7 +516,8 @@ fn snap(w: VW) -> Snap {
     shaken: [for x in w.shaken { x }],
     shaken_by: [for x in w.shaken_by { x }],
     maybe_own: [for x in w.maybe_own { x }],
-    plain_binds: [for x in w.plain_binds { x }]
+    plain_binds: [for x in w.plain_binds { x }],
+    written: [for x in w.written { x }]
   }
 }
 
@@ -503,6 +532,7 @@ fn restore(w: VW, s: Snap) {
   w.shaken_by = [for x in s.shaken_by { x }];
   w.maybe_own = [for x in s.maybe_own { x }];
   w.plain_binds = [for x in s.plain_binds { x }];
+  w.written = [for x in s.written { x }];
 }
 
 fn has_entry(open: vector<Entry>, frame: integer, view: integer, c: integer, f: integer) -> boolean {
@@ -585,7 +615,14 @@ fn merge(a: Snap, b: Snap) -> Snap {
     i = x#index;
     if x != "" && x == b.view_key[i]! { x } else { "" }
   }];
-  Snap { open: open, view_depth: depth, view_key: vk, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb }
+  // A place written on EITHER path may hold the new value where the paths join.
+  wr: vector<integer> = [for x in a.written { x }];
+  for x in b.written {
+    if x >= 0 && wr[x#index]! < 0 {
+      wr[x#index] = x;
+    }
+  }
+  Snap { open: open, view_depth: depth, view_key: vk, idx_has: ih, idx_run: ir_vec, idx_val: iv_vec, shaken: shaken, shaken_by: shaken_by, maybe_own: own, plain_binds: pb, written: wr }
 }
 
 fn walk_block(w: VW, b: ir::Bundle, stmts: vector<ir::Node>) {
@@ -2670,6 +2707,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.shaken_by[var] = -1;
   w.maybe_own[var] = false;
   w.plain_binds[var] = false;
+  w.written[var] = -1;
   w.open = [for e in w.open if e.view != var { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.wc_c[var] = -1;
   w.vlink[var] = false;
@@ -4135,11 +4173,34 @@ fn type_size(b: ir::Bundle, kt: integer) -> integer {
   if kt < 0 || kt >= len(b.types) { ANY } else { b.types[kt]!.size }
 }
 
-// `@FR-B-Copy` — shake plain binds whose place `stmt` writes inline by another route (`a.left.key = 9` after `ka = a.left`).
+// `track_write_backs` (`@FR-B-View`, `@FR-B-Disturb`, `@FR-B-Copy`): every open view whose place
+// `stmt` writes by another route (`a.left.key = 9` after `ka = a.left`) is `written` from this
+// line on, and a plain bind among them is shaken; a view copied back onto the very place it
+// views after that place was written is a `view-written-back`.  A nullable field's write-back
+// copies through a compiler temp bound to the view in the same statement, so a source is read
+// through such a binding (`temp_names`).
 fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
-  if !w.copy_rule_on || !has_any_plain_bind(w) {
+  note_temp_names(w, stmt);
+  if len(w.open) == 0 {
     return;
   }
+  shake_written_inline_at(w, b, stmt);
+}
+
+fn note_temp_names(w: VW, n: ir::Node) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: t, inner } => if in_range(w, t) && scope_fn::is_compiler_generated(w.f, t) {
+      w.temp_names[t] = match scope_fn::unspan(inner) { NdVar { n: k } => k, _ => -1 };
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    note_temp_names(w, ch);
+  }
+}
+
+fn shake_written_inline_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   u = scope_fn::unspan(stmt);
   match u {
     NdCall { def_nr, args } => {
@@ -4156,6 +4217,9 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
           ri_w = root_elem_idx(b, args[1]!);
           span = type_size(b, raw!);
           src_k = match scope_fn::unspan(args[0]!) { NdVar { n: sk } => sk, _ => -1 };
+          if in_range(w, src_k) && w.temp_names[src_k]! >= 0 {
+            src_k = w.temp_names[src_k]!;
+          }
           if p.v >= 0 && in_range(w, src_k) && w.shaken[src_k]! < 0 {
             rc0 = resolve(w, p.v, p.f);
             ri0 = if rc0.has_outer_idx {
@@ -4174,6 +4238,18 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
             same_el = wd0 == 0 || w.wb.backs_here.contains(src_k) || (ri0 != null && (w.idx_has[src_k] ?? false) && w.idx_run[src_k]! == ri0!.run && w.idx_val[src_k]! == ri0!.idx);
             if names_it && vd0 == wd0 && same_el {
               self_copy = true;
+              // The loop head's whole-body pass marks writes and judges no write-back.
+              if w.loop_edge == 0 && w.written[src_k]! >= 0 {
+                dup = false;
+                for wb0 in w.write_backs {
+                  if wb0.view == src_k && wb0.line == w.line {
+                    dup = true;
+                  }
+                }
+                if !dup {
+                  w.write_backs += [WriteBack { view: src_k, container: rc0.c, written_at: w.written[src_k]!, line: w.line }];
+                }
+              }
             }
           }
         }
@@ -4195,8 +4271,13 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
         wdepth = p.depth + r.depth;
         for e in w.open {
           distinct = ri_w != null && (w.idx_has[e.view] ?? false) && (w.idx_run[e.view]! != ri_w!.run || w.idx_val[e.view]! != ri_w!.idx);
-          if in_range(w, e.view) && w.plain_binds[e.view]! && p.v != e.view && e.c == r.c && !distinct && write_overlaps(w, b, e, r.f, wdepth, span) {
-            record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, r.c));
+          if in_range(w, e.view) && p.v != e.view && e.c == r.c && !distinct && write_overlaps(w, b, e, r.f, wdepth, span) {
+            if w.written[e.view]! < 0 {
+              w.written[e.view] = w.line;
+            }
+            if w.copy_rule_on && w.plain_binds[e.view]! {
+              record(w, w.shaken, w.shaken_by, e.view, copy_dist(w, WRITTEN, r.c));
+            }
           }
         }
       }
@@ -4204,7 +4285,7 @@ fn shake_written_inline(w: VW, b: ir::Bundle, stmt: ir::Node) {
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    shake_written_inline(w, b, ch);
+    shake_written_inline_at(w, b, ch);
   }
 }
 

@@ -1401,7 +1401,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if e.dollar_record >= 0 {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.dollar_record, dep: [] });
       }
-      if e.context >= 0 && el::def(e, e.context).def_type == el::DT_STRUCT {
+      if e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.context, dep: [] });
       }
       el::refuse(e, "an expression form: {syn_kind(e, n)}");
@@ -1638,6 +1638,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
     vars.wide_lit_ok = false;
   }
   tmark = el_ex_bind::target_mention_open(e, vars, op, target);
+  apv_keep = el_ex_proof::open_amp_present(vars);
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
   el_ex_bind::target_mention_close(vars, tmark, r);
   vars.wide_lit_ok = prev_asg_wlo;
@@ -1645,7 +1646,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   // local.  The right side above was read WITH it (`if a != null { a = a + 1 }` reads `a`
   // present), any read after this point without.
   wpv = match e.p.nodes[target] { SName { name: wpn, member: wpm } => if wpm == "" { el_vars::var(vars, wpn) } else { -1 }, _ => -1 };
-  el_ex_proof::end_proofs_of(e, vars, wpv);
+  el_ex_proof::end_write_proofs(e, vars, wpv, apv_keep);
   if op == "=" {
     ub = match e.p.nodes[target] { SName { name: ubn, member: ubm } => if ubm == "" { el_vars::var(vars, ubn) } else { -1 }, _ => -1 };
     if ub >= 0 {
@@ -2621,7 +2622,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a whole-value write through a `&` link to a record place");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if !amp_rhs && amp_live {
+  // (`towards_set`'s `copy_ref` arm takes a `&` local typed as its record, never a `RefVar`: a
+  // slot link — `&τ?` of an out-of-line τ, re-pointed or a place return's — is set whole and
+  // `OpSetSlotRef` writes the field its cell names, `@FR-F-ParamRef`.)
+  if !amp_rhs && amp_live && binds::slot_link_def(e.b, el_vars::tp(vars, v)) == null {
     arl = assign_amp_record_link(e, vars, op, v, rhs!);
     if arl != null {
       return arl!;

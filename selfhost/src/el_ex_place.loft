@@ -169,10 +169,45 @@ fn fix_place_before_value(e: el::El, vars: el_vars::Vars, code: ir::Node, to: ir
 pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   kept_read = ex(ir::NdNull, vars.read_target);
   kept_place_hint = vars.enum_hint;
+  kept_fc = vars.field_check_at;
+  vars.field_check_at = [];
   r = place_assignment_inner(e, vars, op, target, rhs);
+  fc = vars.field_check_at;
+  vars.field_check_at = kept_fc;
   vars.read_target = kept_read.tp;
   vars.enum_hint = kept_place_hint;
+  // `parse_assign_op`: a write to a constrained field is followed by its check.
+  if len(fc) > 0 && !e.first_pass && !el_ir::is_null(r.code) {
+    return ex(ir::NdInsert { items: [r.code] + fc }, r.tp);
+  }
   r
+}
+
+// `parse_assign_op`'s field constraint: the `n_assert` of the field of struct `host` the place
+// `to` (`OpGet…(record, offset, …)`) names, where that field declares `assert(…)`.
+fn place_field_check(e: el::El, host: integer, to: ir::Node) -> vector<ir::Node> {
+  if host < 0 || el::def(e, host).def_type != el::DT_STRUCT {
+    return [];
+  }
+  match el_ir::unspan(to) {
+    NdCall { args } => {
+      if len(args) < 2 {
+        return [];
+      }
+      off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+      if off < 0 {
+        return [];
+      }
+      for a in el::def(e, host).attributes {
+        if field_position(e, host, a.name) == off && !(el_ir::unspan(el_ex_into::field_check(e, host, a#index)) is NdNull) {
+          pos = el::pos_at(e, e.at);
+          return el_ex_into::field_checks_one(e, host, a#index, args[0]!, el::site_file(e, pos.file), pos.line);
+        }
+      }
+    },
+    _ => {}
+  }
+  []
 }
 
 fn place_assignment_inner(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
@@ -229,6 +264,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   el_ex_loop::check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   validate_place_write(e, vars, e.at, target, place_host, p.code, op);
+  if !e.first_pass {
+    vars.field_check_at = place_field_check(e, place_host, p.code);
+  }
   if !e.first_pass {
     el_walk_replace::record_write(e, vars, p.code, op, p.tp);
   }

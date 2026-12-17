@@ -47,6 +47,7 @@ use el_ex_closure;
 use el_ex_place;
 use el_ex_name;
 use el_ex_tuple;
+use opt_length;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -180,6 +181,12 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               return ex(ir::NdNull, o_fb.tp);
             }
             return ex(el_ir::v_set(v, o_fb.code), ir::TyRewritten { inner: el_types::without_deps(o_fb.tp) });
+          }
+        }
+        if !vars.bind_declares && v >= 0 {
+          st = staged_self_update(e, vars, v, ud0, ufs, ub!);
+          if st != null {
+            return st!;
           }
         }
         o = update_value(e, vars, ud0, ufs, ub!, has_dest: v >= 0);
@@ -2013,9 +2020,90 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
       }
     }
   }
+  // `parse_object`: every field constraint checked once the record is built.
+  if !e.first_pass {
+    fcpos = el::pos_at(e, e.at);
+    list += field_checks(e, d, r, el::site_file(e, fcpos.file), fcpos.line);
+  }
   // (Counted from the END: what the caller places ahead of the list does not move it.)
   vars.lit_defaults_at = len(list) - dstart;
   list
+}
+
+// `parse_object`'s field constraints: one `n_assert(check, message, file, line)` per field of `d`
+// declaring `assert(…)`, its `$` the record at `r`; the message the field's own or
+// "field constraint failed on <S>.<f>".
+pub fn field_checks(e: el::El, d: integer, r: ir::Node, file: text, line: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for ca in el::def(e, d).attributes {
+    out += field_checks_one(e, d, ca#index, r, file, line);
+  }
+  out
+}
+
+// `emit_field_constraint`: field `a` of `d`'s check over the record at `r`, or nothing.
+pub fn field_checks_one(e: el::El, d: integer, a: integer, r: ir::Node, file: text, line: integer) -> vector<ir::Node> {
+  chk = field_check(e, d, a);
+  if el_ir::unspan(chk) is NdNull {
+    return [];
+  }
+  msg = match field_check_message(e, d, a) { NdText { s } => ir::NdText { s: s }, _ => ir::NdText { s: "field constraint failed on {el::def(e, d).name}.{el::def(e, d).attributes[a]!.name}" } };
+  [el::cl(e, "n_assert", [el_ir::replace_var(chk, 0, r), msg, ir::NdText { s: file }, ir::NdInt { n: line }])]
+}
+
+// `Parser::field_check`: the `assert(…)` on field `a` of `d`, bound to `d`.  An instance runs its
+// TEMPLATE's, whose open field reads (`tvfield`) are closed onto the instance
+// (`bind_instance_code`).
+pub fn field_check(e: el::El, d: integer, a: integer) -> ir::Node {
+  t = el::def(e, d).instance_of;
+  owner = if t >= 0 && a < len(el::def(e, t).attributes) { t } else { d };
+  code = el::def(e, owner).attributes[a]!.check[0] ?? ir::NdNull;
+  if owner == d {
+    return code;
+  }
+  close_template_reads(e, d, owner, code)
+}
+
+// The `tvfield` reads of template `owner`'s fields in `code`, closed as reads of instance `d`'s.
+fn close_template_reads(e: el::El, d: integer, owner: integer, open: ir::Node) -> ir::Node {
+  code = open;
+  for tb in open_field_reads(open, owner) {
+    match tb {
+      NdBlock { block } => {
+        fnr = match el_ir::unspan(block[0]!.operators[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+        if fnr >= 0 && fnr < len(el::def(e, d).attributes) {
+          code = el_ir::replace_subtree(code, tb, field_get(e, d, fnr, block[0]!.operators[2] ?? ir::NdNull) ?? ir::NdNull);
+        }
+      },
+      _ => {}
+    }
+  }
+  code
+}
+
+// `Parser::field_check_message`, read where `field_check` reads the check.
+pub fn field_check_message(e: el::El, d: integer, a: integer) -> ir::Node {
+  t = el::def(e, d).instance_of;
+  owner = if t >= 0 && a < len(el::def(e, t).attributes) { t } else { d };
+  el::def(e, owner).attributes[a]!.check_message[0] ?? ir::NdNull
+}
+
+// The `tvfield` reads of template `t`'s fields inside `n`.
+fn open_field_reads(n: ir::Node, t: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  match n {
+    NdBlock { block } => {
+      if block[0]!.name == "tvfield" && len(block[0]!.operators) >= 3 && el_ir::unspan(block[0]!.operators[0]!) == ir::NdInt { n: t } {
+        out += [n];
+        return out;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    out += open_field_reads(c, t);
+  }
+  out
 }
 
 // `reads_place(value, root, off)`: does `value` read the destination's root variable — every
@@ -3549,8 +3637,16 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
     return [];
   }
   val = ir::NdNull;
-  if !((at.value[0] ?? ir::NdNull) is NdNull) {
-    val = el_ir::replace_var(at.value[0]!, 0, r);
+  // (An instance's default reads the record as the template's does: `$.n + 1` of `Tally<T>`.)
+  dval = at.value[0] ?? ir::NdNull;
+  if def.instance_of >= 0 && a < len(el::def(e, def.instance_of).attributes) {
+    tdv = el::def(e, def.instance_of).attributes[a]!.value[0] ?? ir::NdNull;
+    if len(open_field_reads(tdv, def.instance_of)) > 0 {
+      dval = close_template_reads(e, d, def.instance_of, tdv);
+    }
+  }
+  if !(dval is NdNull) {
+    val = el_ir::replace_var(dval, 0, r);
   } else if !(ft is TyOptional) && match ft { TyEnum { n: jen0, is_ref: jr0 } => jr0 && el::def(e, jen0).name == "JsonValue", _ => false } {
     jen_d = match ft { TyEnum { n: jen1 } => jen1, _ => -1 };
     jvd_d = el::variant_of(e, jen_d, "JNull");
@@ -3861,6 +3957,127 @@ pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at
   };
   el::diag_error(e, base_at, msg);
   null
+}
+
+// `@FR-B-Copy`, `(E-Asgn)` — `parse_object_update`'s self-update: an update of a local from
+// itself whose named fields read it (`u = U { hp: u.hp + 1, ..u }`) is written in place, each
+// value bound first (`_upd_stage_N`, named for its site): the fields not named are the base's
+// already, and every value reads what the base held.  Built apart instead, it paid a copy in and
+// a copy back, and the copy moved the record's release (`@FR-H-Drop`).  A value that may WRITE
+// the base (a user call handed it or a view of it, a function value) keeps the copy, which reads
+// the base before any value runs (`stages_need_the_copy`): null, and the caller builds it apart.
+// So does an update through a `&` parameter (`into_caller`) and `LOFT_NO_UPDATE_STAGE=1`.
+fn staged_self_update(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fields: vector<integer>, base: integer) -> Ex? {
+  if env_variable("LOFT_NO_UPDATE_STAGE") != null {
+    return null;
+  }
+  bn = match e.p.nodes[base] { SName { name: b0, member: bm } => if bm == "" { b0 } else { "" }, _ => "" };
+  if bn == "" || el_vars::var(vars, bn) != v || d < 0 {
+    return null;
+  }
+  if vars.vars[v].argument && el_vars::tp(vars, v) is TyRefVar {
+    return null;
+  }
+  def = el::def(e, d);
+  plain = def.def_type == el::DT_STRUCT || (def.def_type == el::DT_ENUM_VALUE && len(def.attributes) > 0);
+  if !plain || el_types::is_open_instance(e, d) || !el_ex_object::literal_def(e, d) {
+    return null;
+  }
+  same = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: vn } => vn == d, _ => false };
+  if !same {
+    return null;
+  }
+  reads = false;
+  for fi in fields {
+    if el_ex_closure::mentions_name(e, fi, bn) {
+      reads = true;
+    }
+    match e.p.nodes[fi] {
+      SFieldInit { name: fname0, e: fe0 } => if fe0 == null || attr_nr(def, fname0) < 0 { return null; },
+      _ => { return null; }
+    }
+  }
+  if !reads {
+    return null;
+  }
+  uret = ir::TyReference { n: d, dep: [] };
+  uopen = el_ex_proof::update_open(e, vars, base);
+  ref_mark = vars.work_ref;
+  p2_mark = vars.work_ref_p2;
+  ops: vector<ir::Node> = [];
+  stage_fields: vector<integer> = [];
+  stage_vars: vector<integer> = [];
+  for fi in fields {
+    match e.p.nodes[fi] {
+      SFieldInit { at: fat, name: fname, e: fe } => {
+        ft = el_types::without_deps(def.attributes[attr_nr(def, fname)]!.typedef[0] ?? ir::TyVoid);
+        sv = el_ex_match::site_temp(e, vars, "upd_stage", fi, ft);
+        if sv < 0 {
+          sv = el_vars::create_unique(vars, "upd_stage_late", ft);
+        }
+        stage_vars += [sv];
+        e.p.nodes += [SName { at: fat, name: el_vars::name_of(vars, sv), member: "", made: true }];
+        stage = el_ex_assign::assignment(e, vars, fat, false, "=", len(e.p.nodes) - 1, fe!);
+        ops += [stage.code];
+        e.p.nodes += [SName { at: fat, name: el_vars::name_of(vars, sv), member: "", made: true }];
+        e.p.nodes += [SFieldInit { at: fat, name: fname, quoted: false, e: len(e.p.nodes) - 1 }];
+        stage_fields += [len(e.p.nodes) - 1];
+      },
+      _ => {}
+    }
+  }
+  // (The base is the destination: it binds nothing, and is read under the facts the literal
+  // opens with.)
+  _ = el_ex_proof::base_at_open(e, vars, uopen, base);
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyRewritten { inner: uret });
+  }
+  // `stages_need_the_copy`: a stage that may write the base, or a variable viewing its store.
+  watched = [v] + [for sw in el_ex_copy::store_viewers(vars, v) if !stage_vars.contains(sw) { sw }];
+  wcache = opt_length::new_cache(e.b);
+  for op in ops {
+    needs = runs_a_function_value(op);
+    // `find_written_vars`: a stage that writes the base itself (`{ u.y = 9; … }`), not only
+    // one that hands it to a user call.
+    written: vector<boolean> = [for _ in 0..len(vars.vars) + 1 { false }];
+    opt_length::written_vars(e.b, el::def(e, e.context), op, written, wcache);
+    for wv in watched {
+      if written[wv] ?? false {
+        needs = true;
+      }
+    }
+    for wv in watched {
+      if user_call_reads(e, op, wv) {
+        needs = true;
+      }
+    }
+    if needs {
+      abandon_work_refs(vars, ref_mark, p2_mark);
+      el_ex_proof::restore_facts(vars, uopen);
+      return null;
+    }
+  }
+  writes = update_writes(e, vars, ir::NdVar { n: v }, d, stage_fields, dest_var: v);
+  if writes == null {
+    return ex(ir::NdNull, ir::TyNever);
+  }
+  if !e.staged_bases.contains(base) {
+    e.staged_bases += [base];
+  }
+  ex(ir::NdInsert { items: ops + writes! }, ir::TyRewritten { inner: uret })
+}
+
+// `Parser::runs_a_function_value`: a call through a function value, or one handed on.
+fn runs_a_function_value(n: ir::Node) -> boolean {
+  if n is NdCallRef || n is NdFnRef || n is NdFnRefDnr {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if runs_a_function_value(c) {
+      return true;
+    }
+  }
+  false
 }
 
 // `S { f: v, ..base }` as a value: the base copied into a store of its own, never bound as the

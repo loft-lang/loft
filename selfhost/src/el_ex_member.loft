@@ -335,6 +335,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       }
       return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
     }
+    // (`$.n` in a generic struct's own declaration reads the template's field, which each
+    // instance closes: `field_default`, `field_check`.)
+    tfa = if d >= 0 && d == e.context && el::def(e, d).def_type == el::DT_TYPE_TEMPLATE { attr_nr(el::def(e, d), name) } else { -1 };
+    if tfa >= 0 {
+      return ex(field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
+    }
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
     refuse_known(e, x.tp, "a field of something other than a plain struct: {kind}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

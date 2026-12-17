@@ -47,7 +47,8 @@ pub fn worker_calls_parent_write_deep(b: ir::Bundle, worker_d_nr: integer) -> te
     return "";
   }
   if starts_with(worker_name, "__par_") {
-    if starts_with(chain, " → ") { chain[len(" → ")..] } else { chain }
+    // (`strip_prefix(" → ")`: a text is sliced by bytes, so the prefix's `size`, not its `len`.)
+    if starts_with(chain, " → ") { chain[" → ".size()..] } else { chain }
   } else if chain == worker_name {
     chain
   } else {
