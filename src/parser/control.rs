@@ -1520,10 +1520,15 @@ impl Parser {
                 && guard_cannot_fall_through(&self.data, &bl.operators)
             {
                 for d in disjuncts(test) {
-                    if let Some((v, false)) = self.narrowing_from_condition(d)
-                        && !self.narrowed_non_null.contains(&v)
-                    {
-                        self.narrowed_non_null.push(v);
+                    match self.narrowing_from_condition(d) {
+                        Some((v, false)) if !self.narrowed_non_null.contains(&v) => {
+                            self.narrowed_non_null.push(v);
+                        }
+                        // `if v != null { return … }`: the fall-through is where `v` is null.
+                        Some((v, true)) if !self.narrowed_null.contains(&v) => {
+                            self.narrowed_null.push(v);
+                        }
+                        _ => {}
                     }
                 }
             }

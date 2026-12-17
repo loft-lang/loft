@@ -3396,6 +3396,19 @@ impl Lexer {
     ///
     /// Deliberately not [`recover_to`](Self::recover_to), whose depth walk this otherwise
     /// mirrors: recovery is allowed to cross a string, and this is not.
+    /// Does the expression about to be read start `name ??` — a default for that name?  The
+    /// lexer is restored either way.
+    pub fn peek_coalesce_of(&mut self, name: &str) -> bool {
+        if !matches!(&self.peek.has, LexItem::Identifier(n) if n == name) {
+            return false;
+        }
+        let saved = self.link();
+        self.cont();
+        let found = self.peek_token("??");
+        self.revert(saved);
+        found
+    }
+
     pub fn peek_tuple_literal(&mut self) -> bool {
         let saved = self.link();
         let mut depth: i32 = 0;
