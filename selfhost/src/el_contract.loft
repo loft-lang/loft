@@ -19,6 +19,7 @@ use opt_split_table;
 use opt_names;
 use el_ir;
 use el_ex_base;
+use el_buffer_exits;
 
 // One `[contract]` line per function from definition `from` on.
 pub fn report(e: el::El, from: integer) -> text {
@@ -41,7 +42,7 @@ pub fn report(e: el::El, from: integer) -> text {
         rebinds += if rebinds == "" { a.name } else { ",{a.name}" };
       }
     }
-    r += "[contract] fn={d.name} buffer={buffer} bufferless_text={bit(bufferless_text(d))} borrowed_view={bit(own::returns_borrowed_view(d))} fnref_return={bit(fnref_return(d))} adopts_fresh={bit(binds::return_adopts_fresh_store(d))} store_text_instance={bit(starts_with(d.name, "n_") && d.name.contains("@"))} one_of_several={bit(own::returns_one_of_several_args(e.b, d#index))} forwards_foreign={bit(callee_forwards_foreign_store(e, d))} buffer_exits={exits_word(el_ex_base::callee_buffer_exits(e, d#index, []))} wrapper={wrapper} rebinds={if rebinds == "" { "-" } else { rebinds }}\n";
+    r += "[contract] fn={d.name} buffer={buffer} bufferless_text={bit(bufferless_text(d))} borrowed_view={bit(own::returns_borrowed_view(d))} fnref_return={bit(fnref_return(d))} adopts_fresh={bit(binds::return_adopts_fresh_store(d))} store_text_instance={bit(starts_with(d.name, "n_") && d.name.contains("@"))} one_of_several={bit(own::returns_one_of_several_args(e.b, d#index))} forwards_foreign={bit(callee_forwards_foreign_store(e, d))} buffer_exits={exits_word(el_buffer_exits::callee_buffer_exits(e, d#index, []))} wrapper={wrapper} rebinds={if rebinds == "" { "-" } else { rebinds }}\n";
   }
   r
 }
