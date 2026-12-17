@@ -4003,7 +4003,7 @@ fn staged_self_update(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fi
     return null;
   }
   uret = ir::TyReference { n: d, dep: [] };
-  uopen = el_ex_proof::update_open(e, vars, base);
+  uopen = el_ex_proof::literal_opens(e, vars, base);
   ref_mark = vars.work_ref;
   p2_mark = vars.work_ref_p2;
   ops: vector<ir::Node> = [];
@@ -4030,7 +4030,7 @@ fn staged_self_update(e: el::El, vars: el_vars::Vars, v: integer, d: integer, fi
   }
   // (The base is the destination: it binds nothing, and is read under the facts the literal
   // opens with.)
-  _ = el_ex_proof::base_at_open(e, vars, uopen, base);
+  _ = el_ex_proof::update_base(e, vars, uopen, base);
   if e.first_pass {
     return ex(ir::NdNull, ir::TyRewritten { inner: uret });
   }
