@@ -2543,6 +2543,19 @@ impl Parser {
         if !grown.is_empty() {
             return Some("holder");
         }
+        // `@FR-R-WalkPlain` — an append to the walked vector itself keeps the walk from the plain
+        // form: the plain step reads the length once, and `(I-Position)` gives an element
+        // appended ahead in its turn.  The body cannot name the vector to append (the mutation
+        // guard refuses it), but a link bound before the loop, or a link to its holder, can
+        // (P13-D1).
+        if !crate::env_once!(std::env::var_os("LOFT_NO_WALK_GROW_DECLINE").is_some())
+            && direct_grows
+                .iter()
+                .chain(call_grows.iter())
+                .any(|gp| mp_affects_walk(gp, src_places, &self.database))
+        {
+            return Some("grow");
+        }
 
         None
     }

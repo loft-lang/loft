@@ -8781,8 +8781,9 @@ in `src/c/loft_rt.h`.
                  insert, a removal or a `clear` the body of a vector or slice walk makes by a
                  name of the walked vector — a keyed lookup at a key the body keeps is one —
                  and a record leaving a linked group through any member on a whole-vector
-                 walk, which it follows beside the move), and no
-                 outer-holder growth on an enclosing vector of holders
+                 walk, which it follows beside the move), no append to the walked vector
+                 (through a link to it or to its holder, or a callee; the body cannot name it),
+                 and no outer-holder growth on an enclosing vector of holders
                  that the walk cannot re-read, keeps its plain counter step without
                  registering in the active-walk table (`OpWalkBegin` / `OpWalkStep` /
                  `OpWalkEnd`).
@@ -8791,9 +8792,13 @@ in `src/c/loft_rt.h`.
 **In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
 on an opaque reorder, which costs a walk-table slot and per-step lookup only when the body can
 suspend (`yield`), call an opaque function value (`CallRef`), move elements of the walked vector
-(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
-enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
-the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
+(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), append to
+it, or grow an enclosing vector of holders (`holders[0].items`).  The plain step reads the length
+once, so an element appended ahead would not be given in its turn; the body cannot name the
+walked vector to append (the mutation guard refuses it), but a link bound before the loop or a
+link to its holder reaches it (`LOFT_NO_WALK_GROW_DECLINE=1`; guard
+`loft-suite/rules/iteration/I-Position/an-element-appended-through-a-link-is-given-in-its-turn.loft`).
+When none of those is reachable after pass 2, the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
 `(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  A move rooted at ANOTHER parameter
 is a move of the walked vector only where the two may be one store (`(F-ParamHeap)`): not where
 the moved place's declared type is apart from the walked vector's (`LOFT_NO_WALK_APART=1`), and
