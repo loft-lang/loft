@@ -4062,8 +4062,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
-    /// @C74 — a mutated scalar may be captured by one closure; a second capture is refused.
-    /// Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
+    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
+    /// coexist with it is refused.  Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
     /// facts its closures' storage depends on are final now.  `finalize_capture_storage` runs
     /// first because the refusal after it consumes `parent_d`'s lambda list.  A lambda body is
     /// such a parent as a function body is (`@FR-L-CapWrite`, P17-D12).
@@ -4113,11 +4113,25 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                             .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)
                 })
                 .collect();
+            // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or
+            // an arm that returns and the code after it) leave the cell one owner on each run,
+            // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
+            let body = self.data.def(parent_d).code().clone();
+            let coexist = |a: u32, b: u32| {
+                crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
+                    || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
+            };
+            let pair = capturing.iter().enumerate().find_map(|(i, &a)| {
+                capturing[i + 1..]
+                    .iter()
+                    .find(|&&b| coexist(a, b))
+                    .map(|&b| (a, b))
+            });
             let capturers = capturing.len();
-            if capturers >= 2 {
+            if let Some((_, second)) = pair {
                 // At the SECOND closure that captures it — the one that makes the variable
                 // shared — not wherever the lexer stands when the function ends (loft#2089).
-                let at = *self.data.def(capturing[1]).position();
+                let at = *self.data.def(second).position();
                 diagnostic_at!(
                     self.lexer,
                     &at,

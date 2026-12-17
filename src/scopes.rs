@@ -87,6 +87,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod closure_keep;
 mod confinement;

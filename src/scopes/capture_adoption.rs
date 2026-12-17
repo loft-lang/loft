@@ -973,14 +973,42 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
 /// coexisting keeps today's single-owner behaviour, while a coexisting pair reported as exclusive
 /// would double-free.
 pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
+    builds_exclusive(body, &|n: &Value, first: bool| {
+        subtree_builds_record(n, if first { a } else { b })
+    })
+}
+
+/// [`builds_are_mutually_exclusive`] for two LAMBDAS, by definition number: can lambdas `a`
+/// and `b` never both be built on one run?  What `(L-CapOne)` asks of two records, asked
+/// before the records have locals — on pass 1, by the @C74 refusal of two closures over one
+/// written scalar, whose reason (no single owner of the cell) holds only for closures that
+/// coexist (P17-G4).
+pub(crate) fn lambdas_are_mutually_exclusive(body: &Value, a: u32, b: u32) -> bool {
+    builds_exclusive(body, &|n: &Value, first: bool| {
+        let d = if first { a } else { b };
+        let mut hit = false;
+        n.walk(&mut |m| {
+            if let Value::FnRef(x, _, _) = m.unspan()
+                && u32::try_from(*x).is_ok_and(|x| x == d)
+            {
+                hit = true;
+            }
+        });
+        hit
+    })
+}
+
+/// The walk both ask through: `builds(n, true)` is whether `n` builds the first, `(n, false)`
+/// the second.
+fn builds_exclusive(body: &Value, builds: &dyn Fn(&Value, bool) -> bool) -> bool {
     let mut found = false;
     body.walk(&mut |n| {
         if found {
             return;
         }
         if let Value::If(_, t, f) = n.unspan() {
-            let (ta, tb) = (subtree_builds_record(t, a), subtree_builds_record(t, b));
-            let (fa, fb) = (subtree_builds_record(f, a), subtree_builds_record(f, b));
+            let (ta, tb) = (builds(t, true), builds(t, false));
+            let (fa, fb) = (builds(f, true), builds(f, false));
             if (ta && fb && !tb && !fa) || (tb && fa && !ta && !fb) {
                 found = true;
                 return;
@@ -1000,7 +1028,7 @@ pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> boo
                 if !expr_ends_in_return(arm) {
                     continue;
                 }
-                let (ia, ib) = (subtree_builds_record(arm, a), subtree_builds_record(arm, b));
+                let (ia, ib) = (builds(arm, true), builds(arm, false));
                 if ia != ib {
                     found = true;
                     return;
