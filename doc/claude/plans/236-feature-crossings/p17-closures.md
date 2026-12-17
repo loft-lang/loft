@@ -521,7 +521,7 @@ what the cycle's merges moved.  Three groups of cells had gone stale and were re
 
 **The cells still wrong:**
 
-- P17-D5: `x04`; P17-D1, P17-D9 and P17-D7's `generic/t09` (a lambda that writes a captured
+- P17-D5: `x04`; P17-D9 and P17-D7's `generic/t09` (a lambda that writes a captured
   `T`): each a written capture the ruling makes a link, built with P17-R1.
 - The gap P17-G2 (`i09`), a feature candidate.
 - `docs/` holds, 18 of 18.
@@ -545,7 +545,7 @@ the guard through the body, as `is` does (`LOFT_NO_ARM_VARIANT_PROOF`); guard
 |---|---|---|---|---|
 | P17-R1 | **Ruling (owner, 2026-12-08)** | **A written capture is a link**: a name the closure only reads is taken at the build as an argument is; one it writes is a link to the outer variable | [§](#what-a-captured-name-is--ruled-p17-r1); `capture_matrix.py`, 119 of 171 as ruled | the rule's text, its `@C` id and guard: with the build |
 | P17-C1 | Rule conflict | `(L-CapWrite)` and LOFT_DESIGN.md say the outer's later write is not seen; LOFT_LITERALS.md says both ways; the build does both ways | `count-outer-count`, `outer-count`, 5 scalar kinds | settled by P17-R1: both ways; the two texts follow the build |
-| P17-D1 | Defect (silent) | a tuple written inside a closure — whole or one member — is the closure's own; the outer tuple is unchanged and no lost write is told.  Wrong under A, B and C | 8 matrix cells | the compiler |
+| P17-D1 | Defect (silent) | a tuple written inside a closure — whole or one member — is the closure's own; the outer tuple is unchanged and no lost write is told.  Wrong under A, B and C | 8 matrix cells | **fixed** (R1 stage 1): a written tuple takes a cell, read and written as its `value` field (`LOFT_NO_STACK_KIND_CELLS`); tuple column 11 of 12, the twelfth @C74's; guard `L-CapWrite/a-tuple-a-closure-writes-is-a-link-to-the-outer-variable` |
 | P17-D2 | Defect (silent) | an enum with fields written whole inside a closure is the closure's own | `enum inner-whole`, `count-twice`, `reader-and-counter`, `parameter` | **fixed** with P17-D3; `parameter` is refused as a struct's is (P17-G1) |
 | P17-D3 | Defect (the run stops) | the outer name of a captured enum with fields, written whole after the build, frees a store twice; the static checker reports it.  The same enum written by a closure built on each pass of a loop frees twice in the interpreter only, and the static checker is silent | `cross/x07`; 3 matrix cells; `own_matrix.py enum loop-count` | **fixed**: [§ The build](#the-build-p17-d3-d2-d4); suite cells `L-CapHeap/a-captured-struct-enum-is-shared-as-a-struct-is`, `L-CapHeap/a-captured-struct-enum-a-callee-may-give-a-new-record-is-refused` |
 | P17-D4 | Defect (silent) | a variant literal that reads the captured name it is assigned to answers null inside a closure | `cross/x08` | **fixed** with P17-D3: the capture slot stages as a place |
