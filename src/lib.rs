@@ -502,7 +502,6 @@ pub mod fuzz_keyed;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzz_oracle;
 pub mod headers;
-pub mod per_file;
 #[cfg(feature = "registry")]
 pub mod install;
 pub mod integrity;
@@ -522,6 +521,7 @@ pub mod native_gate;
 #[cfg(feature = "registry")]
 pub mod package;
 pub mod package_layout;
+pub mod per_file;
 pub mod registry;
 #[cfg(feature = "registry")]
 pub mod registry_advisories;

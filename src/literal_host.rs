@@ -491,8 +491,7 @@ impl Cx<'_> {
         if ops.consuming.contains(&d) && args.iter().any(|a| rooted_at(a, self.cur, ops)) {
             return Err("the literal is handed to an op that takes it as an owner");
         }
-        let loft_defined =
-            (d as usize) < self.data.definitions.len() && self.data.loft_defined(d);
+        let loft_defined = (d as usize) < self.data.definitions.len() && self.data.loft_defined(d);
         // `@FR-G-Arg-Rebind` — a generator or closure callee holds its heap argument past the call.
         let transient_loft_arg = |idx: usize| {
             if !loft_defined {
