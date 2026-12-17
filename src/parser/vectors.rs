@@ -5927,11 +5927,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
         };
+        self.keyed_stage_end = None;
         let (tp, mut ls) =
             self.build_vector_list(val, parent_tp, elm, vec, &res, &in_t, tp, is_var, is_field);
         if let Some(snapshot) = snapshot {
             self.build_snapshot_len = snapshot.len();
             for (i, op) in snapshot.into_iter().enumerate() {
+                ls.insert(i, op);
+            }
+        } else if let Some((first, last)) = self.keyed_stage_end.take()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_STAGE_CLEAR").is_some())
+            && let Some(start) = ls
+                .iter()
+                .position(|op| matches!(op.unspan(), Value::Set(t, _) if *t == first))
+            && let Some(end) = ls
+                .iter()
+                .position(|op| matches!(op.unspan(), Value::Set(t, _) if *t == last))
+                .map(|i| i + 1)
+            && start < end
+        {
+            // `(E-Asgn)` — a keyed literal that reads the destination it replaces stages those
+            // reads ahead of its first element (`new_record`).  They move to the head of the
+            // literal, ahead of the accumulator's own set-up (which re-initialises a captured
+            // destination's store), and the `=` clear goes after them, as it goes after a
+            // vector literal's snapshot (P17-D10).
+            let staged: Vec<Value> = ls.drain(start..end).collect();
+            self.build_snapshot_len = staged.len();
+            for (i, op) in staged.into_iter().enumerate() {
                 ls.insert(i, op);
             }
         }
@@ -7643,6 +7665,39 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// every append that does not look at its own container — unless `force`: the caller
     /// stages every element of a keyed literal one of whose elements reads it, ahead of the
     /// first mint, so the values keep their source order (`(E-Left)`).
+    /// The variable a literal's destination is rooted at: the variable itself, the root of a
+    /// projection, or — inside a closure — the closure parameter, for a destination read out
+    /// of the closure record (`OpGetDbRef(__closure, off)`, or a field of one).  A read of the
+    /// closure parameter names every capture, so a part that reads another capture counts as
+    /// reading the destination: it is staged, which `(E-Asgn)` allows for any part.
+    fn literal_dest_root(&self, container: &Value) -> Option<u16> {
+        match container.unspan() {
+            Value::Var(v) => Some(*v),
+            other => crate::use_analysis::projection_container_place(&self.data, other)
+                .map(|p| p.0)
+                .or_else(|| {
+                    if self.closure_param == u16::MAX {
+                        return None;
+                    }
+                    let mut at = other;
+                    while let Value::Call(d, args) = at.unspan() {
+                        let name = self.data.def(*d).name();
+                        if name == "OpGetDbRef"
+                            && matches!(args.first().map(Value::unspan),
+                                Some(Value::Var(c)) if *c == self.closure_param)
+                        {
+                            return Some(self.closure_param);
+                        }
+                        if !(name == "OpGetField" || name == "OpGetDbRef") {
+                            return None;
+                        }
+                        at = args.first()?;
+                    }
+                    None
+                }),
+        }
+    }
+
     fn stage_append_fields(
         &mut self,
         steps: &[Value],
@@ -7650,12 +7705,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         container: &Value,
         force: bool,
     ) -> (Vec<Value>, Vec<Value>) {
-        let root = match container.unspan() {
-            Value::Var(v) => Some(*v),
-            other => {
-                crate::use_analysis::projection_container_place(&self.data, other).map(|p| p.0)
-            }
-        };
+        let root = self.literal_dest_root(container);
         let untouched = || (Vec::new(), steps.to_vec());
         if self.first_pass || !crate::keys::append_staging_enabled() {
             return untouched();
@@ -8870,6 +8920,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut stage_at: Option<usize> = None;
+        // The destination's reads end where the staged values of the elements that read it
+        // end; the `=` clear goes there (P17-D10).
+        let keyed_root_read = !self.first_pass
+            && self.keyed_destination(vec, val)
+            && self
+                .literal_dest_root(&container)
+                .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
+        let mut keyed_stage_end: Option<(u16, u16)> = None;
         let link_kt = self.link_word_elem_kt(in_t);
         for p in res {
             // route through `vector_of` so narrow integer
@@ -9022,6 +9080,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     ls.splice(at..at, staged);
                     if stage_all {
                         stage_at = Some(at + staged_len);
+                    }
+                    if keyed_root_read
+                        && (stage_all || keyed_stage_end.is_none())
+                        && staged_len > 0
+                        && let Some(Value::Set(first, _)) = ls.get(at).map(Value::unspan)
+                        && let Some(Value::Set(last, _)) =
+                            ls.get(at + staged_len - 1).map(Value::unspan)
+                    {
+                        let first = keyed_stage_end.map_or(*first, |(f, _)| f);
+                        keyed_stage_end = Some((first, *last));
                     }
                 } else if !self.first_pass
                     && crate::keys::append_in_place_enabled()
@@ -9256,6 +9324,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 );
             }
         }
+        self.keyed_stage_end = keyed_stage_end;
         ls
     }
 

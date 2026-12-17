@@ -906,6 +906,12 @@ pub struct Parser {
     /// `create_vector`, the field clear — as that site's insertion point, so the detach lands
     /// after the snapshot.  Reset per assignment beside [`Parser::assign_target`].
     pub(crate) build_snapshot_len: usize,
+    /// `(E-Asgn)` at a keyed destination, which takes no snapshot (loft#2008): the temps the
+    /// FIRST and the LAST of the literal's staged reads of the destination set.  Set by
+    /// `new_record`; `parse_vector` finds that run in the finished ops (later steps insert at
+    /// their head), moves it to the front and puts the `=` clear after it (P17-D10).  `None`
+    /// when no element reads the destination.
+    pub(crate) keyed_stage_end: Option<(u16, u16)>,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -2723,6 +2729,7 @@ impl Parser {
             fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
+            keyed_stage_end: None,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
