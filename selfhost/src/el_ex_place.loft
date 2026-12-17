@@ -24,6 +24,8 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_keyed_assign;
+use el_ex_proof;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -4567,7 +4569,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared keyed local bound from a loft function's CALL — dense or `τ?` — is replaced into, as
   // a plain bind is (`assign_keyed_rebind`'s call arm: `dn = null; OpReplaceKeyed(mk(5), dn, …)`).
   if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && match el_ir::unspan(c!) { NdCall { def_nr: dcd } => starts_with(el::def(e, dcd).name, "n_"), _ => false } {
-    return el_ex_assign::keyed_call_copy(e, vars, v, ex(c!, x.tp), el_vars::tp(vars, v), []);
+    return el_keyed_assign::keyed_call_copy(e, vars, v, ex(c!, x.tp), el_vars::tp(vars, v), []);
   }
   if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !el_ex_bind::is_link(e, rhs!) {
     match el_ir::unspan(c!) {

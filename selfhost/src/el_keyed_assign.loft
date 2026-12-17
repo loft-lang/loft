@@ -1,0 +1,387 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A keyed collection given a new value whole: from a call answering one, from a join of arms
+// (an `if`, a `??`), or through a `&` link.  Each copies into the local's own store with
+// `OpReplaceKeyed`, passing the stores the copy must leave alone, and frees the source where
+// it gives it away.  The assignment paths in `el_ex_assign` call these.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use lex;
+use el;
+use el_ir;
+use fold;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use frame;
+use el_length;
+use el_par;
+use el_definitions;
+use el_dispatch;
+use el_trace;
+use own;
+use binds;
+use el_ex_place;
+use el_ex_object;
+use el_ex_member;
+use el_ex_store;
+use el_ex_builtin;
+use el_ex_call;
+use el_ex_format;
+use el_ex_null;
+use el_ex_if;
+use el_head_cells;
+use el_ex_return;
+use el_ex_match;
+use el_ex_cast;
+use el_ex_link;
+use el_ex_loop;
+use el_ex_pattern;
+use el_ex_literal;
+use el_ex_for;
+use el_ex_vector;
+use el_cell;
+use diagnostics;
+use el_ex_closure;
+use el_ex_tuple;
+use el_ex_name;
+use el_ex_bind;
+use el_ex_into;
+use el_ex_proof;
+use el_ex_iter_attr;
+use el_walk_replace;
+use el_vp_census;
+use el_diag;
+use el_ex_parallel;
+use el_standard;
+use el_loop_walk;
+use el_ex_assign::*;
+
+fn cap_rebind_held_nodes(e: el::El, vars: el_vars::Vars, v: integer) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for cs in vars.cap_slots {
+    if cs.var == v {
+      cw = ir::NdVar { n: cs.clos };
+      is_null = el::cl(e, "OpRefIsNull", [cw]);
+      built = el::cl(e, "OpConvBoolFromRef", [cw]);
+      slot = el::cl(e, "OpGetDbRef", [cw, ir::NdInt { n: cs.pos }]);
+      out += [el_ir::v_if(is_null, ir::NdVar { n: v }, el_ir::v_if(built, slot, ir::NdVar { n: v }))];
+    }
+  }
+  out
+}
+
+// `assign_keyed_rebind` for a CALL of a loft function answering a collection: replaced into the
+// local (`v = null; OpReplaceKeyed(call, v, type, held…)`), the call's store freed after where it
+// gives it away and differs from every guarded reference argument's store (`@FR-O-Move`,
+// `@PLN239` P4 S6e').  Read by the plain bind and by a declared keyed local.
+#long "inherited"
+pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::TypeT, kg: vector<ir::Node>) -> Ex {
+  cd = match el_ir::unspan(x.code) { NdCall { def_nr: cdn } => cdn, _ => -1 };
+
+  plain_args = true;
+  for ca in el::def(e, cd).attributes {
+    cb = el_types::base(ca.typedef[0] ?? ir::TyVoid);
+    if !(is_scalar(cb) || cb is TyText) {
+      plain_args = false;
+    }
+  }
+  // A call handed the bound local itself (`a = grow(a, 7)`): replaced into `v`, sparing `v`'s old
+  // store (and any built capture record's slot when a `@FR-L-CapRebind` mint detaches `v`).
+  self_only = !plain_args && match el_ir::unspan(x.code) {
+    NdCall { args: sa } => {
+      ok = true;
+      for sx in sa {
+        sxt = match el_ir::unspan(sx) { NdVar { n: sxv } => el_types::base(el_vars::tp(vars, sxv)), _ => ir::TyVoid };
+        heap_arg = !(sxt is TyVoid) && !(is_scalar(sxt) || sxt is TyText);
+        if heap_arg && el_ir::unspan(sx) != ir::NdVar { n: v } {
+          ok = false;
+        }
+        if !(el_ir::unspan(sx) is NdVar) && !(el_ir::unspan(sx) is NdInt) && !(el_ir::unspan(sx) is NdText) && el_ir::reads_var(sx, v) {
+          ok = false;
+        }
+      }
+      ok && el_ir::reads_var(x.code, v)
+    },
+    _ => false
+  };
+  if self_only && el_ex_link::gives_away_its_store(e, x.code) {
+    el_vars::drop_use(vars, v);
+    kt = el_schema::keyed_type(e, el_types::base(kcur));
+    sdest = ir::NdVar { n: v };
+    scond = el_ex_tuple::cap_rebind_cond(e, vars, v);
+    held: vector<ir::Node> = [ir::NdVar { n: v }];
+    if scond != null {
+      vars.cap_guard_done = true;
+      sdest = el_ir::v_block([el_ir::v_if(scond!, ir::NdInsert { items: [el_ex_tuple::cap_detach(e, vars, v), el_ir::v_set(v, ir::NdNull)] }, ir::NdNull), ir::NdVar { n: v }], el_types::with_deps(el_types::base(kcur), [v]), "keyed rebind");
+      held += cap_rebind_held_nodes(e, vars, v);
+    }
+    rep_args: vector<ir::Node> = [x.code, sdest, ir::NdInt { n: kt + 32768 }] + held;
+    return ex(ir::NdInsert { items: kg + [el::cl(e, "OpReplaceKeyed", rep_args)] }, ir::TyVoid);
+  }
+  if plain_args && el_ex_link::gives_away_its_store(e, x.code) && len(el_types::deps(x.tp)) == 0 {
+    el_vars::drop_use(vars, v);
+    kt = el_schema::keyed_type(e, el_types::base(kcur));
+    return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt + 32768 }])] }, ir::TyVoid);
+  }
+  // loft#1140 (`assign_keyed_rebind`): a loft call handed a record or a collection.  The guarded
+  // argument slots ride as trailing operands on `OpReplaceKeyed`, compared by store after the call
+  // (`@FR-O-Move`, `@PLN239` P4 S6e').
+  if !plain_args && !starts_with(el::def(e, cd).name, "Op") {
+    ksr = el_ex_bind::struct_returning_call(e, x.code);
+    el_vars::drop_use(vars, v);
+    kt = el_schema::keyed_type(e, el_types::base(kcur));
+    kdefs = own::new_defs();
+    kops = own::ops_of(e.b);
+    frees = ksr && binds::call_return_frees_source(e.b, kops, e.context, kdefs, x.code);
+    guarded: vector<integer> = [];
+    if frees {
+      keep_inner = (env_variable("LOFT_KEYED_BRACKET_NAMES_INNER") ?? "") != "";
+      inner: vector<integer> = [];
+      if !keep_inner {
+        el_ex_bind::bound_to_a_value_in(x.code, inner);
+      }
+      for gs in binds::bracketed_ref_args(e.b, kops, e.context, kdefs, x.code) {
+        if keep_inner || !inner.contains(gs) {
+          guarded += [gs];
+        }
+      }
+    }
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+    reads_self = el_ir::reads_var(x.code, v);
+    scond = el_ex_tuple::cap_rebind_cond(e, vars, v);
+    sdest = ir::NdVar { n: v };
+    kseq = kg;
+    if scond != null {
+      vars.cap_guard_done = true;
+      if reads_self {
+        sdest = el_ir::v_block([el_ir::v_if(scond!, ir::NdInsert { items: [el_ex_tuple::cap_detach(e, vars, v), el_ir::v_set(v, ir::NdNull)] }, ir::NdNull), ir::NdVar { n: v }], el_types::with_deps(el_types::base(kcur), [v]), "keyed rebind");
+      } else {
+        kseq += [el_ir::v_if(scond!, el_ex_tuple::cap_detach(e, vars, v), ir::NdNull), el_ir::v_set(v, ir::NdNull)];
+      }
+    } else if !reads_self {
+      kseq += [el_ir::v_set(v, ir::NdNull)];
+    }
+    held: vector<ir::Node> = [for gs in guarded { ir::NdVar { n: gs } }];
+    if scond != null && guarded.contains(v) && reads_self {
+      held += cap_rebind_held_nodes(e, vars, v);
+    }
+    rep_args: vector<ir::Node> = [x.code, sdest, ir::NdInt { n: if frees { kt + 32768 } else { kt } }] + held;
+    kseq += [el::cl(e, "OpReplaceKeyed", rep_args)];
+    return ex(ir::NdInsert { items: kseq }, ir::TyVoid);
+  }
+  // A keyed FIELD of a record (through its fields): the field's collection replaced
+  // into the local, which is its own copy.
+  // A NESTED projection (`m.inn.h`, a field of an element) is a view of its root instead
+  // (`@FR-B-View-Depth`): bound as the read, borrowing the root.
+  direct = match el_ir::unspan(x.code) { NdCall { args: ga } => len(ga) > 0 && el_ir::unspan(ga[0]) is NdVar, _ => false };
+  if el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0 && !direct {
+    el_vars::drop_use(vars, v);
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), [place_root(e, el_ir::unspan(x.code))]));
+    return ex(el_ir::v_set(v, x.code), ir::TyVoid);
+  }
+  if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || reads_a_capture_whole(e, x.code) {
+    el_vars::drop_use(vars, v);
+    // (The local holds its own copy: it borrows nothing of the source.)
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+    kt = el_schema::keyed_type(e, el_types::base(kcur));
+    return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt }])] }, ir::TyVoid);
+  }
+  el::refuse(e, "a keyed local bound from something other than a local");
+  return ex(ir::NdNull, ir::TyVoid);
+}
+
+// `assign_keyed_rebind` for a JOIN (an `if`, or a `??`'s `ncc` block): copied into the local as a
+// whole — the source-free bit set where an arm is a call that may free its source, every arm's
+// guarded stores passed as trailing `OpReplaceKeyed` operands (`@PLN239` P4 S6e').  A join is no
+// call, so it frees its source only where every arm is a fresh-storage call or a value the
+// bracket can name (`join_source_frees`, loft#1154).
+pub fn keyed_join_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: ir::TypeT, kg: vector<ir::Node>) -> Ex? {
+  jarms: vector<ir::Node> = [];
+  el_ex_bind::join_arms(e, x.code, jarms);
+  if len(jarms) >= 2 {
+    el_vars::drop_use(vars, v);
+    jkt = el_schema::keyed_type(e, el_types::base(kcur));
+    jdefs = own::new_defs();
+    jops = own::ops_of(e.b);
+    jw: vector<integer> = [];
+    jfree = false;
+    jok = true;
+    for ja in jarms {
+      if el_ex_bind::struct_returning_call(e, ja) && binds::call_return_frees_source(e.b, jops, e.context, jdefs, ja) {
+        jfree = true;
+        jw += binds::protectable_ref_args(e.b, e.context, jdefs, ja).slots;
+        continue;
+      }
+      jvs: vector<integer> = [];
+      if !own::view_root_slots(e.b, ja, jvs) {
+        jok = false;
+      }
+      jw += jvs;
+    }
+    jfrees = jok && jfree;
+    jg: vector<integer> = [];
+    if jfrees {
+      keep_inner = (env_variable("LOFT_KEYED_BRACKET_NAMES_INNER") ?? "") != "";
+      jinner: vector<integer> = [];
+      if !keep_inner {
+        el_ex_bind::bound_to_a_value_in(x.code, jinner);
+      }
+      for gs in jw {
+        if (keep_inner || !jinner.contains(gs)) && !jg.contains(gs) {
+          jg += [gs];
+        }
+      }
+    }
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+    reads_self = el_ir::reads_var(x.code, v);
+    scond = el_ex_tuple::cap_rebind_cond(e, vars, v);
+    sdest = ir::NdVar { n: v };
+    jseq = kg;
+    if scond != null {
+      vars.cap_guard_done = true;
+      if reads_self {
+        sdest = el_ir::v_block([el_ir::v_if(scond!, ir::NdInsert { items: [el_ex_tuple::cap_detach(e, vars, v), el_ir::v_set(v, ir::NdNull)] }, ir::NdNull), ir::NdVar { n: v }], el_types::with_deps(el_types::base(kcur), [v]), "keyed rebind");
+      } else {
+        jseq += [el_ir::v_if(scond!, el_ex_tuple::cap_detach(e, vars, v), ir::NdNull), el_ir::v_set(v, ir::NdNull)];
+      }
+    } else if !reads_self {
+      jseq += [el_ir::v_set(v, ir::NdNull)];
+    }
+    jheld: vector<ir::Node> = [for gs in jg { ir::NdVar { n: gs } }];
+    if scond != null && jg.contains(v) && reads_self {
+      jheld += cap_rebind_held_nodes(e, vars, v);
+    }
+    rep_args: vector<ir::Node> = [x.code, sdest, ir::NdInt { n: if jfrees { jkt + 32768 } else { jkt } }] + jheld;
+    jseq += [el::cl(e, "OpReplaceKeyed", rep_args)];
+    return ex(ir::NdInsert { items: jseq }, ir::TyVoid);
+  }
+  null
+}
+
+pub fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, copy: ir::Node) -> ir::Node {
+  d = struct_ref(e, vb);
+  if d < 0 {
+    return copy;
+  }
+  def = el::def(e, d);
+  keys: vector<integer> = [];
+  for a in def.attributes {
+    if !a.mutable && !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRoutine) {
+      keys += [a#index];
+    }
+  }
+  for dep in el_types::deps(el_vars::tp(vars, v)) {
+    if dep < 0 || dep >= len(vars.vars) || dep == el_types::MARKER || dep == v {
+      continue;
+    }
+    names: vector<text> = match el_types::base(el_vars::tp(vars, dep)) {
+      TySorted { n: cn, keys: sk } => if cn == d { [for k in sk { k.name }] } else { [] },
+      TyIndex { n: cn, keys: sk } => if cn == d { [for k in sk { k.name }] } else { [] },
+      TyTrie { n: cn, key: tk } => if cn == d { [tk] } else { [] },
+      TyHash { n: cn, names: hn } => if cn == d { [for k in hn { k.name }] } else { [] },
+      TyRadix { n: cn, names: rn } => if cn == d { [for k in rn { k.name }] } else { [] },
+      _ => []
+    };
+    for knm in names {
+      ka = attr_nr(def, knm);
+      if ka >= 0 && !keys.contains(ka) {
+        keys += [ka];
+      }
+    }
+  }
+  if len(keys) == 0 {
+    return copy;
+  }
+  w = el_vars::work_ref_p2(vars, el_types::without_deps(vb));
+  kt = def.known_type;
+  ops: vector<ir::Node> = [
+    el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", [])),
+    el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }])
+  ];
+  for ka1 in keys {
+    rd1 = el_ex_base::field_get(e, d, ka1, ir::NdVar { n: v });
+    if rd1 != null {
+      ops += [el_ex_object::set_field(e, d, ka1, ir::NdVar { n: w }, rd1!)];
+    }
+  }
+  ops += [copy];
+  for ka2 in keys {
+    rd2 = el_ex_base::field_get(e, d, ka2, ir::NdVar { n: w });
+    if rd2 != null {
+      ops += [el_ex_object::set_field(e, d, ka2, ir::NdVar { n: v }, rd2!)];
+    }
+  }
+  ops += [
+    el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]),
+    el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))
+  ];
+  el_ir::v_block(ops, ir::TyVoid, "keyed_link_write")
+}
+
+pub fn assign_amp_keyed_replace(e: el::El, vars: el_vars::Vars, v: integer, kcur: ir::TypeT, x: Ex) -> Ex {
+  el_vars::drop_use(vars, v);
+  if el_ir::unspan(x.code) == ir::NdVar { n: v } {
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  }
+  kt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(kcur)));
+  kdefs = own::new_defs();
+  kops = own::ops_of(e.b);
+  jarms: vector<ir::Node> = [];
+  el_ex_bind::join_arms(e, x.code, jarms);
+  frees = false;
+  guarded: vector<integer> = [];
+  if len(jarms) >= 2 {
+    jw: vector<integer> = [];
+    jfree = false;
+    jok = true;
+    for ja in jarms {
+      if el_ex_bind::struct_returning_call(e, ja) && binds::call_return_frees_source(e.b, kops, e.context, kdefs, ja) {
+        jfree = true;
+        jw += binds::protectable_ref_args(e.b, e.context, kdefs, ja).slots;
+        continue;
+      }
+      jvs: vector<integer> = [];
+      if !own::view_root_slots(e.b, ja, jvs) {
+        jok = false;
+      }
+      jw += jvs;
+    }
+    frees = jok && jfree;
+    if frees {
+      keep_inner = (env_variable("LOFT_KEYED_BRACKET_NAMES_INNER") ?? "") != "";
+      jinner: vector<integer> = [];
+      if !keep_inner {
+        el_ex_bind::bound_to_a_value_in(x.code, jinner);
+      }
+      for gs in jw {
+        if (keep_inner || !jinner.contains(gs)) && !guarded.contains(gs) {
+          guarded += [gs];
+        }
+      }
+    }
+  } else if el_ex_bind::struct_returning_call(e, x.code) && binds::call_return_frees_source(e.b, kops, e.context, kdefs, x.code) {
+    frees = true;
+    keep_inner = (env_variable("LOFT_KEYED_BRACKET_NAMES_INNER") ?? "") != "";
+    inner: vector<integer> = [];
+    if !keep_inner {
+      el_ex_bind::bound_to_a_value_in(x.code, inner);
+    }
+    for gs in binds::bracketed_ref_args(e.b, kops, e.context, kdefs, x.code) {
+      if keep_inner || !inner.contains(gs) {
+        guarded += [gs];
+      }
+    }
+  } else if el_ex_link::gives_away_its_store(e, x.code) {
+    frees = true;
+  }
+  kbit = if frees { 32768 } else { 0 };
+  held: vector<ir::Node> = [for gs in guarded { ir::NdVar { n: gs } }];
+  ops: vector<ir::Node> = if kcur is TyOptional { [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])] } else { [] };
+  rep_args: vector<ir::Node> = [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt + kbit }] + held;
+  ops += [el::cl(e, "OpReplaceKeyed", rep_args)];
+  ex(ir::NdInsert { items: ops }, ir::TyVoid)
+}
