@@ -1074,6 +1074,21 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  // `parse_var_inner`'s bare-variant arm (@C98): a variant of the one enum owning the name, an
+  // enum this file imports nothing that names — the import cure, the value recovered as that
+  // enum's so the rest reads on.
+  if d < 0 && source < 0 && !e.first_pass {
+    vowners = enums_with_variant(e, name);
+    vdeclared = if len(vowners) == 1 { el::def(e, vowners[0]!).name.split('<')[0] ?? "" } else { "" };
+    if vdeclared != "" && len([for vpi in e.applied_imports if vpi.for_source == e.source { 1 }]) > 0 && el::source_nr(e, e.source, vdeclared) < 0 {
+      vcure = el_diag::import_cure(e, "bare variant '{name}' has no type here; its enum", vdeclared);
+      if vcure != "" {
+        el::diag_error(e, e.at, vcure);
+        vo = vowners[0]!;
+        return ex(ir::NdNull, if (el::def(e, vo).returned[0] ?? ir::TyVoid) is TyEnum { el::def(e, vo).returned[0]! } else { ir::TyNever });
+      }
+    }
+  }
   if d < 0 {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });

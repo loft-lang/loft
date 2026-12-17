@@ -41,6 +41,7 @@ use el_ex_iter_attr;
 use el_ex_literal;
 use el_loop_walk;
 use el_diag;
+use el_ex_tuple;
 
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
@@ -921,6 +922,57 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   // (A plain struct element is copied as a struct enum's is.)
   psd = struct_ref(e, el_types::base(elm));
   es = if sed >= 0 || psd >= 0 { element_stride(e, elm) } else { elem_size(elm) };
+  // `materialize_named_rest` over a TUPLE element (`[x, ..r]` of a `vector<(integer, integer)>`):
+  // each element unboxed into `_slice_elm_N` (`tuple_unbox`), a fresh `__tuple<…>` record
+  // made in the rest and written member by member (`tuple_elem_set`).
+  if proj == null && vt_inner is TyTuple {
+    tes = match vt_inner { TyTuple { elems: te0 } => te0, _ => [] };
+    if e.first_pass {
+      _ = el_vars::create_unique(vars, "elm", vt_inner);
+      _ = el_vars::create_unique(vars, "slice_elm", vt_inner);
+      return ir::NdNull;
+    }
+    trows = vector_rows(e, vt_inner, 0, true);
+    std = el_types::tuple_def_of(e, tes);
+    if trows == null || std < 0 {
+      el::refuse(e, "a slice pattern rest of this element type: {type_kind(vt_inner)}");
+      return null;
+    }
+    tr = trows!;
+    tev = el_vars::create_unique(vars, "elm", ir::TyReference { n: std, dep: [rv] });
+    tfv = el_vars::create_unique(vars, "slice_elm", vt_inner);
+    // (A tuple element's stride is its record's size: `elem_size` answers -2 for a record.)
+    tes_sz = record_size(e, vt_inner);
+    trd = el_ex_tuple::unbox_tuple_dbref(e, vars, el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: sv }, ir::NdInt { n: tes_sz }, at]), std, tes, force_p1: true);
+    if trd == null {
+      return null;
+    }
+    tin_buffer = vars.vars[rv].argument;
+    tdb = if tin_buffer { -1 } else { el_vars::work_vec_db(vars, ir::TyReference { n: tr.main_def, dep: [] }) };
+    if !tin_buffer {
+      el_vars::depend(vars, rv, tdb);
+    }
+    el_vars::set_var_type(vars, tev, ir::TyReference { n: std, dep: [if tin_buffer { rv } else { tdb }] });
+    tput = el_ex_object::tuple_field_set(e, vars, tes, ir::NdVar { n: tev }, 0, ir::NdVar { n: tfv }, vt_inner, "tuple_elem_set");
+    if tput == null {
+      el::refuse(e, "a slice pattern rest of this element type: {type_kind(vt_inner)}");
+      return null;
+    }
+    tbody = [
+      el_ir::v_set(tfv, el_ir::v_block([trd!.code], elm, "Vector Index")),
+      el_ir::v_set(tev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: tr.vec_known }, ir::NdInt { n: 65535 }])),
+      tput!,
+      el::cl(e, "OpFinishRecord", [ir::NdVar { n: rv }, ir::NdVar { n: tev }, ir::NdInt { n: tr.vec_known }, ir::NdInt { n: 65535 }])
+    ];
+    tops: vector<ir::Node> = if tin_buffer { [el::cl(e, "OpClearVector", [ir::NdVar { n: rv }]), init] } else { [
+      el::cl(e, "OpDatabase", [ir::NdVar { n: tdb }, ir::NdInt { n: tr.main_known }]),
+      el_ir::v_set(rv, el::cl(e, "OpGetField", [ir::NdVar { n: tdb }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, tr) }])),
+      el::cl(e, "OpSetInt4", [ir::NdVar { n: tdb }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+      init
+    ] };
+    tops += [el_ir::v_loop(tbody, "Slice materialise")];
+    return ir::NdInsert { items: tops };
+  }
   read = ir::NdNull;
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field.)

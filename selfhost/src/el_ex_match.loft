@@ -40,6 +40,7 @@ use el_ex_tuple;
 use el_ex_proof;
 use el_ex_member;
 use el_diag;
+use el_ex_object;
 
 // One parsed arm: its condition (null for a wildcard), its code and its type.
 // The pattern a `name @ <pattern>` or `name: <pattern>` capture tests, or -1 for any other
@@ -1359,6 +1360,15 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
                 },
                 _ => {}
               }
+              // (`@FR-P-Point`: a plain enum member's unit variant tests its ordinal,
+              // `peek_is_variant_subpattern` — `(Blue, n)`.)
+              tpvo = el_ex_pattern::plain_variant_ord(e, tpe, et);
+              if tpvo >= 0 {
+                tpen = match el_types::base(et) { TyEnum { n: tpe_n } => tpe_n, _ => -1 };
+                tpv_c = el_ex_operator::builtin_op(e, vars, "==", ex(tget, et), ex(ir::NdEnum { ord: tpvo, tp: tpen }, et));
+                cond = if cond == null { tpv_c.code } else { el_ir::v_if(cond!, tpv_c.code, ir::NdBoolean { b: false }) };
+                continue;
+              }
               tbn = el_ex_pattern::rename_of(e, tpe);
               if tbn != "" && struct_enum_of(e, et) < 0 {
                 if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) && !(el_types::base(et) is TyTuple) {
@@ -1882,6 +1892,10 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // freeing its source.
   sen = el_types::struct_enum_def(elem);
   rec_enum = sen >= 0 && !(elem is TyOptional);
+  // (`collect_iterator_subject` appends any element through the comprehension's
+  // `append_element_ops`: a plain enum, a struct, a vector and a tuple too, loft#1737.)
+  s_struct = !(elem is TyOptional) && sen < 0 && struct_ref(e, el_types::base(elem)) >= 0;
+  s_other = !(elem is TyOptional) && (match elem { TyEnum { n: _, is_ref: sre } => !sre, TyVector { inner: _ } => true, TyTuple { elems: _ } => true, _ => false });
   // `materialise_stream`'s `vector_db(elm_tp, buf)`: the buffer's vector type is named where the
   // match's body opens — past its `{` — on both passes for carried scalar/text streams and on the
   // second pass for any other (register, then refuse what is not carried).
@@ -1906,7 +1920,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     el_schema::make_vector_def(e, elem, nm, el::pos_at(e, open_at), true);
     md = el::def_nr(e, "main_vector<{nm}>");
   }
-  if !(plain_stream || rec_enum) || at < 0 || (plain_int && md0 < 0) || len(ops) == 0 {
+  if !(plain_stream || rec_enum || s_struct || s_other) || at < 0 || (plain_int && md0 < 0) || len(ops) == 0 {
     el::refuse(e, "a match over an iterator of this element type: {type_kind(elem)}");
     return void;
   }
@@ -1955,9 +1969,24 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     el_vars::set_var_type(vars, buf, ir::TyVector { inner: elem, dep: [db] });
     vk = ir::NdInt { n: r.vec_known };
     pos = el::pos_at(e, at);
+    // (The element's write by kind, `append_element_ops`: a record handed over is MOVED,
+    // `COPY_FREE_SOURCE` 0x8000, into the fresh slot, `COPY_FRESH_DEST` 0x4000.)
+    put = if rec_enum {
+      el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }])
+    } else if s_struct {
+      srk = el::def(e, struct_ref(e, el_types::base(elem))).known_type;
+      el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: srk }]), ir::NdInt { n: srk + 49152 }])
+    } else if elem is TyVector {
+      el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, ir::NdVar { n: elm }, ir::NdInt { n: el_ex_loop::element_vector_known(e, elem) + 32768 }])
+    } else if elem is TyTuple {
+      stes = match elem { TyTuple { elems: ste1 } => ste1, _ => [] };
+      el_ex_object::tuple_field_set(e, vars, stes, ir::NdVar { n: elm }, 0, ir::NdVar { n: xv }, elem, "tuple_elem_set") ?? ir::NdNull
+    } else {
+      el_ex_literal::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv })
+    };
     append = el_ir::v_block([
       el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: buf }, vk, ir::NdInt { n: 65535 }])),
-      if rec_enum { el::cl(e, "OpCopyRecord", [ir::NdVar { n: xv }, el::cl(e, "OpGetField", [ir::NdVar { n: elm }, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, sen).known_type }]), ir::NdInt { n: el::def(e, sen).known_type + 32768 }]) } else { el_ex_literal::elem_write(e, elem, ir::NdVar { n: elm }, ir::NdVar { n: xv }) },
+      put,
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: buf }, ir::NdVar { n: elm }, vk, ir::NdInt { n: 65535 }])
     ], ir::TyVoid, "stream append");
     stop = el::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than 1000000 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
@@ -3175,6 +3204,12 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   head_vnode: vector<integer> = [];
   tail_vnode: vector<integer> = [];
   plus_rest = 0;
+  // A tuple pattern element (`[(a, b), ..]`): its `_slice_tuple_N`, its pattern, which side of
+  // the rest it stands on and its index there.
+  tup_tmp: vector<integer> = [];
+  tup_pat: vector<TPat> = [];
+  tup_tail: vector<boolean> = [];
+  tup_idx: vector<integer> = [];
   for el0 in elems {
     nm = "";
     pat = -1;
@@ -3230,6 +3265,28 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         continue;
       },
       PWild => { nm = "_"; },
+      // `@FR-P-Point` × `(G-Pat-Group)`: a `( … )` over a tuple element is a TUPLE pattern
+      // testing that one element (`parse_vector_match`, loft#1737) — its temp and bindings
+      // minted where it is read, its element read at its position below.
+      PTuple { elems: _ } => {
+        ptes = match el_types::base(elm) { TyTuple { elems: pte0 } => pte0, _ => [] };
+        if len(ptes) == 0 {
+          el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
+          return null;
+        }
+        ptmp = el_vars::create_unique(vars, "slice_tuple", elm);
+        el_vars::set_defined(vars, ptmp);
+        ptp = tuple_pattern(e, vars, el0, ptes, ptmp);
+        if ptp == null {
+          return null;
+        }
+        names += ptp!.names;
+        tup_tmp += [ptmp];
+        tup_pat += [ptp!];
+        tup_tail += [has_rest];
+        tup_idx += [if has_rest { len(tail) } else { len(head) }];
+        nm = "_";
+      },
       // A capture NAMES the element (`x: _`), a typed rest (`xs: integer*`), or an element a
       // literal tests (`x: 5`, `field_sub`).
       PCap { name: cn, pat: cp } => {
@@ -3528,6 +3585,30 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         _ => slice_elem(e, elm, at)
       };
       binds += [el_ir::v_set(bv, tval)];
+    }
+  }
+  // (Each tuple pattern element: its test reads the element into its temp, as its bindings do
+  // again once the arm commits — a head one counts from 0, a tail one back from the end.)
+  for ptmp in tup_tmp {
+    tpi = ptmp#index;
+    ppos = if tup_tail[tpi] ?? false { (tup_idx[tpi] ?? 0) - len(tail) } else { tup_idx[tpi] ?? 0 };
+    pat_at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: ppos }]);
+    sptes = match el_types::base(elm) { TyTuple { elems: pte1 } => pte1, _ => [] };
+    stp0 = tup_pat[tpi]!;
+    if stp0.cond != null {
+      elem_refutable = true;
+      prd = el_ex_tuple::unbox_tuple_dbref(e, vars, pat_at, slice_td, sptes, force_p1: true);
+      if prd == null {
+        return null;
+      }
+      cond = el_ir::v_if(cond, el_ir::v_block([el_ir::v_set(ptmp, prd!.code), stp0.cond!], ir::TyBoolean, "tuple element test"), ir::NdBoolean { b: false });
+    }
+    if len(stp0.binds) > 0 {
+      prd2 = el_ex_tuple::unbox_tuple_dbref(e, vars, pat_at, slice_td, sptes, force_p1: true);
+      if prd2 == null {
+        return null;
+      }
+      alt_binds += [el_ir::v_set(ptmp, prd2!.code)] + stp0.binds;
     }
   }
   binds = alt_binds + binds;

@@ -1760,6 +1760,8 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       btag_sd = if btag { el_ex_into::nullable_payload(e, el_types::struct_enum_def(bt)) } else { -1 };
       // (On the first pass the member is still the declared `P?`, not its tagged wrapper.)
       bdecl_opt = e.first_pass && bt is TyOptional && bsd >= 0 && !bol;
+      // (A struct-enum member, `(s, f) = shape(2)`: its record copied out, as a struct's is.)
+      bsen = if !btag && !(bt is TyOptional) && el_convert::struct_enum(el_types::base(bt)) { el_types::struct_enum_def(bt) } else { -1 };
       bpos = ir::NdInt { n: if e.first_pass { 0 } else { field_position(e, btd, ba.name) } };
       if bnm == "" {
         if !plain {
@@ -1782,7 +1784,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bsteps += [bpw!];
         continue;
       }
-      if bnm == "_" || !(plain || bvec || biter || bol || (btag && btag_sd >= 0) || bdecl_opt || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
+      if bnm == "_" || !(plain || bvec || biter || bol || (btag && btag_sd >= 0) || bdecl_opt || bsen >= 0 || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -1834,6 +1836,10 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
           }
           bsteps += bops!;
         }
+      } else if bsen >= 0 {
+        bew = el_vars::work_ref(vars, ir::TyEnum { n: bsen, is_ref: true, dep: [] });
+        bek = ir::NdInt { n: el::def(e, bsen).known_type };
+        bsteps += [el_ir::v_set(bew, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: bew }, bek]), el::cl(e, "OpCopyRecord", [el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, bek]), ir::NdVar { n: bew }, bek]), el_ir::v_set(bv, ir::NdVar { n: bew })];
       } else {
         bw = el_vars::work_ref(vars, ir::TyReference { n: bsd, dep: [] });
         bk = ir::NdInt { n: el::def(e, bsd).known_type };
@@ -1867,7 +1873,18 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     etb = el_types::base(et);
     // (A fn or iterator member is bound as its read, `g = tmp.0`: the local owns the closure or
     // handle the call handed back, as `g = mkf()` does.)
-    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction || etb is TyIterator) {
+    // (On the first pass a member naming a type declared below is still its stub: the name is
+    // bound, and the second pass reads the member as the type it resolved to.)
+    if e.first_pass && nm != "" && el_types::is_unknown(etb) {
+      uv = if all_plain_names { pre_vars[i]! } else { binding_var(e, vars, nm) };
+      if uv >= 0 {
+        el_vars::set_defined(vars, uv);
+        steps += [el_ir::v_set(uv, ir::NdTupleGet { var: tmp, idx: i })];
+      }
+      continue;
+    }
+    // (A plain enum member, `(c, n) = pick(8)`, is its byte, bound as a scalar is.)
+    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction || etb is TyIterator || match etb { TyEnum { is_ref: dper } => !dper, _ => false }) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }

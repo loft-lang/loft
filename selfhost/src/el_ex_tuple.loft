@@ -1601,6 +1601,11 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
     },
     _ => {}
   }
+  // (On the first pass a subject whose type names a type declared below — a `&(Pt, integer)`
+  // parameter before `struct Pt` — is read on the second, as its record.)
+  if e.first_pass && el_types::type_has_unresolved(x.tp) {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   refuse_known(e, x.tp, "a tuple member of this subject: {type_kind(x.tp)}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
 }

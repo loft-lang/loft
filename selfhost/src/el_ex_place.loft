@@ -3019,6 +3019,12 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         }
       }
     }
+    // (On the first pass a place rooted in a local whose type names a type declared below —
+    // `t.1 += 1` of a `t: &(Pt, integer)` before `struct Pt` — is read on the second.)
+    croot = if e.first_pass { compound_root(e, vars, target) } else { -1 };
+    if croot >= 0 && el_types::type_has_unresolved(el_vars::tp(vars, croot)) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -4830,5 +4836,17 @@ pub fn replace_place_node(e: el::El, n: ir::Node, target: ir::Node, src: integer
       ir::NdLoop { block: [b] }
     },
     _ => n
+  }
+}
+
+// The local a compound assignment's place is rooted in — `t` of `t.1`, `t.0.x`, `t.v[2]` — or -1.
+fn compound_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 },
+    STupleGet { e: tge } => if tge == null { -1 } else { compound_root(e, vars, tge!) },
+    SMember { e: me, call } => if call || me == null { -1 } else { compound_root(e, vars, me!) },
+    SIndex { e: ie } => if ie == null { -1 } else { compound_root(e, vars, ie!) },
+    SParen { e: pe } => if pe == null { -1 } else { compound_root(e, vars, pe!) },
+    _ => -1
   }
 }
