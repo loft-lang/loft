@@ -3014,6 +3014,12 @@ fn walk_followed_form(e: el::El, callee: integer, param: integer, index_tp: ir::
   twin.pub_visible = false;
   twin.synthetic = "a walk-followed form (@PLN236 C13 step 4)";
   e.b.data.definitions[form] = twin;
+  // (The body and the table are set apart from the copy, as `mint_instance` sets them: the
+  // copied definition does not carry them.)
+  e.b.data.definitions[form].code = [el_ir::clone_node(orig.code[0]!)];
+  fv = scope_fn::copy_function(orig.variables);
+  fv.name = name;
+  e.b.data.definitions[form].variables = fv;
   count = len(el::def(e, form).attributes);
   ref_int = ir::TyRefVar { inner: index_tp };
   at = scope_pure_reuse::insert_param(e.b, form, count, ref_int);
