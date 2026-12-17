@@ -327,6 +327,66 @@ pub(crate) fn extract_literal_values(
     Ok(elements)
 }
 
+/// Write one field of a pre-built constant element at `at` within its record.
+/// Each field sits at ITS OWN offset — a scalar element has one write at 0, a struct element one
+/// per field (loft#702).  Each arm mirrors the runtime operator in `src/fill.rs`, so a
+/// pre-built element holds the same bytes the initialiser would have written.
+fn write_const_field(stores: &mut Stores, rec: &DbRef, at: u32, val: &ConstField) {
+    match val {
+        ConstField::Int(v) => {
+            stores.store_mut(rec).set_int(rec.rec, at, *v);
+        }
+        ConstField::Long(v) => {
+            stores.store_mut(rec).set_long(rec.rec, at, *v);
+        }
+        ConstField::Int4(v) => {
+            stores.store_mut(rec).set_i32_raw(rec.rec, at, *v);
+        }
+        ConstField::Uint4(v) => {
+            stores.store_mut(rec).set_u32_raw(rec.rec, at, *v);
+        }
+        ConstField::Float(v) => {
+            stores.store_mut(rec).set_float(rec.rec, at, *v);
+        }
+        ConstField::Single(v) => {
+            stores.store_mut(rec).set_single(rec.rec, at, *v);
+        }
+        ConstField::Bool(v) => {
+            stores
+                .store_mut(rec)
+                .set_byte(rec.rec, at, 0, i32::from(*v));
+        }
+        ConstField::Char(v) => {
+            stores.store_mut(rec).set_u32_raw(rec.rec, at, *v);
+        }
+        ConstField::Text(v) => {
+            // Mirror the runtime OpSetText path (src/fill.rs::set_text):
+            // store the string in the same store as the vector record
+            // via set_str(), then write the returned record number
+            // into the text field as an int pointer.
+            let store = stores.store_mut(rec);
+            let s_pos = store.set_str(v);
+            store.set_u32_raw(rec.rec, at, s_pos);
+        }
+        ConstField::Narrow {
+            size,
+            min,
+            nullable,
+            v,
+        } => {
+            // `fold_narrow_field` admitted only a value inside the width, and a
+            // null only for a nullable element; `i32::MIN` is the setters' null.
+            let v = v.map_or(i32::MIN, |v| i32::try_from(v).unwrap_or(i32::MIN));
+            let store = stores.store_mut(rec);
+            match (size, nullable) {
+                (1, _) => store.set_byte(rec.rec, at, *min, v),
+                (_, false) => store.set_i16_raw(rec.rec, at, *min, v),
+                (_, true) => store.set_short(rec.rec, at, *min, v),
+            };
+        }
+    }
+}
+
 /// Build each vector constant's literal values in a store of its own, as `OpDatabase` +
 /// `OpNewRecord` + `OpFinishRecord` would at run time: `stores.const_refs` and
 /// `data.definitions[d_nr].const_ref` name them.  The interpreter's compile pass calls it, and
@@ -402,64 +462,7 @@ pub fn build_const_vectors(
             }
             let rec = stores.record_new(&vec_ref, vec_tp, 0);
             for (offset, val) in element {
-                // Each field at ITS OWN offset within the element — a scalar element has
-                // one write at 0, a struct element one per field (loft#702).  Each arm
-                // mirrors the runtime operator in `src/fill.rs`, so a pre-built element
-                // holds the same bytes the initialiser would have written.
-                let at = rec.pos + offset;
-                match val {
-                    ConstField::Int(v) => {
-                        stores.store_mut(&rec).set_int(rec.rec, at, *v);
-                    }
-                    ConstField::Long(v) => {
-                        stores.store_mut(&rec).set_long(rec.rec, at, *v);
-                    }
-                    ConstField::Int4(v) => {
-                        stores.store_mut(&rec).set_i32_raw(rec.rec, at, *v);
-                    }
-                    ConstField::Uint4(v) => {
-                        stores.store_mut(&rec).set_u32_raw(rec.rec, at, *v);
-                    }
-                    ConstField::Float(v) => {
-                        stores.store_mut(&rec).set_float(rec.rec, at, *v);
-                    }
-                    ConstField::Single(v) => {
-                        stores.store_mut(&rec).set_single(rec.rec, at, *v);
-                    }
-                    ConstField::Bool(v) => {
-                        stores
-                            .store_mut(&rec)
-                            .set_byte(rec.rec, at, 0, i32::from(*v));
-                    }
-                    ConstField::Char(v) => {
-                        stores.store_mut(&rec).set_u32_raw(rec.rec, at, *v);
-                    }
-                    ConstField::Text(v) => {
-                        // Mirror the runtime OpSetText path (src/fill.rs::set_text):
-                        // store the string in the same store as the vector record
-                        // via set_str(), then write the returned record number
-                        // into the text field as an int pointer.
-                        let store = stores.store_mut(&rec);
-                        let s_pos = store.set_str(v);
-                        store.set_u32_raw(rec.rec, at, s_pos);
-                    }
-                    ConstField::Narrow {
-                        size,
-                        min,
-                        nullable,
-                        v,
-                    } => {
-                        // `fold_narrow_field` admitted only a value inside the width, and a
-                        // null only for a nullable element; `i32::MIN` is the setters' null.
-                        let v = v.map_or(i32::MIN, |v| i32::try_from(v).unwrap_or(i32::MIN));
-                        let store = stores.store_mut(&rec);
-                        match (size, nullable) {
-                            (1, _) => store.set_byte(rec.rec, at, *min, v),
-                            (_, false) => store.set_i16_raw(rec.rec, at, *min, v),
-                            (_, true) => store.set_short(rec.rec, at, *min, v),
-                        };
-                    }
-                }
+                write_const_field(stores, &rec, rec.pos + offset, val);
             }
             stores.record_finish(&vec_ref, &rec, vec_tp, 0);
         }
