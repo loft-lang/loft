@@ -18,7 +18,9 @@ fn signature(def: &Definition) -> String {
     let params: Vec<String> = def
         .attributes
         .iter()
-        .filter(|a| !a.hidden)
+        // A struct-enum's unit variant gets its discriminant field from `typedef::fill_all`,
+        // after pass 1, out of the enum's own declaration: in both orders alike.
+        .filter(|a| !a.hidden && !(def.def_type == DefType::EnumValue && a.name == "enum"))
         .map(|a| {
             format!(
                 "{}: {:?}{}{}",
@@ -82,7 +84,7 @@ fn the_header_sweep_declares_every_signature_the_parse_ends_with() {
 fn total(b: Bag, extra: integer = DEFAULT_EXTRA) -> integer {
   t = extra;
   for i in b.items { t += weight(i); }
-  t + len(b.tags) + pick(b, 1).w
+  t + len(b.tags) + weight(pick(b, 1))
 }
 fn weight(i: Item) -> integer { match i.kind { Small => 1, Large { w } => w } }
 fn pick(b: Bag, k: integer) -> Item { b.items[k] ?? Item { kind: Small } }
