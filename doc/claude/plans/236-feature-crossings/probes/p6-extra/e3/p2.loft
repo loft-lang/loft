@@ -1,0 +1,13 @@
+// @PLN236 P6-E3 — a premise of the (C-Det) question (p6-extra-crossings.md § P6-E3).
+fn same(a: integer) -> integer { a }
+fn main() {
+  src = [1, 2, 3];
+  w = &src;
+  n = 0;
+  for a in src par(b = same(a), 1) { n += 1; if n < 5 { w += [b * 10]; } }
+  m = 0;
+  src2 = [1, 2, 3];
+  w2 = &src2;
+  for a in src2 { b = same(a); m += 1; if m < 5 { w2 += [b * 10]; } }
+  println("par rounds {n} len {len(src)}; sequential rounds {m} len {len(src2)}");
+}
