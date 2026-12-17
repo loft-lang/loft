@@ -11,6 +11,7 @@ use el_types;
 use el_vars;
 use el_ex_assign;
 use binds;
+use scope_par_writes;
 
 fn is_mutating_op(nm: text) -> boolean {
   starts_with(nm, "OpSet") || starts_with(nm, "OpPush")
@@ -119,6 +120,44 @@ fn note_violation(vars: el_vars::Vars, encl: vector<boolean>, v: integer, kind: 
   }
 }
 
+// `@FR-C-Arms`, P17-R1 — a closure made outside the arm, called or handed on inside it, writes
+// the enclosing locals it captures and writes (a written capture is a link): each is an
+// enclosing write, of kind `CLOSURE_WRITE + v` (`v` the closure local).  The lambdas are those
+// whose closure record is the local's.
+CLOSURE_WRITE = 100;
+
+fn note_closure_writes(e: el::El, vars: el_vars::Vars, encl: vector<boolean>, v: integer, out_v: &vector<integer>, out_k: &vector<integer>) {
+  if v < 0 || v >= len(encl) || !encl[v]! || !(el_types::base(el_vars::tp(vars, v)) is TyFunction) {
+    return;
+  }
+  cw = -1;
+  for cf in vars.clos_fn {
+    if cf == v {
+      cw = vars.clos_w[cf#index] ?? -1;
+    }
+  }
+  if cw < 0 {
+    return;
+  }
+  rec = match el_types::base(el_vars::tp(vars, cw)) { TyReference { n: rn } => rn, _ => -1 };
+  if rec < 0 {
+    return;
+  }
+  for d in 0..len(e.b.data.definitions) {
+    if el::def(e, d).closure_record != rec {
+      continue;
+    }
+    for cname in scope_par_writes::closure_written_captures(e.b, d) {
+      for w in 0..len(vars.vars) {
+        if el_vars::name_of(vars, w) == cname && w < len(encl) && encl[w]! && !el_vars::is_compiler_generated(vars, w) && !el_vars::name_of(vars, w).contains("#") {
+          out_v += [w];
+          out_k += [CLOSURE_WRITE + v];
+        }
+      }
+    }
+  }
+}
+
 fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl: vector<boolean>, out_v: &vector<integer>, out_k: &vector<integer>) {
   u = el_ir::unspan(n);
   match u {
@@ -157,15 +196,16 @@ fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl
     },
     NdCallRef { var: v, args } => {
       note_violation(vars, encl, v, 1, out_v, out_k);
+      note_closure_writes(e, vars, encl, v, out_v, out_k);
       for a in args {
         collect_parallel_violations(e, vars, a, encl, out_v, out_k);
       }
       return;
     },
-    NdVar { n: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
-    NdTupleGet { var: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
+    NdVar { n: v } => { note_violation(vars, encl, v, 1, out_v, out_k); note_closure_writes(e, vars, encl, v, out_v, out_k); return; },
+    NdTupleGet { var: v } => { note_violation(vars, encl, v, 1, out_v, out_k); note_closure_writes(e, vars, encl, v, out_v, out_k); return; },
     NdFnRef { var: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
-    NdFnRefDnr { n: v } => { note_violation(vars, encl, v, 1, out_v, out_k); return; },
+    NdFnRefDnr { n: v } => { note_violation(vars, encl, v, 1, out_v, out_k); note_closure_writes(e, vars, encl, v, out_v, out_k); return; },
     _ => {}
   }
   for c in el_ir::children(u) {
@@ -205,7 +245,15 @@ pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> 
         }
       }
       nm = el_vars::written_name_of(vars, vv);
-      if is_param {
+      through = -1;
+      for vv3 in viol_v {
+        if through < 0 && vv3 == vv && viol_k[vv3#index]! >= CLOSURE_WRITE {
+          through = viol_k[vv3#index]! - CLOSURE_WRITE;
+        }
+      }
+      if !is_param && through >= 0 {
+        el::diag_error(e, e.at, "cannot write or mutate enclosing-scope variable '{nm}' inside a parallel arm — the arm runs `{el_vars::written_name_of(vars, through)}`, a closure that writes it; an arm runs in an isolated worker, so a parallel arm may only READ enclosing state: call the closure before or after the block");
+      } else if is_param {
         el::diag_error(e, e.at, "cannot capture function parameter '{nm}' inside a parallel arm — a parallel arm runs in an isolated worker with no safe access to the parent frame; copy '{nm}' into a local before the block, or pass it to a function-call arm");
       } else {
         el::diag_error(e, e.at, "cannot write or mutate enclosing-scope variable '{nm}' inside a parallel arm — an arm runs in an isolated worker, so the write does not propagate (and heap mutation crashes); a parallel arm may only READ enclosing state, not write it");

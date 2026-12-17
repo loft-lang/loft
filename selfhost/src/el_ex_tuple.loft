@@ -673,6 +673,7 @@ pub fn finish_amp_present(e: el::El, vars: el_vars::Vars, v: integer, out_node: 
   if !vars.present.contains(v) {
     vars.present += [v];
   }
+  vars.amp_narrowed = v;
   if !e.first_pass && (el_types::base(el_vars::tp(vars, v)) is TyReference) {
     ap_chk = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el_ir::v_block([ap_halt], ir::TyVoid, "present"), ir::NdNull);
     return ir::NdInsert { items: [out_node, ap_chk] };

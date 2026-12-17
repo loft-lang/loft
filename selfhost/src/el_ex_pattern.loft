@@ -2126,6 +2126,9 @@ pub fn condition(e: el::El, c: Ex) -> Ex? {
 // `Parser::parse_while`: the condition (a boolean), then a loop that leaves where the condition
 // does not hold — `if !cond { break }` — and runs the body, a block expecting nothing.
 pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?, at: integer, marked: boolean) -> Ex {
+  // `@FR-N-Guard` — the condition runs again after the body: what the body writes is not proven
+  // here, before the condition is read.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, body ?? cond);
   c0 = el_ex_assign::expression(e, vars, cond);
   _ = start_loop(e, vars);
   cc = condition(e, c0);
@@ -2144,6 +2147,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
   b = el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];

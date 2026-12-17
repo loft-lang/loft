@@ -29,6 +29,7 @@ use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_head_cells;
+use el_ex_proof;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
@@ -557,6 +558,8 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
   if vt is TyRefVar {
     // (A `&text` link is passed on as the variable itself, except a store-kind link `OpVarRef`.)
     if el_types::is_equal(e, vt, pt) {
+      // `@FR-N-Guard` — the callee may write the place: what was proven ends here.
+      el_ex_proof::end_proofs_of(e, vars, v);
       if vars.vars[v].store_text_link || el_ex_vector::store_text_link(vars, v) {
         return el::cl(e, "OpVarRef", [ir::NdVar { n: v }]);
       }
@@ -569,6 +572,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     refuse_known(e, at, "a `&` argument of another type: {type_kind(at)} to {type_kind(inner)}");
     return null;
   }
+  // `@FR-N-Guard` — handed to a `&` parameter, the local may be written by the callee: what was
+  // proven of it ends here.
+  el_ex_proof::end_proofs_of(e, vars, v);
   match el_types::base(vt) {
     TyInteger { spec } => {
       // port: convert.rs (@PLN167 decision 1): a narrow local handed to a `&` parameter holds its field encoding.

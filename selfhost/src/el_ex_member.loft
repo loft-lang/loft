@@ -49,6 +49,7 @@ use binds;
 use el_ex_closure;
 use el_ex_null;
 use el_def_package;
+use el_ex_proof;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -930,6 +931,9 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       pt_p1 = pts[len(given) - 1] ?? ir::TyVoid;
       if el_types::base(pt_p1) is TyRefVar {
         lv_p1 = match el_ir::unspan(x.code) { NdVar { n: lvp } => lvp, _ => -1 };
+        // `@FR-N-Guard` — the first pass's record of what a loop body writes: a local handed to
+        // a `&` parameter of a function value.
+        el_ex_proof::end_proofs_of(e, vars, lv_p1);
         if lv_p1 >= 0 && lv_p1 < len(vars.vars) && !vars.vars[lv_p1].argument {
           lkey_p1 = e.context * 65536 + lv_p1;
           if !e.slot_links.contains(lkey_p1) {

@@ -4137,7 +4137,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       hpkt = el::def(e, hpay).known_type;
       hfslot = el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: hpkt }]);
       hw = el_ex_into::out_of_line_set(e, vars, hfslot, hpkt, hpay, rhs!);
-      vars.present = [for hpx in vars.present if hpx != v { hpx }];
+      el_vars::put_out_proofs(vars, v, false);
       return ex(hw ?? ir::NdNull, ir::TyVoid);
     }
   }
