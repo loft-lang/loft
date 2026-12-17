@@ -5,5 +5,4 @@
 struct B { v: vector<integer> }
 fn main() { b = B { v: [1, 2] }; c = &b; n = 0; for e in b.v { n += 1; if n < 10 { c.v += [e]; } } println("{len(b.v)} {n}"); }
 // EXPECT: 11 11
-// TODAY: 4 2 on every configuration — P13-D1: the walk reads its length once (R-WalkPlain) and gives no
-// appended element.  With LOFT_NO_WALK_PLAIN=1 the answer is the rule's.
+// FIXED (P13-D1): the walk declines the plain step when an append reaches the walked vector.

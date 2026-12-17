@@ -8,8 +8,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 **Status: a first probe, 2026-12-16, on `tuxedo-loft2` at `84317bd51` (a release build in a
 cloud session).  The premise holds: of 28 claims run, 22 hold and 6 are stale, four of them
 one passage.  Routes round the refusals that hold found one defect, a silent wrong answer
-(P13-D1: an append through a link is not given by the walk).  The lint and its ratchet are not
-built.**  The pass is defined in
+(P13-D1: an append through a link is not given by the walk), now fixed.  The lint and its
+ratchet are not built.**  The pass is defined in
 [README.md § P13](README.md#p13--cannot-claims-expire-xss); the cells and the counter are in
 [probes/p13-cannot-claims/](probes/p13-cannot-claims/).
 
@@ -187,9 +187,17 @@ pass, not a finding here.
 
 ## What P13 still needs
 
-0. **P13-D1 fixed**, by the builder stream: the append named in `(R-WalkPlain)`, the admission
-   following a link, the four `w` cells right, a suite cell under `(I-Position)` that fails on
-   this build.
+0. **P13-D1 — fixed.**  `(R-WalkPlain)` names the append; a grow that reaches the walked
+   place declines the plain form (`walk_decline_reason`, `LOFT_NO_WALK_GROW_DECLINE`).  The four
+   `w` cells give the rule's answer on both backends and every other `w` cell is unchanged; the
+   guard is `loft-suite/rules/iteration/I-Position/an-element-appended-through-a-link-is-given-in-its-turn.loft`.
+
+0b. **The `loop-without-end` warning does not follow a link.**  `w01` warns and `w02` does not,
+   though both end only by their `n < 10` guard: `check_collection_walk` compares the grown
+   place's variable with the walked one, and a link bound before the loop is another variable.
+   The link is a fact of the whole function (`collect_local_links`,
+   `collect_local_view_aliases`), so the decision belongs in `decide_loop_walks`, which runs
+   after every body.
 
 1. **The lint.**  `claims.py` is a counter with a crude pattern.  P13 asks for one that tells a
    restriction from a guarantee, reads a citation anywhere in the claim's paragraph, and fails
