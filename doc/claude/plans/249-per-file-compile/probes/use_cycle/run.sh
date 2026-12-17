@@ -1,6 +1,7 @@
 #!/bin/sh
 # @PLN249 B15: emit the program in both `use` orders and diff the C.  Empty output = the order
 # does not reach the text.  Usage: run.sh LOFT
+case "${1:-}" in -h|--help) sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 set -e
 L=${1:-loft}; here=$(cd "$(dirname "$0")" && pwd); w=$(mktemp -d)
 cp -r "$here/lib" "$w/"; cp "$here/main.loft" "$w/a.loft"
