@@ -740,7 +740,7 @@ impl Scopes<'_> {
                 let scope = self.enter_scope();
                 let is_read = bl.name == "read";
                 if is_read {
-                    self.read_scopes.push(scope);
+                    self.read_blocks.push(scope);
                 }
                 // Move hoisted var from outer scope (0) to body scope so
                 // get_free_vars at body exit can find and free it.
@@ -749,7 +749,7 @@ impl Scopes<'_> {
                 }
                 let mut ls = self.convert(bl, function, data, is_body_return);
                 if is_read {
-                    self.read_scopes.pop();
+                    self.read_blocks.pop();
                 }
                 self.exit_scope();
                 // loft#722 — a lift temp minted INSIDE a value-producing block must
@@ -804,7 +804,7 @@ impl Scopes<'_> {
                     // A `read` block (one full expression) whose value holds no store borrows
                     // nothing: what it read dies at its end, which is the read clause.
                     let borrowed = if is_read && crate::data::is_scalar(&bl.result) {
-                        Default::default()
+                        HashSet::default()
                     } else {
                         Self::result_borrow_roots(&ls, data)
                     };
@@ -813,8 +813,7 @@ impl Scopes<'_> {
                     let hoisted: Vec<u16> = fresh
                         .into_iter()
                         .filter(|v| {
-                            borrowed.contains(v)
-                                || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                            borrowed.contains(v) || self.ncc_home.get(v).is_some_and(|h| *h < scope)
                         })
                         .collect();
                     for v in &hoisted {
@@ -1356,7 +1355,7 @@ impl Scopes<'_> {
         // scope makes around a statement that reads such a `??`) the record dies at that block's
         // end, after the call that reads it — not at the end of a format string's block or of
         // another value block between.  `LOFT_NO_READ_SCOPE=1` makes no such block.
-        let home = self.read_scopes.last().copied().unwrap_or(self.scope);
+        let home = self.read_blocks.last().copied().unwrap_or(self.scope);
         for t in std::iter::once(t).chain(holders) {
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);

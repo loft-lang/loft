@@ -166,7 +166,7 @@ pub struct Scopes {
   pub ncc_home: vector<integer>,
   // The scopes of the `read` blocks being scanned, innermost last: each is one full
   // expression's (`@FR-H-Drop`'s read clause).
-  pub read_scopes: vector<integer>,
+  pub read_blocks: vector<integer>,
   pub ncc_bound: vector<integer>,
   pub lift_texts: vector<integer>,
   pub ret_temp_counter: integer,
@@ -1557,7 +1557,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   scope = enter_scope(s);
   is_read = bl.name == "read";
   if is_read {
-    s.read_scopes += [scope];
+    s.read_blocks += [scope];
   }
   // The hoisted variable moves from the outer scope to the block's.
   if hoisted_ref >= 0 {
@@ -1565,7 +1565,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   }
   ls = scope_convert::convert(s, b, bl, f, is_body_return);
   if is_read {
-    s.read_scopes = s.read_scopes[..len(s.read_scopes) - 1];
+    s.read_blocks = s.read_blocks[..len(s.read_blocks) - 1];
   }
   exit_scope(s);
   // loft#722 — a lift temp minted inside a value block that its result borrows moves out.  Not
@@ -2049,7 +2049,7 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
   // `@FR-H-Drop`'s read clause: inside a `read` block the record dies at that block's end,
   // after the call that reads it — not at the end of a format string's block or of another
   // value block between.
-  home = if len(s.read_scopes) > 0 { s.read_scopes[-1]! } else { s.scope };
+  home = if len(s.read_blocks) > 0 { s.read_blocks[-1]! } else { s.scope };
   for x in holders {
     unput(s.var_scope, x);
     set_remove(s.var_order, x);

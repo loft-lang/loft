@@ -185,7 +185,7 @@ impl Parser {
                     Type::Function(_, r, _, _) if matches!(r.base(), Type::Function(..))
                 );
                 for a in args.iter_mut() {
-                    if !reads.called && !(answers_fn && held) && self.rv_hoist(a, reads) {
+                    if !reads.called && (!answers_fn || !held) && self.rv_hoist(a, reads) {
                         continue;
                     }
                     self.rv_expr(a, reads, false);

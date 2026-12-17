@@ -115,8 +115,8 @@ mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod placed_facts;
-pub use placed_facts::{FactHooks, snapshot_parse_facts};
 pub(crate) use placed_facts::*;
+pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
 mod phase;
 mod places;
@@ -276,7 +276,7 @@ struct Scopes<'s> {
     ncc_home: HashMap<u16, u16>,
     /// The scopes of the `read` blocks being scanned, innermost last: each is one full
     /// expression's (`@FR-H-Drop`'s read clause, `Parser::release_read_values`).
-    read_scopes: Vec<u16>,
+    read_blocks: Vec<u16>,
     /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
     /// arms, block tails and a chain's fallback arms): those stay the binding's
     /// (`ncc_statement_scope`).
