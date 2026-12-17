@@ -270,8 +270,13 @@ struct Scopes<'s> {
     /// statement's, as a lift is, so a value block's hoist moves them as it moves a lift.
     ncc_lifts: Vec<u16>,
     /// The scope each of `ncc_lifts` belongs to: the statement's, which its bind inside the
-    /// `??` block is one deeper than.  The buffer pairing reads it (`pair_call_buffers`).
+    /// `??` block is one deeper than, or the innermost `read` block's around it.  The buffer
+    /// pairing reads it (`pair_call_buffers`); a value block's hoist carries a temp outward
+    /// while its home lies further out.
     ncc_home: HashMap<u16, u16>,
+    /// The scopes of the `read` blocks being scanned, innermost last: each is one full
+    /// expression's (`@FR-H-Drop`'s read clause, `Parser::release_read_values`).
+    read_scopes: Vec<u16>,
     /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
     /// arms, block tails and a chain's fallback arms): those stay the binding's
     /// (`ncc_statement_scope`).

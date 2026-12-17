@@ -26,6 +26,10 @@ struct Reads {
     /// A call that is not an operator ran earlier in this expression.  A fresh value found after
     /// one is left in place: hoisting it would run it before that call.
     called: bool,
+    /// The expression reads an inline `??` whose temp holds a record that owns a droppable (a
+    /// call's answer, a generator's yield): the temp holds the record, and the `read` block around the expression is where it dies (the scope pass
+    /// homes the `??`'s temps there, `Scopes::ncc_statement_scope`).
+    coalesce: bool,
 }
 
 /// Blocks whose operators are statements of their own: each is a full expression.  Any other
@@ -135,9 +139,10 @@ impl Parser {
         let mut reads = Reads {
             hoists: Vec::new(),
             called: false,
+            coalesce: false,
         };
         self.rv_expr(e, &mut reads, held);
-        if reads.hoists.is_empty() {
+        if reads.hoists.is_empty() && !reads.coalesce {
             return;
         }
         let inner = std::mem::replace(e, Value::Null);
@@ -156,8 +161,13 @@ impl Parser {
                 let d = *d;
                 let projection = crate::use_analysis::is_projection_op(&self.data, d);
                 let reader = self.rv_reads_operands(d);
+                let holds = !projection && reader && self.rv_answer_holds_operands(d);
                 for (i, a) in args.iter_mut().enumerate() {
-                    let a_held = if projection { held && i == 0 } else { !reader };
+                    let a_held = if projection || holds {
+                        held && (holds || i == 0)
+                    } else {
+                        !reader
+                    };
                     if !a_held && reader && !reads.called && self.rv_hoist(a, reads) {
                         continue;
                     }
@@ -167,9 +177,15 @@ impl Parser {
                     reads.called = true;
                 }
             }
-            Value::CallRef(_, args) => {
+            Value::CallRef(f, args) => {
+                // A function value answering a function may answer a closure over an operand,
+                // which lives as long as that answer is held.
+                let answers_fn = matches!(
+                    self.vars.tp(*f).base(),
+                    Type::Function(_, r, _, _) if matches!(r.base(), Type::Function(..))
+                );
                 for a in args.iter_mut() {
-                    if !reads.called && self.rv_hoist(a, reads) {
+                    if !reads.called && !(answers_fn && held) && self.rv_hoist(a, reads) {
                         continue;
                     }
                     self.rv_expr(a, reads, false);
@@ -182,6 +198,15 @@ impl Parser {
                 reads.called = true;
             }
             Value::Block(bl) => {
+                // A `??` whose subject is a fresh record and whose value nothing holds: the
+                // record dies with the expression, as a hoisted value does.
+                if bl.name == "ncc"
+                    && !held
+                    && let Some(Value::Set(t, _)) = bl.operators.first().map(Value::unspan)
+                    && self.data.type_owns_droppable_anywhere(self.vars.tp(*t))
+                {
+                    reads.coalesce = true;
+                }
                 let n = bl.operators.len();
                 for (i, op) in bl.operators.iter_mut().enumerate() {
                     self.rv_expr(op, reads, held && i + 1 == n);
@@ -233,6 +258,25 @@ impl Parser {
                 || name.starts_with("OpFormat");
         }
         self.data.loft_defined(d) || crate::op_sets::is_length_op_name(name)
+    }
+
+    /// Can the answer of `d` hold one of its operands?  A place return (`-> &T`) points into
+    /// one, a closure may capture one and take its store over (`(L-CapOwn)`), and an answer
+    /// typed as depending on a parameter the caller passes views it.  Such a call's operands
+    /// live as long as its answer: held where the answer is held.
+    /// `LOFT_NO_READ_KEEPER=1` reads every operand of a loft function as only read again.
+    fn rv_answer_holds_operands(&self, d: u32) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_READ_KEEPER").is_some()) {
+            return false;
+        }
+        let def = self.data.def(d);
+        def.returned_ref
+            || matches!(def.returned.base(), Type::Function(..))
+            || def.returned.depend().iter().any(|p| {
+                def.attributes()
+                    .get(usize::from(*p))
+                    .is_some_and(|a| !a.hidden)
+            })
     }
 
     /// When `a` is a fresh value a read position holds — a call answering a type that owns a
@@ -289,6 +333,14 @@ impl Parser {
     /// The holder type of a fresh value: a call to a function (not an operator, not a
     /// projection) answering a type that owns a droppable, delivered into a return buffer.
     fn rv_fresh_type(&self, v: &Value) -> Option<Type> {
+        // A struct literal (`O { … }.h` handed on): its record is built in a work ref of the
+        // frame's, which a local bind of the literal adopts.
+        if let Value::Block(bl) = v.unspan()
+            && bl.name == "Object"
+            && self.data.type_owns_droppable_anywhere(&bl.result)
+        {
+            return Some(bl.result.without_deps());
+        }
         let Value::Call(d, _) = v.unspan() else {
             return None;
         };

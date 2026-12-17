@@ -738,12 +738,19 @@ impl Scopes<'_> {
                 let outer_scope = self.scope;
                 let lift_watermark = self.lift_vars.len();
                 let scope = self.enter_scope();
+                let is_read = bl.name == "read";
+                if is_read {
+                    self.read_scopes.push(scope);
+                }
                 // Move hoisted var from outer scope (0) to body scope so
                 // get_free_vars at body exit can find and free it.
                 if let Some(w) = hoisted_ref {
                     self.var_scope.insert(w, scope);
                 }
                 let mut ls = self.convert(bl, function, data, is_body_return);
+                if is_read {
+                    self.read_scopes.pop();
+                }
                 self.exit_scope();
                 // loft#722 — a lift temp minted INSIDE a value-producing block must
                 // outlive the block, because the block's result can be a borrow INTO
@@ -794,9 +801,22 @@ impl Scopes<'_> {
                     // `File` stores in the file suite) — the block, not the outer
                     // scope, is the right owner when the result does not point into
                     // the temp.
-                    let borrowed = Self::result_borrow_roots(&ls, data);
-                    let hoisted: Vec<u16> =
-                        fresh.into_iter().filter(|v| borrowed.contains(v)).collect();
+                    // A `read` block (one full expression) whose value holds no store borrows
+                    // nothing: what it read dies at its end, which is the read clause.
+                    let borrowed = if is_read && crate::data::is_scalar(&bl.result) {
+                        Default::default()
+                    } else {
+                        Self::result_borrow_roots(&ls, data)
+                    };
+                    // A `??` temp whose home lies further out (a `read` block's) is carried
+                    // out whether or not this block's result borrows it.
+                    let hoisted: Vec<u16> = fresh
+                        .into_iter()
+                        .filter(|v| {
+                            borrowed.contains(v)
+                                || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                        })
+                        .collect();
                     for v in &hoisted {
                         self.var_scope.insert(*v, outer_scope);
                     }
@@ -1332,11 +1352,16 @@ impl Scopes<'_> {
         let holders = Self::ncc_fallback_holders(bl)
             .into_iter()
             .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h));
+        // `@FR-H-Drop`'s read clause: inside a `read` block (one full expression, which the read
+        // scope makes around a statement that reads such a `??`) the record dies at that block's
+        // end, after the call that reads it — not at the end of a format string's block or of
+        // another value block between.  `LOFT_NO_READ_SCOPE=1` makes no such block.
+        let home = self.read_scopes.last().copied().unwrap_or(self.scope);
         for t in std::iter::once(t).chain(holders) {
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);
             self.ncc_lifts.push(t);
-            self.ncc_home.insert(t, self.scope);
+            self.ncc_home.insert(t, home);
         }
     }
 

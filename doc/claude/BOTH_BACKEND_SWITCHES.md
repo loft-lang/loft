@@ -510,7 +510,10 @@ A fresh value whose type owns a droppable and which the program only READS — `
 `mk().h.n`, `for x in mk() { … }`, an `if` or `while` test — is bound to a hidden local in a
 block around the expression, so its hook runs when that expression ends (`@FR-H-Drop`).  A value
 handed on is not: a bind, a field store, an append, a copy that takes its source over, a return,
-and a projection whose result is kept (`e = mk()[1]`).  **`LOFT_NO_READ_SCOPE=1`** leaves the <!-- doc-lint: ok -->
+and a projection whose result is kept (`e = mk()[1]`).  Nor is the operand of a call whose
+answer can hold it — a place return (`-> &T`), a closure that may capture it, an answer typed as
+depending on a parameter — where that answer is kept; **`LOFT_NO_READ_KEEPER=1`** reads such an <!-- doc-lint: ok -->
+operand as only read.  **`LOFT_NO_READ_SCOPE=1`** leaves the <!-- doc-lint: ok -->
 value to the end of the function.  Guards
 `loft-suite/rules/heap/H-Drop/2917-a-value-only-read-dies-at-the-end-of-its-expression.loft`.
 A record update reads a `&` name as the record it links and writes through it
