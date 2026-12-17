@@ -473,9 +473,19 @@ two records needs an owner decided on the run, which is no compile-time decision
 program that shows it: `g` reads `x.a`, `c` writes `x.a += 1`, then `x = S { a: 100 }`,
 then `g()`, then `c()` — printing `c`'s first answer, `g`'s, `c`'s second and `x.a`: today
 `11 11 12 100` on both backends, as ruled `11 11 101 101`, with one cell `11 100 101 101`.
-Either the reader sees 100 (the cell, A for that reader), or the combination
-is refused, or the reader copies at its build and stops seeing `c`'s field writes (the
-row that answers 11 under every rule today).  The owner's call.
+The alternatives, each measured (the hand-spelled programs are `probes/p17-closures/fork/`):
+
+| | What it does | The fork answers | Reader beside a writer, no whole write (8 heap kinds, right today) | Machinery |
+|---|---|---|---|---|
+| A | a name any closure writes is one cell; every closure over it, reader too, reads through it | `11 100 101 101` (hand-built with a shared holder, both backends) | unchanged, `11 11 11` | the stage-1 cell; no refusal, no owner question |
+| B | refuse a reader beside a writer when the name is written whole after the reader's build (outer or inside a closure) | refused | unchanged — no whole write, no refusal | a text check, as @C74 |
+| C | the reader copies at its build | `11 10 101 101` (hand-built, both backends) | **all 8 change** to `11 10 11` — it stops seeing the writer's field writes | a copy per reader |
+| D | as ruled: the reader keeps its build's record across the whole write | `11 11 101 101` | unchanged | not spellable in loft (a struct bind copies); the record is shared until the write and split after it, so with the write under an `if` its owner is decided on the run — a run-time lifetime mechanism |
+
+C breaks eight right cells and D needs what the language forbids; the choice is A or B.  A
+is what a closure over a variable does in most languages (the reader sees the rebind), and
+for a scalar @C74 refuses the reader-and-writer pair today, so A would suggest admitting that
+pair too.  B keeps the ruling's word for the reader and refuses only the fork.
 
 ## One fact, asked in five places
 

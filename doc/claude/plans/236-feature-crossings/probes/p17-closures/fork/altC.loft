@@ -1,0 +1,15 @@
+// @PLN236 P17-R1 stage 2 — the fork between a reading and a writing closure over one record (p17-closures.md).
+// C: the reader takes its own copy at its build; the writer and the outer share the cell.
+struct S { a: integer }
+struct H { v: S }
+fn main() {
+  h = H { v: S { a: 10 } };
+  gx = S { a: h.v.a };
+  g = fn() -> integer { gx.a };
+  c = fn() -> integer { h.v.a += 1; h.v.a };
+  b = c();
+  h.v = S { a: 100 };
+  r = g();
+  w = c();
+  println("{b} {r} {w} {h.v.a}");
+}
