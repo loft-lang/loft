@@ -331,23 +331,19 @@ fn walk_deep_parent_write(
 /// The fallback answers "every capture", never "none": an over-approximation can only refuse.
 #[must_use]
 pub fn closure_written_captures(data: &Data, lambda: u32) -> Vec<String> {
-    closure_written_at(data, lambda, &mut HashSet::default())
+    closure_written_at(data, lambda, &mut DeepWalk::default())
 }
 
-fn closure_written_at(
-    data: &Data,
-    lambda: u32,
-    visited: &mut HashSet<(u32, u64, u64)>,
-) -> Vec<String> {
+fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<String> {
     let key = (lambda, u64::MAX, u64::MAX);
-    if (lambda as usize) >= data.definitions.len() || !visited.insert(key) {
+    if (lambda as usize) >= data.definitions.len() || !visited.visited.insert(key) {
         return Vec::new();
     }
     let def = &data.definitions[lambda as usize];
     let rec = def.closure_record;
     let clos_attr = def.attributes.iter().position(|a| a.name == "__closure");
     let (Some(clos_attr), true) = (clos_attr, (rec as usize) < data.definitions.len()) else {
-        visited.remove(&key);
+        visited.visited.remove(&key);
         return Vec::new();
     };
     let captures: Vec<String> = data.definitions[rec as usize]
@@ -403,7 +399,7 @@ fn closure_written_at(
         _ => {}
     });
     if every {
-        visited.remove(&key);
+        visited.visited.remove(&key);
         return captures;
     }
     for d in nested {
@@ -413,7 +409,7 @@ fn closure_written_at(
             }
         }
     }
-    visited.remove(&key);
+    visited.visited.remove(&key);
     out
 }
 

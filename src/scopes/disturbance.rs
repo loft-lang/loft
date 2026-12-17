@@ -1646,7 +1646,7 @@ const CAUSES: [ViewCause; 7] = [
 ];
 
 /// [`disturbed_params_map`] as a header carries it, per function: one entry per place,
-/// `slot,offset,cause,depth,deepest,index,span,opaque,grows`, a `-` for an absent index or
+/// `slot,offset,cause,depth,deepest,index,span,opaque,grows,cleared`, a `-` for an absent index or
 /// span, entries apart by a space.
 pub(super) fn disturbs_facts(
     data: &Data,
@@ -1664,13 +1664,14 @@ pub(super) fn disturbs_facts(
                 .map(|((slot, off), x)| {
                     let cause = CAUSES.iter().position(|c| *c == x.cause).unwrap_or(0);
                     format!(
-                        "{slot},{off},{cause},{},{},{},{},{},{}",
+                        "{slot},{off},{cause},{},{},{},{},{},{},{}",
                         x.at.depth,
                         x.at.deepest,
                         opt(x.at.index.map(|(a, b)| format!("{a}:{b}"))),
                         opt(x.span.map(|s| s.to_string())),
                         u8::from(x.opaque),
-                        u8::from(x.grows)
+                        u8::from(x.grows),
+                        u8::from(x.cleared)
                     )
                 })
                 .collect();
@@ -1683,7 +1684,19 @@ fn decode_disturbs(text: &str) -> Vec<(ParamPlace, ParamDisturbance)> {
     text.split(' ')
         .filter_map(|e| {
             let f: Vec<&str> = e.split(',').collect();
-            let [slot, off, cause, depth, deepest, index, span, opaque, grows] = f[..] else {
+            let [
+                slot,
+                off,
+                cause,
+                depth,
+                deepest,
+                index,
+                span,
+                opaque,
+                grows,
+                cleared,
+            ] = f[..]
+            else {
                 return None;
             };
             let index = match index {
@@ -1709,6 +1722,7 @@ fn decode_disturbs(text: &str) -> Vec<(ParamPlace, ParamDisturbance)> {
                     },
                     opaque: opaque == "1",
                     grows: grows == "1",
+                    cleared: cleared == "1",
                 },
             ))
         })
