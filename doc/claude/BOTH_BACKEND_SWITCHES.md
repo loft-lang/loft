@@ -360,6 +360,11 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   tag read of a linked `__nullable<S>` child (`@C182`) and a `match` payload binding.  The two
   reach the payload bind each on its own: a view of the subject reassigned while the bind is
   live reads a freed store only with both set.
+- **`LOFT_NO_DISCHARGED_PLACE=1`** (`@FR-B-View`, `@FR-B-Disturb`, scope pass and the copy's
+  lowering, BOTH backends) leaves a `!` unwrap on a step of a path (`d[i]!.code[0]`,
+  `h[k]!.f`, `w.o!.f`) naming no place (`use_analysis::projection_walk_depth`), so a view bound
+  through it, or a write made through it, never meets the other: `c = d[i]!.code[0] ?? x;
+  d[i].code[0] = y; c` reads `y`.
 
 ## Lowering: branches, locals and counted loops
 

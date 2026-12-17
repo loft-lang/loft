@@ -2741,6 +2741,26 @@ struct ElemIdx {
   idx: integer,
 }
 
+// `use_analysis::projection_walk_depth`'s `ncr` peel: a `!` unwrap is the read it bound when
+// that read is a place-returning call, or when the unwrap BORROWS (its type carries deps); one
+// with no deps holds a value of its own, not a place (`@FR-B-View`, loft#2932).
+fn discharges_a_borrow(b: ir::Bundle, bl: ir::Block) -> boolean {
+  if len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 && env_variable("LOFT_NO_DISCHARGED_PLACE") == null {
+    return true;
+  }
+  match scope_fn::unspan(bl.operators[0] ?? ir::NdNull) {
+    NdSet { inner: rhs } => {
+      prc = match scope_fn::unspan(rhs) { NdBlock { block } => place_ref_inner_vw(block[0]!), _ => ir::NdNull };
+      inner = if prc is NdNull { scope_fn::unspan(rhs) } else { prc };
+      match inner {
+        NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
 fn root_elem_idx(b: ir::Bundle, value: ir::Node) -> ElemIdx? {
   cur = value;
   has_i = false;
@@ -2751,7 +2771,7 @@ fn root_elem_idx(b: ir::Bundle, value: ir::Node) -> ElemIdx? {
     match u {
       NdBlock { block } => {
         bl = block[0]!;
-        if bl.name == "ncr" && len(bl.operators) > 0 {
+        if bl.name == "ncr" && len(bl.operators) > 0 && discharges_a_borrow(b, bl) {
           match scope_fn::unspan(bl.operators[0]!) {
             NdSet { var: tmp, inner: rhs } => {
               last_ok = match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
@@ -2865,7 +2885,7 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
           cur = prc;
           continue;
         }
-        if bl.name == "ncr" && len(bl.operators) > 0 {
+        if bl.name == "ncr" && len(bl.operators) > 0 && discharges_a_borrow(b, bl) {
           match scope_fn::unspan(bl.operators[0]!) {
             NdSet { var: tmp, inner: rhs } => {
               last_ok = match scope_fn::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };

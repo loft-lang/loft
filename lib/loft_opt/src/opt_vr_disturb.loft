@@ -147,6 +147,20 @@ fn unwrap_block_place(b: ir::Bundle, bl: ir::Block, slot_vars: vector<integer>, 
   ir::NdNull
 }
 
+// `@FR-B-View`, `@FR-B-Disturb` — the read a borrowing `!` unwrap's block bound (`{ _ncr = r;
+// check; _ncr }`, its type carrying deps), which is its value on every path past the check:
+// `d[i]!.f` names `d[i].f`'s place (loft#2932).  `NdNull` for any other block, and for an
+// unwrap with no deps, which holds a value of its own.
+fn discharged_read(bl: ir::Block) -> ir::Node {
+  if bl.name != "ncr" || len(bl.operators) == 0 || len(own::depend_of(bl.result[0] ?? ir::TyVoid)) == 0 || env_variable("LOFT_NO_DISCHARGED_PLACE") != null {
+    return ir::NdNull;
+  }
+  match loop_shape::unspan(bl.operators[0]!) {
+    NdSet { var: tmp, inner: rhs } => if match loop_shape::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false } { rhs } else { ir::NdNull },
+    _ => ir::NdNull,
+  }
+}
+
 struct WalkAcc {
   field: integer,
   elems: integer,
@@ -315,13 +329,21 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
   acc = WalkAcc { field: ANY, elems: 0, in_run: false, nullable: nullable, call_depth: call_depth };
   slot_vars: vector<integer> = [];
   slot_reads: vector<ir::Node> = [];
+  // Set by a `!` unwrap's block: the nullable element read it bound is checked non-null.
+  discharged = false;
   for _ in 0..10000 {
     u = loop_shape::unspan(cur);
     match u {
       NdBlock { block } => {
         unwrapped = unwrap_block_place(b, block[0]!, slot_vars, slot_reads);
         if unwrapped is NdNull {
-          return no_place();
+          dr = discharged_read(block[0]!);
+          if dr is NdNull {
+            return no_place();
+          }
+          cur = dr;
+          discharged = true;
+          continue;
         }
         cur = unwrapped;
         continue;
@@ -366,7 +388,8 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
         if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
           return place_return_place(b, def_nr, args, acc);
         }
-        projects = own::is_projection_op(b, def_nr) || (nullable && (nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"));
+        projects = own::is_projection_op(b, def_nr) || ((nullable || discharged) && (nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"));
+        discharged = false;
         if !projects || len(args) == 0 {
           return no_place();
         }
