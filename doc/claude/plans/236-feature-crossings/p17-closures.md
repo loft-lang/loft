@@ -482,7 +482,7 @@ The alternatives, each measured (the hand-spelled programs are `probes/p17-closu
 | C | the reader copies at its build | `11 10 101 101` (hand-built, both backends) | **all 8 change** to `11 10 11` — it stops seeing the writer's field writes | a copy per reader |
 | D | as ruled: the reader keeps its build's record across the whole write | `11 11 101 101` | unchanged | not spellable in loft (a struct bind copies); the record is shared until the write and split after it, so with the write under an `if` its owner is decided on the run — a run-time lifetime mechanism |
 
-C breaks eight right cells and D needs what the language forbids; the choice is A or B.  A
+**Owner, 2026-12-17: A.**  C breaks eight right cells and D needs what the language forbids; the choice was A or B.  A
 is what a closure over a variable does in most languages (the reader sees the rebind), and
 for a scalar @C74 refuses the reader-and-writer pair today, so A would suggest admitting that
 pair too.  B keeps the ruling's word for the reader and refuses only the fork.

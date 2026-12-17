@@ -145,6 +145,25 @@ loop the second round's worker reads what the first round's body wrote; `g06` an
 condition: the body writes no context argument.  The rule's text, not the build, is what
 wants the change — or the write is refused, which is the owner's to say.
 
+**The alternatives, each premise measured** (`probes/p6-extra/e3/`, both backends):
+
+- `p1`: with 5000 elements and N = 1 or 4, every worker read the value from before the loop
+  while the body changed it each round — (C-Par)'s answer is defined, not a race.
+- `p2`: a body that appends to `src` through a link: `par` gives 3 rounds, the sequential
+  loop 7 — (C-Par) takes `src` whole first.  A second break of (C-Det).
+- `p3`: a context argument is evaluated once (`tick()` called once, the sequential loop calls
+  it three times).  A third.
+- `p4`: the cure of a refusal, a copy before the loop (`k0 = k`), answers `6 7 8`.
+- No library or consumer has a `par` loop; of the 267 in `tests/`, `default/`, `lib/` and the
+  suite, none has a body that writes a context argument or `src` by name (a text scan, which
+  fires on `g06`; a write through a link it does not see).
+
+| | What changes | g06 | Cost |
+|---|---|---|---|
+| A | (C-Det)'s text: equal to the sequential loop only where the body writes nothing the workers read (a context argument, `src`) and the context arguments are evaluated once | `6 7 8`, as now | none; the difference stays silent |
+| B | refuse a `par` body that writes a context argument or `src`, by any name of the place (`same_place_names`); (C-Det) then holds for every pure worker, its text naming the single evaluation of the context | refused; cure `k0 = k` | 0 of 267 loops; a compile check |
+| C | the workers read what the body wrote | `6`, null, null | each worker waits for the body before it: no parallel phase, so not `par` |
+
 `g01`: a generator's own parameter keeps its proof across a `yield`.  `g02`: the one way a
 consumer could write a proven name between two steps, a `&` parameter, is refused for a
 generator, so that crossing is closed by the refusal.
