@@ -4095,7 +4095,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 .iter()
                 .copied()
                 .filter(|&lam| {
-                    let rec = self.data.def(lam).closure_record();
+                    // The lambda's own captures: a fn field's lambdas share a union record that
+                    // holds every one's (loft#1874), so two counters over a variable each,
+                    // kept in one struct type, read as two closures over each (P17-G3).
+                    let rec = self
+                        .own_closure_record
+                        .get(&lam)
+                        .copied()
+                        .filter(|_| {
+                            !crate::env_once!(
+                                std::env::var_os("LOFT_NO_OWN_CAPTURE_COUNT").is_some()
+                            )
+                        })
+                        .unwrap_or_else(|| self.data.def(lam).closure_record());
                     rec != u32::MAX
                         && (0..self.data.attributes(rec))
                             .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)
