@@ -6749,7 +6749,12 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         let mut base = vec![root];
         base.extend(self.vars.viewed_by(root));
-        let mut aliases = self.vars.views_of(&base);
+        // Through the deps of EVERY bind a local had on this pass, not only its type's: a call
+        // rebind clears the type's list (`@FR-O-Witness`), and a path that skips the rebind —
+        // a loop run no times, an arm not taken — still reaches this write with the earlier
+        // view.  `c = h.v[0] ?? d; while k > 0 { c = f(c) }; h.v = [x, c]` built the literal
+        // into the field after its clear and read `c` there (`@FR-B-Copy`).
+        let mut aliases = self.vars.views_of_any_bind(&base);
         aliases.extend(base.into_iter().filter(|v| *v != root));
         // What a view of the destination holds: the vector itself, and — for a record
         // element — one of its elements.  A local whose type can hold neither names some

@@ -2554,7 +2554,10 @@ pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
 // `rec` (or what `rec` views) and whose type can hold the field's vector or its record element.
 pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT, items: vector<integer>) -> boolean {
   base = [rec] + viewed_by(vars, rec);
-  aliases = views_of(vars, base);
+  // Through the deps of every bind a local had on this pass (`views_of_any_bind`): a call
+  // rebind clears the type's list, and a path that skips the rebind still reaches this write
+  // with the earlier view (`@FR-B-Copy`).
+  aliases = views_of(vars, base, earlier: true);
   for b in base {
     if b != rec && !aliases.contains(b) {
       aliases += [b];
@@ -2595,8 +2598,9 @@ pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integ
   false
 }
 
-// `Function::views_of`: every local whose borrows reach `roots`, transitively.
-pub fn views_of(vars: el_vars::Vars, roots: vector<integer>) -> vector<integer> {
+// `Function::views_of`: every local whose borrows reach `roots`, transitively; with `earlier`,
+// `Function::views_of_any_bind`: through the borrows of every bind it had on this pass too.
+pub fn views_of(vars: el_vars::Vars, roots: vector<integer>, earlier: boolean = false) -> vector<integer> {
   reach = roots;
   views: vector<integer> = [];
   grew = true;
@@ -2608,7 +2612,7 @@ pub fn views_of(vars: el_vars::Vars, roots: vector<integer>) -> vector<integer> 
       if reach.contains(w) {
         continue;
       }
-      for d in el_types::deps(el_vars::tp(vars, w)) {
+      for d in el_types::deps(el_vars::tp(vars, w)) + (if earlier { vars.viewed[w] ?? [] } else { [] }) {
         if reach.contains(d) && !reach.contains(w) {
           reach += [w];
           views += [w];

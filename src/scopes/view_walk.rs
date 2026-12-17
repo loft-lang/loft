@@ -27,6 +27,25 @@ use write_back::PendingBack;
 /// of it before the growth.
 type Followed = (u16, *const Value, Option<Disturbance>, Option<Disturbance>);
 
+/// `LOFT_NO_SKIPPED_PATH_JOIN=1` — the walk's state after a loop is the body's end alone, and
+/// after an `if` a plain bind is the then-arm's alone: the falsifier of the path joins below.
+fn skipped_path_join_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_SKIPPED_PATH_JOIN").is_some())
+}
+
+/// The part of [`ViewWalk`]'s state that differs per PATH, taken where a path that skips the
+/// code between leaves it ([`ViewWalk::path_state`], [`ViewWalk::join_path`]).
+struct PathState {
+    open: Vec<Vec<(u16, u16, u32)>>,
+    shaken: HashMap<u16, Disturbance>,
+    view_keys: HashMap<u16, Vec<Value>>,
+    view_depth: HashMap<u16, u8>,
+    view_index: HashMap<u16, (u32, i32)>,
+    maybe_own: HashSet<u16>,
+    written: HashMap<u16, u32>,
+    plain_binds: HashSet<u16>,
+}
+
 /// The place a value block's TAIL views, with the block's own `Set`s added to `env` so a tail
 /// that names one of them resolves to the value it was bound to.
 /// The place a `text` PAYLOAD binding views: its bind reads `OpGetText(base, offset)`, the
@@ -946,6 +965,7 @@ impl ViewWalk<'_> {
         // what makes a view held from OUTSIDE the loop and used at the top of the
         // body come out live across a removal at the bottom of it.
         let floor = self.open.len();
+        let entry = self.path_state();
         let outer_ended = std::mem::replace(&mut self.ended_below, usize::MAX);
         self.loop_level = self.loop_level.saturating_add(1);
         let level = self.loop_level;
@@ -990,6 +1010,67 @@ impl ViewWalk<'_> {
         self.shaken.retain(|_, d| d.provisional != level);
         self.loop_level -= 1;
         self.ended_below = outer_ended.min(self.ended_below);
+        // `@FR-B-View`, `@FR-B-Disturb` — the exit is also reached with the body run NO times,
+        // so a view the body rebinds is still the entry's view on that path: the state after
+        // the loop is the JOIN of the entry and the body's end, as an `if`'s is of its arms.
+        // Left at the body's end, `c = h.v[0]; while k > 0 { c = f(c) } h.v[0] = x; c` read
+        // `x` on the path that skipped the body (`LOFT_NO_SKIPPED_PATH_JOIN=1`).
+        if !skipped_path_join_off() {
+            self.join_path(entry);
+        }
+    }
+
+    /// The per-path part of the walk's state, which a branch or a loop's skipped body leaves
+    /// as another path joins it ([`Self::join_path`]).
+    fn path_state(&self) -> PathState {
+        PathState {
+            open: self.open.clone(),
+            shaken: self.shaken.clone(),
+            view_keys: self.view_keys.clone(),
+            view_depth: self.view_depth.clone(),
+            view_index: self.view_index.clone(),
+            maybe_own: self.maybe_own.clone(),
+            written: self.written.clone(),
+            plain_binds: self.plain_binds.clone(),
+        }
+    }
+
+    /// Join `other`, the state another path reaches the same point with, into the walk's: a
+    /// view open, shaken, written or a plain bind on EITHER path is so after the join, a view
+    /// open on one path only may hold its own store ([`Self::maybe_own`]), a depth keeps the
+    /// deeper reading, and a literal key or index survives only where both paths agree — the
+    /// same merge [`Self::walk_if`] makes of its two arms.  Every rule here keeps more views
+    /// open or shaken, never fewer: over-joining can only add a copy, never lose one.
+    fn join_path(&mut self, other: PathState) {
+        let here: HashSet<u16> = self.open.iter().flatten().map(|(v, _, _)| *v).collect();
+        let there: HashSet<u16> = other.open.iter().flatten().map(|(v, _, _)| *v).collect();
+        self.maybe_own.extend(here.symmetric_difference(&there));
+        for (frame, extra) in self.open.iter_mut().zip(other.open) {
+            for item in extra {
+                if !frame.contains(&item) {
+                    frame.push(item);
+                }
+            }
+        }
+        for (v, d) in other.shaken {
+            let slot = self.shaken.entry(v).or_insert(d);
+            if slot.provisional > 0 && d.provisional == 0 {
+                *slot = d;
+            }
+        }
+        for (v, d) in other.view_depth {
+            let e = self.view_depth.entry(v).or_insert(d);
+            *e = (*e).max(d);
+        }
+        self.view_index
+            .retain(|v, i| other.view_index.get(v) == Some(i));
+        self.view_keys
+            .retain(|v, k| other.view_keys.get(v) == Some(k));
+        self.maybe_own.extend(other.maybe_own);
+        for (v, line) in other.written {
+            self.written.entry(v).or_insert(line);
+        }
+        self.plain_binds.extend(other.plain_binds);
     }
 
     /// A loop's whole body shaken at once, ahead of its walk: what it records is provisional,
@@ -1204,6 +1285,9 @@ impl ViewWalk<'_> {
         let index_before = self.view_index.clone();
         let own_before = self.maybe_own.clone();
         let written_before = self.written.clone();
+        // A plain bind an arm REBINDS is still the plain bind on the other arm's path.
+        let plain_before = self.plain_binds.clone();
+        let mut plains: [HashSet<u16>; 2] = Default::default();
         // @C191 — a link's bind holds after the `if` only where both arms agree on it.
         let (binds_before, mut bind_ends) =
             (self.reaim.as_ref().map(|r| r.binds.clone()), [None, None]);
@@ -1224,6 +1308,7 @@ impl ViewWalk<'_> {
             self.view_index.clone_from(&index_before);
             self.maybe_own.clone_from(&own_before);
             self.written.clone_from(&written_before);
+            self.plain_binds.clone_from(&plain_before);
             self.reaim_arm_start(binds_before.as_ref());
             match branch {
                 Value::Block(b) => self.scoped(&b.operators),
@@ -1247,6 +1332,7 @@ impl ViewWalk<'_> {
             indices[arm] = std::mem::take(&mut self.view_index);
             owns[arm] = std::mem::take(&mut self.maybe_own);
             writtens[arm] = std::mem::take(&mut self.written);
+            plains[arm] = std::mem::take(&mut self.plain_binds);
             bind_ends[arm] = self.reaim.as_mut().map(|r| std::mem::take(&mut r.binds));
         }
         // An arm that ends in `return` leaves the function: nothing it disturbed or
@@ -1268,7 +1354,13 @@ impl ViewWalk<'_> {
             self.view_index = std::mem::take(&mut indices[k]);
             self.maybe_own = std::mem::take(&mut owns[k]);
             self.written = std::mem::take(&mut writtens[k]);
+            self.plain_binds = std::mem::take(&mut plains[k]);
             return;
+        }
+        let [t_plain, e_plain] = plains;
+        self.plain_binds = t_plain;
+        if !skipped_path_join_off() {
+            self.plain_binds.extend(e_plain);
         }
         // A place written on EITHER path may hold the new value where the paths join.
         let [t_written, e_written] = writtens;

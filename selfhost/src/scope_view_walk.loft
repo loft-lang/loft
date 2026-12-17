@@ -760,7 +760,9 @@ fn payload_sets(f: ir::Function, n: ir::Node, out: vector<integer>) {
 // the second walk binds what the first did (its starting state differs only in records), so the
 // views it leaves open are the first walk's; the records after the loop are either walk's.  The
 // second walk is what supplies the use that condemns a view the body itself binds (loft#1184).
+// The state after the loop then joins the entry's: the path that runs the body no times.
 fn walk_loop_ids(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>, kids: vector<scope_link_reaim::IdTree>) {
+  entry = snap(w);
   w.loop_level += 1;
   level = w.loop_level;
   reaim_entry = scope_link_reaim::enter_loop(w.reaim, b, w.f, stmt);
@@ -787,6 +789,11 @@ fn walk_loop_ids(w: VW, b: ir::Bundle, stmt: ir::Node, ops: vector<ir::Node>, ki
     }
   }
   w.loop_level -= 1;
+  // `@FR-B-View`, `@FR-B-Disturb` — the exit is reached with the body run no times too, so the
+  // state after the loop is the join of the entry and the body's end (`ViewWalk::join_path`).
+  if env_variable("LOFT_NO_SKIPPED_PATH_JOIN") == null {
+    restore(w, merge(snap(w), entry));
+  }
 }
 
 fn disturb_loop_edge(w: VW, b: ir::Bundle, stmt: ir::Node, level: integer) -> vector<integer> {
