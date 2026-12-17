@@ -1419,6 +1419,10 @@ struct Run<'a> {
     /// (`Run::release_through_inline_slot`).  The heap graphs follow no slot's storage form,
     /// so they veto none of them.
     inline_slot_found: BTreeSet<Finding>,
+    /// A closure record's cascade that frees a capture relayed from its frame's own closure
+    /// (`Run::report_cascade_param_ends`).  The heap graphs do not follow a store reached through
+    /// the closure parameter, so they veto none of them.
+    relay_end_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1503,6 +1507,7 @@ impl Run<'_> {
             || self.stop_found.contains(f)
             || self.points_found.contains(f)
             || self.inline_slot_found.contains(f)
+            || self.relay_end_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1926,6 +1931,7 @@ fn run_fn<'a>(
         elem_hosts: BTreeMap::new(),
         points_found: BTreeSet::new(),
         inline_slot_found: BTreeSet::new(),
+        relay_end_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,
