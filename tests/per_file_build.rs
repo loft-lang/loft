@@ -38,11 +38,16 @@ fn build(loft: &str, dir: &Path) -> Step {
         .expect("run loft --native");
     let err = String::from_utf8_lossy(&run.stderr).to_string();
     assert!(run.status.success(), "the build failed: {err}");
-    let base = format!("{}/", fa::plain_canonical_str(&dir.to_string_lossy()));
+    // The trace names a file by its host path (`\` between parts on Windows): both sides are
+    // read with `/` so a name compares as the same text on every host.
+    let base = format!(
+        "{}/",
+        fa::plain_canonical_str(&dir.to_string_lossy()).replace('\\', "/")
+    );
     let named = |prefix: &str| -> Vec<String> {
         err.lines()
             .filter_map(|l| l.strip_prefix(prefix))
-            .flat_map(|l| l.split(' ').map(|f| f.replace(&base, "")))
+            .flat_map(|l| l.split(' ').map(|f| f.replace('\\', "/").replace(&base, "")))
             .collect()
     };
     Step {

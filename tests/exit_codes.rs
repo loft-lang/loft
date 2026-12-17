@@ -177,7 +177,8 @@ fn an_exit_ends_the_program_where_it_is_called_on_both_backends() {
     let file = dir.join("written.txt");
     let file_src = format!(
         "fn main() {{ f = file(\"{}\"); for i in 0..20000 {{ _ = f.write(\"line {{i}}\\n\"); }} exit(3); }}\n",
-        file.display()
+        // A backslash in a loft text starts an escape: the path goes in with forward slashes.
+        file.display().to_string().replace('\\', "/")
     );
     let hooked = |body: &str| format!("{HOOK}{body}");
     // (name, extra flag, program, status, stdout)
