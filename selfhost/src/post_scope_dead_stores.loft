@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): writes that are lost before anything reads them.
 //
 // @PLN91 — post-scope `lost-write` diagnostics (`src/use_analysis` + `src/effect_confined`):
 //   1. `warn_dead_stores` (`@FR-B-Copy`, `@FR-F-ParamValue`, loft#1840, loft#1864)
