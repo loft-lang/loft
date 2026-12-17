@@ -493,7 +493,9 @@ a reading closure in the same field type as a writing one (`1028`).
 
 **Found on the way — P17-N1.**  `(L-FieldCall)` names its cure: match the field
 `f: _` and call it on the matched value.  That cure draws `variant-field-unchecked`:
-`match c { Call { f: _ } => c.f() … }` does not narrow `c` to `Call` inside the arm.
+`match c { Call { f: _ } => c.f() … }` does not narrow `c` to `Call` inside the arm.  **Fixed**: a match arm proves its subject holds the variants its patterns name, from
+the guard through the body, as `is` does (`LOFT_NO_ARM_VARIANT_PROOF`); guard
+`N-Guard/a-match-arm-proves-its-subject-holds-the-variants-its-patterns-name`.
 
 ## Found
 
