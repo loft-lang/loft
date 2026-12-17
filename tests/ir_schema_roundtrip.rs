@@ -373,25 +373,51 @@ fn corpus_store_codec_round_trips_body() {
     // The language suite beside the tree carries the corpus now (@PLN193); the codec is
     // asked of every program it was asked of before the move.
     scripts.extend(common::corpus::suite_programs());
-    let mut checked = 0usize;
-    for script in &scripts {
-        let mut p = loft::parser::Parser::new();
-        p.data = stdlib_data.clone();
-        p.database = stdlib_db.clone();
-        p.lib_dirs = args_lib_dirs(script);
-        // Skip scripts that don't parse clean (error-path fixtures) — same gate as
-        // `tests_scripts_round_trip`.
-        if !p.parse(&script.to_string_lossy(), false) {
-            continue;
-        }
-        if let Err(diff) = loft::ir_read::ir_roundtrip_check(&p.data) {
-            panic!(
-                "store-codec round-trip mismatch in {}: {diff:?}",
-                script.display()
-            );
-        }
-        checked += 1;
-    }
+    // The programs are independent: `lanes(8)` workers take the next one in turn, each on the
+    // CLI's stack (`threads-required` in `.config/nextest.toml` counts them).
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let checked: usize = std::thread::scope(|sc| {
+        let workers: Vec<_> = (0..common::lanes::lanes(8))
+            .map(|_| {
+                let (scripts, next) = (&scripts, &next);
+                std::thread::Builder::new()
+                    .stack_size(common::cli_stack())
+                    .spawn_scoped(sc, move || {
+                        let (stdlib_data, stdlib_db) = parsed_default();
+                        let mut checked = 0usize;
+                        while let Some(script) =
+                            scripts.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                        {
+                            let mut p = loft::parser::Parser::new();
+                            p.data = stdlib_data.clone();
+                            p.database = stdlib_db.clone();
+                            p.lib_dirs = args_lib_dirs(script);
+                            // Skip scripts that don't parse clean (error-path fixtures) — same
+                            // gate as `tests_scripts_round_trip`.
+                            if !p.parse(&script.to_string_lossy(), false) {
+                                continue;
+                            }
+                            if let Err(diff) = loft::ir_read::ir_roundtrip_check(&p.data) {
+                                panic!(
+                                    "store-codec round-trip mismatch in {}: {diff:?}",
+                                    script.display()
+                                );
+                            }
+                            checked += 1;
+                        }
+                        checked
+                    })
+                    .expect("spawn a corpus worker")
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| {
+                w.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .sum()
+    });
     assert!(
         checked > 100,
         "expected many scripts to parse clean, got {checked}"
