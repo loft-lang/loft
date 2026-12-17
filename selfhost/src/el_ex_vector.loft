@@ -2242,6 +2242,13 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       TyTuple { elems: re } => {
         t_pos = el::pos_at(e, el_ex_for::statement_end(e, if e.at >= 0 { e.at } else { 0 }));
         t_def = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], t_pos);
+        // `@FR-T-Ref-Src`, `@FR-B-Ref-Lvalue`: a struct's tuple FIELD, read member by member off
+        // its host, is its `__tuple<…>` record inline in the host — `OpGetField(host, pos,
+        // <tuple>)`, the link borrowing the host's root, as `p = &b.pair` is in Rust.
+        tfr = if !(a.code is NdVar) && t_def >= 0 { el_ex_link::tuple_field_record(e, el_ir::unspan(a.code), t_def) } else { null };
+        if tfr != null && place_root(e, tfr!) >= 0 {
+          return ex(tfr!, ir::TyReference { n: t_def, dep: [place_root(e, tfr!)] });
+        }
         if !(a.code is NdVar) && place_root(e, a.code) < 0 {
           if !e.first_pass {
             el::diag_error(e, e.at, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");

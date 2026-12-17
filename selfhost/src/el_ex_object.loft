@@ -1457,7 +1457,9 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     is_ptr_mt = mt is TyReference && (el_types::deps(mt).contains(el_types::MARKER) || el_types::deps(el_types::base(ta_tp)).contains(el_types::MARKER));
     ptr_fit = is_ptr_mt && ((m is TyOptional && ht is TyNull) || (ht is TyReference && struct_ref(e, mt) == struct_ref(e, ht)));
     rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
-    sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht);
+    // (`@FR-C-Var`: a variant literal's record lands in its enum's member.)
+    var_of = match ht { TyReference { n: hvn } => if hvn >= 0 && el::def(e, hvn).def_type == el::DT_ENUM_VALUE { el::def(e, hvn).parent } else { -1 }, _ => -1 };
+    sen_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && el_convert::struct_enum(mt) && ((el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht)) || (var_of >= 0 && var_of == el_types::struct_enum_def(mt)));
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
     vec_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyVector && match mt { TyVector { inner: mvin } => (ht is TyNull) || match ht { TyVector { inner: hvin } => el_types::is_unknown(hvin) || el_types::is_equal(e, mvin, hvin), _ => false }, _ => false };
     // (A keyed member takes a vector of its records too, filled in by key: loft#1675.)
@@ -1987,6 +1989,9 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
     el_vars::mark_user_named(vars, v, "parse_var_inner");
   }
   el_vars::in_use(vars, v, true);
+  if name == vars.assign_discounted {
+    vars.assign_counted = true;
+  }
   if !e.first_pass {
     el_vars::set_defined(vars, v);
   }

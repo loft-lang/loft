@@ -1116,9 +1116,11 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
 // after it.
 // A declaration with a value (`ms: vector<T> = …`) is a bind as `ms = …` is: where pass 1 read
 // a value it could not settle, the local is recorded (`el::note_unresolved_bind`, loft#2912).
-fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean) -> Ex {
+pub fn declaration_noted(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean) -> Ex {
   mark = e.pass1_unresolved;
+  tmark = el_ex_bind::target_mention_open_name(vars, if rhs != null { name } else { "" });
   r = el_ex_place::declaration(e, vars, special, name, tn, rhs, value_const: value_const);
+  el_ex_bind::target_mention_close(vars, tmark, r);
   if rhs != null {
     dv = el_vars::var(vars, name);
     if dv >= 0 {
@@ -1215,7 +1217,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_ex_bind::noted_bind(e, vars, ab, first: first)
     },
     // (`q: &integer = a` is the link `q = &a`, annotated: `parse_assign`'s `&`-typed declaration.)
-    SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) },
+    SLet { fixed, name, amp, tfixed, tp, e: rhs } => if amp && !fixed && !tfixed && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_place::amp_declaration(e, vars, name, tp!, rhs!)) } else if fixed && !amp && tp != null && rhs != null { el_ex_bind::noted_bind(e, vars, el_ex_bind::const_declaration(e, vars, name, tp!, rhs!, tfixed)) } else { el_ex_bind::noted_bind(e, vars, declaration_noted(e, vars, fixed || amp, name, tp, rhs, tfixed && !amp)) },
     SCall { at, f, args } => el_ex_member::call_expression(e, vars, at, f, args),
     SString { parts } => {
       // (`@FR-F-Target`: a template whose expected type is a struct with a `lit` method builds
@@ -1630,7 +1632,9 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   } else if first_bind {
     vars.wide_lit_ok = false;
   }
+  tmark = el_ex_bind::target_mention_open(e, vars, op, target);
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
+  el_ex_bind::target_mention_close(vars, tmark, r);
   vars.wide_lit_ok = prev_asg_wlo;
   // `@FR-N-Guard` (`parse_assign_inner`'s `end_proofs_of`): the proof ends at a write to the
   // local.  The right side above was read WITH it (`if a != null { a = a + 1 }` reads `a`
@@ -2586,7 +2590,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if op == "=" && !e.first_pass && rhs != null && (e.p.nodes[rhs!] is STupleLit || rtup_var) {
     rtl = match e.p.nodes[target] { SName { name: rtn, member: rtm } => if rtm == "" { rtn } else { "" }, _ => "" };
     if rtl != "" && len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == rtl { 1 }]) > 0 {
-      rx = expression(e, vars, rhs!);
+      // (`@FR-C-Var`: a literal is typed by the local's declared members — a variant into an
+      // enum member — so the record is the local's own; `el_ex_tuple::linked_rebind_value`.)
+      rx = el_ex_tuple::linked_rebind_value(e, vars, rtl, rhs!);
       rel = match rx.tp { TyTuple { elems } => elems, _ => [] };
       rtd = el_types::tuple_def(e, [for rm in rel { el_types::without_deps(rm) }], el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
       if rtd < 0 {
@@ -3829,6 +3835,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       _ => {}
     }
   }
+  x = el_ex_bind::widened(e, vars, op, x, v);
   // `Parser::change_var`: a record local never borrows itself — `d = step(d, k)` answers a
   // borrow of `d`, and that dep is left out of `d`'s own type.
   prev_tp = el_vars::tp(vars, v);

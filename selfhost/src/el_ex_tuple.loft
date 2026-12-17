@@ -200,7 +200,13 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // loft#943).
     if (struct_literal_def(e, n) >= 0 || el_ex_literal::variant_literal(e, n)) && el_types::unrewritten(x.tp) is TyReference {
       items += [x.code];
-      tps += [el_types::without_deps(el_types::unrewritten(x.tp))];
+      // (`@FR-C-Var`: a variant literal against a member declared its enum is that enum — the
+      // member parsed with the enum on `⇐`, so `w = (5, Fireball { … })` keeps a local declared
+      // `(integer, Entity)` the type it has.)
+      vt0 = el_types::without_deps(el_types::unrewritten(x.tp));
+      vwant = if n#index < len(want_elems) { want_elems[n#index]! } else { ir::TyVoid };
+      vparent = match vt0 { TyReference { n: vrn } => if vrn >= 0 && el::def(e, vrn).def_type == el::DT_ENUM_VALUE { el::def(e, vrn).parent } else { -1 }, _ => -1 };
+      tps += [match vwant { TyEnum { n: vwn, is_ref } => if is_ref && vparent >= 0 && vwn == vparent { el_types::without_deps(vwant) } else { vt0 }, _ => vt0 }];
       continue;
     }
     // A struct enum's UNIT variant (`(Eof, 9)`) is the `EnumUnitLit` record it builds, held as it
@@ -1369,7 +1375,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
               rec = true;
             }
             opt_text = mt is TyOptional && (el_types::base(mt) is TyText);
-            if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
+            if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
               el::refuse(e, "a member of a boxed tuple that is no plain scalar, text or record");
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }
@@ -2064,4 +2070,45 @@ fn compound_answers_place(e: el::El, vars: el_vars::Vars, v: ir::Node) -> boolea
     NdBlock { block } => len(block[0].operators) > 0 && compound_answers_place(e, vars, el_ir::last(block[0].operators)),
     _ => false
   }
+}
+
+// `convert`'s stored-tuple arm ahead of a member conversion (loft#822's unbox, then
+// `@FR-C-Num`/`@FR-C-Tuple`): a `__tuple<…>` record — a call's boxed tuple — bound to a local
+// declared a tuple of OTHER member types is read out member by member as the record's own tuple
+// (`tuple_unbox`), which the declared conversion (`tuple_convert`) then converts.  `x` as it is
+// for any other value, and for a record of the declared shape, which `unbox_tuple_bind` reads.
+pub fn unbox_for_declared(e: el::El, vars: el_vars::Vars, x: Ex, declared: ir::TypeT) -> Ex {
+  want = match declared { TyTuple { elems } => elems, _ => [] };
+  xtd = match el_types::base(el_types::peel_link(x.tp)) { TyReference { n: xn } => if xn >= 0 && starts_with(el::def(e, xn).name, "__tuple<") { xn } else { -1 }, _ => -1 };
+  if len(want) == 0 || xtd < 0 {
+    return x;
+  }
+  own = [for ta in el::def(e, xtd).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
+  if len(own) != len(want) || el_types::tuple_def_of(e, [for w in want { el_types::without_deps(w) }]) == xtd {
+    return x;
+  }
+  ub = unbox_tuple_dbref(e, vars, x.code, xtd, own);
+  if ub == null {
+    return x;
+  }
+  ub!
+}
+
+// A tuple literal rebound into a local a `&` parameter links (`w = (5, Fireball { … })`): read
+// against the local's declared members (`eval_expected_tuple`), as `parse_assign` reads every
+// value against its destination (`@FR-C-Var`) — a variant member lands in its enum member.  Any
+// other value, and a local of no tuple record yet, is read as it is.
+pub fn linked_rebind_value(e: el::El, vars: el_vars::Vars, name: text, rhs: integer) -> Ex {
+  lv = el_vars::var(vars, name);
+  ltd = if lv < 0 || !(e.p.nodes[rhs] is STupleLit) { -1 } else {
+    match el_types::base(el_vars::tp(vars, lv)) {
+      TyReference { n: ln } => if ln >= 0 && starts_with(el::def(e, ln).name, "__tuple<") { ln } else { -1 },
+      TyTuple { elems: le } => el_types::tuple_def_of(e, [for lm in le { el_types::without_deps(lm) }]),
+      _ => -1
+    }
+  };
+  if ltd < 0 {
+    return el_ex_assign::expression(e, vars, rhs);
+  }
+  eval_expected_tuple(e, vars, ltd, rhs)
 }

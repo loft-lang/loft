@@ -4429,6 +4429,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     x = ux!;
   }
   x = el_ex_tuple::unbox_tuple_bind(e, vars, v, x);
+  x = el_ex_tuple::unbox_for_declared(e, vars, x, declared!);
   // `parse_declared`: `if !narrow_store_checks(…) { convert(…) }` — a `??` the narrow slot guards
   // inside is not converted again, so its subject takes one checked cast.
   pre = if e.first_pass { null } else { el_convert::guard_discharge(e, vars, x.code, declared!) };

@@ -2117,7 +2117,23 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
 // position plus its own, all off one host.  Its first member gives the host and the field's
 // position; every member is checked to read that host at its own place.  Null for any other
 // shape.
-fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
+// The text a tuple read copies into a frame text (`tuple_field_copy`'s `tuple_member_copy`
+// block: `w = <read>; w`) — the read itself, or null for any other member.
+fn text_member_copy_source(n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdBlock { block: b } => if b[0].name == "tuple_member_copy" && len(b[0].operators) == 2 {
+      match el_ir::unspan(b[0].operators[0]!) {
+        NdSet { var: sv, inner } => if el_ir::unspan(b[0].operators[1]!) == ir::NdVar { n: sv } { inner } else { null },
+        _ => null
+      }
+    } else {
+      null
+    },
+    _ => null
+  }
+}
+
+pub fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
   items = match place { NdTuple { items: ti } => ti, _ => [] };
   attrs = el::def(e, td).attributes;
   if len(items) == 0 || len(items) != len(attrs) {
@@ -2125,7 +2141,10 @@ fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
   }
   host = ir::NdNull;
   base = -1;
-  for it in items {
+  for it0 in items {
+    // (A text member is read through the frame copy a tuple read wraps it in — the place is
+    // the field it copies, `tuple_member_copy_source`.)
+    it = text_member_copy_source(it0) ?? it0;
     rd = match el_ir::unspan(it) { NdCall { def_nr: od, args: oa } => if el::def(e, od).name == "OpRefFromChildRec" && len(oa) == 1 { el_ir::unspan(oa[0]!) } else { el_ir::unspan(it) }, _ => ir::NdNull };
     (hr, hp) = match rd {
       NdCall { def_nr: gd, args: ga } => if starts_with(el::def(e, gd).name, "OpGet") && len(ga) >= 2 { (el_ir::unspan(ga[0]!), match el_ir::unspan(ga[1]!) { NdInt { n } => n, _ => -1 }) } else { (ir::NdNull, -1) },
@@ -2134,8 +2153,8 @@ fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
     if hp < 0 || !(hr is NdVar) {
       return null;
     }
-    mb = hp - field_position(e, td, attrs[it#index]!.name);
-    if it#index == 0 {
+    mb = hp - field_position(e, td, attrs[it0#index]!.name);
+    if it0#index == 0 {
       host = hr;
       base = mb;
     } else if mb != base || match hr { NdVar { n: hn } => match host { NdVar { n: bn } => hn != bn, _ => true }, _ => true } {

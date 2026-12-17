@@ -356,7 +356,21 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
         other = true;
       }
     }
-    if other {
+    if starts_with(def.name, "__tuple<") {
+      // `tuple_member_not_a_literal` (`@FR-T-Proj`): a record-backed tuple's member is a literal
+      // index and nothing else — reported once: a member the syntax walk already named on this
+      // line (`got .name`) is not reported again.
+      if !e.first_pass {
+        n0 = len(e.diags.entries);
+        el::diag_error(e, -1, "Tuple element access requires a numeric index (e.g. .0, .1)");
+        if len(e.diags.entries) > n0 {
+          nl = e.diags.entries[n0]!;
+          if len([for pe in e.diags.entries if pe#index < n0 && pe.file == nl.file && pe.line == nl.line && pe.message.starts_with("Tuple element access requires a numeric index") { 1 }]) > 0 {
+            e.diags.entries = [for ke in e.diags.entries if ke#index < n0 { ke }];
+          }
+        }
+      }
+    } else if other {
       el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
     } else if !e.first_pass {
       cands: vector<text> = [for fa in def.attributes if !fa.name.starts_with("_") && !fa.name.starts_with("#") { fa.name }];
@@ -2138,6 +2152,16 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     if brt != null {
       return brt!;
     }
+  }
+  // `Parser::field`, P54 Q3: `instance.to_json()` / `instance.to_json_pretty()` on a struct (or
+  // a struct-enum variant) no method takes is one call of the schema walker,
+  // `n_struct_to_json(self, struct_kt)`; it answers a text on both passes.
+  if d < 0 && (name == "to_json" || name == "to_json_pretty") && len(list) == 1 && el_types::base(x.tp) is TyReference {
+    jsd = match el_types::base(x.tp) { TyReference { n } => n, _ => -1 };
+    jkt = el::def(e, jsd).known_type;
+    jwd = el::def_nr(e, "n_struct_{name}");
+    jcode = if !e.first_pass && jkt != el::NO_TYPE && jwd >= 0 { ir::NdCall { def_nr: jwd, args: [list[0]!, ir::NdInt { n: jkt }] } } else { list[0]! };
+    return ex(jcode, ir::TyText { dep: [] });
   }
   if d < 0 {
     if !e.first_pass {

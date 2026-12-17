@@ -97,6 +97,8 @@ N_USER_DIRECTORY_DEST = 212;
 N_PROGRAM_DIRECTORY_DEST = 213;
 N_OS_CACHE_DIR_DEST = 214;
 N_YMD_DAYS_AGO_DEST = 215;
+N_STRUCT_TO_JSON_DEST = 230;
+N_STRUCT_TO_JSON_PRETTY_DEST = 231;
 N_EXIT = 216;
 N_PANIC = 217;
 N_LOG_ON = 218;
@@ -194,6 +196,8 @@ pub fn native_handler(name: text) -> integer {
     "n_read_bytes" => N_READ_BYTES,
     "n_arguments" => N_ARGUMENTS,
     "n_store_memory_dest" => N_STORE_MEMORY_DEST,
+    "n_struct_to_json_dest" => N_STRUCT_TO_JSON_DEST,
+    "n_struct_to_json_pretty_dest" => N_STRUCT_TO_JSON_PRETTY_DEST,
     "n_text_from_byte_range_dest" => N_TEXT_FROM_BYTE_RANGE_DEST,
     "n_text_from_bytes_dest" => N_TEXT_FROM_BYTES_DEST,
     "n_hash_sorted" => N_HASH_SORTED,
@@ -566,6 +570,8 @@ pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, s
     return native_keyed_entry_text(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_STORE_MEMORY_DEST {
     return native_store_memory_dest(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
+  } else if nh == N_STRUCT_TO_JSON_DEST || nh == N_STRUCT_TO_JSON_PRETTY_DEST {
+    return native_struct_to_json_dest(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_JSON_PARSE {
     return native_json_parse(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_PARSE_ERRORS_OF {
@@ -1766,6 +1772,28 @@ fn native_store_memory_dest(_nh: integer, _idx: integer, img: ir::RunImage, stk:
   sp -= 16;
   crt::type_names([for tn in img.types { tn.name }]);
   crt::ref_text_append(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, crt::store_memory());
+  sp
+}
+
+// `call_native`'s branch for `n_struct_to_json_dest` / `n_struct_to_json_pretty_dest`
+// (`struct_to_json_dispatch_dest`): the record rendered as canonical JSON — `Stores::show_json`,
+// the display walker with its json flag — into the text the destination reference names.
+fn native_struct_to_json_dest(nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, _sidecar_ix: vector<integer>, _ptold: vector<boolean>, _why: vector<text>) -> integer {
+  sp = sp0;
+  crt::slot_ref(io, stk, sp - 16);
+  ds = io[0] ?? NULL_STORE;
+  dr = io[1] ?? 0;
+  dp = io[2] ?? 0;
+  sp -= 16;
+  kt = get(stk, sp - 8) ?? 0;
+  sp -= 8;
+  crt::slot_ref(io, stk, sp - 16);
+  sp -= 16;
+  ensure_table(img.types, tl);
+  hits: vector<integer> = [];
+  out = "";
+  show::render_display(img.types, kt, crt::Pos { s: io[0] ?? NULL_STORE, r: io[1] ?? 0, p: io[2] ?? 0 }, if nh == N_STRUCT_TO_JSON_PRETTY_DEST { 3 } else { 2 }, 0, [], hits, out);
+  crt::ref_text_append(ds, dr, dp, out);
   sp
 }
 

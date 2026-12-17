@@ -297,27 +297,30 @@ pub struct Binding { pub vars: vector<integer>, pub types: vector<ir::TypeT>, pu
 // first appear; a second meeting must agree, and a shape the two do not share fails the bind.
 // The binding half of `@FR-G-Mono`, and the read twin of the declaration check `@FR-G-Gen` asks.
 #long "inherited"
-pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
+pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: boolean = true) {
   // A `&` link argument or parameter binds on the referent shape (`@FR-F-ParamRef`, `@FR-G-Mono`;
   // a `&τ` is accepted wherever a `τ` is, `@FR-C-Ref`).
   match a {
     TyRefVar { inner: linked } => {
-      bind_type_vars(e, p, linked, b);
+      bind_type_vars(e, p, linked, b, value);
       return;
     },
     _ => {}
   }
-  // A tagged nullable record field (`__nullable<S>`) binds the declared `S?` type (loft#2729).
-  if is_nullable_wrapper(e, a) {
+  // A tagged nullable record field (`__nullable<S>`) binds the declared `S?` type (loft#2729) —
+  // a VALUE's type only: a part of one (an element, a member) keeps its storage spelling, so an
+  // instance's `vector<T?>` names the `vector<__nullable<S>>` its twin declares
+  // (`resolve_type_var_in`'s `value`).
+  if value && is_nullable_wrapper(e, a) {
     npay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(a));
     if npay >= 0 {
-      bind_type_vars(e, p, ir::TyOptional { inner: ir::TyReference { n: npay, dep: [] } }, b);
+      bind_type_vars(e, p, ir::TyOptional { inner: ir::TyReference { n: npay, dep: [] } }, b, value);
       return;
     }
   }
   match p {
     TyRefVar { inner: plinked } => {
-      bind_type_vars(e, plinked, a, b);
+      bind_type_vars(e, plinked, a, b, value);
       return;
     },
     _ => {}
@@ -371,7 +374,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
   // absent value (`null`) names no type and binds nothing.
   if p is TyOptional {
     if !(a is TyNull || a is TyVoid || a is TyNever || el_types::is_unknown(a)) {
-      bind_type_vars(e, el_types::base(p), el_types::base(a), b);
+      bind_type_vars(e, el_types::base(p), el_types::base(a), b, value && !(a is TyOptional));
     }
     return;
   }
@@ -379,7 +382,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
   match p {
     TyVector { inner: pi } => {
       match a {
-        TyVector { inner: ai } => bind_type_vars(e, pi, ai, b),
+        TyVector { inner: ai } => bind_type_vars(e, pi, ai, b, false),
         _ => { b.ok = false; }
       }
     },
@@ -396,7 +399,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
         return;
       }
       for x in pe {
-        bind_type_vars(e, x, ae[x#index] ?? ir::TyVoid, b);
+        bind_type_vars(e, x, ae[x#index] ?? ir::TyVoid, b, false);
       }
     },
     // A function parameter binds through its own parameters and its result (`fn(T) -> U`
@@ -409,9 +412,9 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
             return;
           }
           for x in pa {
-            bind_type_vars(e, x, aa[x#index] ?? ir::TyVoid, b);
+            bind_type_vars(e, x, aa[x#index] ?? ir::TyVoid, b, false);
           }
-          bind_type_vars(e, pr, ar, b);
+          bind_type_vars(e, pr, ar, b, false);
         },
         _ => {}
       }
@@ -422,7 +425,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
         pargs = el::def(e, pn).instance_args;
         aargs = el::def(e, an).instance_args;
         for px in pargs {
-          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b);
+          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b, false);
         }
       }
     },
@@ -434,7 +437,7 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
         pargs = el::def(e, pn).instance_args;
         aargs = el::def(e, an).instance_args;
         for px in pargs {
-          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b);
+          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b, false);
         }
       }
     },
@@ -1405,7 +1408,20 @@ pub fn wrap_cursor_keep_count(e: el::El, def: ir::Definition, ret: ir::TypeT, no
   node
 }
 
-pub fn inst_attr_type(e: el::El, t: ir::TypeT, pos: ir::Position) -> ir::TypeT {
+// `@FR-N-Shape`: a vector element bound to the tagged `__nullable<S>` is that element's own
+// spelling of `S?` — the instance of `present<T>(v: vector<T?>)` takes `vector<__nullable<S>>`,
+// as Rust's `i_…__nullable<S>_n_present(v: vector<ref(__nullable<S>)>)` does, not a `?` over it.
+pub fn wrapper_element_plain(e: el::El, t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyVector { inner, dep } => ir::TyVector { inner: if inner is TyOptional && is_nullable_wrapper(e, el_types::base(inner)) { el_types::base(inner) } else { wrapper_element_plain(e, inner) }, dep: dep },
+    TyRefVar { inner } => ir::TyRefVar { inner: wrapper_element_plain(e, inner) },
+    TyOptional { inner } => ir::TyOptional { inner: wrapper_element_plain(e, inner) },
+    _ => t
+  }
+}
+
+pub fn inst_attr_type(e: el::El, t0: ir::TypeT, pos: ir::Position) -> ir::TypeT {
+  t = wrapper_element_plain(e, t0);
   r = match t {
     TyRefVar { inner } => match el_types::base(inner) {
       TyTuple { elems } => {

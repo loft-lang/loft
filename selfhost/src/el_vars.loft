@@ -175,6 +175,15 @@ pub struct Vars {
   pub name: text,
   pub file: text,
   pub vars: vector<ir::Variable>,
+  // `Variable::target_mentions` (loft#1816): per local, the times it was named as the whole
+  // target of an `=` whose route left that mention counted as a use.  The `=` target the
+  // statement being parsed discounts (`assign_target_discounted`, by its written name), whether
+  // its route counted the mention (`parse_var` on the target, `binding_var` here) and whether
+  // the route took it back itself (`assign_target_taken`).
+  pub target_mentions: vector<integer> = [],
+  pub assign_discounted: text = "",
+  pub assign_counted: boolean = false,
+  pub assign_taken: boolean = false,
   // `@FR-B-Scope`: the open blocks' ordinals, the last one given, the bindings' blocks and the
   // split bindings each open block restores.
   pub block_path: vector<integer>,
@@ -1184,6 +1193,27 @@ pub fn drop_use(v: Vars, nr: integer) {
   if v.vars[nr].uses > 0 {
     v.vars[nr].uses -= 1;
   }
+  // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
+  if v.assign_discounted != "" && v.vars[nr].name == v.assign_discounted {
+    v.assign_taken = true;
+  }
+}
+
+// `Function::reads`: the mentions of `nr` that READ it — its uses minus the `=` target mentions
+// a route left counted (loft#1816).  What the dead-store and never-read lints ask.
+pub fn reads(v: Vars, nr: integer) -> integer {
+  u = v.vars[nr].uses;
+  m = v.target_mentions[nr] ?? 0;
+  if u > m { u - m } else { 0 }
+}
+
+// `Function::add_target_mention`.
+pub fn add_target_mention(v: Vars, nr: integer) {
+  #decreases nr + 1 - len(v.target_mentions)
+  while len(v.target_mentions) <= nr {
+    v.target_mentions += [0];
+  }
+  v.target_mentions[nr] += 1;
 }
 
 pub fn mark_user_named(v: Vars, nr: integer, why: text) {
@@ -1522,6 +1552,7 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
   v.vars = [];
+  v.target_mentions = [];
   v.defined = [];
   v.pass1_deps = [];
   for x in kept.variables {
