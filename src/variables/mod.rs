@@ -2578,8 +2578,21 @@ impl Function {
     pub fn same_place_names(&self, v: u16) -> Vec<u16> {
         let mut out: Vec<u16> = Vec::new();
         let mut todo = vec![v];
+        // A HEAP `&` link publishes its target as a dep on its own type rather than through
+        // `record_amp_link` (`amp_linked_by` says why): those pairs are edges too.
+        let mut edges = self.amp_link_edges.clone();
+        for (l, var) in self.variables.iter().enumerate() {
+            let l = l as u16;
+            if var.amp_link || var.amp_container_link {
+                for t in var.type_def.depend() {
+                    if t != l && !edges.contains(&(l, t)) {
+                        edges.push((l, t));
+                    }
+                }
+            }
+        }
         while let Some(n) = todo.pop() {
-            for &(a, b) in &self.amp_link_edges {
+            for &(a, b) in &edges {
                 let other = if a == n {
                     b
                 } else if b == n {
