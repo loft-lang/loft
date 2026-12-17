@@ -2024,6 +2024,12 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     match el_ir::unspan(a.code) {
       NdBlock { block: prb } => {
         if prb[0].name == "place_ref_call" && len(prb[0].operators) >= 2 {
+          // `@FR-B-RefType-Return`, `@FR-B-Ref-Lvalue` — a `-> &T` call names a place only when
+          // its borrowed argument is one: `e = &first(mk())` links a temporary.
+          if !e.first_pass && place_root(e, a.code) < 0 && len([for po in prb[0].operators[0..len(prb[0].operators) - 1] if match el_ir::unspan(po) { NdSet { inner: pri } => temporary_at(e, pri), _ => false } { 1 }]) > 0 {
+            el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
+            return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
+          }
           pr_tmp = el_ex_link::peel_place_ref_var(e, prb[0].operators[-1]!);
           if pr_tmp >= 0 && (el_vars::tp(vars, pr_tmp) is TyRefVar) {
             pbl = prb[0];
@@ -2032,6 +2038,13 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
             pbl.result = [ptp];
             return ex(ir::NdBlock { block: [pbl] }, ptp);
           }
+        }
+      },
+      NdCall { def_nr: rcd } => {
+        // `@FR-B-RefType-Return` — the same for a `-> &T` call not yet lowered to its block.
+        if !e.first_pass && rcd >= 0 && rcd < len(e.b.data.definitions) && el::def(e, rcd).returned_ref && place_root(e, a.code) < 0 && borrows_temporary(e, a.code) {
+          el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
+          return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
         }
       },
       _ => {}
@@ -2898,5 +2911,32 @@ pub fn link_origin(e: el::El, vars: el_vars::Vars, lv: integer, code: ir::Node) 
       }
     },
     _ => {}
+  }
+}
+
+// `is_amp_place`'s refusal of a `-> &T` call whose borrowed argument is a call result: the
+// argument the answer borrows (the one its return type depends on, else every one) is a call of a
+// loft function, whose answer is a value of its own and no place a link can name.
+fn borrows_temporary(e: el::El, call: ir::Node) -> boolean {
+  match el_ir::unspan(call) {
+    NdCall { def_nr, args } => {
+      ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+      if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
+        return temporary_at(e, args[ds[0]!]);
+      }
+      len(args) > 0 && len([for a in args if !temporary_at(e, a) { 1 }]) == 0
+    },
+    _ => false
+  }
+}
+
+// A call of a loft function answering a value (not a `-> &T` place), bare or read into a temporary
+// by the block or insert that hands it on.
+fn temporary_at(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && !starts_with(el::def(e, def_nr).name, "Op") && !el::def(e, def_nr).returned_ref,
+    NdBlock { block } => len([for o in block[0].operators if match el_ir::unspan(o) { NdSet { inner } => temporary_at(e, inner), _ => false } { 1 }]) > 0 || (len(block[0].operators) > 0 && temporary_at(e, block[0].operators[-1]!)),
+    NdInsert { items } => len([for o in items if match el_ir::unspan(o) { NdSet { inner } => temporary_at(e, inner), _ => false } { 1 }]) > 0 || (len(items) > 0 && temporary_at(e, items[-1]!)),
+    _ => false
   }
 }

@@ -172,6 +172,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               rp_u += 1;
             }
             // Re-run via `update_value` without double-reporting diagnostics (`uwrites` & `judged` already succeeded).
+            // `@FR-N-Guard` — the parse begun again starts from the facts where the literal
+            // opened, not from what the first try wrote.
+            el_ex_proof::restore_facts(vars, u_opened);
             o_fb = update_value(e, vars, ud, ufs, ub!);
             if !e.first_pass && el_ir::is_null(o_fb.code) {
               return ex(ir::NdNull, o_fb.tp);

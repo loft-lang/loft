@@ -3634,21 +3634,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       conv += [c!];
     } else if takes(e, pt, at) && !(el_convert::plain_scalar(pt) && el_convert::plain_scalar(at)) {
       conv += [arg];
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
-      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
-      // the program's error, reported as Rust reports it; a number, a flag or a character where
-      // text is taken names the format string that renders it.  An enum whose variants carry
-      // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
-      // (Any other pair stays refused: there the port may lack a conversion Rust has.)
-      ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
-      ab = el_types::base(at);
-      if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {
-        shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
-        ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
-      }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
-      conv += [arg];
     } else if display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
+      // (`validate_convert`: two different types that render alike — `vector<Fill>` against
+      // `vector<Fill>` — are told apart by where each is declared, before the plain message.)
       if !e.first_pass {
         snp = same_named_pair(e, pt, at);
         want_nr = snp[0]!;
@@ -3675,6 +3663,20 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         ph = el::def(e, have_nr).position;
         el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
       }
+      conv += [arg];
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
+      // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
+      // the program's error, reported as Rust reports it; a number, a flag or a character where
+      // text is taken names the format string that renders it.  An enum whose variants carry
+      // fields is a record, never its variant number (`@FR-C-Num` lists no such conversion).
+      // (Any other pair stays refused: there the port may lack a conversion Rust has.)
+      ctx = "argument {a#index + 1} of call to {el_dispatch::original_name(def.name)}";
+      ab = el_types::base(at);
+      if el_types::base(pt) is TyText && (ab is TyInteger || ab is TyFloat || ab is TySingle || ab is TyBoolean || ab is TyCharacter) {
+        shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
+        ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
+      }
+      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
       conv += [arg];
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
