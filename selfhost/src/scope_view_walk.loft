@@ -807,7 +807,7 @@ fn disturb_loop_edge(w: VW, b: ir::Bundle, stmt: ir::Node, level: integer) -> ve
   if scope_link_reaim::enabled() {
     for e in w.open {
       v = e.view;
-      if in_range(w, v) && w.f.variables[v]!.amp_link && !scope_fn::has(link_v, v) {
+      if in_range(w, v) && scope_link_reaim::followable_link(w.f, v) && !scope_fn::has(link_v, v) {
         link_v += [v];
         link_sh += [w.shaken[v]!];
         link_by += [w.shaken_by[v]!];
@@ -822,7 +822,9 @@ fn disturb_loop_edge(w: VW, b: ir::Bundle, stmt: ir::Node, level: integer) -> ve
     k = v#index;
     now_sh = w.shaken[v]!;
     now_by = w.shaken_by[v]!;
-    is_inline_grown = now_sh >= 0 && now_by >= 0 && w.dists[now_by]!.cause == GROWN && w.dists[now_by]!.via < 0;
+    // A growth, or a removal or an insert by position (`RESHAPED`), the body's walk follows at
+    // its statement where it can, and shakes there where it cannot.
+    is_inline_grown = now_sh >= 0 && now_by >= 0 && (w.dists[now_by]!.cause == GROWN || w.dists[now_by]!.cause == RESHAPED) && w.dists[now_by]!.via < 0;
     if (now_sh == link_sh[k]! && now_by == link_by[k]!) || !is_inline_grown {
       continue;
     }
@@ -1401,39 +1403,68 @@ fn release_followed(w: VW, before: vector<Followed>) {
   }
 }
 
-fn followable_removal_links(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) -> vector<integer> {
-  out: vector<integer> = [];
+// `followable_removal_links` (@PLN236 C13 step 5) — the links a removal in `stmt` is followed past
+// in the re-aim mode, each with what it keeps (`followable_move_links`).
+fn followable_removal_links(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) -> vector<scope_link_reaim::MoveLink> {
+  rc = scope_link_reaim::removal_container(b, stmt);
+  if rc == null {
+    return [];
+  }
+  followable_move_links(w, b, stmt_id, scope_link_reaim::locals_of(stmt), rc!, scope_link_reaim::removal_index(b, stmt))
+}
+
+// `followable_insert_links` (@PLN236 C13 step 1) — the links an insert is followed past: `stmt` is
+// the claim, one statement of the `#insert` block; the block is the statement in the bind's block
+// or one under it, and the locals it reads are its whole body's.  An insert takes no element.
+fn followable_insert_links(w: VW, b: ir::Bundle, stmt: ir::Node, at: scope_link_reaim::InsertAt) -> vector<scope_link_reaim::MoveLink> {
+  ic = scope_link_reaim::insert_claim_container(b, stmt);
+  if ic == null || at.claim_id < 0 {
+    return [];
+  }
+  followable_move_links(w, b, at.block_id, at.reads, ic!, null)
+}
+
+// `followable_move_links` — the links a move of the elements of `container` by the statement
+// `stmt_id` is followed past: bound in the same block or one under it with no copied local, not
+// ended by any event yet and not among `named`, to an element of `container`, a record field of
+// one or its own text field, each with what it keeps (`scope_link_reaim::follows_move`).
+// `takes`: the position a removal takes, null for an insert.
+fn followable_move_links(w: VW, b: ir::Bundle, stmt_id: integer, named: vector<integer>, container: ir::Node, takes: ir::Node?) -> vector<scope_link_reaim::MoveLink> {
+  out: vector<scope_link_reaim::MoveLink> = [];
   if !w.reaim.on || w.loop_edge != 0 || !scope_link_reaim::is_placeable(stmt_id) {
     return out;
   }
-  rc = scope_link_reaim::removal_container(b, stmt);
-  if rc == null {
-    return out;
-  }
-  rc_u = scope_fn::unspan(rc!);
-  for bind in w.reaim.binds {
-    e = bind.link;
-    if !in_range(w, e) || w.shaken[e]! >= 0 || len(bind.saved) > 0 || !scope_link_reaim::same_block(bind.at, stmt_id) || scope_link_reaim::mentions(stmt, e) {
-      continue;
+  cu = scope_fn::unspan(container);
+  container_tp = match cu { NdVar { n: c } => scope_fn::tp(w.f, c), _ => ir::TyVoid };
+  cands = [for be in w.reaim.binds { be }];
+  moved_from = len(cands);
+  for m in w.reaim.moved {
+    if !scope_link_reaim::is_bound(w.reaim, m.link) {
+      cands += [m];
     }
-    bt = scope_fn::base(scope_fn::tp(w.f, e));
-    ok_tp = (bt is TyReference) && !opt_vr_leaves::owns_droppable(b, bt);
-    if !ok_tp {
+  }
+  for bind in cands {
+    e = bind.link;
+    via_moved = bind#index >= moved_from;
+    if named.contains(e) || !in_range(w, e) || w.shaken[e]! >= 0 || len(bind.saved) > 0 || !scope_link_reaim::under_bind(w.reaim, bind.at, stmt_id) {
       continue;
     }
     ec = scope_link_reaim::element_container(b, bind.rhs);
-    if ec != null && scope_fn::unspan(ec!) == rc_u {
-      out += [e];
+    if ec == null || scope_fn::unspan(ec!) != cu {
+      continue;
     }
-  }
-  for i in 1..len(out) {
-    j = i;
-    #decreases j
-    while j > 0 && out[j]! < out[j - 1]! {
-      tmp = out[j]!;
-      out[j] = out[j - 1]!;
-      out[j - 1] = tmp;
-      j -= 1;
+    first = !via_moved && scope_link_reaim::same_block_at(w.reaim, bind.at, stmt_id);
+    keep = scope_link_reaim::follows_move(b, w.f, e, bind.rhs, container_tp, takes, first);
+    if keep >= 0 {
+      // In link order (`sort_unstable_by_key`).
+      p = len(out);
+      for q in out {
+        if q.link > e {
+          p = q#index;
+          break;
+        }
+      }
+      out = out[..p] + [scope_link_reaim::MoveLink { link: e, keep: keep }] + out[p..];
     }
   }
   out
@@ -1568,7 +1599,12 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   kept_by: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken_by[v]! } else { -1 } }];
   kept_out: vector<integer> = [for v in spared { if in_range(w, v) { w.out[v]! } else { -1 } }];
   kept_c: vector<integer> = [for v in spared { if in_range(w, v) { w.out_c[v]! } else { -1 } }];
-  rem_followed = followable_removal_links(w, b, stmt, stmt_id);
+  // @PLN236 C13 steps 1 and 5 — a link a removal or an insert in its block is followed past
+  // keeps its state.  The insert is met as its claim; the move is the `#insert` block.
+  rem_moves = followable_removal_links(w, b, stmt, stmt_id);
+  ins_at = if w.reaim.on { scope_link_reaim::insert_at(w.reaim, stmt_id) } else { scope_link_reaim::InsertAt { claim_id: -1, block_id: -1, reads: [] } };
+  ins_moves = followable_insert_links(w, b, stmt, ins_at);
+  rem_followed: vector<integer> = [for m in rem_moves { m.link }] + [for m in ins_moves { m.link }];
   rem_sh: vector<integer> = [for v in rem_followed { w.shaken[v]! }];
   rem_by: vector<integer> = [for v in rem_followed { w.shaken_by[v]! }];
   rem_out: vector<integer> = [for v in rem_followed { w.out[v]! }];
@@ -1604,9 +1640,14 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   }
   w.rem_keys = [];
   release_followed(w, grow_kept);
+  for m in rem_moves {
+    scope_link_reaim::follow_removal(w.reaim, stmt_id, m.link, false, m.keep);
+  }
+  for m in ins_moves {
+    scope_link_reaim::follow_removal(w.reaim, ins_at.block_id, m.link, true, m.keep);
+  }
   for v in rem_followed {
     k = v#index;
-    scope_link_reaim::follow_removal(w.reaim, stmt_id, v);
     w.shaken[v] = rem_sh[k]!;
     w.shaken_by[v] = rem_by[k]!;
     w.out[v] = rem_out[k]!;
@@ -4413,7 +4454,7 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
     }
     has_amp = false;
     for vr in def.variables.variables {
-      if vr.amp_link && !(scope_fn::base(vr.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+      if scope_link_reaim::followable_link(def.variables, vr#index) {
         has_amp = true;
         break;
       }
