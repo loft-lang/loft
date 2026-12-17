@@ -419,6 +419,48 @@ of a loop has a variable of its own.
 write is not seen; the rule's `@C` id and its guard.  Not measured: how many programs
 rest on a WRITING closure keeping the old record after the outer name is rebound.
 
+### The build: one cell per written name
+
+**The invariant.**  A name a closure writes is held in a cell, whatever its kind; the
+outer function and every closure that writes it read and write it only through the cell.
+A scalar already is (`scalars_to_box`, `__cell_<T>`).  `capture_matrix.py` (`run`, the
+interpreter) has 126 of 171 cells as ruled; the 45 others:
+
+| Cells | Kind | Today | Stage |
+|---|---|---|---|
+| 5 | a scalar read by one closure and counted by another | refused, @C74 — a decided limit | — |
+| 8 | tuple: a write inside, or the outer's write after it (P17-D1) | the closure's own | 1 |
+| 6 | fn value (P17-D9) | the closure's own | 1 |
+| — | a generic `T` written inside (P17-D7 `t09`) | decided on the type variable | 1 |
+| 18 | value struct and every heap kind: the outer's whole write after a writing closure | the closure keeps the old record | 2 |
+| 8 | a captured record parameter written whole inside (P17-G1) | refused | 2 |
+
+**What the scalar cell assumes.**  Probed by letting `cell_stem` accept a tuple
+(`LOFT_PROTO_CELL_TUPLE`, removed): 3 of 12 tuple cells answered, 8 refused.  The read
+is `OpGet<T>(cell, 0)` from a table of scalar ops (`auto_deref_boxed_scalar`) and the
+write its `OpSet` twin, so `.0` read the cell and a whole write could not assign a tuple
+to the cell's field.  A cell of any other kind reads and writes `cell.value` through the
+ordinary field read and field assignment: one site for the read, one for each write
+(the outer body's, the closure body's).
+
+**Stage 1, the stack kinds.**  A tuple, a fn value and a `T` bound to a scalar are copied
+when a closure only reads them, so nothing but the writers and the outer name ever reach
+the cell.  A tuple with a text member and a fn value holding a closure record make the
+cell own what its value owns.
+
+**Stage 2 waits on a fork.**  A struct binding copies (`y = x; x.a = 50` leaves `y.a`), so
+for the outer function a cell overwritten in place cannot be told from a rebind.  But a
+closure that only READS a record shares it (`(L-CapHeap)`), and the ruling says it keeps
+the record of its build when the outer name is written whole — while a writing closure
+over the same name sees the new one.  One cell gives the reader the new record; keeping
+two records needs an owner decided on the run, which is no compile-time decision.  The
+program that shows it: `g` reads `x.a`, `c` writes `x.a += 1`, then `x = S { a: 100 }`,
+then `g()`, then `c()` — printing `c`'s first answer, `g`'s, `c`'s second and `x.a`: today
+`11 11 12 100` on both backends, as ruled `11 11 101 101`, with one cell `11 100 101 101`.
+Either the reader sees 100 (the cell, A for that reader), or the combination
+is refused, or the reader copies at its build and stops seeing `c`'s field writes (the
+row that answers 11 under every rule today).  The owner's call.
+
 ## One fact, asked in five places
 
 A recommendation of this stream, for the builder; nothing here needs the owner.
