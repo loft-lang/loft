@@ -334,8 +334,8 @@ fn twin_cases(port: text) -> integer {
 // The port's path for an original: the same name with the extension dropped; "" for a bare
 // executable (`scripts/idx`, a hook), whose port would be a swap under its own name.
 fn port_path(path: text) -> text {
-  if path.ends_with(".py") { return path[0..len(path) - 3]; }
-  if path.ends_with(".sh") { return path[0..len(path) - 3]; }
+  if path.ends_with(".py") { return path[0..size(path) - 3]; }
+  if path.ends_with(".sh") { return path[0..size(path) - 3]; }
   ""
 }
 
