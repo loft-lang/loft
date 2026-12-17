@@ -135,7 +135,15 @@ fn names_place_of(operand: &Value, var: u16, data: &Data) -> bool {
 /// fallback makes.  A call chain deeper than [`WRITES_DEPTH`] answers yes: a copy is never
 /// wrong, only slower.
 pub(crate) fn writes_vector(v: &Value, x: u16, data: &Data) -> bool {
-    writes_vector_at(v, x, data, 0)
+    writes_vector_at(v, x, None, data, 0)
+}
+
+/// [`writes_vector`] for a destination PLACE: also a user call handed the place itself or a
+/// projection prefix of it — `grow(b.v)` or `fill(b.h)` for the place `b.h.v` — at a parameter
+/// the callee may write.  A field or an element is handed as its projection, never as the root
+/// variable, so the root's own test cannot see it (`@FR-E-Asgn-Compound`).
+pub(crate) fn writes_vector_place(v: &Value, place: &Value, data: &Data) -> bool {
+    place_root(place, data).is_some_and(|x| writes_vector_at(v, x, Some(place), data, 0))
 }
 
 const WRITES_DEPTH: u8 = 6;
@@ -156,10 +164,35 @@ const VECTOR_MUTATORS: &[&str] = &[
     "OpReserveVector",
 ];
 
-fn writes_vector_at(v: &Value, x: u16, data: &Data, depth: u8) -> bool {
+fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth: u8) -> bool {
     // A write TARGET reached from `x`: `x` itself or a projection chain rooted in it.
     fn names(a: &Value, x: u16) -> bool {
         a.any_node(&mut |n| matches!(n, Value::Var(y) if *y == x))
+    }
+    // The place itself or a projection prefix of it handed to a call: `b.v` or `b.h` for the
+    // place `b.h.v`.  The root alone is `hands`'s.
+    fn hands_place(a: &Value, place: &Value, data: &Data) -> bool {
+        let mut q = place;
+        loop {
+            if matches!(q.unspan(), Value::Var(_)) {
+                return false;
+            }
+            if crate::parser::fit::same_place(data, a, q) {
+                return true;
+            }
+            match q.unspan() {
+                Value::Call(d, args)
+                    if (*d as usize) < data.definitions.len()
+                        && PLACE_PROJECTIONS.contains(&data.def(*d).name()) =>
+                {
+                    let Some(first) = args.first() else {
+                        return false;
+                    };
+                    q = first;
+                }
+                _ => return false,
+            }
+        }
     }
     // The vector itself handed to a call: `x`, or its `&` (`OpCreateStack(x)`).  An element
     // value (`f(v[0])`) is not the vector.
@@ -185,14 +218,14 @@ fn writes_vector_at(v: &Value, x: u16, data: &Data, depth: u8) -> bool {
                     || (name == "OpMoveVector" && args.get(1).is_some_and(|a| names(a, x)))
             } else {
                 args.iter().enumerate().any(|(k, a)| {
-                    hands(a, x, data)
+                    (hands(a, x, data) || place.is_some_and(|p| hands_place(a, p, data)))
                         && def.attributes.get(k).is_none_or(|p| {
                             !p.constant
                                 && (matches!(p.typedef.base(), Type::RefVar(_))
                                     || matches!(def.code(), Value::Null)
                                     || depth >= WRITES_DEPTH
                                     || u16::try_from(k).map_or(true, |kv| {
-                                        writes_vector_at(def.code(), kv, data, depth + 1)
+                                        writes_vector_at(def.code(), kv, None, data, depth + 1)
                                     }))
                         })
                 })
@@ -1507,10 +1540,8 @@ impl Scopes<'_> {
                 preamble.push(v_set(x, Value::Var(old)));
             }
             "OpAppendVector" if ls.len() == 3 => {
-                let Some(root) = place_root(&ls[0], data) else {
-                    return;
-                };
-                if !writes_vector(&ls[1], root, data) {
+                // A place rooted in no variable answers no: `writes_vector_place` asks it.
+                if !writes_vector_place(&ls[1], &ls[0], data) {
                     return;
                 }
                 let elem =
