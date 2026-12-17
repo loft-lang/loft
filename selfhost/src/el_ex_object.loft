@@ -594,6 +594,15 @@ pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
 
 // What a struct literal builds: a struct, or an enum's struct variant (a record whose `enum`
 // field, left out of every literal, is written its ordinal as an omitted field's default).
+// A reference to a struct enum's variant record (`Sh::Bar { w: 6 }` is typed `Bar`): a record
+// as a struct's is, which `struct_ref` (a `DT_STRUCT` only) does not answer.
+pub fn variant_record(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n } => n > 0 && el::def(e, n).def_type == el::DT_ENUM_VALUE && literal_def(e, n),
+    _ => false
+  }
+}
+
 pub fn literal_def(e: el::El, d: integer) -> boolean {
   d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || (el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && (el::def(e, d).parent < 0 || el::def(e, el::def(e, d).parent).def_type != el::DT_TYPE_TEMPLATE)))
 }

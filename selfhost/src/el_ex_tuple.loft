@@ -1357,7 +1357,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
             }
             // (A record member is read where it lies: a view of the tuple's local, as a
             // struct-typed projection aliases without `&`, `@FR-B-View` in formal/binding.md.)
-            rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt)) && !(mt is TyOptional);
+            rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt) || el_ex_object::variant_record(e, mt)) && !(mt is TyOptional);
             // (…and so is a collection member, a vector or a keyed one: its field,
             // `OpGetField(t, pos, …)`, a view of the tuple's local.)
             if el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt)) {
