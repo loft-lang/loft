@@ -482,7 +482,6 @@ what the cycle's merges moved.  Three groups of cells had gone stale and were re
 - P17-D3: `cross/x07` (the static checker reports it), and the matrix's enum loop.
 - P17-D4: `x08`.
 - P17-D5: `x04`.
-- P17-D10: `x09`.
 - P17-D6: `par/p13`, `p13b` and `p14`–`p17`, and `library/l08`.  The interpreter panics
   on a run-time lock; `--native` and `--ship` lose updates.
 - P17-D7: `generic/t09` panics in `store.rs`; `--native` refuses it.
@@ -518,7 +517,7 @@ a reading closure in the same field type as a writing one (`1028`).
 | P17-D7 | Defect (crash; and silent) | in a generic function, a lambda that answers a `T` it captured crashed the interpreter for a scalar, a text, a tuple and a plain enum, and `--native` refused it: fixed (d7de684c5e), the lambda's return now reads its type variables off the return type.  Open: a lambda that answers a record `T` answers the argument itself and the record is freed twice, a vector `T` is freed twice, and a lambda that WRITES a captured `T` (`t09`) writes into the constant store | `generic/t05`, `t06`, `t08`, `t09`, `t10`, `t11`; `generic_matrix.py`, 43 of 48 | the compiler: `(G-Mono)`, `(B-Copy)` |
 | P17-D8 | Defect (leak) | a generator dropped before its end does not release what a closure in its frame adopted; the static checker is silent | `gen/g10`, `g11` | the compiler: `(L-CapOwn)`; the checker |
 | P17-D9 | Defect (silent) | a function value written inside a closure is the closure's own | 6 matrix cells | the compiler; settled by P17-R1 |
-| P17-D10 | Defect (silent) | a `hash`, `sorted` or `index` literal that reads the name it is assigned to reads it empty — with no closure in the program | `cross/x09` | the compiler: `(E-Asgn)`; P4-D2's form at one more site |
+| P17-D10 | Defect (silent) | a `hash`, `sorted` or `index` literal that reads the name it is assigned to reads it empty — with no closure in the program | `cross/x09` | **fixed**: the literal's staged reads of its destination move to its head and the `=` clear goes after them, at a local, a field, a `&` parameter and a captured local in a lambda (`LOFT_NO_KEYED_STAGE_CLEAR`); guard `E-Asgn/a-keyed-literal-that-reads-the-collection-it-replaces-reads-it-before-the-clear` |
 | P17-G1 | Gap | a captured record or collection PARAMETER written whole inside a closure is refused (*"Cannot replace the whole value of the captured parameter"*), where a scalar parameter is admitted and stays the function's own | 8 matrix cells | admitted under P17-R1: the parameter rebinds |
 | P17-G2 | Gap, told | a function value cannot call itself through its name; the message names the cure | `idiom/i09` | a feature candidate, on evidence |
 | P17-G3 | Gap, and its message | two counters, each over a variable of its own, kept in two values of ONE struct type are refused; the message says each variable is *"captured by 2 closures"*, which it is not.  Two struct types are admitted | `refused/r10`, `r10b` | the compiler; the message |
