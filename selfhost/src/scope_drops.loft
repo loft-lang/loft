@@ -594,7 +594,10 @@ fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: 
   pre: vector<ir::Node> = [
     scope_fn::v_set(tmp, sentinel),
     ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: tmp }, ir::NdVar { n: cb }] },
-    scope_fn::v_set(cb, sentinel)
+    scope_fn::v_set(cb, sentinel),
+    // Given a store of its own: a callee that fills the buffer it was handed answers an empty
+    // vector for a sentinel (`@FR-O-Buffer`, loft#2919).
+    scope_fn::v_set(cb, ir::NdNull)
   ];
   post: vector<ir::Node> = [ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: cb }, ir::NdVar { n: v }] }] + producer_release_ops(s, nr, tmp);
   for o in bufs {
