@@ -1,0 +1,40 @@
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 76c0ba0a29..f3eafebbeb 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -11625,7 +11625,10 @@ fn walk_for_mutations(
+             walk_for_mutations(step, captured_names, closure_param, variables, data, out);
+             walk_for_mutations(body, captured_names, closure_param, variables, data, out);
+         }
+-        Value::Return(expr) | Value::Drop(expr) | Value::Yield(expr) => {
++        Value::Return(expr)
++        | Value::Drop(expr)
++        | Value::Yield(expr)
++        | Value::TuplePut(_, _, expr) => {
+             walk_for_mutations(expr, captured_names, closure_param, variables, data, out);
+         }
+         _ => {}
+diff --git b/src/parser/walk_position.rs a/src/parser/walk_position.rs
+index a7f9b22caa..1210ed4c84 100644
+--- b/src/parser/walk_position.rs
++++ a/src/parser/walk_position.rs
+@@ -2527,19 +2527,6 @@ impl Parser {
+         if !grown.is_empty() {
+             return Some("holder");
+         }
+-        // `@FR-R-WalkPlain` — an append to the walked vector itself keeps the walk from the plain
+-        // form: the plain step reads the length once, and `(I-Position)` gives an element
+-        // appended ahead in its turn.  The body cannot name the vector to append (the mutation
+-        // guard refuses it), but a link bound before the loop, or a link to its holder, can
+-        // (P13-D1).
+-        if !crate::env_once!(std::env::var_os("LOFT_NO_WALK_GROW_DECLINE").is_some())
+-            && direct_grows
+-                .iter()
+-                .chain(call_grows.iter())
+-                .any(|gp| mp_affects_walk(gp, src_places, &self.database))
+-        {
+-            return Some("grow");
+-        }
+ 
+         None
+     }
