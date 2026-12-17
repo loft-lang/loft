@@ -30,6 +30,7 @@ port	selfhost/src/el_trace.loft
 port	selfhost/src/el_tret.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_place_result.loft
+port	selfhost/src/el_ex_frame_release.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft

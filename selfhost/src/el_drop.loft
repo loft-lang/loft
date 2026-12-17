@@ -21,6 +21,7 @@ use el_types;
 use el_schema;
 use el_expressions;
 use el_ex_base;
+use el_ex_frame_release;
 
 // Which hook a cascade runs: its name, the cascade's suffix, and whether the members go first
 // to last (a copy) or last to first (a release).
@@ -919,7 +920,7 @@ fn fill_keyed_frames(e: el::El, w: integer, tp: ir::TypeT) {
   el_vars::become_argument(vars, sv);
   el_vars::set_defined(vars, sv);
   ops: vector<ir::Node> = [];
-  if !el_ex_base::keyed_frame_release(e, vars, ir::NdVar { n: sv }, tp, ops) {
+  if !el_ex_frame_release::keyed_frame_release(e, vars, ir::NdVar { n: sv }, tp, ops) {
     ops = [];
   }
   finish(e, w, vars, ops, "drop_cascade");

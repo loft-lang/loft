@@ -48,6 +48,7 @@ use el_walk_replace;
 use el_vp_census;
 use diagnostics;
 use el_cell;
+use el_ex_frame_release;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -1162,7 +1163,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         };
         if !(rem is NdNull) {
           if !e.first_pass && el_types::holds_generator(e, pt, []) {
-            frel = el_ex_base::element_frame_release(e, vars, el_types::base(pt), gr) ?? ir::NdNull;
+            frel = el_ex_frame_release::element_frame_release(e, vars, el_types::base(pt), gr) ?? ir::NdNull;
             if !(frel is NdNull) {
               return ex(ir::NdInsert { items: [frel, rem] }, ir::TyVoid);
             }

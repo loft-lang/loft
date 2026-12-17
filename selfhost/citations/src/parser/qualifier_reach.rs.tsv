@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el.loft
+registered	@I58	a catalogue tag, not a rule: each port file carries its own subsystem tag
