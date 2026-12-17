@@ -2198,6 +2198,14 @@ or build a local and use that."
             }
         }
 
+        // `@FR-L-CapWrite` — a local of this lambda that a closure nested in it writes is boxed
+        // in a cell, as a function's is (`parse_function`): pass 1 listed it, pass 2 flips it
+        // before the body reads it (P17-D12).
+        if !self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some())
+        {
+            self.flip_scalars_to_box_types();
+        }
         self.seed_abstract_params();
         self.parse_code();
         self.tuple_param_seeds = outer_seeds;
@@ -2208,6 +2216,8 @@ or build a local and use that."
             // record instead, so the placeholders its code does not name are retired.
             self.vars
                 .retire_capture_placeholders(self.data.def(d_nr).code());
+        } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
+            self.closure_parent_end(d_nr);
         }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
@@ -2685,6 +2695,12 @@ or build a local and use that."
         if infer_ret {
             self.infer_ret_defs.insert(d_nr);
         }
+        // `@FR-L-CapWrite` — as in `parse_lambda_body`: a local a nested closure writes is a cell.
+        if !self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some())
+        {
+            self.flip_scalars_to_box_types();
+        }
         self.seed_abstract_params();
         self.parse_code();
         self.tuple_param_seeds = outer_seeds;
@@ -2698,6 +2714,8 @@ or build a local and use that."
             // record instead, so the placeholders its code does not name are retired.
             self.vars
                 .retire_capture_placeholders(self.data.def(d_nr).code());
+        } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
+            self.closure_parent_end(d_nr);
         }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
@@ -4045,6 +4063,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     /// @C74 — a mutated scalar may be captured by one closure; a second capture is refused.
+    /// Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
+    /// facts its closures' storage depends on are final now.  `finalize_capture_storage` runs
+    /// first because the refusal after it consumes `parent_d`'s lambda list.  A lambda body is
+    /// such a parent as a function body is (`@FR-L-CapWrite`, P17-D12).
+    pub(crate) fn closure_parent_end(&mut self, parent_d: u32) {
+        self.finalize_capture_storage(parent_d);
+        self.share_unchanged_value_captures(parent_d);
+        self.add_capture_owner_slots(parent_d);
+        self.box_nested_capture_attrs(parent_d);
+        self.reject_shared_mutable_scalar_captures(parent_d);
+        self.unrename_mixed_mid_return_locals(parent_d);
+    }
+
     pub(crate) fn reject_shared_mutable_scalar_captures(&mut self, parent_d: u32) {
         if !self.first_pass
             || parent_d == u32::MAX
