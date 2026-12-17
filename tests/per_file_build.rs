@@ -47,7 +47,10 @@ fn build(loft: &str, dir: &Path) -> Step {
     let named = |prefix: &str| -> Vec<String> {
         err.lines()
             .filter_map(|l| l.strip_prefix(prefix))
-            .flat_map(|l| l.split(' ').map(|f| f.replace('\\', "/").replace(&base, "")))
+            .flat_map(|l| {
+                l.split(' ')
+                    .map(|f| f.replace('\\', "/").replace(&base, ""))
+            })
             .collect()
     };
     Step {
