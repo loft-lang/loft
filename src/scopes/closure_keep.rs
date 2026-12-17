@@ -753,57 +753,18 @@ impl Scopes<'_> {
         let (handover, track) = self.closure_keep_handover(v, tmp, function, data);
         let mut post = handover;
         post.extend(link_pre);
-        let unless = Self::closure_keep_unless_shared(
+        post.push(Self::closure_keep_unless_shared(
             &closure,
             &holders,
             &records,
             Value::Insert(release),
             &Value::Null,
             data,
-        );
-        post.push(self.unless_a_slot_holds(&closure, unless, data));
+        ));
         post.extend(link_post);
         post.push(v_set(tmp, Value::Null));
         post.extend(track);
         Some((pre, post))
-    }
-
-    /// `@FR-L-CapKeep` — `release` unless a closure record that is there holds `closure` in a
-    /// captured fn-ref's slot.  A record that captured an alias of the rebound local (`pick =
-    /// fwd; g = fn(q) { pick(q) }; pick = fwd2; fwd = …`) holds the displaced closure there
-    /// and names it by no local, and its cascade is that closure's release.
-    /// `LOFT_NO_REBIND_SLOT_KEEP=1` releases it at the rebind as well.
-    fn unless_a_slot_holds(&self, closure: &Value, release: Value, data: &Data) -> Value {
-        if crate::env_once!(crate::keys::env_set("LOFT_NO_REBIND_SLOT_KEEP")) {
-            return release;
-        }
-        let held = self
-            .closure_keep
-            .captured_fn_slots
-            .iter()
-            .rev()
-            .map(|(big, off)| {
-                let slot = Value::Call(
-                    data.def_nr("OpGetDbRef"),
-                    vec![Value::Var(*big), off.clone()],
-                );
-                let names_it = v_if(
-                    Value::Call(data.def_nr("OpDistinctStore"), vec![closure.clone(), slot]),
-                    Value::Boolean(false),
-                    Value::Boolean(true),
-                );
-                let there = v_if(
-                    call("OpRefIsNull", *big, data),
-                    Value::Boolean(false),
-                    call("OpConvBoolFromRef", *big, data),
-                );
-                v_if(there, names_it, Value::Boolean(false))
-            })
-            .reduce(|acc, one| v_if(one, Value::Boolean(true), acc));
-        match held {
-            Some(held) => v_if(held, Value::Null, release),
-            None => release,
-        }
     }
 
     /// `@FR-L-CapOwn`, `@FR-F-Ret` — is the value `rhs` gives fn-ref `v` a closure the displaced
