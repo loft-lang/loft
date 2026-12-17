@@ -4747,11 +4747,12 @@ impl Parser {
             }
             other => other,
         };
+        let Value::CallRef(v, _) = tail.unspan() else {
+            return false;
+        };
         !crate::parser::vector_value_body_off()
-            && matches!(tail.unspan(), Value::CallRef(v, _)
-                if matches!(Self::fn_slot_type(self.vars.tp(*v)),
-                        Type::Function(_, ret, _, consts)
-                            if matches!(ret.base(), Type::Vector(..)) && !consts.ret_ref()))
+            && matches!(Self::fn_slot_type(self.vars.tp(*v)).base(), Type::Function(_, ret, _, consts)
+                if matches!(ret.base(), Type::Vector(..)) && !consts.ret_ref())
     }
 
     fn classify_vector_delivery(&self, ls: &[u16], l: &[Value], context: &str) -> Delivery {
