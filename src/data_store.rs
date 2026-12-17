@@ -341,6 +341,9 @@ pub(crate) const VAR_MADE: u32 = 82;
 /// `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the loft
 /// port's scope pass reads it.
 pub(crate) const VAR_JOIN_MOVED: u32 = 83;
+/// `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
+/// the loft port's link re-aim follows a `&` vector-field link by it (@C191).
+pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 84;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1850,6 +1853,10 @@ mod tests {
         assert_eq!(pos(ids.variable, "const_view"), VAR_CONST_VIEW);
         assert_eq!(pos(ids.variable, "made"), VAR_MADE);
         assert_eq!(pos(ids.variable, "join_moved"), VAR_JOIN_MOVED);
+        assert_eq!(
+            pos(ids.variable, "amp_container_link"),
+            VAR_AMP_CONTAINER_LINK
+        );
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

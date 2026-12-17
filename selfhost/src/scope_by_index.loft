@@ -1,0 +1,782 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// @PLN91 — @C193, @PLN236 C13 step 2 (`@FR-B-Ref-Reshape`, `@FR-B-Disturb`): an element handed to
+// a callee that GROWS its container follows its element: the call names the callee's BY-INDEX
+// form.
+//
+// `spawn(v[1], v)` with `fn spawn(e: &Rec, all: vector<Rec>) { all += [x]; e.n = 20 }` is a call
+// the refusal reads as a hazard: the growth may move every element of `v` while `e` names one.  A
+// growth changes no position, so the element stays at index 1.  The call becomes
+// `spawn@ix0_1(1, v)`: a copy of `spawn` that takes the INDEX where it took the element, binds the
+// link `e = &all[i]` on entry, and is otherwise the same body.  The link is then an in-frame link,
+// which @C191 binds again after each growth that leaves it naming its element
+// (`scope_link_reaim`).  Nothing is kept or tested at run time: the call site names one compiled
+// body (`@PLN239` P4's variant registry).
+//
+// The calls rewritten are exactly the ones the refusal reports as an element of a container the
+// callee grows or removes from (`scope_reshape_refusals::GrowthHazard`), and nothing else, so a
+// form is made only where a call is retargeted to it.  A form's own body is a frame like any
+// other: where the in-frame walk cannot follow the link across what the callee does, the form is
+// withdrawn after the re-aim and the call keeps its refusal (`withdraw_refused`).  An insert or a
+// removal by position in the form's own block, or in an arm under it, is followed there (C13
+// steps 1 and 5), so the call runs; a removal of the element itself leaves the form's link on a
+// kept copy (C14).
+//
+// Where the port differs from Rust:
+// - a call is named by its place in the refusal walk's pre-order of calls, where Rust keeps the
+//   node's address; the rewrite of one caller reads the numbers off the body it then rewrites;
+// - the image does not carry `returned_ref_param`; Rust sets it only on a synthesised dispatcher
+//   or stub, which this reads as parameter 0;
+// - "the callee is compiled already" is a callee of the standard library (`std_end`).
+
+use ir;
+use scope_fn;
+use ir_pass_tree;
+use own;
+use opt_vr_disturb;
+use scope_reshape_refusals;
+use scope_pure_reuse;
+use scope_view_walk;
+
+// The origin tag of a by-index form.
+const WHY = "a by-index form (@PLN236 C13 step 2)";
+
+// Placeholders in a projection template: the container's root, and the indices from here up.
+const ROOT = 65534;
+const HOLE = 65471;
+
+pub fn enabled() -> boolean {
+  env_variable("LOFT_NO_BY_INDEX") == null
+}
+
+fn report() -> boolean {
+  (env_variable("LOFT_BY_INDEX") ?? "") == "report"
+}
+
+// What a call hands its callee's by-index form: the element argument `elem`, the container
+// argument `container`, the projection from the container to the element with placeholders for
+// its root and indices, and the caller's index expressions.  `why` is "" for a shape, else the
+// reason the call takes no form.
+struct Shape {
+  why: text,
+  elem: integer,
+  container: integer,
+  template: ir::Node,
+  holes: vector<ir::Node>
+}
+
+// The original calls a caller had, in the order its body names the form.
+pub struct Kept {
+  pub caller: integer,
+  pub originals: vector<ir::Node>
+}
+
+// A form made, and the calls retargeted to it: each caller with the original call, in the order
+// its body names the form, so a withdrawal can put them back.
+pub struct Made {
+  pub form: integer,
+  pub callers: vector<Kept>
+}
+
+// A form's own link: the variable `var` of form `form`, bound by `bind` on entry.
+struct FormLink {
+  form: integer,
+  var: integer,
+  bind: ir::Node
+}
+
+// A call to retarget: its place in the walk's pre-order, the form and its arguments.
+struct To {
+  call: integer,
+  form: integer,
+  args: vector<ir::Node>
+}
+
+// A call kept for its form, as `retarget` replaced it.
+struct KeptCall {
+  form: integer,
+  node: ir::Node
+}
+
+struct Counter {
+  n: integer
+}
+
+struct SplitState {
+  ok: boolean,
+  holes: vector<ir::Node>
+}
+
+fn op_name(b: ir::Bundle, d: integer) -> text {
+  if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
+}
+
+// The last `Set(v, rhs)` in `n`'s pre-order, its value unspanned; `found` tells whether there was one.
+fn bound_in(n: ir::Node, v: integer, found: Counter) -> ir::Node {
+  r: ir::Node = ir::NdNull;
+  match n {
+    NdSet { var, inner } => if var == v {
+      found.n = 1;
+      r = scope_fn::unspan(inner);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    sub = Counter { n: 0 };
+    x = bound_in(c, v, sub);
+    if sub.n == 1 {
+      found.n = 1;
+      r = x;
+    }
+  }
+  r
+}
+
+// The value an argument hands on, past `OpCreateStack` and `OpVarRef`, and past the temp a lifting
+// preamble inside the argument binds (`&vector` parameters take their place so).
+fn handed(b: ir::Bundle, arg: ir::Node) -> ir::Node {
+  t = scope_fn::unspan(scope_view_walk::tail(arg));
+  match t {
+    NdCall { def_nr: d, args: a } => {
+      nm = op_name(b, d);
+      if (nm == "OpCreateStack" || nm == "OpVarRef") && len(a) > 0 {
+        t = scope_fn::unspan(scope_view_walk::tail(a[0]!));
+      }
+    },
+    _ => {}
+  }
+  match t {
+    NdVar { n: v } => {
+      found = Counter { n: 0 };
+      bnd = bound_in(arg, v, found);
+      if found.n == 1 {
+        return bnd;
+      }
+    },
+    _ => {}
+  }
+  t
+}
+
+// The element projection argument `arg` passes: the projection itself, the one the temp a lifting
+// preamble binds, or the one a form's own link was bound by (`links`: the caller's own).
+// `found.n` is 0 for none.
+fn passed_projection(b: ir::Bundle, arg: ir::Node, links: vector<FormLink>, found: Counter) -> ir::Node {
+  match scope_view_walk::arg_target(b, arg) {
+    NdVar { n: t } => {
+      sub = Counter { n: 0 };
+      x = bound_in(arg, t, sub);
+      if sub.n == 1 {
+        found.n = 1;
+        return x;
+      }
+      for l in links {
+        if l.var == t {
+          found.n = 1;
+          return l.bind;
+        }
+      }
+      found.n = 0;
+      return ir::NdNull;
+    },
+    _ => {}
+  }
+  found.n = 1;
+  handed(b, arg)
+}
+
+// `fit::same_place`: the two nodes name one place — a variable, a literal, or the same `OpGet…`
+// call over the same places.
+fn same_place(b: ir::Bundle, a: ir::Node, c: ir::Node) -> boolean {
+  match scope_fn::unspan(a) {
+    NdVar { n: x } => match scope_fn::unspan(c) { NdVar { n: y } => x == y, _ => false },
+    NdInt { n: x } => match scope_fn::unspan(c) { NdInt { n: y } => x == y, _ => false },
+    NdLong { n: x } => match scope_fn::unspan(c) { NdLong { n: y } => x == y, _ => false },
+    NdCall { def_nr: dx, args: ax } => match scope_fn::unspan(c) {
+      NdCall { def_nr: dy, args: ay } => {
+        if dx != dy || !op_name(b, dx).starts_with("OpGet") || len(ax) != len(ay) {
+          return false;
+        }
+        for p in ax {
+          if !same_place(b, p, ay[p#index]!) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+fn is_literal_int(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdInt => true,
+    NdLong => true,
+    _ => false
+  }
+}
+
+// `proj` split at `root`: the template with placeholders, the indices into `st.holes`.  Only an
+// element read (`OpGetVector`, `OpVectorRef` for a linked record) and a field read (`OpGetField`)
+// with literal operands step; anything else clears `st.ok`.
+fn split(b: ir::Bundle, proj: ir::Node, root: ir::Node, st: SplitState) -> ir::Node {
+  if same_place(b, proj, root) {
+    return ir::NdVar { n: ROOT };
+  }
+  match scope_fn::unspan(proj) {
+    NdCall { def_nr: d, args } => {
+      nm = op_name(b, d);
+      if nm == "OpGetVector" && len(args) == 3 {
+        base = split(b, args[0]!, root, st);
+        n = len(st.holes);
+        if !st.ok || n >= 60 {
+          st.ok = false;
+          return ir::NdNull;
+        }
+        st.holes += [args[2]!];
+        return ir::NdCall { def_nr: d, args: [base, args[1]!, ir::NdVar { n: HOLE + n }] };
+      }
+      // A LINKED record type (one a keyed collection holds) is stored in a vector as a pointer,
+      // and its element read is `OpVectorRef(v, i)`: the same projection.
+      if nm == "OpVectorRef" && len(args) == 2 {
+        base = split(b, args[0]!, root, st);
+        n = len(st.holes);
+        if !st.ok || n >= 60 {
+          st.ok = false;
+          return ir::NdNull;
+        }
+        st.holes += [args[1]!];
+        return ir::NdCall { def_nr: d, args: [base, ir::NdVar { n: HOLE + n }] };
+      }
+      if nm == "OpGetField" && len(args) > 0 {
+        for a in args {
+          if a#index > 0 && !is_literal_int(a) {
+            st.ok = false;
+            return ir::NdNull;
+          }
+        }
+        base = split(b, args[0]!, root, st);
+        if !st.ok {
+          return ir::NdNull;
+        }
+        return ir::NdCall { def_nr: d, args: [for a in args { if a#index == 0 { base } else { a } }] };
+      }
+    },
+    _ => {}
+  }
+  st.ok = false;
+  ir::NdNull
+}
+
+// A key for a template: two templates with the same key are the same projection.
+fn node_key(n: ir::Node) -> text {
+  match n {
+    NdSpan { inner } => node_key(inner),
+    NdVar { n: v } => "v{v}",
+    NdInt { n: i } => "i{i}",
+    NdLong { n: l } => "l{l}",
+    NdCall { def_nr: d, args } => {
+      r = "c{d}(";
+      for a in args {
+        if a#index > 0 {
+          r += ",";
+        }
+        r += node_key(a);
+      }
+      "{r})"
+    },
+    _ => "?"
+  }
+}
+
+// Does `n` bind variable `p` anywhere?
+fn sets_var(n: ir::Node, p: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == p { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if sets_var(c, p) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Definition::returned_ref_param`: the image does not carry it; Rust sets it only on a
+// synthesised dispatcher or stub of a `-> &T` answer, as parameter 0.
+fn returned_ref_param(d: ir::Definition) -> integer {
+  if d.returned_ref && d.synthetic != "" { 0 } else { -1 }
+}
+
+fn no_shape(why: text) -> Shape {
+  Shape { why: why, elem: 0, container: 0, template: ir::NdNull, holes: [] }
+}
+
+// Why the call `args` of `callee` takes no by-index form for element argument `elem` inside
+// container argument `container`, or its shape.
+fn shape_of(b: ir::Bundle, std_end: integer, callee: integer, args: vector<ir::Node>, elem: integer, container: integer, links: vector<FormLink>) -> Shape {
+  def = b.data.definitions[callee]!;
+  if def.def_type != 1 || !ir_pass_tree::has_body(def) {
+    return no_shape("not a function with a body");
+  }
+  if callee < std_end {
+    return no_shape("the callee is compiled already");
+  }
+  // The parameters up to the element and the container are the first variables, in order (a
+  // hidden buffer after them may be a local promoted anywhere).
+  params: vector<integer> = [for v in def.variables.variables if v.argument { v#index }];
+  upto = if elem > container { elem } else { container };
+  bad = len(params) != len(def.attributes) || len(params) <= upto;
+  if !bad {
+    for i in 0..upto + 1 {
+      if params[i]! != i {
+        bad = true;
+      }
+    }
+  }
+  if bad {
+    return no_shape("parameters are not the first variables");
+  }
+  p = elem;
+  ptp = scope_fn::tp(def.variables, p);
+  inner = match scope_fn::base(ptp) { TyRefVar { inner: i } => i, _ => scope_fn::base(ptp) };
+  is_record = match scope_fn::base(inner) {
+    TyReference { n: rd } => rd >= 0 && rd < len(b.data.definitions) && b.data.definitions[rd]!.def_type == 5,
+    _ => false
+  };
+  if !is_record {
+    return no_shape("the element parameter is no record");
+  }
+  if sets_var(def.code[0]!, p) {
+    return no_shape("the callee binds the element parameter again");
+  }
+  rrp = returned_ref_param(def);
+  if scope_fn::depend(def.returned[0] ?? ir::TyVoid).contains(p) || rrp == p {
+    return no_shape("the callee answers the element parameter");
+  }
+  found = Counter { n: 0 };
+  proj = passed_projection(b, args[elem]!, links, found);
+  if found.n == 0 {
+    return no_shape("no projection");
+  }
+  root = handed(b, args[container]!);
+  st = SplitState { ok: true, holes: [] };
+  template = split(b, proj, root, st);
+  if !st.ok {
+    if report() {
+      op = match scope_fn::unspan(proj) { NdCall { def_nr: d } => op_name(b, d), _ => "" };
+      eprintln("by-index\tprojection {op} {node_key(proj)}\tcontainer {node_key(root)}");
+    }
+    return no_shape("not a projection of the container");
+  }
+  if len(st.holes) == 0 {
+    return no_shape("no element read in the projection");
+  }
+  if len(st.holes) > 1 && rrp >= 0 {
+    return no_shape("the callee answers a parameter and the projection has several indices");
+  }
+  Shape { why: "", elem: elem, container: container, template: template, holes: st.holes }
+}
+
+// The template with its placeholders filled: the root by `root`, index `n` by `holes[n]`.
+fn fill(template: ir::Node, root: integer, holes: vector<integer>) -> ir::Node {
+  match template {
+    NdVar { n: v } => {
+      if v == ROOT {
+        return ir::NdVar { n: root };
+      }
+      if v >= HOLE && v < ROOT {
+        return ir::NdVar { n: holes[v - HOLE]! };
+      }
+      return template;
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(template);
+  if len(kids) == 0 {
+    return template;
+  }
+  ir_pass_tree::with_children(template, [for c in kids { fill(c, root, holes) }])
+}
+
+// `Function::rename_binding`: variable `v` is named `nm` from here on, its old name let go where
+// it named `v`, a name `nm` held before now naming `v`.
+fn rename_binding(f: ir::Function, v: integer, nm: text, made: boolean) {
+  old = f.variables[v]!.name;
+  kept: vector<ir::NameNr> = [];
+  for x in f.names {
+    if (x.name == old && x.nr == v) || x.name == nm {
+      continue;
+    }
+    kept += [ir::NameNr { name: x.name, nr: x.nr, made: x.made }];
+  }
+  kept += [ir::NameNr { name: nm, nr: v, made: made }];
+  f.names = kept;
+  f.variables[v].name = nm;
+  f.variables[v].made = made;
+}
+
+fn i32_type() -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }
+}
+
+// `Data::add_ir_twin`: a definition `of`'s twin under `name`, no `pub` API, no parent.
+fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
+  t = len(b.data.definitions);
+  b.data.definitions += [b.data.definitions[of]!];
+  b.data.definitions[t].name = name;
+  b.data.definitions[t].variables.name = name;
+  b.data.definitions[t].parent = 4294967295;
+  b.data.definitions[t].pub_visible = false;
+  b.data.definitions[t].synthetic = WHY;
+  t
+}
+
+// Build `callee`'s by-index form for `shape`, named `name`: answers the form, its link variable
+// and the bind that names it in `links`.
+fn build(b: ir::Bundle, callee: integer, shape: Shape, name: text, links: &vector<FormLink>) -> integer {
+  j = shape.elem;
+  form = add_ir_twin(b, callee, name);
+  extra = len(shape.holes) - 1;
+  for m in 0..extra {
+    _ = scope_pure_reuse::insert_param(b, form, j + 1 + m, i32_type());
+  }
+  p = j;
+  k = if shape.container > j { shape.container + extra } else { shape.container };
+  holes: vector<integer> = [for m in 0..len(shape.holes) { p + m }];
+  code = b.data.definitions[form]!.code[0]!;
+  scope = match code { NdBlock { block } => block[0]!.scope, _ => 0 };
+  vars = scope_fn::copy_function(b.data.definitions[form]!.variables);
+  orig = vars.variables[p]!.name;
+  el_tp = ir_pass_tree::with_deps(match scope_fn::base(scope_fn::tp(vars, p)) { TyRefVar { inner: i } => i, _ => scope_fn::base(scope_fn::tp(vars, p)) }, [k]);
+  el = ir_pass_tree::add_unique(vars, "ix", el_tp, scope);
+  vars.variables[el].uses = vars.variables[p]!.uses;
+  code = ir_pass_tree::renumber(code, p, el);
+  for xi in 0..len(vars.variables) {
+    vars.variables[xi].type_def = [for t in vars.variables[xi]!.type_def { ir_pass_tree::renumber_type(t, p, el) }];
+  }
+  index = "__ix_{orig}";
+  rename_binding(vars, p, index, true);
+  rename_binding(vars, el, orig, true);
+  vars.variables[p].type_def = [i32_type()];
+  vars.variables[el].amp_link = true;
+  b.data.definitions[form].variables = vars;
+  b.data.definitions[form].attributes[j].name = index;
+  b.data.definitions[form].attributes[j].name_made = true;
+  b.data.definitions[form].attributes[j].typedef = [i32_type()];
+  bind = fill(shape.template, k, holes);
+  code = match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [ir::NdSet { var: el, inner: bind }] + bl.operators)] }
+    },
+    _ => code
+  };
+  b.data.definitions[form].code = [code];
+  links += [FormLink { form: form, var: el, bind: bind }];
+  form
+}
+
+// The calls in `n`, its own included.
+fn calls_in(n: ir::Node) -> integer {
+  c = 0;
+  match n {
+    NdCall => { c = 1; },
+    NdCallRef => { c = 1; },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    c += calls_in(k);
+  }
+  c
+}
+
+// Retarget, in `n`, each call whose number is in `to` to its form, with its arguments; the
+// original call is kept in `kept`, in walk order.  The calls are numbered as the refusal walk
+// numbers them: pre-order, spans skipped.
+fn retarget(n: ir::Node, to: vector<To>, at: Counter, kept: &vector<KeptCall>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: retarget(inner, to, at, kept) }; },
+    _ => {}
+  }
+  is_call = match n { NdCall => true, NdCallRef => true, _ => false };
+  if is_call {
+    ix = at.n;
+    for t in to {
+      if t.call == ix {
+        at.n += calls_in(n);
+        kept += [KeptCall { form: t.form, node: n }];
+        return ir::NdCall { def_nr: t.form, args: t.args };
+      }
+    }
+    at.n += 1;
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { retarget(c, to, at, kept) }])
+}
+
+// Does the hazard call `node` in `caller`, with its hazards `hs`, take a by-index form?  The shape
+// (`why` "" when it does), with the call's arguments in `new_args` and its callee in `target`.
+fn decide(b: ir::Bundle, std_end: integer, caller: integer, node: ir::Node, hs: vector<scope_reshape_refusals::GrowthHazard>, links: vector<FormLink>, new_args: &vector<ir::Node>) -> Shape {
+  first = hs[0]!;
+  target = first.callee;
+  // A call through a function value reaches the form only where the value holds one named
+  // function with nothing captured: the form is then called by name.
+  through = false;
+  args: vector<ir::Node> = [];
+  match scope_fn::unspan(node) {
+    NdCall { args: a } => { args = a; },
+    NdCallRef { args: a } => {
+      args = a;
+      through = true;
+    },
+    _ => { return no_shape("no call"); }
+  }
+  tdef = b.data.definitions[target]!;
+  all_moves = true;
+  one = true;
+  for h in hs {
+    if !(h.grown || h.reshaped) {
+      all_moves = false;
+    }
+    if h.elem != first.elem || h.container != first.container || h.callee != target {
+      one = false;
+    }
+  }
+  shape = if through && (ir::def_label(tdef).starts_with("n___lambda_") || tdef.closure_record != 4294967295) {
+    no_shape("a function value holding a lambda")
+  } else if !all_moves {
+    no_shape("the callee does more than grow or remove")
+  } else if !one {
+    no_shape("more than one element or container")
+  } else {
+    shape_of(b, std_end, target, args, first.elem, first.container, [for l in links if l.form == caller { l }])
+  };
+  if report() {
+    eprintln("by-index\t{b.data.definitions[caller]!.name}\t{tdef.name}\t{if shape.why == "" { "taken" } else { shape.why }}");
+  }
+  if shape.why != "" {
+    return shape;
+  }
+  for a in args {
+    if a#index == shape.elem {
+      for h in shape.holes {
+        new_args += [h];
+      }
+    } else {
+      new_args += [a];
+    }
+  }
+  shape
+}
+
+// @PLN236 C13 step 2 — give each call that hands a callee an element of a container the callee
+// grows that callee's by-index form, closed under the calls the forms make.  Runs on the front
+// end's bodies before the re-aim (@C191) and the refusal read them.
+pub fn rewrite_program(b: ir::Bundle, std_end: integer) -> vector<Made> {
+  made: vector<Made> = [];
+  if !enabled() {
+    return made;
+  }
+  queue: vector<integer> = [];
+  for d in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def) {
+      queue += [d];
+    }
+  }
+  dmap = opt_vr_disturb::params_map(b);
+  ops = own::ops_of(b);
+  built_key: vector<text> = [];
+  built_form: vector<integer> = [];
+  count_callee: vector<integer> = [];
+  count_n: vector<integer> = [];
+  links: vector<FormLink> = [];
+  at = 0;
+  #ends "at advances one per round; a form enters the queue once, when it is built, and a form is built once per callee, element, container and template"
+  while at < len(queue) {
+    caller = queue[at]!;
+    at += 1;
+    hazards: vector<scope_reshape_refusals::GrowthHazard> = [];
+    _ = scope_reshape_refusals::def_reshape_hazards(b, caller, dmap, ops, true, hazards);
+    if len(hazards) == 0 {
+      continue;
+    }
+    // The calls, decided on the body as it stands, in walk order.
+    nodes = call_nodes(b.data.definitions[caller]!.code[0]!);
+    to: vector<To> = [];
+    for c in hazard_calls(hazards) {
+      if c >= len(nodes) {
+        continue;
+      }
+      hs: vector<scope_reshape_refusals::GrowthHazard> = [for h in hazards if h.call == c { h }];
+      new_args: vector<ir::Node> = [];
+      shape = decide(b, std_end, caller, nodes[c]!, hs, links, new_args);
+      if shape.why != "" {
+        continue;
+      }
+      target = hs[0]!.callee;
+      key = "{target}/{shape.elem}/{shape.container}/{node_key(shape.template)}";
+      form = -1;
+      for k in built_key {
+        if k == key {
+          form = built_form[k#index]!;
+        }
+      }
+      if form < 0 {
+        n = 1;
+        found = false;
+        for cc in count_callee {
+          if cc == target {
+            count_n[cc#index] = count_n[cc#index]! + 1;
+            n = count_n[cc#index]!;
+            found = true;
+          }
+        }
+        if !found {
+          count_callee += [target];
+          count_n += [1];
+        }
+        name = "{b.data.definitions[target]!.name}@ix{shape.elem}_{n}";
+        form = build(b, target, shape, name, links);
+        built_key += [key];
+        built_form += [form];
+        queue += [form];
+        made += [Made { form: form, callers: [] }];
+      }
+      to += [To { call: c, form: form, args: new_args }];
+    }
+    if len(to) == 0 {
+      continue;
+    }
+    kept: vector<KeptCall> = [];
+    nc = retarget(b.data.definitions[caller]!.code[0]!, to, Counter { n: 0 }, kept);
+    b.data.definitions[caller].code = [nc];
+    for mi in 0..len(made) {
+      mf = made[mi]!.form;
+      originals: vector<ir::Node> = [for k in kept if k.form == mf { k.node }];
+      if len(originals) > 0 {
+        made[mi].callers += [Kept { caller: caller, originals: originals }];
+      }
+    }
+  }
+  made
+}
+
+// The calls `hazards` name, each once, in walk order.
+fn hazard_calls(hazards: vector<scope_reshape_refusals::GrowthHazard>) -> vector<integer> {
+  calls: vector<integer> = [];
+  for h in hazards {
+    if !calls.contains(h.call) {
+      calls += [h.call];
+    }
+  }
+  for i in 1..len(calls) {
+    j = i;
+    #decreases j
+    while j > 0 && calls[j]! < calls[j - 1]! {
+      tmp = calls[j]!;
+      calls[j] = calls[j - 1]!;
+      calls[j - 1] = tmp;
+      j -= 1;
+    }
+  }
+  calls
+}
+
+// The calls in `n`, unspanned, in the refusal walk's pre-order: the node a call number names.
+fn call_nodes(n: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  collect_calls(n, out);
+  out
+}
+
+fn collect_calls(n: ir::Node, out: &vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall => { out += [u]; },
+    NdCallRef => { out += [u]; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    collect_calls(c, out);
+  }
+}
+
+// After the re-aim: a form whose own body the refusal still reads a hazard in is withdrawn — its
+// calls get their original arguments and callee back, and refuse as before — and its body goes,
+// since nothing calls it.  A call put back inside another form can leave that form refused in
+// turn, so the check repeats until nothing changes.
+pub fn withdraw_refused(b: ir::Bundle, made: vector<Made>) {
+  if len(made) == 0 {
+    return;
+  }
+  gone: vector<boolean> = [for _m in made { false }];
+  more = true;
+  #ends "each round withdraws at least one form not yet gone or stops, and there are finitely many"
+  while more {
+    dmap = opt_vr_disturb::params_map(b);
+    ops = own::ops_of(b);
+    refused: vector<integer> = [];
+    for m in made {
+      i = m#index;
+      if gone[i]! {
+        continue;
+      }
+      none: vector<scope_reshape_refusals::GrowthHazard> = [];
+      if len(scope_reshape_refusals::def_reshape_hazards(b, m.form, dmap, ops, false, none)) > 0 {
+        refused += [i];
+      }
+    }
+    if len(refused) == 0 {
+      more = false;
+      continue;
+    }
+    for i in refused {
+      gone[i] = true;
+      m = made[i]!;
+      if report() {
+        eprintln("by-index\t{b.data.definitions[m.form]!.name}\twithdrawn");
+      }
+      for c in m.callers {
+        at = Counter { n: 0 };
+        nc = restore(b.data.definitions[c.caller]!.code[0]!, m.form, c.originals, at);
+        b.data.definitions[c.caller].code = [nc];
+      }
+      b.data.definitions[m.form].code = [ir::NdNull];
+    }
+  }
+}
+
+fn restore(n: ir::Node, form: integer, left: vector<ir::Node>, at: Counter) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: restore(inner, form, left, at) }; },
+    NdCall { def_nr: f } => if f == form && at.n < len(left) {
+      o = left[at.n]!;
+      at.n += 1;
+      return o;
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { restore(c, form, left, at) }])
+}
+
+// The by-index forms, the re-aim (@C191) and the withdrawal of a form the re-aim could not make
+// follow its link, in Rust's order (`Parser::check_reshape_under_reference`).
+pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
+  forms = rewrite_program(b, std_end);
+  scope_view_walk::rewrite_link_reaims(b, std_end);
+  withdraw_refused(b, forms);
+}

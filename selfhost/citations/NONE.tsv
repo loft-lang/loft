@@ -219,7 +219,6 @@ src/resolution_scope.rs	not ported
 src/rewrite_census.rs	host
 src/rpc.rs	host
 src/runtime_error.rs	runtime
-src/scopes/by_index.rs	not ported
 src/scopes/leak_check.rs	not ported
 src/scopes/placed_facts.rs	not ported
 src/scopes/text_return_check.rs	not ported
