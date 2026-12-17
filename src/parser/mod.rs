@@ -1862,6 +1862,11 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#1874 — a lambda's OWN closure record, kept when
+    /// [`Parser::unite_field_closure_records`] points it at a union record shared with the other
+    /// lambdas of one fn field: the names the lambda itself captures, where the union holds
+    /// every lambda's.  Absent for a lambda never united.
+    pub(crate) own_closure_record: std::collections::HashMap<u32, u32>,
     /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
     /// FRAME: the body that builds its closure record), recorded on pass 1.
     pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
@@ -2941,6 +2946,7 @@ impl Parser {
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
+            own_closure_record: std::collections::HashMap::new(),
             lambda_frames: std::collections::HashMap::new(),
             union_slot_frames: std::collections::HashMap::new(),
             value_capture_writes: std::collections::HashMap::new(),

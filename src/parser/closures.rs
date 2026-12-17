@@ -1034,7 +1034,10 @@ impl Parser {
             u
         };
         self.merge_closure_attrs(union, rb, b);
-        for l in [a, b] {
+        for (l, own) in [(a, ra), (b, rb)] {
+            if own != union {
+                self.own_closure_record.entry(l).or_insert(own);
+            }
             self.data.definitions[l as usize].closure_record = union;
         }
     }
