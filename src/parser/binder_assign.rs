@@ -55,6 +55,14 @@ impl Parser {
         }
     }
 
+    /// Is this assignment to the parameter `v` the filling of a default: its value is
+    /// `v ?? …`, or a test proved `v` null where it stands?  Asked with the lexer just past
+    /// the `=`.
+    fn fills_a_default(&mut self, v: u16) -> bool {
+        let name = self.vars.written_name(v).to_string();
+        self.lexer.peek_coalesce_of(&name) || self.narrowed_null.contains(&v)
+    }
+
     fn refuse_param_assign(&mut self, v: u16, pos: &Position) {
         // A written text parameter arrives as its shadow; the message names the parameter.
         let v = self.vp_declared(v);
@@ -68,6 +76,18 @@ impl Parser {
                 Level::Error,
                 "`{name}` is a `const` parameter and is not assigned: give the new value a name \
                  of its own (`next = …`)"
+            );
+        } else if self.fills_a_default(v) {
+            // `@FR-F-ParamNoAssign` — `x = x ?? 0`, and an assignment where a test proved `x`
+            // null, fill a default: `x: &τ?` would write it into the caller's variable and
+            // refuse `f(null)`, the call the default is for.  The one cure, in the idiom's own
+            // spelling.
+            crate::diagnostic_at!(
+                self.lexer,
+                pos,
+                Level::Error,
+                "`{name}` is a parameter and is not assigned: give the value with its default a \
+                 name of its own (`next = {name} ?? …`)"
             );
         } else if self.is_lambda_context() {
             // A lambda's parameter is typed by the call it is handed to, which takes no `&`.

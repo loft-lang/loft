@@ -188,7 +188,10 @@ and `|p| { … }`), whichever body declares it.
   (F-ParamNoAssign) a parameter that is not `&` — plain or `const`, of every type — is never
                    the target of `=` in its body: the program gives the new value a name of its
                    own (`next = …`), or declares the parameter `&T` to replace the caller's value
-                   (F-ParamRef).  A tuple member (`(p, q) = …`) is a target too.  `⊕=` and a write
+                   (F-ParamRef) — except where the write fills a default (`x = x ?? 0`, or `x`
+                   written where a test proved it null): `&` would write the default into the
+                   caller's variable and refuse `f(null)`, so the new name is the one cure
+                   (`next = x ?? …`).  A tuple member (`(p, q) = …`) is a target too.  `⊕=` and a write
                    to a part stay (F-ParamHeap, F-ParamGrow, operators.md Op-Compound): the
                    distinction is mutate-through (visible) vs replace, and replace is the one
                    thing `&` adds.

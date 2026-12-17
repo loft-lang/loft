@@ -2247,6 +2247,10 @@ pub struct Parser {
     /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
     /// push/truncate/invalidate discipline as `narrowed_non_null`.
     pub(crate) divisor_nonzero: Vec<u16>,
+    /// `@FR-N-Guard` — the names a single-name test proved NULL on the side being parsed
+    /// (`if x == null { … }`), with the same push/truncate/put-out discipline as
+    /// `narrowed_non_null`.  Read only to word a refusal: an assignment there fills a default.
+    pub(crate) narrowed_null: Vec<u16>,
     /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
     /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
     /// and `s.field` are checked directly when every proven discriminant supports them.
@@ -3036,6 +3040,7 @@ impl Parser {
             const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),
             divisor_nonzero: Vec::new(),
+            narrowed_null: Vec::new(),
             variant_proven: Vec::new(),
             math_sign_proven: Vec::new(),
             text_payload_views: std::collections::HashMap::new(),
