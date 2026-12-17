@@ -3053,8 +3053,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       kdb = el_schema::keyed_type(e, el_types::without_deps(kbase));
       klist += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: v }]), el::cl(e, "OpDatabase", [ir::NdVar { n: v }, ir::NdInt { n: kdb }]), ir::NdNull)];
     }
-    klist += kops!;
-    return ex(ir::NdInsert { items: klist }, ir::TyVoid);
+    return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, klist, kops!) }, ir::TyVoid);
   }
   if e.p.nodes[rhs!] is SVecLit {
     ve_hint = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: vei } => if is_nullable_wrapper(e, vei) { vei } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
@@ -4472,7 +4471,7 @@ fn assign_amp_keyed_lit(e: el::El, vars: el_vars::Vars, v: integer, kcur: ir::Ty
   if kcur is TyOptional {
     head += [el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
   }
-  ex(ir::NdInsert { items: head + kops! }, ir::TyVoid)
+  ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, head, kops!) }, ir::TyVoid)
 }
 
 // The first-pass read of a record literal of `d` written through link `v`: its fields read with

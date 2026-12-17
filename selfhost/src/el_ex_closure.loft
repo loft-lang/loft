@@ -1158,7 +1158,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
       if kops == null {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return ex(ir::NdInsert { items: [clear] + kops! }, ir::TyVoid);
+      return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, [clear], kops!) }, ir::TyVoid);
     }
     x = el_ex_assign::expression(e, vars, rhs);
     kbit = if (el_ir::unspan(x.code) is NdCall) && el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 };

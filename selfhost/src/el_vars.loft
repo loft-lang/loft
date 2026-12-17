@@ -362,6 +362,10 @@ pub struct Vars {
   // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
   // local made — the names `same_place_names` joins.
   pub link_edges: vector<LinkEdge> = [],
+  // `Parser::build_snapshot_len` at a keyed destination (`keyed_stage_end`, `@FR-E-Asgn`): how
+  // many leading ops of the last `keyed_items` list are the staged reads of the destination,
+  // which the `=` clear goes after.
+  pub keyed_stage_len: integer = 0,
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
   pub present_exprs: vector<ir::Node>,
