@@ -1205,7 +1205,7 @@ fn shift_attr_deps(t: ir::TypeT, at: integer) -> ir::TypeT {
 
 // Insert a parameter of type `tp` at attribute `at` of `def_nr`, renumbering the variables, the
 // body and the deps after it.
-fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
+pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
   code = b.data.definitions[def_nr]!.code[0] ?? ir::NdNull;
   returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
   has_body_result = false;
