@@ -299,6 +299,11 @@ impl Parser {
                 && !scalar_place
                 && !callref_place
                 && !Self::is_addressable(&actual_code, &self.data)
+                // A closure's capture is the variable it names (`@FR-L-CapHeap`), read whole out
+                // of the record: a place, as the variable is outside the closure (P17-G6).  A
+                // NULLABLE pointee is refused below, with its reason.
+                && !(self.reads_a_capture_whole(&actual_code)
+                    && !matches!(inner.as_ref(), Type::Optional(_)))
                 && !Self::stored_tuple_dest(&actual_code)
                     .is_some_and(|d| d.is_place_read(&self.data))
                 // @PLN219 — an out-of-line field is a place a slot parameter links.
@@ -321,6 +326,22 @@ impl Parser {
                 if self.first_pass {
                 } else if tuple_param {
                     self.refuse_tuple_value_link();
+                } else if self.reads_a_capture_whole(&actual_code) {
+                    // `@FR-L-CapHeap`, @C185 — a whole write into a nullable place gives it a
+                    // fresh record, which would land in the closure's slot and not in the
+                    // variable outside: the closure shares the record the variable held at the
+                    // build, and there was none.
+                    let callee = self.data.def(d_nr).original_name();
+                    let param = self.data.attr_name(d_nr, nr);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a captured variable cannot be passed to the nullable `&` parameter \
+                         `{param}` of `{callee}` inside its closure — `{callee}` may give it a \
+                         new record, which the variable outside the closure would not hold; \
+                         pass it outside the closure, or give it a record before the closure \
+                         is built"
+                    );
                 } else {
                     diagnostic!(
                         self.lexer,

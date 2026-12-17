@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapWrite) through a `&` argument: a captured scalar and text handed to a `&` inside the closure (P17-G7).
+// EXPECT: 6 7 7 | 3 hi!
+fn incr(n: &integer) { n += 1 }
+fn addt(t: &text) { t += "!" }
+fn main() {
+  n = 5; k = fn() -> integer { incr(n); n }; d = k(); e = k();
+  t = "hi"; h = fn() -> integer { addt(t); len(t) }; c = h();
+  println("{d} {e} {n} | {c} {t}");
+}
