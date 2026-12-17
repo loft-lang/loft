@@ -1483,7 +1483,23 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
 // pattern capture are never the target of `=` (@C194; `@FR-F-ParamNoAssign`,
 // `@FR-I-LoopNoAssign`, `@FR-P-CapNoAssign`, @PLN236 VP-R1); each message names the cures: a name of its own, for a parameter `&`, for a
 // loop variable over a collection the write that replaces the element.
-pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target: integer) {
+// port: parser/binder_assign.rs fills_a_default — this assignment to the parameter fills a
+// default: its value is `name ?? …` (the lexer's `peek_coalesce_of`: the value's first two
+// tokens are the name and `??`), or a test proved the parameter null where it stands.
+fn fills_a_default(e: el::El, vars: el_vars::Vars, rhs: integer?, name: text, v: integer, named: integer) -> boolean {
+  (rhs != null && starts_coalesce_of(e, rhs!, name)) || vars.absent.contains(v) || vars.absent.contains(named)
+}
+
+// Do the tokens of node `n` begin with `name ??`: the left spine of its operators reaches a `??`
+// whose left operand is the bare name.
+fn starts_coalesce_of(e: el::El, n: integer, name: text) -> boolean {
+  match e.p.nodes[n] {
+    SBin { op, l } => if op == "??" && (match e.p.nodes[l] { SName { name: ln, member: lm } => ln == name && lm == "", _ => false }) { true } else { starts_coalesce_of(e, l, name) },
+    _ => false
+  }
+}
+
+pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target: integer, rhs: integer? = null) {
   if e.first_pass {
     return;
   }
@@ -1512,6 +1528,11 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
     return;
   } else if vars.vars[v].value_const {
     el::diag_error(e, at, "`{shown}` is a `const` parameter and is not assigned: give the new value a name of its own (`next = …`)");
+  } else if fills_a_default(e, vars, rhs, name, v, named) {
+    // `@FR-F-ParamNoAssign` — `x = x ?? 0`, and an assignment where a test proved `x` null, fill
+    // a default: `x: &τ?` would write it into the caller's variable and refuse `f(null)`, the
+    // call the default is for.  The one cure, in the idiom's own spelling.
+    el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the value with its default a name of its own (`next = {shown} ?? …`)");
   } else if starts_with(el::def(e, e.context).name, "n___lambda") {
     // A lambda's parameter is typed by the call it is handed to, which takes no `&`.
     el::diag_error(e, at, "`{shown}` is a parameter and is not assigned: give the new value a name of its own (`next = …`)");
@@ -1618,11 +1639,38 @@ pub fn loop_element_place(name: text, spelling: text, walked: ir::TypeT) -> text
   "{spelling}[{keys.join(", ")}]"
 }
 
+// `Function::record_amp_link` at the `&` bind lowering (`parse_assign`'s link sources): a local
+// bound `OpCreateStack(t)` (a stack local or a tuple member of `t`) or `OpVarRef(t)` (a link
+// copied) names the place `t` names.
+fn record_link_bind(e: el::El, vars: el_vars::Vars, op: text, target: integer, r: Ex) {
+  if op != "=" {
+    return;
+  }
+  lv = match e.p.nodes[target] { SName { name: ln, member: lm } => if lm == "" { el_vars::var(vars, ln) } else { -1 }, _ => -1 };
+  if lv < 0 {
+    return;
+  }
+  b = bound_rhs(r.code, lv);
+  if b == null {
+    return;
+  }
+  match el_ir::unspan(b!) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpCreateStack" || nm == "OpVarRef") && len(args) == 1 {
+        t = match el_ir::unspan(args[0]!) { NdVar { n } => n, NdTupleGet { var } => if nm == "OpCreateStack" { var } else { -1 }, _ => -1 };
+        el_vars::record_amp_link(vars, lv, t);
+      }
+    },
+    _ => {}
+  }
+}
+
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   // @PLN236 value-or-place census: `=` / `⊕=` on a binder, a `&` parameter re-pointed.
   el_vp_census::assignment(e, vars, at, op, target, rhs);
   if op == "=" {
-    refuse_binder_assign(e, vars, at, target);
+    refuse_binder_assign(e, vars, at, target, rhs);
   }
   // (`bind_foreign_value`'s `first_bind`: the bind that declares the local.  Only locals are
   // looked up, so a name at a binding position mints a local whatever function carries that
@@ -1645,6 +1693,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   tmark = el_ex_bind::target_mention_open(e, vars, op, target);
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
   el_ex_bind::target_mention_close(vars, tmark, r);
+  record_link_bind(e, vars, op, target, r);
   vars.wide_lit_ok = prev_asg_wlo;
   // `@FR-N-Guard` — the proof ends at a write to the name.  The value above was read WITH the
   // narrowing (so `if a != null { a = a + 1 }` reads `a` present), but any read after this
