@@ -178,6 +178,7 @@ pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Op
 /// children the same answer, so a yield none of whose enclosing blocks is `scope` is found.
 fn every_yield_inside(code: &crate::data::Value, scope: u16, inside: bool) -> bool {
     use crate::data::Value;
+    let code = code.unspan();
     match code {
         Value::Yield(_) if !inside => false,
         Value::Block(bl) | Value::Loop(bl) => {
