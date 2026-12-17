@@ -2893,7 +2893,7 @@ fn place_demote(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: integer, va
   el_vars::set_skip_free(vars, fresh, "place_demote");
   k = ir::NdInt { n: kt };
   present_ops: vector<ir::Node> = if env_variable("LOFT_NO_DIRECT_DEMOTE") == null {
-    [el::cl(e, "OpDemoteRec", [ir::NdVar { n: r }, ir::NdInt { n: g_off }, k, ir::NdInt { n: 65535 }, ir::NdInt { n: 65535 }])]
+    [el::cl(e, "OpDemoteRec", [ir::NdVar { n: r }, ir::NdInt { n: g_off }, k])]
   } else {
     [
       el_ir::v_set(placed, el::cl(e, "OpPlaceRecord", [ir::NdVar { n: r }, k])),
