@@ -706,18 +706,19 @@ impl Parser {
             }
         }
         let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        // An integer argument of an `integer` parameter is a number, never a function: a
+        // function value's parameter has a function type.  `x!` hands its line to `n_panic`, and
+        // a line that equals a function's number would otherwise mark that function taken as a
+        // value (`@FR-R-WalkPlain`).  One set for the whole pass, cleared per caller, so it
+        // allocates only as it grows.
+        let mut numbers: std::collections::HashSet<*const Value> = std::collections::HashSet::new();
         for caller in 0..self.data.definitions() {
             if !is_user_fn(caller) {
                 continue;
             }
             crate::data::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
-            // An integer argument of an `integer` parameter is a number, never a function: a
-            // function value's parameter has a function type.  `x!` hands its line to
-            // `n_panic`, and a line that equals a function's number would otherwise mark that
-            // function taken as a value (`@FR-R-WalkPlain`).
-            let mut numbers: std::collections::HashSet<*const Value> =
-                std::collections::HashSet::new();
+            numbers.clear();
             def.code.walk(&mut |n| {
                 if let Value::Call(d, args) = n {
                     called.insert(*d);
