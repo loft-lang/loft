@@ -22,12 +22,13 @@ use el_ex_object::(CLEAR_KEYED_VIEW);
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
-// element is the standard library's `sort<T: Ordered>` to sort, through its body.
+// element is the standard library's `sort<T: Ordered>` to sort, through its body.  The vector
+// may be reached through a link (`&vector<T>`, `vec.peel_link()`, `@FR-B-Ref-Uniform`).
 pub fn sorts_itself(types: vector<ir::TypeT>) -> boolean {
   if len(types) != 1 {
     return false;
   }
-  match el_types::base(types[0] ?? ir::TyVoid) {
+  match el_types::peel_link(types[0] ?? ir::TyVoid) {
     TyVector { inner } => inner is TyInteger || inner is TyFloat || inner is TySingle || inner is TyText,
     _ => false
   }
@@ -61,7 +62,7 @@ pub fn sort_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>) ->
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  inner = match el_types::base(types[0] ?? ir::TyVoid) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
+  inner = match el_types::peel_link(types[0] ?? ir::TyVoid) { TyVector { inner: vi } => vi, _ => ir::TyUnknown { n: 0 } };
   et = el_schema::content_type(e, inner);
   if et < 0 {
     el::refuse(e, "a `sort` of a vector of this element type: {type_kind(inner)}");

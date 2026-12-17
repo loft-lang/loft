@@ -1492,6 +1492,12 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
     // at the field's position plus its own.
     TyTuple { elems } => {
       td = el_types::tuple_def_of(e, elems);
+      // (A member the first pass cannot type yet — `pair: (Pt, integer)` with `Pt` declared
+      // below — has no record until the stubs resolve: `get_tuple_field` reads on, and the second
+      // pass reads the field, `@FR-F-Order`.)
+      if td < 0 && e.first_pass && el_types::any_unresolved(elems) {
+        return ir::NdNull;
+      }
       if td < 0 {
         el::refuse(e, "a field read of a tuple with no record");
         return null;
@@ -3823,6 +3829,11 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
 // `vector<__tuple<…>>` under the row's own name, at the same place.
 pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, at_close: boolean = false) -> VecRows? {
   elems = match t { TyTuple { elems: es } => es, _ => [] };
+  // (A member the first pass cannot type yet — a struct declared below — names no row: Rust's
+  // `parse_vector` makes its `vector_db` on the second pass only, `@FR-F-Order`.)
+  if e.first_pass && el_types::any_unresolved(elems) {
+    return null;
+  }
   sp = el_types::tuple_spelling_e(e, elems, ", ");
   tok = match e.p.nodes[lit] { SVecLit { at } => at, SComprehension { at } => at, _ => 0 };
   // `vector_def`'s position: the `]`, or — for a declared element or an empty `[]` — the token
@@ -3866,6 +3877,11 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
     }
   }
   md = el_schema::wrapper_def_of(e, t, nm);
+  // `vector_wrapper_known_type`: a wrapper first minted on the second pass — its tuple's member
+  // declared below the literal — is laid out here, its tuple record with it (`@FR-F-Order`).
+  if !e.first_pass && md >= 0 && td >= 0 && !el_types::is_open_instance(e, td) && el::def(e, md).known_type == el_schema::NO_TYPE {
+    el_schema::lay_out_late(e, md);
+  }
   tk = el::def(e, td).known_type;
   if !e.first_pass && md >= 0 && el_types::is_open_instance(e, td) {
     return VecRows { main_def: md, main_known: el_schema::NO_TYPE, vec_known: el_schema::NO_TYPE };

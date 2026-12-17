@@ -253,6 +253,15 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
+  // `parse_assign_op_inner` (`@FR-C-Var`, loft#2441): a field the variants lay out at different
+  // offsets is read through the tag-switching getter; a write has no such route, so it is refused
+  // rather than landing in another field's bytes.  (The value is not elaborated: one mistake, one error.)
+  if match el_ir::unspan(p.code) { NdBlock { block: vfb } => vfb[0].name == "variant field", _ => false } {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "this field sits at a different offset in each variant that declares it, so a write through the enum cannot name one place — declare it FIRST in every variant, so they lay it out at one offset, and the write is a plain field write");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   // `@FR-E-Asgn-Discharge` (`keyed_receiver_discharge`): `(h ?? d)[k] = v` writes into the
   // coalesce's throwaway default.
   if match e.p.nodes[target] { SIndex { e: kre } => kre != null && el_diag::is_coal_bin(e.p, kre!), _ => false } && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
@@ -1288,6 +1297,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       dsp = match dsp { NdCall { args: dfa } => el_ir::unspan(dfa[0] ?? ir::NdNull), _ => dsp };
     }
     if (calls(e, dsp, "OpGetVector") || calls(e, dsp, "OpVectorRef")) && match dsp { NdCall { args: dsa } => !(place_type(e, vars, dsa[0] ?? ir::NdNull) is TyOptional), _ => false } {
+      pt = el_types::base(pt);
+    }
+    // …and so is a present value of the enum (or one of its variants) into a nullable FIELD
+    // (`h.n = mkc(2)`, `h.s = ci`): `copy_ref` at `f_type.base()`, the copy overwriting the record
+    // the field's bytes hold, its absent tag 0 included (`@FR-C-Var`, `@FR-B-Ref-Write`).
+    nf_sed = el_types::struct_enum_def(el_types::base(pt));
+    nf_field = calls(e, el_ir::unspan(p.code), "OpGetField") && match el_ir::unspan(p.code) { NdCall { args: nfa } => len(nfa) == 3 && !calls(e, el_ir::unspan(nfa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(nfa[0]!), "OpVectorRef"), _ => false };
+    if nf_field && !(x.tp is TyNull) && (el_types::struct_enum_def(el_types::base(x.tp)) == nf_sed || match el_types::base(x.tp) { TyReference { n: nfv } => nfv >= 0 && el::def(e, nfv).def_type == el::DT_ENUM_VALUE && el::def(e, nfv).parent == nf_sed, _ => false }) {
       pt = el_types::base(pt);
     }
   }

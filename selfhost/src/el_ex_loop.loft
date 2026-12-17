@@ -410,12 +410,19 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   } else if elem is TyTuple {
     // P189b: a tuple element lives as inline bytes of the vector's record, so the loop
     // variable is a reference to its `__tuple<…>` record, as a destructured one is.
-    td = el_types::tuple_def_of(e, match elem { TyTuple { elems } => elems, _ => [] });
-    if td < 0 {
+    tes = match elem { TyTuple { elems } => elems, _ => [] };
+    td = el_types::tuple_def_of(e, tes);
+    // (A member the first pass cannot type yet — a struct declared below — has no record: the
+    // loop variable is the tuple itself, `(unknown, integer)`, as Rust's first pass types it,
+    // `@FR-F-Order`.)
+    if td < 0 && e.first_pass && el_types::any_unresolved(tes) {
+      var_tp = elem;
+    } else if td < 0 {
       el::refuse(e, "a `for` over a vector of tuples with no tuple record");
       return ex(ir::NdNull, ir::TyVoid);
+    } else {
+      var_tp = ir::TyReference { n: td, dep: [vec] };
     }
-    var_tp = ir::TyReference { n: td, dep: [vec] };
   }
   if par != null {
     return el_par::par_for(e, vars, el_par::Walk { src_id: src_id, id: id, x: x, vec: vec, elem: elem, var_tp: var_tp, loop_nr: loop_nr, binds: if destructure { binds } else { [] }, members: members }, par!, body!);

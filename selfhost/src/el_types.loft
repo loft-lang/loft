@@ -2464,7 +2464,11 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     have = el::def_nr(e, name);
   }
   if have >= 0 {
-    if !e.first_pass && !is_open_instance(e, have) {
+    // (`Data::instance_def` answers an instance it is still filling — named again by its own
+    // field, `left: reference<Tree<T>>` closed in `Tree<integer>` — as it stands, and lays
+    // nothing out: laid out here, its variants were registered before their fields were
+    // copied (`@FR-F-Order`).  The layout comes once every field is in, below.)
+    if !e.first_pass && !is_open_instance(e, have) && !e.instances_minting.contains(have) {
       el_schema::lay_out_late(e, have);
       el_schema::lay_out_late_enum(e, have);
     }
@@ -2486,8 +2490,10 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   for p in params {
     bindings += [TypeBinding { holder: p, bound: plain[p#index]! }];
   }
+  e.instances_minting += [d];
   if enum_mixed >= 0 {
     fill_enum_instance(e, template, d, bindings);
+    e.instances_minting = [for im in e.instances_minting if im != d { im }];
     if !e.first_pass && !is_open_instance(e, d) {
       el_schema::lay_out_late_enum(e, d);
     }
@@ -2502,6 +2508,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     }
     fi += 1;
   }
+  e.instances_minting = [for im in e.instances_minting if im != d { im }];
   if !e.first_pass && !is_open_instance(e, d) {
     el_schema::lay_out_late(e, d);
   }

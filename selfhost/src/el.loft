@@ -625,6 +625,9 @@ pub struct El {
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
   pub refused_type_templates: vector<integer> = [],
+  // The type instances `el_types::instance_def` is still filling: `Data::instance_def`
+  // answers one of them, named again by its own field, as it stands and lays nothing out.
+  pub instances_minting: vector<integer> = [],
   pub ambiguous_imports: vector<AmbigImport> = [],
   pub skip_next_vis: boolean = false,
   pub dollar_record: integer = -1,

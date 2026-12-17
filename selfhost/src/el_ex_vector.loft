@@ -2848,7 +2848,10 @@ pub fn concat_operand(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, ac
     TyInteger { spec } => if spec.min == -2147483647 && spec.max == 2147483647 && spec.forced_size == 0 {
       el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [x.code])])
     } else {
-      ir::NdNull
+      // (Any other width is `coalesce_not_null`'s last arm: the value converted to a boolean,
+      // `convert_admitting`, negated — a `u8`'s `OpConvBoolFromInt` too.)
+      nb = el_convert::convert_admitting(e, vars, x.code, dispatch_tp, ir::TyBoolean);
+      if nb == null { ir::NdNull } else { el::cl(e, "OpNot", [nb!]) }
     },
     TyCharacter => el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromCharacter", [x.code])]),
     TyBoolean => el::cl(e, "OpNot", [el::cl(e, "OpNeBool", [x.code, el::cl(e, "OpConvBoolFromNull", [])])]),

@@ -286,6 +286,16 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
     }
     mval = if um2 is NdNull { if mt is TyText { el::cl(e, "OpConvTextFromNull", []) } else { el_convert::null_of(e, mt) ?? raw_m } } else { raw_m };
     src_mt = member_tps[m#index] ?? ir::TyVoid;
+    // (`rewrite_tail_tuple_with_work_ref`: a tuple LOCAL is converted only where a member changes
+    // representation; any other member is written at the local's own type
+    // (`emit_tuple_set_ops`) — a record of another module's struct of the same name, whose
+    // `__tuple<…>` record the two modules share (`@FR-G-Key`), copied as the record it is.)
+    src_rd = struct_ref(e, el_types::base(src_mt));
+    if from_var && !(um2 is NdNull) && src_rd >= 0 && struct_ref(e, mt) >= 0 && src_rd != struct_ref(e, mt) && !el_convert::changes_representation(e, src_mt, full) {
+      sk = ir::NdInt { n: el::def(e, src_rd).known_type };
+      ops += [el::cl(e, "OpCopyRecord", [mval, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, sk]), sk])];
+      continue;
+    }
     if !(um2 is NdNull) && !(src_mt is TyVoid) && !el_types::is_equal(e, el_types::without_deps(el_types::base(src_mt)), el_types::without_deps(mt)) {
       mconv = el_convert::convert(e, vars, raw_m, src_mt, full, false);
       if mconv == null {

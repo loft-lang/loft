@@ -143,6 +143,15 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     vars.expect = saved_expect.tp;
     vars.lambda_node = saved_ln;
     vars.lambda_hint = saved_lh.tp;
+    // (The first pass keeps a member it cannot type yet — a literal of a struct declared below,
+    // `(Pt { … }, 40)` — as the unknown it is, the tuple typed `(unknown, integer)` as Rust's
+    // `parse_vector` types it: a `&(…)` argument and a vector of such tuples are judged from
+    // that shape between the passes, `@FR-F-Order`.)
+    if el_types::is_unknown(x.tp) && e.first_pass {
+      items += [x.code];
+      tps += [x.tp];
+      continue;
+    }
     if el_types::is_unknown(x.tp) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1672,6 +1681,11 @@ pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boole
     },
     TyTuple { elems } => {
       clean = [for m in elems { el_types::without_deps(m) }];
+      // (`Data::tuple_def` mints no record for a member still a forward stub — `-> (T, Pt)`
+      // predicted on the first pass with `Pt` declared below: the bare tuple stays, `@FR-F-Order`.)
+      if el_types::any_unresolved(clean) {
+        return returned;
+      }
       has_lc = len([for m in clean if has_lifetime_concern(m) { 1 }]) > 0;
       if !from_type_var {
         if !has_lc {
