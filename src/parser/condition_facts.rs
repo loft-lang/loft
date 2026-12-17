@@ -352,7 +352,7 @@ impl Parser {
     }
 
     /// Where every fact stack stands now.
-    fn fact_mark(&self) -> FactMark {
+    pub(crate) fn fact_mark(&self) -> FactMark {
         FactMark([
             self.narrowed_non_null.len(),
             self.narrowed_non_null_exprs.len(),

@@ -1068,6 +1068,21 @@ impl Parser {
 
             // parse optional guard clause after pattern + field bindings.
             // Field-bound variables are in scope for the guard expression.
+            // `@FR-N-Guard` × `@FR-E-Is` — the guard and the body run only where the subject
+            // holds one of the variants the arm's patterns name, as `if s is V { … }` does: a
+            // field only those variants declare is read there without asking which one
+            // (P17-N1).  A subject bound to a temp has no name the arm can read; a write to the
+            // subject ends the proof as it ends a guard's.
+            let arm_facts = self.fact_mark();
+            if preamble.is_none()
+                && is_struct
+                && valid_enum
+                && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_VARIANT_PROOF").is_some())
+            {
+                let mut discs = all_discs.clone();
+                discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
+                self.prove_variant(subject_val.clone(), discs);
+            }
             let guard_opt = self.parse_optional_guard();
             // The guard alone, before the field conditions join it: it holds whichever
             // pattern matched, so it is what the body may assume.
@@ -1147,8 +1162,23 @@ impl Parser {
             let mut arm_body = Value::Null;
             let arm_expected = self.match_arm_expected(&result_type);
             let facts = self.assume_guard(user_guard.as_ref());
+            // `@FR-N-Guard` × `@FR-E-Is` — the arm runs only where the subject holds one of the
+            // variants its patterns name, as `if s is V { … }` does: a field only those variants
+            // declare is read in the arm without asking which one (P17-N1).  A subject bound to
+            // a temp has no name the body can read; a write to the subject ends the proof as it
+            // ends a guard's.
+            if preamble.is_none()
+                && is_struct
+                && valid_enum
+                && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_VARIANT_PROOF").is_some())
+            {
+                let mut discs = all_discs.clone();
+                discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
+                self.prove_variant(subject_val.clone(), discs);
+            }
             let mut arm_type = self.parse_match_arm_body(&arm_expected, &mut arm_body);
             self.forget_facts(facts);
+            self.forget_facts(arm_facts);
             // @PLN85 match_return (LOFT_JOIN_OWN): if this arm yields a borrowed-view
             // vector field binding DIRECTLY (`Filled { items } => { items }`), wrap it in
             // an owned copy `{ o = []; o += items; o }` so the value ESCAPES OWNED — the
