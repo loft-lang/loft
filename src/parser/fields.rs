@@ -3572,6 +3572,17 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         });
     }
 
+    /// `@F97` — `warn_text_char_count_bound` for a text index or a slice's start, `index` as
+    /// written; a `..` after it names it a start.
+    fn warn_text_index_counts_chars(&mut self, index: &Value) {
+        let what = if self.lexer.peek_token("..") {
+            "a text slice's start"
+        } else {
+            "a text index"
+        };
+        self.warn_text_char_count_bound(index, what);
+    }
+
     /// @PLN110 3a / loft#749 — warn when a text slice ENDS at `len()` of the same text.
     ///
     /// `end` is the range end as written (before `convert` wraps it) and `subject` is the
@@ -3699,12 +3710,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 index_t.source_name(&self.data)
             );
         }
-        let what = if self.lexer.peek_token("..") {
-            "a text slice's start"
-        } else {
-            "a text index"
-        };
-        self.warn_text_char_count_bound(&raw_index, what);
+        self.warn_text_index_counts_chars(&raw_index);
         let mut other = Value::Null;
         if self.lexer.has_token("..") {
             let incl = self.lexer.has_token("=");
