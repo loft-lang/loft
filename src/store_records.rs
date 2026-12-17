@@ -196,6 +196,12 @@ struct State {
     /// A hook run under `OpDistinctStore(v, w)`: `v`'s store settled except where it is `w`'s,
     /// `(store, w)`.  Returning `w` then hands on no settled lease.
     dropped_unless: BTreeSet<(SKey, u16)>,
+    /// `@FR-H-Drop`, the placeholder clause: stores minted into a caller's hidden call buffer
+    /// (`OpDatabase(__ref_N)`, the record pool's `@FR-R-Reuse` mint) that no call has answered
+    /// on any path reaching here where they are live.  Such a store holds a record nobody built
+    /// — the callee answered a store of its own (`fn mk() -> S { s = S { … }; s }`) — so its bare
+    /// free skips no hook.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads every such store as built.
+    placeholders: BTreeSet<SKey>,
     /// The MUST twin of `dropped`: a hook ran on it on every path reaching here where it is
     /// live (a null side of `if bool(x) drop(x)` does not count against it).
     dropped_must: BTreeSet<SKey>,
@@ -553,6 +559,12 @@ pub(super) fn lease_on() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_LEASE").is_some())
 }
 
+/// `LOFT_RECORDS_NO_PLACEHOLDER=1`: a store minted into a caller's call buffer is read as a
+/// built record even where no call answered it (`State::placeholders`).
+fn placeholder_on() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PLACEHOLDER").is_some())
+}
+
 /// `LOFT_RECORDS_NO_COVER=1`: no key keeps a cover, so a free never finds its last holder gone.
 fn cover_on() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COVER").is_some())
@@ -843,6 +855,7 @@ fn join_state(a: &State, b: &State) -> State {
         dropped_unless: a.dropped_unless.union(&b.dropped_unless).copied().collect(),
         lease_copied: join_lease_copied(a, b),
         dropped_must: join_must(a, b, |st| &st.dropped_must),
+        placeholders: join_must(a, b, |st| &st.placeholders),
         hooked_this_pass: join_hooked(a, b),
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),

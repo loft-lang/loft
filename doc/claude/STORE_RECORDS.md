@@ -336,7 +336,9 @@ ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live 
 already ran on every path since the current loop pass began (`hooked_this_pass`, cleared where a
 pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off) — the same question across a loop's
 head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of such
-a store no path ran the hook on (`@FR-H-Drop`).
+a store no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
+caller's call buffer, and answered by no call on any path here (the callee answered a store of
+its own), it holds a record nobody built (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads it as built).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end

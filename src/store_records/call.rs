@@ -762,10 +762,11 @@ impl Run<'_> {
         // A store that reaches this free live and undropped leaks on the path that brought it,
         // whatever the other stores the variable may name: a self-update in a loop leaves the
         // variable naming its first record and the copy the last pass bound.
-        if live
-            .iter()
-            .all(|k| st.dropped.contains(k) || st.dropped_unless.iter().any(|(d, _)| d == k))
-        {
+        if live.iter().all(|k| {
+            st.dropped.contains(k)
+                || st.dropped_unless.iter().any(|(d, _)| d == k)
+                || st.placeholders.contains(k)
+        }) {
             return;
         }
         let name = self.var_name(v);
@@ -1261,6 +1262,11 @@ impl Run<'_> {
                     .filter(|k| info_of(&st, *k).live.contains(&x))
                     .collect();
                 let k = Self::fresh(&mut st, site);
+                if self.data.def(self.d_nr).variables.is_caller_hidden_buf(x)
+                    && super::placeholder_on()
+                {
+                    st.placeholders.insert(k);
+                }
                 corr.insert(k);
                 let mut pts = kept;
                 pts.insert(Pt::Store(k));
@@ -2227,7 +2233,8 @@ impl Run<'_> {
                 }
             }
         }
-        let val = match self.summaries.get(&d).copied().unwrap_or(Summary::Unknown) {
+        let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        let val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
@@ -2466,6 +2473,13 @@ impl Run<'_> {
             })
             .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))
             .collect();
+        // A buffer's store stays a placeholder only through a callee that answers a store of
+        // its own; one that may answer the buffer, or answers what is not followed, fills it.
+        for k in &buffers {
+            if !matches!(summary, Summary::Fresh) || val.pts.contains(&Pt::Store(*k)) {
+                s.placeholders.remove(k);
+            }
+        }
         for k in Self::stores_of(&val.pts) {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);
