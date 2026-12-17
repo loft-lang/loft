@@ -1016,6 +1016,17 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
               if is_rr {
                 return projection_container_walk(b, inner_rhs, slot_vars, slot_reads);
               }
+              // `@FR-B-View`, `@FR-B-Disturb` — any other `!` unwrap that borrows (its type carries
+              // deps) is the read it bound, and the nullable element read it discharges is the
+              // dense one (loft#2932); one with no deps holds a value of its own, not a place.
+              if len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 && env_variable("LOFT_NO_DISCHARGED_PLACE") == null {
+                dn = call_args(b, rhs, "OpGetVectorNullable") ?? call_args(b, rhs, "OpVectorRefNullable");
+                if dn != null && len(dn!) > 0 {
+                  dv = own::var_of(dn![0]!) ?? own::discharged_variable(dn![0]!);
+                  return if dv != null { slot_read_var(b, dv!, slot_vars, slot_reads) } else { projection_container_walk(b, dn![0]!, slot_vars, slot_reads) };
+                }
+                return projection_container_walk(b, rhs, slot_vars, slot_reads);
+              }
             }
           },
           _ => {}

@@ -4151,6 +4151,8 @@ fn projection_walk_depth(
     // The temps a `nullable_slot_read` block on the chain binds, each read as the value it
     // was bound to.
     let mut slot_reads: Vec<(u16, &Value)> = Vec::new();
+    // Set by a `!` unwrap's block peeled below: the read it bound is checked non-null.
+    let mut discharged = false;
     loop {
         // `@FR-B-OutOfLine`, C18 step 5b — the tag read of a child slot below another
         // (`t.left.left.left`) names its slot into a temp first (`Parser::emit_nullable_slot_read`)
@@ -4202,6 +4204,25 @@ fn projection_walk_depth(
                 if (*d as usize) < data.definitions.len() && data.def(*d).returned_ref)
             {
                 cur = inner_rhs;
+                continue;
+            }
+            // `@FR-B-View`, `@FR-B-Disturb` — any other `!` unwrap that BORROWS (its type carries
+            // deps) is the read it bound: on the path that survives the check its value IS that
+            // read, so `d[i]!.code[0]` names the place `d[i].code[0]` does, `h[k]!.f` the one
+            // `h[k].f` does.  The nullable element read the block discharges is the dense one
+            // there, so it counts as a projection on the strict walk too (`discharged`).
+            // Unpeeled, a view bound or a write made through `!` named no container, so an
+            // overwrite, a growth or a removal of the field never reached the view, and it read
+            // the new value or a released one (loft#2932).  An unwrap with no deps took its
+            // value into a store of its own (`t!.left!` of an out-of-line child): a fresh value,
+            // not a place, and read as one its binding copied it a second time and the C
+            // backend left the first copy unreleased.  `LOFT_NO_DISCHARGED_PLACE=1` leaves every
+            // such block naming no place.
+            if !bl.result.depend().is_empty()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_DISCHARGED_PLACE").is_some())
+            {
+                cur = rhs;
+                discharged = true;
                 continue;
             }
         }
@@ -4286,11 +4307,12 @@ fn projection_walk_depth(
                 depth + 1,
             );
         }
-        let projects = if nullable_reads {
+        let projects = if nullable_reads || discharged {
             names_a_place(data, *d)
         } else {
             is_projection_op(data, *d)
         };
+        discharged = false;
         if !projects {
             return None;
         }
