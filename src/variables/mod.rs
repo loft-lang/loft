@@ -3801,6 +3801,15 @@ impl Function {
             self.variables[v as usize].type_def = type_def.clone();
         }
         self.adopt_remint_deps(&full, type_def);
+        // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass.  Pass 1 may mint
+        // `??` temps pass 2 does not (and the reverse), so the name `__ncc_3` that held a
+        // moved record join there can be an integer join here: kept, the mark had the scope
+        // pass reset and free an integer slot as a reference, over the next local's bytes.
+        if name == "_ncc"
+            && let Some(v) = self.find(VarName::made(&full))
+        {
+            self.moved_joins.remove(&v);
+        }
         self.add_variable(VarName::made(&full), type_def, lexer)
     }
 

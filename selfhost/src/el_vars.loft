@@ -1761,6 +1761,14 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
     }
   }
   adopt_remint_deps(v, "_{name}_{n}", t, NameKind::Made);
+  // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass: the name pass 1 gave a
+  // moved record join can be an integer join on pass 2 (`Function::unique`).
+  if name == "_ncc" {
+    old_ncc = find(v, "_{name}_{n}", NameKind::Made);
+    if old_ncc >= 0 {
+      v.vars[old_ncc].join_moved = false;
+    }
+  }
   add_variable(v, "_{name}_{n}", t, NameKind::Made)
 }
 
