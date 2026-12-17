@@ -1615,7 +1615,26 @@ fn scan_caller_shared_pairs(
     _ => {}
   }
   for ch in el_ir::children(u) {
+    if number_argument(e, u, ch#index) {
+      continue;
+    }
     scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs);
+  }
+}
+
+// An integer argument of an `integer` parameter is a number, never a function: a function
+// value's parameter has a function type.  `x!` hands its line to `n_panic`, and a line that
+// equals a function's number would otherwise mark that function taken as a value
+// (`@FR-R-WalkPlain`, `param_pairs_shared_at_calls`).
+fn number_argument(e: el::El, u: ir::Node, k: integer) -> boolean {
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(e.b.data.definitions) || k >= len(el::def(e, d).attributes) {
+        return false;
+      }
+      (el_ir::unspan(args[k]!) is NdInt) && ((el::def(e, d).attributes[k]!.typedef[0] ?? ir::TyVoid) is TyInteger)
+    },
+    _ => false,
   }
 }
 
