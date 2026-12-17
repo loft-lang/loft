@@ -192,6 +192,10 @@ fn param_can_alias_store(tp: &Type) -> bool {
 /// PRODUCTION-WIRED — `parse_parallel` turns `Some` into the @C93 `Level::Error` that refuses
 /// the program — so the fallback arm descends via `for_each_child` so no unlisted `Value`
 /// wrapper can hide a write.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per IR shape a parent write can hide in, so the fallback is the only route past them"
+)]
 fn walk_deep_parent_write(
     value: &Value,
     data: &Data,

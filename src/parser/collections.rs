@@ -3815,7 +3815,7 @@ use #count instead"
         start: &str,
         var: Value,
         format: &Value,
-        state: OutputState,
+        state: &OutputState,
     ) {
         let split = OutputState {
             width: state.width.clone(),
@@ -3836,7 +3836,7 @@ use #count instead"
         let outer = OutputState {
             width,
             float: false,
-            ..state
+            ..*state
         };
         self.append_data_text(list, start, var, cut, outer);
     }
@@ -4553,7 +4553,7 @@ use #count instead"
                 self.append_data_text(list, start, var, value, state);
             }
             Type::Text(_) if state.float || matches!(state.width.unspan(), Value::Float(_)) => {
-                self.append_cut_text(list, start, var, format, state);
+                self.append_cut_text(list, start, var, format, &state);
             }
             Type::Text(_) => {
                 self.append_data_text(list, start, var, format.clone(), state);

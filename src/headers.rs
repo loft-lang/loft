@@ -1221,6 +1221,10 @@ fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
 /// a private declaration, a line number and the file's own numbering are not in it, so an
 /// edit to any of them leaves the files that use this one as they were: only an edit that
 /// moves this stamp compiles them again.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each fact of a declaration's public face folds into the one stamp, in order"
+)]
 #[must_use]
 pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16) -> u64 {
     let data = cx.data;

@@ -2509,6 +2509,10 @@ impl Parser {
     /// first parameter is `self` of a type declared in the same source (`@FR-Op-Home`), and
     /// its shape is the form's (`@FR-Op-Shape`).  The forms not built yet are refused here by
     /// name, with what each will back.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one check per operator form, each refusal beside the form it guards"
+    )]
     fn check_operator_definition(
         &mut self,
         fn_name: &str,
@@ -3391,7 +3395,6 @@ impl Parser {
         Self::type_var_bounds_key(&names)
     }
 
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     /// `@FR-Op-Const` (@C205, @PLN236 P5-R3) — is `a` an operand an `operator` holds read-only?  Every
     /// operand of a form that answers a value ([`crate::data::Data::operator_form_answers_value`])
     /// whose write would reach the caller's value (`@FR-F-ParamHeap`: a struct that is not a
@@ -3402,6 +3405,7 @@ impl Parser {
         is_operator && self.data.holds_operand_const(written, &a.name, &a.typedef)
     }
 
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     // @F16 — functions & declarations (pub, parameters, return)
     pub(crate) fn parse_function(&mut self) -> bool {
         let fn_at = *self.lexer.peek_pos();
@@ -8526,10 +8530,6 @@ impl Parser {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "mirrors parse_function's two-pass body pipeline"
-    )]
     /// `@FR-F-ParamTuple`, `@FR-F-ParamValue` (@C198), `@FR-F-ParamScalar` — every by-value
     /// parameter of a body is its own value, whichever body it is: a named function, a lambda
     /// or an interface's default.  The one home for the two steps that make it so.
@@ -8600,6 +8600,10 @@ impl Parser {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors parse_function's two-pass body pipeline"
+    )]
     /// `@FR-G-Default` — lower `fn m(self: Self, p̄) -> R { body }` inside `interface I` to the
     /// synthesised `DefType::Generic` template `n___iface_dflt_<LEN><I>_<arity>_<m>` over a
     /// bounded `Self` type-variable placeholder (`Self#N: I`).

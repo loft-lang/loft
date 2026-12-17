@@ -771,9 +771,7 @@ pub(super) fn follows_move(
     let kept = match function.tp(e).base() {
         Type::Reference(d, _) => Some((*d, Keep::Named)),
         Type::Vector(..) | Type::RefVar(_) if field_link && place.fields.len() == 1 => {
-            let Some(container) = container_tp else {
-                return None;
-            };
+            let container = container_tp?;
             let Type::Vector(el, _) = container.base() else {
                 return None;
             };

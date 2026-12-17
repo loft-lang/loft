@@ -332,6 +332,10 @@ pub(crate) fn extract_literal_values(
 /// `data.definitions[d_nr].const_ref` name them.  The interpreter's compile pass calls it, and
 /// so does a backend that reads the program image (@PLN205), which carries the IR but not the
 /// stores built from it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the constants that builds each one as OpNewRecord would; the steps share the slot numbering"
+)]
 pub fn build_const_vectors(
     stores: &mut Stores,
     data: &mut Data,

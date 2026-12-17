@@ -740,6 +740,10 @@ fn join_copies(a: &State, b: &State) -> BTreeSet<(u16, u16)> {
     a.copies.intersection(&b.copies).copied().collect()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the join of every fact a state holds, one per field, read as one lattice operation"
+)]
 fn join_state(a: &State, b: &State) -> State {
     let null: Pts = [Pt::Null].into();
     let mut vars = BTreeMap::new();

@@ -358,7 +358,7 @@ fn corpus_store_codec_round_trips() {
 }
 
 fn corpus_store_codec_round_trips_body() {
-    let (stdlib_data, stdlib_db) = parsed_default();
+    let (stdlib_data, _) = parsed_default();
     // The stdlib itself first (the bulk of the variants).
     if let Err(diff) = loft::ir_read::ir_roundtrip_check(&stdlib_data) {
         panic!("stdlib store-codec round-trip mismatch: {diff:?}");
