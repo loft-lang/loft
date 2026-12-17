@@ -268,7 +268,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && el_ex_return::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match") && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match") && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !hidden_param(e, vars, place_root(e, tail))) || (match tail { NdReturn { inner: rtri } => all_arms_var(rtri, rb), _ => false })) {
+      } else if tail_buf < 0 && el_ex_return::vector_buffer(e, vars) >= 0 && row >= 0 && (((match tail { NdBlock { block: mtb0 } => if (mtb0[0].name == "scalar_match" || mtb0[0].name == "match") && len(mtb0[0].operators) > 0 { el_ir::unspan(mtb0[0].operators[-1]!) } else { tail }, _ => tail }) is NdIf && deliverable_arms(e, vars, match tail { NdBlock { block: mtb1 } => if (mtb1[0].name == "scalar_match" || mtb1[0].name == "match") && len(mtb1[0].operators) > 0 { el_ir::unspan(mtb1[0].operators[-1]!) } else { tail }, _ => tail })) || (calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && vars.vars[place_root(e, tail)]!.argument && !hidden_param(e, vars, place_root(e, tail))) || (match tail { NdReturn { inner: rtri } => all_arms_var(rtri, rb), _ => false }) || call_field_tail(e, tail)) {
         // (A tail delivered into the buffer — its arms, or a parameter's field copied in — makes
         // every early exit deliver into it too, loft#2443.)
         mvb = el_ex_return::vector_buffer(e, vars);
@@ -872,6 +872,12 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   local = match tail { NdVar { n } => if !vars.vars[n].argument && el_vars::tp(vars, n) is TyVector && (!e.first_pass || el_ex_copy::child_allocs(e, vars, code, n) >= 2) { n } else { -1 }, _ => -1 };
   // A vector field of a local record is copied into the buffer at the tail, as such a local is.
   field_tail = calls(e, tail, "OpGetField") && place_root(e, tail) >= 0 && !vars.vars[place_root(e, tail)]!.argument;
+  // (So is a vector field of a user call's answer, `def(e, h).bounds` — `return_projects_into_local`'s
+  // call leg, Rust's CopyBorrow — and a `reduce` block's accumulator, a fresh build
+  // (`var_bound_from_fresh_call`): copied in on the second pass, `Bind`.)
+  call_field = !e.first_pass && call_field_tail(e, tail);
+  reduce_tail = !e.first_pass && match tail { NdBlock { block: rdb } => rdb[0].name == "reduce", _ => false };
+  field_tail = field_tail || call_field;
   // (So is a vector member of a local tuple shadow, `__tp_p.0`, `@FR-F-ParamTuple`.)
   tuple_tail = match tail { NdTupleGet { var: tgv } => if tgv >= 0 && !vars.vars[tgv]!.argument { tgv } else { -1 }, _ => -1 };
   // (So is an element of a local vector, `vv[0]`: `Bind` on the first pass, the buffer named.)
@@ -1090,7 +1096,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   // local whose `__vdb` backing was minted before pass 2 first saw the vector return, loft#2623.)
   renamed_too_late = local >= 0 && len([for vd in el_types::deps(el_vars::tp(vars, local)) if vd >= 0 && vd < len(vars.vars) && starts_with(el_vars::label(vars, vd), "__vdb_") { 1 }]) > 0;
   had_ba = el_types::deps(ret).contains(ba);
-  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || (local >= 0 && el_ex_copy::views_an_argument(vars, local)) || tsubj >= 0 || renamed_too_late) && ba >= 0 && !had_ba {
+  if (literal || el_ex_copy::returned_local(vars, tail) >= 0 || (local >= 0 && el_ex_copy::views_an_argument(vars, local)) || tsubj >= 0 || renamed_too_late || call_field || reduce_tail) && ba >= 0 && !had_ba {
     ret = el_types::with_deps(ret, el_types::deps(ret) + [ba]);
     e.b.data.definitions[d].returned = [ret];
   }
@@ -1195,7 +1201,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     fv = ir::NdVar { n: frw };
     bl.operators[-1] = el_ir::v_block([ir::NdDrop { inner: tail }, el_ir::v_if(el::cl(e, "OpDistinctStore", [fv, fb]), ir::NdInsert { items: [el::cl(e, "OpClearVector", [fb]), el::cl(e, "OpAppendVector", [fb, fv, ir::NdInt { n: frec }])] }, ir::NdNull), fb], fown, "one_buffer_vec_copy");
     bl.result = [el_types::without_deps(el_types::base(result))];
-  } else if local >= 0 || field_tail || tuple_tail >= 0 || cview || tsubj >= 0 {
+  } else if local >= 0 || field_tail || tuple_tail >= 0 || cview || tsubj >= 0 || reduce_tail {
     rec = element_content(e, elem);
     if rec < 0 {
       el::refuse(e, "a function returning a vector of this element type: {type_kind(elem)}");
@@ -1204,7 +1210,13 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
     b = ir::NdVar { n: rb };
     src = if local >= 0 { ir::NdVar { n: local } } else { tail };
-    if !cview {
+    if reduce_tail {
+      // (Rust's `Bind` names the accumulator the `reduce` block answers.)
+      rbv = match tail { NdBlock { block: rtb } => if len(rtb[0].operators) > 0 { match el_ir::unspan(rtb[0].operators[-1]!) { NdVar { n: rtv } => rtv, _ => -1 } } else { -1 }, _ => -1 };
+      if rbv >= 0 {
+        el_trace::retpromo(e, vars, rbv, "Bind");
+      }
+    } else if !cview && !call_field {
       el_trace::retpromo(e, vars, if local >= 0 { local } else if tsubj >= 0 { tsubj } else if tuple_tail >= 0 { tuple_tail } else { place_root(e, tail) }, "Bind");
     }
     // The vector copied into the return buffer (loft#2694, @FR-F-Ret).
@@ -1219,6 +1231,23 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     };
     bl.operators[-1] = el_ir::v_block(vcopy_ops, own, "one_buffer_vec_copy");
     bl.result = [if tsubj >= 0 && !had_ba { el_types::without_deps(own) } else { own }];
+    if call_field {
+      // (The body keeps the borrows the first pass merged, `MergeAttr`: Rust's
+      // `copy_borrow_tail_into_retbuf` rewrites the last statement alone, never the block's type.)
+      cfd: vector<integer> = [];
+      for ca in el_types::deps(ret) {
+        if ca != ba && ca >= 0 && ca < len(el::def(e, d).attributes) {
+          cfv = el_vars::var(vars, el::def(e, d).attributes[ca].name);
+          if cfv >= 0 {
+            cfd += [cfv];
+          }
+        }
+      }
+      bl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), cfd)];
+      // (…and the result borrows the buffer alone, the first pass's merge dropped:
+      // `set_delivered_vector_return`.)
+      e.b.data.definitions[d].returned = [el_types::with_deps(ret, [ba])];
+    }
   } else {
     el::refuse(e, "a function returning a vector from this tail: {el_ex_copy::tail_kind(e, vars, code)}");
     return code;
@@ -2046,8 +2075,11 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   borrowed = [for bp in arm_params(tail, []) if vars.vars[bp].argument { bp }];
   // (An arm answering a local, a call's or a projection's vector delivers it into the buffer,
   // which the body then answers — the buffer, and a parameter a projection arm reads through.)
+  // (Where every arm is a parameter's projection, a fresh build or `null`, the body keeps the
+  // join's borrows — `if c { q.items } else { null }` answers `["q"]`, as Rust's join does.)
   if len(borrowed) == 0 && built_arm(e, vars, tail) {
-    borrowed = [rb] + projection_params(e, vars, tail, []);
+    pparams = projection_params(e, vars, tail, []);
+    borrowed = if len(pparams) > 0 && param_projection_leaves(e, vars, tail) { pparams } else { [rb] + pparams };
   }
   // (The first pass renamed the buffer onto a leaf (`Rename`): the arms deliver into that
   // parameter, which a call arm already builds into and a local arm is.)
@@ -2363,6 +2395,15 @@ fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
   }
 }
 
+// A vector field read off a user call's answer (`def(e, h).bounds`): `return_projects_into_local`'s
+// call leg — the answer may view the call's argument, so the field is copied before it escapes.
+fn call_field_tail(e: el::El, tail: ir::Node) -> boolean {
+  match tail {
+    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), _ => false },
+    _ => false
+  }
+}
+
 // The `__ref_N` buffer of the call local `v` is bound from (`v = f(…, __ref_N)`) among `ops`, or -1.
 fn call_buffer_of(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: integer) -> integer {
   for op in ops {
@@ -2558,6 +2599,20 @@ fn projection_params(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<in
     _ => {}
   }
   r
+}
+
+// Every leaf of an `if` tail a `null`, a fresh build, or a projection rooted at a visible
+// parameter (`q.items`, `q.rows[1]`): no local and no call the buffer answers for.
+fn param_projection_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => param_projection_leaves(e, vars, inner),
+    NdIf { cond: _, t, f } => param_projection_leaves(e, vars, t) && param_projection_leaves(e, vars, f),
+    NdBlock { block } => fresh_vector_build(block[0]) || (len(block[0].operators) > 0 && param_projection_leaves(e, vars, block[0].operators[-1]!)),
+    NdInsert { items } => len(items) > 0 && param_projection_leaves(e, vars, items[-1]!),
+    NdNull => true,
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || (projection_op(el::def(e, def_nr).name) && place_root(e, n) >= 0 && vars.vars[place_root(e, n)]!.argument && !hidden_param(e, vars, place_root(e, n))),
+    _ => false
+  }
 }
 
 // An arm among the `if`'s answering a body local, a buffered call or a projection.
@@ -2761,8 +2816,25 @@ fn param_leaves_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<int
       }
       false
     },
+    // (A place inside a visible parameter — `q.items`, `q.rows[1]` — is that parameter too: the
+    // second pass copies it, and the result borrows the buffer alone, `set_delivered_vector_return`.)
+    SMember { e: _ } => place_leaf_into(e, vars, n, out),
+    SIndex { e: _ } => place_leaf_into(e, vars, n, out),
+    // (A literal arm beside them is built into the buffer: it borrows nothing.)
+    SVecLit { items: _ } => true,
     _ => false
   }
+}
+
+fn place_leaf_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<integer>) -> boolean {
+  pp = el_expressions::place_param(e, vars, n);
+  if pp < 0 {
+    return false;
+  }
+  if !out.contains(pp) {
+    out += [pp];
+  }
+  true
 }
 
 // Does an arm of the `if` answer the null sentinel?

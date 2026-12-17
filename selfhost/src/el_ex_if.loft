@@ -41,6 +41,7 @@ use el_ex_link;
 use el_ex_null;
 use el_ex_return;
 use el_ex_tuple;
+use el_ex_format;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -81,6 +82,16 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
   // (A type variable's element is no record yet: Rust's temp keeps the bare reference.)
   rec_elem = match el_types::base(expected) { TyVector { inner } => match inner { TyReference { n: rn } => rn > 0 && el::def(e, rn).def_type == el::DT_STRUCT && el_types::type_var(e, inner) < 0, TyEnum { is_ref } => is_ref, _ => false }, _ => false };
   rec = !(expected is TyOptional) && rec_elem;
+  // (`@FR-F-Target-Pos`: an arm whose value is a template, under an expected type that takes one
+  // — `-> Q { if c { "b{n}" } else { "s{n}" } }` — builds that type.)
+  if el_ex_format::interpolation_target(e, expected) >= 0 {
+    tst = if (e.p.nodes[arm] is SString) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+    if tst >= 0 && e.p.nodes[tst] is SString {
+      vars.expect_node = tst;
+      vars.expect = el_types::without_deps(el_types::base(expected));
+      return;
+    }
+  }
   // (Under an expected `vector<T>?` the arm's literal of records keeps its element temp bare.)
   if expected is TyOptional && rec_elem {
     bt = if (e.p.nodes[arm] is SVecLit) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
