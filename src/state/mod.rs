@@ -2216,7 +2216,7 @@ impl State {
                     &mut self.database.allocations,
                 );
             }
-            let mut owned_stores: Vec<DbRef> = Vec::new();
+            let mut owned_stores: Vec<(DbRef, Option<u32>)> = Vec::new();
             // A CREATED frame (never advanced) holds its arguments too: a generator handed a
             // handle took a hold on it at the call (`@FR-G-Hold`).  Its locals were
             // never assigned — its bytes end at the arguments — so only those are read.
@@ -2242,7 +2242,7 @@ impl State {
             }
             // After the slot is cleared, so a nested generator handle among these frees its
             // own frame without re-entering this one.
-            for db in owned_stores {
+            for (db, cascade) in owned_stores {
                 // A local the generator's own scope exit already freed leaves a stale
                 // reference in the slot; skip anything whose store is no longer allocated
                 // rather than free it twice.
@@ -2252,6 +2252,15 @@ impl State {
                         || !self.database.allocations[db.store_nr as usize].live)
                 {
                     continue;
+                }
+                // `(H-Drop)`: the drop routine the local's scope end runs, run here too
+                // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
+                if let Some(d) = cascade {
+                    let arg = crate::host_abi::LibArg {
+                        dbref: db,
+                        ..crate::host_abi::LibArg::ZERO
+                    };
+                    self.call_back(d, DbRef::NULL, &[arg]);
                 }
                 self.free_ref_db(db);
             }
@@ -2282,7 +2291,7 @@ impl State {
         d_nr: u32,
         bytes: &mut [u8],
         data_ptr: &crate::data_ref::DataRef,
-    ) -> Vec<DbRef> {
+    ) -> Vec<(DbRef, Option<u32>)> {
         let mut owned = Vec::new();
         let Some(data) = data_ptr.get() else {
             return owned;
@@ -2293,7 +2302,7 @@ impl State {
         // Which locals: `crate::gen_facts::owned_store_local_slots` — a heap local or an iterator
         // that owns its store, not the caller's arguments (a generator handle excepted,
         // `@FR-G-Hold`) nor a local a closure record adopted (`@FR-L-CapOwn`).
-        for slot in crate::gen_facts::owned_store_local_slots(def) {
+        for (v, slot) in crate::gen_facts::owned_store_local_vars(data, def) {
             let off = slot as usize;
             if off + std::mem::size_of::<DbRef>() > bytes.len() {
                 continue; // local beyond the yield snapshot — never assigned
@@ -2311,7 +2320,7 @@ impl State {
             if db.rec == 0 {
                 continue;
             }
-            owned.push(db);
+            owned.push((db, crate::gen_facts::stopped_cascade(data, def, v)));
         }
         owned
     }

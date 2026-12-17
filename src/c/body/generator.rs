@@ -486,12 +486,20 @@ impl FnWriter<'_> {
     /// field names: each `(local, witness)` frees the local only where it names another store
     /// than the witness.  A local this writer lowered to no reference (a link, a value tuple)
     /// holds no store here.
-    fn stopped_release(&self) -> Vec<(String, Option<String>)> {
+    fn stopped_release(&self) -> Vec<(String, Option<String>, String)> {
         let name = |v: u16| super::var_name(self.vars.name(v), v);
-        crate::gen_facts::stopped_frame_release(self.cx.data, self.d)
+        let data = self.cx.data;
+        crate::gen_facts::stopped_frame_release(data, self.d)
             .into_iter()
             .filter(|&(v, _)| !self.links[v as usize] && self.shapes[v as usize] == CType::Ref)
-            .map(|(v, w)| (name(v), w.map(name)))
+            .map(|(v, w)| {
+                // `(H-Drop)`: the drop routine the local's scope end runs
+                // (`gen_facts::stopped_cascade`), ahead of the free.
+                let cascade = crate::gen_facts::stopped_cascade(data, data.def(self.d), v)
+                    .map(|d| format!("{}(cx, fr->{}); ", crate::c::c_name(data, d), name(v)))
+                    .unwrap_or_default();
+                (name(v), w.map(name), cascade)
+            })
             .collect()
     }
 
@@ -519,16 +527,16 @@ impl FnWriter<'_> {
         // (`p` adopted the call's buffer `__ref_1`) is released the same way here, and before
         // the witness, whose own release nulls its slot.  Freed plainly, a stopped frame
         // released the one store both name twice (1586's `built1586` left after one value).
-        for (n, w) in self.stopped_release() {
+        for (n, w, cascade) in self.stopped_release() {
             let _ = match w {
                 Some(w) => writeln!(
                     bodies,
                     "        if (fr->{n}.rec != 0 && fr->{n}.store_nr != fr->{w}.store_nr) \
-                     {{ loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);"
+                     {{ {cascade}loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);"
                 ),
                 None => writeln!(
                     bodies,
-                    "        if (fr->{n}.rec != 0) {{ loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}"
+                    "        if (fr->{n}.rec != 0) {{ {cascade}loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}"
                 ),
             };
         }
