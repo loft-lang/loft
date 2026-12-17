@@ -449,6 +449,30 @@ impl Parser {
     /// Pass 1 also records the write against every loop open in this function, which pass 2
     /// reads at the loop's head ([`Self::loop_writes_begin`]).
     pub(crate) fn end_proofs_of(&mut self, v: u16) {
+        // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link
+        // bound to it, the name a link names, a second `&` parameter that may be handed it.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_PLACE_PROOF_END").is_some()) {
+            for other in self.vars.same_place_names(v) {
+                self.end_proofs_by_name(other);
+            }
+        }
+        self.end_proofs_by_name(v);
+        if let Some(log) = &mut self.proof_write_log {
+            log.push(v);
+        }
+        if self.first_pass {
+            let ctx = self.context;
+            for ((c, ..), written) in &mut self.loop_writes_open {
+                if *c == ctx && !written.contains(&v) {
+                    written.push(v);
+                }
+            }
+        }
+    }
+
+    /// The proofs recorded under the one name `v`, put out ([`Self::end_proofs_of`] asks it
+    /// for every name of the written place).
+    fn end_proofs_by_name(&mut self, v: u16) {
         const GONE: u16 = u16::MAX;
         for x in &mut self.narrowed_non_null {
             if *x == v {
@@ -478,17 +502,6 @@ impl Parser {
             };
             if *iv == v || base == v {
                 *iv = GONE;
-            }
-        }
-        if let Some(log) = &mut self.proof_write_log {
-            log.push(v);
-        }
-        if self.first_pass {
-            let ctx = self.context;
-            for ((c, ..), written) in &mut self.loop_writes_open {
-                if *c == ctx && !written.contains(&v) {
-                    written.push(v);
-                }
             }
         }
     }

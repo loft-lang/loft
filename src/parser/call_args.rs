@@ -573,6 +573,17 @@ impl Parser {
                     return Vec::new();
                 }
             }
+            // `@FR-N-Guard` — a local `&` link handed on as it is to a `&` parameter: the
+            // callee may write the place, so what was proven of it ends here, under every name
+            // of the place.  Its type already matches, so no conversion asks it.
+            if report
+                && matches!(tp.base(), Type::RefVar(_))
+                && let Value::Var(v) = actual_code.unspan()
+                && matches!(self.vars.tp(*v), Type::RefVar(_))
+            {
+                let v = *v;
+                self.end_proofs_of(v);
+            }
             actual.push(actual_code);
         }
         actual
