@@ -26,16 +26,22 @@ alternative is prototyped without destabilising the store-based heap.  Decided 2
 
 ## C74 — A mutated scalar may be captured by only ONE closure
 
-**Decision.** More than one closure capturing a scalar that any of them mutates is refused:
-*"sharing a mutable variable between closures is not supported — hold the shared state in a struct
-field instead"*.  One mutating closure, any number of readers, and any number sharing struct-field
-state stay supported.  **Why.** A shared scalar cell has no owner in the store model: the first
-closure to die would free it under the others.
+**Decision.** Two closures that can both be built on one run, capturing a scalar that either
+mutates, are refused: *"sharing a mutable variable between closures is not supported — hold the
+shared state in a struct field instead"*.  One mutating closure, any number of readers, and any
+number sharing struct-field state stay supported, and so do closures that cannot coexist —
+opposite arms of a branch or a `match`, or an arm that returns and the code after it
+(`(L-CapOne)`'s exclusivity, `scopes::lambdas_are_mutually_exclusive`): on each run one of
+them holds the cell.  What is counted is each closure's own captures, not the record the
+closures of one fn field share.  **Why.** A shared scalar cell has no owner in the store model:
+the first closure to die would free it under the others.
 
 **Revisit when.** A real consumer's shape is materially clumsier as a struct AND the shared cell
 gets a single defined owner first.  Decided 2026-06-10 — [record](DESIGN_DECISIONS-history.md#c74--a-mutated-scalar-may-be-captured-by-only-one-closure).
 **Holds at:** `Parser::reject_shared_mutable_scalar_captures` (`src/parser/vectors.rs`);
-`tests/issues.rs::issue_314_*`.
+`tests/issues.rs::issue_314_*`;
+`loft-suite/rules/closures/L-CapWrite/two-counters-kept-in-one-struct-type-are-two-closures-over-a-variable-each.loft`,
+`loft-suite/rules/closures/L-CapWrite/closures-that-cannot-both-be-built-may-write-one-scalar.loft`.
 **Catalogue:** @F22 (closures & lambdas).
 
 ## C75 — A closure-carrying struct owns what its closures adopted
