@@ -6807,12 +6807,32 @@ impl Function {
     /// Every local other than `roots` whose deps reach one of `roots`, directly or through
     /// another such local.
     pub fn views_of(&self, roots: &[u16]) -> Vec<u16> {
+        self.views_reaching(roots, false)
+    }
+
+    /// [`Self::views_of`] through the deps of every bind each local had on this pass
+    /// ([`Variable::viewed`]) beside its type's: an upper bound, like [`Self::store_viewers`],
+    /// for a question whose miss costs the value — a rebind on one path leaves the other
+    /// path's view live at the read.
+    pub fn views_of_any_bind(&self, roots: &[u16]) -> Vec<u16> {
+        self.views_reaching(roots, true)
+    }
+
+    fn views_reaching(&self, roots: &[u16], earlier_binds: bool) -> Vec<u16> {
         let mut reach: Vec<u16> = roots.to_vec();
         let mut views = Vec::new();
         loop {
             let before = views.len();
             for w in 0..self.count() {
-                if !reach.contains(&w) && self.tp(w).depend().iter().any(|d| reach.contains(d)) {
+                let earlier = self
+                    .variables
+                    .get(w as usize)
+                    .filter(|_| earlier_binds)
+                    .map_or(&[][..], |x| &x.viewed[..]);
+                if !reach.contains(&w)
+                    && (self.tp(w).depend().iter().any(|d| reach.contains(d))
+                        || earlier.iter().any(|d| reach.contains(d)))
+                {
                     reach.push(w);
                     views.push(w);
                 }

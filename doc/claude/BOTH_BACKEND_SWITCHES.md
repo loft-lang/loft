@@ -344,6 +344,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
   payload binding's view with its arm, so a bind of an element read through it
   (`bl = match code { V { block } => block[0], … }`) names no root of its own.
+- **`LOFT_NO_SKIPPED_PATH_JOIN=1`** (`@FR-B-View`, `@FR-B-Disturb`, scope pass, BOTH backends)
+  leaves the view walk's state after a loop at the body's end, and a plain bind after an `if` at
+  the then-arm's, so a view the body or an arm rebinds is closed on the path that skipped it:
+  `c = h.v[0] ?? d; while k > 0 { c = f(c) } h.v[0] = x; c` reads `x` with the loop not run.
 - **`LOFT_NO_LEADING_VALUE_WALK=1`** (`@FR-B-Copy`, `@FR-B-Disturb`, `@FR-I-Replace`, scope
   pass, BOTH backends) reads a statement whose operands hold a value `if`, `match` or block as
   one step, so the views bound inside that value are never opened: a projection bound in an arm
