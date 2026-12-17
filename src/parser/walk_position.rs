@@ -722,7 +722,9 @@ impl Parser {
                 if let Value::Call(d, args) = n {
                     called.insert(*d);
                     for (a, p) in args.iter().zip(&self.data.def(*d).attributes) {
-                        if matches!(a, Value::Int(_)) && matches!(p.typedef, Type::Integer(_)) {
+                        if matches!(a, Value::Int(_))
+                            && matches!(p.typedef.base(), Type::Integer(_))
+                        {
                             numbers.insert(std::ptr::from_ref(a));
                         }
                     }

@@ -1632,7 +1632,7 @@ fn number_argument(e: el::El, u: ir::Node, k: integer) -> boolean {
       if d < 0 || d >= len(e.b.data.definitions) || k >= len(el::def(e, d).attributes) {
         return false;
       }
-      (el_ir::unspan(args[k]!) is NdInt) && ((el::def(e, d).attributes[k]!.typedef[0] ?? ir::TyVoid) is TyInteger)
+      (el_ir::unspan(args[k]!) is NdInt) && (el_types::base(el_types::peel_link(el::def(e, d).attributes[k]!.typedef[0] ?? ir::TyVoid)) is TyInteger)
     },
     _ => false,
   }
