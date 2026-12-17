@@ -1386,6 +1386,45 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
     )
 
 
+def _package_with_deps(f):
+    """The directory of the `loft.toml` that owns `f` when it declares `[dependencies]`, else None."""
+    d = os.path.dirname(os.path.abspath(f))
+    while True:
+        toml = os.path.join(d, "loft.toml")
+        if os.path.isfile(toml):
+            with open(toml, encoding="utf-8") as fh:
+                section, deps = "", False
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("["):
+                        section = line
+                    elif section == "[dependencies]" and line and not line.startswith("#"):
+                        deps = True
+            return d if deps else None
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def _fetch_package_deps(paths, loft, env, timeout):
+    """Fetch the registry dependencies of every package a target belongs to, before any stage runs.
+
+    The self-hosted elaborator reads a declared dependency from the registry cache and does not
+    fetch it; the Rust `loft` does, on its first run of the package.  The stage path elaborates
+    every program (`_prewarm_batches`, stage 1) before Rust runs it, so on a fresh cache a
+    program whose package uses a registry library failed on the loft side alone.  One
+    `loft --check` per package fetches what its `loft.lock` pins; a refusal is left to the check
+    of the program itself."""
+    first = {}
+    for f in paths:
+        pkg = _package_with_deps(f)
+        if pkg and pkg not in first:
+            first[pkg] = f
+    for f in first.values():
+        _proc([loft, "--check", f], env, timeout, cwd=os.path.dirname(f))
+
+
 def parse_shard(spec):
     k_str, sep, n_str = spec.partition("/")
     if sep != "/":
@@ -1627,6 +1666,7 @@ def main():
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
+        _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
         oracle_phase = None
         if verdict_cache.keep_stages() and verdict_cache.enabled():
             oracle_phase = _take_oracle_sigs(
