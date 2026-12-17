@@ -743,24 +743,15 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
     // owns, and for every other type it IS the bare hook (`Data::drop_cascade_nr`), so a
     // program with no containers is unchanged.
     let nr = match function.tp(v).base() {
-        // A struct-enum binding is a heap record exactly as a `Reference` one is — it just
-        // carries a discriminator at its head — so it drops the same way. Reading only
-        // `Reference` here is why an enum's cascade was synthesized and then never called
-        // (@PLN139 stage D).
-        Type::Reference(d, _) | Type::Enum(d, true, _) => data.drop_cascade_nr(*d),
-        // `@FR-H-Drop` / D-heap-13 — and reading only those two is why a COLLECTION a call
-        // answers released nothing: its backing is the callee's return buffer, typed as the
-        // bare collection, so this gate turned it away.  `@FR-H-Move` makes `d = mkv()` a move
-        // and `@FR-H-Drop` owes its elements a release at the owner's scope end.
-        //
-        // The cascade called is the COLLECTION's own (`collection_def_nr`), not the wrapper
-        // record's, and that is measured rather than stylistic: handing the wrapper's
-        // cascade this binding's DbRef releases on `--native` and silently does nothing on
-        // `--interpret`, because a `vector<T>` binding's address is the wrapper record's on
-        // native alone (`@1,8` there, `@1,12` here — the discrepancy
-        // `Stores::clear_vector_release` carries, and why IT asks the store's SHAPE rather
-        // than an offset).  A collection cascade walks `self`, so one IR releases on both.
-        Type::Vector(elem, _) => data.drop_cascade_nr(data.collection_def_nr(elem)),
+        // A record, a struct-enum binding and a COLLECTION each run their own cascade
+        // (`Data::release_cascade_nr`).  `@FR-H-Drop` / D-heap-13: a collection a call answers
+        // is backed by the callee's return buffer, typed as the bare collection, and
+        // `@FR-H-Move` makes `d = mkv()` a move, so its elements are owed a release at the
+        // owner's scope end (`Stores::clear_vector_release` carries why the cascade is the
+        // collection's own, not the wrapper record's).
+        tp @ (Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)) => {
+            data.release_cascade_nr(tp)
+        }
         // loft#1601, @FR-G-Hold — a keyed collection whose records hold a generator releases
         // their frames through its type's walk; its records run no hook (`@FR-H-Drop-Not`).
         keyed if data.keyed_holds_generator(keyed) => data.def_nr(&data.keyed_frames_name(keyed)),

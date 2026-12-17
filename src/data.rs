@@ -14656,6 +14656,23 @@ impl Data {
         name.strip_suffix(RETIRED).unwrap_or(name)
     }
 
+    /// `@FR-H-Drop` — the release function a scope end runs on a variable of type `tp`: a
+    /// record's cascade (a struct-enum binding is a heap record with a discriminator at its
+    /// head), a collection's own cascade over its elements, `u32::MAX` for a type whose end
+    /// runs no hook.  The collection's is the COLLECTION's def (`collection_def_nr`), not the
+    /// wrapper record's: a `vector<T>` binding's address is the wrapper record's on `--native`
+    /// alone, and a collection cascade walks `self`, so one IR releases on both backends.
+    /// The scope pass emits it (`scopes::drops::drop_hook`) and the store records ask it
+    /// (`hook_skipped`), so a release the one emits is the release the other expects.
+    #[must_use]
+    pub fn release_cascade_nr(&self, tp: &Type) -> u32 {
+        match tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => self.drop_cascade_nr(*d),
+            Type::Vector(elem, _) => self.drop_cascade_nr(self.collection_def_nr(elem)),
+            _ => u32::MAX,
+        }
+    }
+
     #[must_use]
     pub fn drop_cascade_nr(&self, type_def: u32) -> u32 {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {

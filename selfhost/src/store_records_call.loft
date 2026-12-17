@@ -262,8 +262,36 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
 }
 
-// An `OpFreeRef` of a record whose type owns a droppable, on a store no path here ran the hook
-// on, releases the resource without its hook (`@FR-H-Drop`; the lease of `@PLN228` P9).
+// `@FR-H-Drop` — the release a scope end runs on a value of type `tp`: a record's cascade, a
+// collection's own cascade over its elements, `NONE` for a type whose end runs no hook
+// (`Data::release_cascade_nr`; the scope pass's `scope_drops::collection_cascade_nr`).
+fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  def = own::heap_def_nr(tp);
+  if def != null {
+    return opt_names::drop_cascade_nr(b, def!);
+  }
+  match binds::base(tp) {
+    TyVector { inner, dep: _ } => {
+      want = scope_fn::without_deps(inner);
+      for d in b.data.definitions {
+        if d.def_type == 6 {
+          match d.returned[0] ?? ir::TyVoid {
+            TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
+              return opt_names::drop_cascade_nr(b, d#index);
+            },
+            _ => {}
+          }
+        }
+      }
+      opt_names::NONE
+    },
+    _ => opt_names::NONE,
+  }
+}
+
+// An `OpFreeRef` of a record or a collection whose type owns a droppable, on a store no path
+// here ran the hook on, releases the resource without its hook (`@FR-H-Drop`; the lease of
+// `@PLN228` P9).
 fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if d != r.ops.free_ref
       || !any_drop_hook_of(r.b)
@@ -281,12 +309,17 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   tp = f.variables[v]!.type_def[0] ?? ir::TyVoid;
-  def = own::heap_def_nr(tp);
-  if def == null {
+  // A collection's release is its own cascade over the elements, as the scope pass emits it
+  // (`release_cascade_nr`); `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records alone.
+  collection = match binds::base(tp) {
+    TyVector { inner: _, dep: _ } => true,
+    _ => false,
+  };
+  if collection && env_on("LOFT_RECORDS_NO_COLLECTION_HOOK") {
     return;
   }
   cr = opt_lease::copy_reach(r.b, tp);
-  if !(cr.refused || cr.leases) || opt_names::drop_cascade_nr(r.b, def!) == opt_names::NONE {
+  if !(cr.refused || cr.leases) || release_cascade_nr(r.b, tp) == opt_names::NONE {
     return;
   }
   fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");

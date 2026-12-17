@@ -607,14 +607,24 @@ impl Run<'_> {
         // them (`hooked_this_pass`): no join of a later pass carries the first one in, and no
         // second name of the store guards one hook on the other.
         // `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns that off.
+        // The first hook may run through ANOTHER name of the store in the same pass — a `??`'s
+        // fallback holder, then the local the `??` answered into — when no guard between the
+        // two names runs one on the other (a guarded hook is `unless`, recorded apart).
+        // `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks only for the same name.
         let in_pass =
             !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_PASS").is_some());
+        let any_name =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_NAMES").is_some());
         let opt_in = crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some());
         if unless.is_none()
             && let Some(k) = Self::stores_of(&Self::pts(st, v)).into_iter().find(|k| {
                 info_of(st, *k).has(LIVE)
                     && ((opt_in && st.dropped_must.contains(k))
-                        || (in_pass && st.hooked_this_pass.contains(&(*k, v))))
+                        || (in_pass
+                            && st
+                                .hooked_this_pass
+                                .iter()
+                                .any(|(s, w)| s == k && (*w == v || any_name))))
             })
         {
             let name = self.var_name(v);
@@ -735,12 +745,17 @@ impl Run<'_> {
         let function = &self.data.def(self.d_nr).variables;
         let tp = function.tp(v).clone();
         // A type with no release function (a closure record that only borrows its captures)
-        // holds no lease: its drop site runs nothing.
-        let Some(def) = tp.heap_def_nr() else {
+        // holds no lease: its drop site runs nothing.  A collection's release is its own
+        // cascade over the elements, as the scope pass emits it (`Data::release_cascade_nr`);
+        // `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records alone.
+        let collection = matches!(tp.base(), crate::data::Type::Vector(..));
+        if collection
+            && crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COLLECTION_HOOK").is_some())
+        {
             return;
-        };
+        }
         if !self.data.type_owns_droppable_anywhere(&tp)
-            || self.data.drop_cascade_nr(def) == u32::MAX
+            || self.data.release_cascade_nr(&tp) == u32::MAX
         {
             return;
         }

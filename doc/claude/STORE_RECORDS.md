@@ -333,10 +333,12 @@ shares `w`'s lease: a hook on `w` after it is the second drop of the member.  Re
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
 ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live store whose hook
-already ran on every path since the current loop pass began (`hooked_this_pass`, cleared where a
-pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off) — the same question across a loop's
-head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of such
-a store no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
+already ran on every path since the current loop pass began, through any name of the store
+(`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
+`LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of
+such a store, a record's or a collection's (`Data::release_cascade_nr`;
+`LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
 its own), it holds a record nobody built (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads it as built).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
