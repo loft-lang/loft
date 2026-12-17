@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the link unit of a per-file build
 
 //! @PLN249 B9 — the link unit of a per-file build.  Each file's unit is written by its own
 //! build, which numbers types and function values for itself; the unit names them by constants

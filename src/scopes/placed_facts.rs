@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: a placed callee's body facts
 
 //! What a caller reads of a callee's BODY, carried for a callee placed from its header
 //! (@PLN249 B10).

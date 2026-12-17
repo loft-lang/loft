@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: a bind written back whole
 //
 // @PLN91 — port of `src/scopes/view_walk/write_back` (`@FR-R-WriteBack`, `@FR-B-Copy`):
 // a plain bind the function writes through, and then writes back whole into its own place,

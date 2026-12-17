@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: a par worker's writes to its parent
 //
 // @PLN91 — whether a `par` worker writes state its parent
 // owns, directly or through the functions it calls (`@FR-C-Shared`, `@FR-C-Impure`, @C93,

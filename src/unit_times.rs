@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: what each file of a per-file build cost
 
 //! What each file of a per-file build cost (@PLN249 B10d): one row per file in `times.tsv`,
 //! so the slow files can be found and made cheaper later (`scripts/unit_times.py` lists them).

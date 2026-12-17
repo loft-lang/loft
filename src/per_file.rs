@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the per-file build's settings
 
 //! @PLN249 B10d — the per-file build's settings, as this process reads them.
 //!

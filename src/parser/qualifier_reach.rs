@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent): the libraries a qualifier reaches
 
 //! `@FR-F-Reach` (@C209) — a qualifier `L::` names a library its file reaches: one the file
 //! names in a `use`, or one a library it reaches names in a `use`.  Another file of the program
