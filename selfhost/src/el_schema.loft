@@ -543,8 +543,18 @@ pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
 // order — a method's dispatcher on the same attribute list is no value (loft#2100).
 fn register_enum(e: el::El, d: integer) {
   num = len(e.b.types);
+  // `register_enum`: a second definition of an enum's name (two libraries' `Sh`) takes its
+  // qualified name, as a second structure does — the layout dump names a type by its row's
+  // name, and two rows of one name are one identity there.  `LOFT_NO_ENUM_QUALIFY=1` keeps it.
+  name = el::def(e, d).name;
+  if !starts_with(name, "__nullable<") && schema_type(e, name) >= 0 && env_variable("LOFT_NO_ENUM_QUALIFY") == null {
+    q = qualified_type_name(e, d);
+    if schema_type(e, q) < 0 {
+      name = q;
+    }
+  }
   e.b.types += [ir::DbType {
-    name: el::def(e, d).name,
+    name: name,
     parts: [ir::PtEnum { values: [] }],
     keys: [],
     complex: false,

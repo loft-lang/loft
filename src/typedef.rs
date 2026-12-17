@@ -1103,6 +1103,20 @@ fn register_enum_db(data: &mut Data, database: &mut Stores, d: u32) {
             name = format!("__nullable<{}>", data.qualified_type_name(sd));
         }
     }
+    // Two sources may each define an enum of one name (two libraries' `Sh`).  The store's
+    // layout dump and hash name a type by its db name (`Stores::layout_dump`), so the second
+    // definer takes its source-qualified name, as a second structure does
+    // (`database.structure` above): two types under one name are one identity there, and a
+    // dump naming `Sh` twice does not read back.  `LOFT_NO_ENUM_QUALIFY=1` keeps the bare name.
+    if !name.starts_with("__nullable<")
+        && database.has_type(&name)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_QUALIFY").is_some())
+    {
+        let qualified = data.qualified_type_name(d);
+        if !database.has_type(&qualified) {
+            name = qualified;
+        }
+    }
     // MINT, always — idempotence is keyed on the DEF above, never on the name.
     //
     // A db name is NOT unique across defs. The stdlib declares `enum Format`
