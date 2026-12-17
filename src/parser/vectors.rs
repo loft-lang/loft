@@ -3468,6 +3468,9 @@ or build a local and use that."
                 .data
                 .add_made_def(&cell_name, self.lexer.pos(), DefType::Struct);
             let value_tp = cell_value_type(tp);
+            // A tuple field inlines the synthetic `__tuple<…>` struct, which has to exist
+            // before the cell is laid out.
+            self.data.ensure_tuple_defs(&mut self.lexer, &value_tp);
             // The FLAG has to say what the TYPE says.  `add_attribute` marks every
             // attribute nullable, and a dense cell's `value` is not: that is the whole
             // reason a nullable capture takes a `__cell_opt_` of its own rather than
@@ -11033,8 +11036,26 @@ fn cell_stem(tp: &Type, data: &crate::data::Data) -> Option<String> {
             let enum_name = data.def(d_nr).name();
             Some(format!("enum_{enum_name}"))
         }
+        // P17-R1 stage 1 — a stack value a closure writes is a cell as a scalar is; the cell's
+        // `value` is read and written as an ordinary field.
+        Type::Tuple(_) if stack_kind_cells() => Some(format!("tuple_{}", stem_of(data, tp))),
         _ => None,
     }
+}
+
+/// P17-R1 stage 1 — the stack kinds a closure writes take a cell.  `LOFT_NO_STACK_KIND_CELLS`
+/// restores the closure's own copy.
+pub(crate) fn stack_kind_cells() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_STACK_KIND_CELLS").is_some())
+}
+
+/// A cell name's stem for a value spelled by its type's name: every character a name may not
+/// hold becomes `_`.
+fn stem_of(data: &crate::data::Data, tp: &Type) -> String {
+    data.type_name_str(&cell_value_type(tp))
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 /// The stem naming an integer cell, carrying the spec's whole storage identity.
@@ -11245,7 +11266,7 @@ fn accumulate_scalars_to_box(
                 | Type::Character
                 | Type::Text(_)
                 | Type::Enum(_, false, _)
-        );
+        ) || (matches!(tp.base(), Type::Tuple(_)) && stack_kind_cells());
         if !is_scalar {
             continue;
         }
@@ -11460,6 +11481,14 @@ fn walk_for_mutations(
             out,
         ),
         Value::Set(slot, expr) => {
+            if *slot < variables.count() {
+                mark(variables.name(*slot), out);
+            }
+            walk_for_mutations(expr, captured_names, closure_param, variables, data, out);
+        }
+        // A tuple member write, `x.0 = v`, is the tuple's other spelling of a write: a
+        // `TuplePut` carrying the tuple's var number, no `OpSet*` call (P17-D1).
+        Value::TuplePut(slot, _, expr) => {
             if *slot < variables.count() {
                 mark(variables.name(*slot), out);
             }

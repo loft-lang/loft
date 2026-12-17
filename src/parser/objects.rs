@@ -2168,6 +2168,12 @@ impl Parser {
             Type::Enum(_, false, _) => ("OpGetEnum", false),
             // @PLN17: byte-stored boolean read, preserving 0/1/255 (like enum).
             Type::Boolean => ("OpGetBoolean", false),
+            // P17-R1 stage 1 — a cell of a stack kind is read as the field it is, so a write
+            // through the read (`x = …`, `x.0 = …`) is the field's own assignment.
+            Type::Tuple(_) if crate::parser::vectors::stack_kind_cells() => {
+                *code = self.get_field(d_nr, 0, code.clone());
+                return value_tp;
+            }
             _ => return t,
         };
         let op_d_nr = self.data.def_nr(op_name);
