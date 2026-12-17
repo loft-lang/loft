@@ -846,6 +846,17 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
       marked = true;
     }
   }
+  // …and so does a `T?` element (`vector_elem_iter_stride` answers 0 for the placeholder under
+  // the `?`): each instance rewrites the marker to its bound element's stride, the tagged
+  // `__nullable<S>` wrapper's where `T?` binds one (`@FR-N-Shape`).
+  if size == -1 && elem is TyOptional {
+    hvo = generic_holder(e, el_types::base(elem));
+    if hvo >= 0 {
+      size = -1 - hvo;
+      record = true;
+      marked = true;
+    }
+  }
   if (size < 0 && !marked) || (op == "" && !record) {
     return null;
   }

@@ -4061,11 +4061,9 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
       el_trace::retpromo(e, vars, call_arm_var, "Bind");
       if e.ret_site_unsettled {
         for p2 in ps {
+          // (`RetPromotion::Bind`: the parameter's arm is copied into the buffer — `copy_arms`
+          // above already did, every arm once; a second pass would copy the buffer into itself.)
           el_trace::retpromo(e, vars, p2, "Bind");
-          arms = el_ex_copy::copy_arms(e, vars, arms!, rbv, td, owned);
-          if arms == null {
-            return null;
-          }
         }
       }
     } else {
@@ -4338,11 +4336,10 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       match el_ir::unspan(join_leaf(bvp2)) {
         NdVar { n: bvp2_nr } => if bvp2_nr >= 0 && bvp2_nr < len(vars.vars) && vars.vars[bvp2_nr].argument && !hidden_param(e, vars, bvp2_nr) && !seen_p2.contains(bvp2_nr) {
           seen_p2 += [bvp2_nr];
+          // (`RetPromotion::Bind`, `@FR-O-Borrow-Final`: the parameter's arm is copied into the
+          // buffer once — `copy_arms` above copied every arm; copying the copied tree again
+          // cleared the buffer and copied it into itself.)
           el_trace::retpromo(e, vars, bvp2_nr, "Bind");
-          copied = el_ex_copy::copy_arms(e, vars, copied!, rb, td, owned);
-          if copied == null {
-            return null;
-          }
         },
         _ => {}
       }

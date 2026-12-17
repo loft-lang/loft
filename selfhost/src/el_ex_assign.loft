@@ -1405,7 +1405,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if e.dollar_record >= 0 {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.dollar_record, dep: [] });
       }
-      if e.context >= 0 && el::def(e, e.context).def_type == el::DT_STRUCT {
+      if e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) {
         return ex(ir::NdVar { n: 0 }, ir::TyReference { n: e.context, dep: [] });
       }
       el::refuse(e, "an expression form: {syn_kind(e, n)}");
@@ -2632,7 +2632,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a whole-value write through a `&` link to a record place");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  if !amp_rhs && amp_live {
+  // (`towards_set`'s `copy_ref` arm takes a `&` local typed as its record, never a `RefVar`: a
+  // slot link — `&τ?` of an out-of-line τ, re-pointed or a place return's — is set whole and
+  // `OpSetSlotRef` writes the field its cell names, `@FR-F-ParamRef`.)
+  if !amp_rhs && amp_live && binds::slot_link_def(e.b, el_vars::tp(vars, v)) == null {
     arl = assign_amp_record_link(e, vars, op, v, rhs!);
     if arl != null {
       return arl!;

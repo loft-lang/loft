@@ -1471,6 +1471,14 @@ pub fn source_between(e: el::El, from: integer, to: integer) -> text {
   ln[c1 - 1..c2 - 1].trim()
 }
 
+// A generic's null test of a `T?` value whose `T` an instance binds to the tagged `__nullable<S>`
+// (`vector<T?>` over `vector<S?>`): absence is discriminant 0 (`enum_null_test`), not the
+// reference sentinel — `absent` the `== null` spelling, else its liveness (`!= null`).
+pub fn wrapper_null_test(e: el::El, x: ir::Node, absent: boolean) -> ir::Node {
+  test = el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [x, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }]);
+  if absent { test } else { el::cl(e, "OpNot", [test]) }
+}
+
 // `null_test`'s enum arms — `x == null` of an enum `x` (base type `vb`), or null when `vb` is
 // no enum.  A plain enum is a discriminant byte with two absent spellings (0 and the written
 // null), which `OpConvBoolFromEnum` reads both of; the shape comes from the enum's own

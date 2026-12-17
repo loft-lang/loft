@@ -560,6 +560,9 @@ pub struct El {
   pub slot_links: vector<integer>,
   pub subject_sites: vector<integer>,
   pub subject_names: vector<text>,
+  // The bases (syntax nodes) of the self-updates written in place (`staged_self_update`): no
+  // copy of the base is built, so the copy refusal does not judge it.
+  pub staged_bases: vector<integer> = [],
   // the functions the program declares whose definition elaboration refused: a call of one is
   // not refused again, as a call of an unknown function
   pub declined: vector<text>,

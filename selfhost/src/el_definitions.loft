@@ -768,6 +768,23 @@ fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
               if field_value_const(e, mods) {
                 e.b.data.definitions[d].attributes[a#index].value_const = true;
               }
+              // `parse_field_assert`: the check read in the struct's context, a bare field name
+              // its field of the record `$` (`Var(0)`); its message, where one is given.
+              fam = field_assert(e, mods);
+              if fam != null {
+                match e.p.nodes[fam!] {
+                  SFieldMod { a: fca, b: fcb } => {
+                    if fca != null {
+                      cvars = field_table(e);
+                      e.b.data.definitions[d].attributes[a#index].check = [el_ex_assign::expression(e, cvars, fca!).code];
+                      if fcb != null {
+                        e.b.data.definitions[d].attributes[a#index].check_message = [el_ex_assign::expression(e, cvars, fcb!).code];
+                      }
+                    }
+                  },
+                  _ => {}
+                }
+              }
             }
           }
           continue;
@@ -843,7 +860,7 @@ fn field_type_node(e: el::El, mods: vector<integer>) -> integer? {
         ty = tp;
       },
       SFieldMod { kind } => {
-        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" {
+        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" && kind != "assert" && kind != "CHECK" {
           return null;
         }
       },
@@ -861,6 +878,18 @@ fn field_computed(e: el::El, mods: vector<integer>) -> integer? {
   for m in mods {
     match e.p.nodes[m] {
       SFieldMod { kind, a } => if kind == "computed" || kind == "virtual" { return a; },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The `assert(check, message?)` of a field (`parse_field_assert`), or null.  (A legacy
+// `CHECK(…)` is parsed and discarded, as `parse_field` does.)
+fn field_assert(e: el::El, mods: vector<integer>) -> integer? {
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldMod { kind } => if kind == "assert" { return m; },
       _ => {}
     }
   }
