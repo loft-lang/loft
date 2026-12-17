@@ -2124,7 +2124,7 @@ pub fn run_image_gens(data: &Data) -> Vec<RunGenShape> {
                 .into_iter()
                 .map(u32::from)
                 .collect(),
-            owned_locals: gf::owned_store_local_slots(def)
+            owned_locals: gf::owned_store_local_slots(data, def)
                 .into_iter()
                 .map(u32::from)
                 .collect(),

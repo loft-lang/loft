@@ -2886,6 +2886,16 @@ impl Run<'_> {
         let end_lines = self.end_lines.clone();
         let mut stop = st.clone();
         for (v, w) in release {
+            // `(H-Drop)`: the drop routine the local's scope end runs, ahead of its free
+            // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
+            if let Some(d) =
+                crate::gen_facts::stopped_cascade(self.data, self.data.def(self.d_nr), v)
+            {
+                let keep = stop.clone();
+                stop = self
+                    .eval(&Value::Call(d, vec![Value::Var(v)]), stop)
+                    .map_or(keep, |(s, _)| s);
+            }
             stop = match w {
                 Some(w) => self.free_op(
                     self.ops.free_if_distinct,
@@ -2894,6 +2904,12 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // What the stopped frame leaves live is a leak, as at any exit: a store a closure
+        // record adopted stayed allocated when its release ran no cascade (P17-D8).
+        // `LOFT_RECORDS_NO_STOP_LEAK=1` skips it.
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STOP_LEAK").is_some()) {
+            self.exit(&mut stop, "a stop at this yield");
         }
         for (site, e) in self.sites.iter_mut().zip(ends) {
             site.ends = e;
