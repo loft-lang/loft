@@ -78,7 +78,7 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
   is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
 - **Call through a function value, a vector** — answers a store of its own, the buffer the
-  call hands its target, and never an argument's (`@FR-O-Opaque`'s vector exception, loft#2922),
+  call hands its target, and never an argument's (`@FR-O-Opaque`'s vector exception, loft#2922), <!-- doc-lint: ok -->
   whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
