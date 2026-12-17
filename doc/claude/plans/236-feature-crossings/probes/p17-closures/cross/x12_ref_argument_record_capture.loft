@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapHeap) through a `&` argument: a captured struct, enum and vector handed to a `&` inside the closure (P17-G6).
+// EXPECT: 11 12 12 | 11 12 12 | 2 3 3
+struct S { a: integer }
+enum E { A { a: integer }, B }
+fn ea(e: E?) -> integer { match e { A { a } => a, B => -2, null => -9 } }
+fn bump(s: &S) { s.a = s.a + 1 }
+fn bumpe(e: &E) { if e is A { e.a = e.a + 1 } }
+fn pushv(v: &vector<integer>) { v += [7] }
+fn main() {
+  x = S { a: 10 }; g = fn() -> integer { bump(x); x.a }; a = g(); b = g();
+  y: E = A { a: 10 }; h = fn() -> integer { bumpe(y); ea(y) }; c = h(); d = h();
+  v = [1]; k = fn() -> integer { pushv(v); len(v) }; f = k(); i = k();
+  println("{a} {b} {x.a} | {c} {d} {ea(y)} | {f} {i} {len(v)}");
+}
