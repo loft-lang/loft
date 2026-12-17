@@ -20,6 +20,7 @@ use el_ex_call;
 use el_diag;
 use own;
 use scope_par_writes;
+use el_closure_flow;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -232,6 +233,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
         j = k - 1;
         pname = el::def(e, d).attributes[vis[k]!]!.name;
         pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
+        // (P17-D6: a value that may carry a closure in a field, judged once every body is final.)
+        if j < len(extras) {
+          el_closure_flow::record_worker_carrier(e, w_label, pname, extras[j]!, w_at);
+        }
         if el_types::base(pt) is TyRefVar {
           el::diag_error(e, w_at, "par worker '{w_label}': parameter '{pname}' is a '&' write-back parameter ({el_diag::diag_type_name(e, pt)}); a par worker's inputs are read-only");
           worker_invalid = true;
@@ -1209,6 +1214,8 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
     arg_tp = user_tps[arg_i]!;
     pname = el::def(e, work_d_nr).attributes[vis[arg_i]!]!.name;
     ptp = el::def(e, work_d_nr).attributes[vis[arg_i]!]!.typedef[0] ?? ir::TyVoid;
+    // (P17-D6: a value that may carry a closure in a field, judged once every body is final.)
+    el_closure_flow::record_worker_carrier(e, work_id, pname, arg, w_at);
     if el_types::base(ptp) is TyRefVar {
       el::diag_error(e, w_at, "par worker '{work_id}': parameter '{pname}' is a '&' write-back parameter ({el_diag::diag_type_name(e, ptp)}); a par worker's inputs are read-only");
       return -1;

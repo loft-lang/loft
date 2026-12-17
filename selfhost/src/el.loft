@@ -120,6 +120,34 @@ pub struct QualNote {
   pub pos: integer
 }
 
+// The names a construct's code writes, which run before code written ahead of them
+// (`El::writes_ahead`).
+pub struct WritesAhead {
+  pub key: text,
+  pub vars: vector<integer>
+}
+
+// A loop open on the first pass (`El::loop_writes_open`): its function, its key and the names its
+// body writes so far.
+pub struct LoopWrites {
+  pub ctx: integer,
+  pub key: text,
+  pub vars: vector<integer>
+}
+
+// P17-D6 — one value pass 2 handed on that may carry a closure record in a field or a variant's
+// payload: a `par` worker's argument (`worker`, `param`) or a call's (`callee`, `arg`; -1 for a
+// worker).  `value` is the variables the value is.
+pub struct CarrierArg {
+  pub function: integer,
+  pub value: vector<integer>,
+  pub worker: text,
+  pub param: text,
+  pub callee: integer,
+  pub arg: integer,
+  pub at: ir::Position
+}
+
 pub struct GuardCheck {
   pub def_nr: integer,
   pub root: integer,
@@ -436,6 +464,10 @@ pub struct El {
   pub ca_callee: vector<integer>,
   pub ca_arg: vector<integer>,
   pub ca_at: vector<ir::Position>,
+  // `Parser::carrier_arguments` (P17-D6): every value pass 2 handed to a `par` worker or a call
+  // that may carry a closure in a field, judged once every body is final
+  // (`el_closure_flow::check_worker_carriers`).
+  pub carriers: vector<CarrierArg>,
   // `Parser::declared_fn_names` for the file being read (`fn_words_file`): every word that
   // follows the word `fn` in its text, as often as it does (`file_has_pending_fn`).
   pub fn_words_file: text,
@@ -478,6 +510,13 @@ pub struct El {
   // `Parser::trace_vars` (`LOFT_STATE_TRACE`'s `var` point): per function and pass, the spelled
   // types of its variables as the trace last printed them.  Empty unless the trace is on.
   pub trace_vars: hash<TraceSeen[key]>,
+  // `@FR-N-Guard` — the names written by code that runs before code written ahead of it, by
+  // function and syntax node of the construct (`<context>:<node>`): a loop's body, which runs
+  // again before its head, and an update's `..base`, which runs before its field values.
+  // Filled on the first pass, applied where the construct starts on the second.
+  pub writes_ahead: hash<WritesAhead[key]>,
+  // The loops open on the first pass, innermost last, with the names written in each so far.
+  pub loop_writes_open: vector<LoopWrites>,
   // The first token of the expression node being elaborated, -1 outside any expression: where
   // a refusal or a special route is met, as `Lexer::pos` is for the Rust front end's trace.
   // Set and restored by `el_ex_assign::expression`.
@@ -722,6 +761,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     cast_decls: [],
     decl_line: 0,
     trace_vars: [],
+    writes_ahead: [],
     at: -1,
     null_widened: [],
     value_structs: [],

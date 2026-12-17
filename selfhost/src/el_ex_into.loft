@@ -44,6 +44,7 @@ use el_ex_bind;
 use el_ex_closure;
 use el_ex_place;
 use el_ex_name;
+use el_ex_proof;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -81,11 +82,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         if uqm != "" && el::use_exists(e, uqn) {
           _ = el_diag::check_qualified_visibility(e, el::get_source(e, uqn), uqn, uqm, e.p.nodes[n].at);
         }
+        // `@FR-N-Guard` — the facts where the literal opens: its base is reduced there.
+        u_opened = el_ex_proof::literal_opens(e, vars, ub!);
         if el_ex_object::forward_literal(e, vars, uqn, uqm, e.p.nodes[n].at) {
           if uqm == "" {
             defer_forward_literal_fields(e, vars, uqn, ufs);
           }
-          _ = el_ex_assign::expression(e, vars, ub!);
+          _ = el_ex_proof::update_base(e, vars, u_opened, ub!);
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         ud0 = el::qualified_def(e, uqn, uqm);
@@ -111,7 +114,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             uret = ir::TyReference { n: ud, dep: [] };
             if e.first_pass {
               el_ex_literal::first_pass_fields(e, vars, ud, ufs);
-              _ = el_ex_assign::expression(e, vars, ub!);
+              _ = el_ex_proof::update_base(e, vars, u_opened, ub!);
               _ = el_vars::change_var_type(e, vars, v, uret);
               return ex(ir::NdNull, ir::TyRewritten { inner: uret });
             }
@@ -119,7 +122,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             p2_mark_u = vars.work_ref_p2;
             _ = el_vars::change_var_type(e, vars, v, uret);
             uwrites = update_writes(e, vars, ir::NdVar { n: v }, ud, ufs, dest_var: v);
-            bx = el_ex_assign::expression(e, vars, ub!);
+            // `@FR-E-Record` — the base is reduced before the field values written ahead of it.
+            bx = el_ex_proof::update_base(e, vars, u_opened, ub!);
             bat_tok = el_ex_null::node_start(e, ub!);
             if bat_tok <= 0 {
               bat_tok = e.p.nodes[ub!].at;
@@ -3840,6 +3844,8 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
     return ex(ir::NdNull, ir::TyNever);
   }
   ret_bare = if whole_enum { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  // `@FR-N-Guard` — the facts where the literal opens: its base is reduced there.
+  opened = el_ex_proof::literal_opens(e, vars, base);
   if e.first_pass {
     // (An update with no local to build into mints its own work reference on this pass too,
     // typed as the update — a variant's as the variant — ahead of its fields:
@@ -3848,7 +3854,7 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
       _ = el_vars::work_ref_p2(vars, ret_bare);
     }
     el_ex_literal::first_pass_fields(e, vars, d, fields);
-    _ = el_ex_assign::expression(e, vars, base);
+    _ = el_ex_proof::update_base(e, vars, opened, base);
     return ex(ir::NdNull, ret_bare);
   }
   wt = ret_bare;
@@ -3856,7 +3862,8 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d0: integer, fields: vector<
   kt = ir::NdInt { n: el::def(e, d).known_type };
   wr = ir::NdVar { n: w };
   writes = update_writes(e, vars, wr, d, fields, dest_var: w);
-  b = el_ex_assign::expression(e, vars, base);
+  // `@FR-E-Record` — the base is reduced before the field values written ahead of it.
+  b = el_ex_proof::update_base(e, vars, opened, base);
   bat_tok = el_ex_null::node_start(e, base);
   if bat_tok <= 0 {
     bat_tok = e.p.nodes[base].at;

@@ -631,7 +631,11 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   // walk's source; its index the anchor a copy at the walk's start retargets.
   walk_active = el_walk_replace::begin(e, vars, st.subj);
   fc = el_ex_for::loop_filter(e, vars, h.filter);
+  // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
+  // start, the range's own facts included.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   step_v = if e.first_pass {
     -1
   } else {

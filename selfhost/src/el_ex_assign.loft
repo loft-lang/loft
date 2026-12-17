@@ -1222,7 +1222,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     } else if el_ex_object::forward_literal(e, vars, name, member, sla) {
       el_ex_into::defer_forward_literal_fields(e, vars, name, fields);
       if base != null {
-        _ = el_ex_assign::expression(e, vars, base!);
+        // (`@FR-E-Record`: the base, read under the facts where the literal opens.)
+        _ = el_ex_proof::update_base(e, vars, el_ex_proof::literal_opens(e, vars, base!), base!);
       }
       ex(ir::NdNull, ir::TyUnknown { n: 0 })
     } else {
@@ -1618,8 +1619,20 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   } else if first_bind {
     vars.wide_lit_ok = false;
   }
+  vars.amp_narrowed = -1;
   r = assignment_inner(e, vars, at, fixed, op, target, rhs);
   vars.wide_lit_ok = prev_asg_wlo;
+  // `@FR-N-Guard` — the proof ends at a write to the name.  The value above was read WITH the
+  // narrowing (so `if a != null { a = a + 1 }` reads `a` present), but any read after this
+  // point widens back to `τ?`.  `x = &E!` reads `x` present past its halt check, from here on.
+  pw = match e.p.nodes[target] { SName { name: pwn, member: pwm } => if pwm == "" { el_vars::var(vars, pwn) } else { -1 }, _ => -1 };
+  if pw >= 0 {
+    el_ex_proof::end_proofs_of(e, vars, pw);
+    if vars.amp_narrowed == pw {
+      el_ex_proof::push_present(vars, pw);
+    }
+  }
+  vars.amp_narrowed = -1;
   if op == "=" {
     ub = match e.p.nodes[target] { SName { name: ubn, member: ubm } => if ubm == "" { el_vars::var(vars, ubn) } else { -1 }, _ => -1 };
     if ub >= 0 {
@@ -1802,7 +1815,7 @@ fn write_head_cell_local(e: el::El, vars: el_vars::Vars, v: integer, rhs: intege
   }
   hfslot = el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: hpkt }]);
   hw = el_ex_into::out_of_line_set(e, vars, hfslot, hpkt, hpay, rhs);
-  vars.present = [for hpx in vars.present if hpx != v { hpx }];
+  el_vars::put_out_proofs(vars, v, false);
   ex(hw ?? ir::NdNull, ir::TyVoid)
 }
 
