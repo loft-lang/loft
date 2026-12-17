@@ -1642,7 +1642,7 @@ fn keyed_content(e: el::El, n: integer) -> integer {
 
 // `Stores::key_owner`: the type whose fields hold a keyed element's keys — a `__nullable<S>`
 // element's `Some` variant `payload` (a dense `S`), any other element itself.
-fn key_owner(e: el::El, c: integer) -> integer {
+pub fn key_owner(e: el::El, c: integer) -> integer {
   some = nullable_some_type(e, c);
   if some >= 0 {
     for f in struct_fields(e, some) {
@@ -1982,7 +1982,7 @@ fn structure(e: el::El, name: text, ord: integer) -> integer {
 }
 
 // The element store type of a collection store type, or -1 (`Stores::content`).
-fn element_of(e: el::El, t: integer) -> integer {
+pub fn element_of(e: el::El, t: integer) -> integer {
   match e.b.types[t].parts[0] {
     PtVector { content } => content,
     PtArray { content } => content,

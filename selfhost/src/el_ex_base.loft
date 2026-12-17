@@ -2066,7 +2066,8 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   // The type's own method, in its nullability spellings, taking this receiver; a program's
   // `fn Op…` is never a bound's operator (`@FR-Op-Std`, @C132).
-  for key in ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}"] {
+  pname = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, el::def(e, tn).parent).name } else { tname };
+  for key in ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] {
     m = el::def_nr(e, key);
     if m >= 0 && receives(e, m, tn) {
       if fname.starts_with("Op") || visible_count(el::def(e, m)) != want {

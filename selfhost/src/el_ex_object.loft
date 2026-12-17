@@ -35,6 +35,7 @@ use el_ex_loop;
 use el_ex_literal;
 use el_ex_name;
 use el_ex_into;
+use el_walk_places;
 use el_ex_builtin::*;
 use el_diag;
 use diagnostics;
@@ -121,9 +122,17 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       return null;
     }
     for it in items {
-      if e.p.nodes[it] is SStructLit || e.p.nodes[it] is SRepeat {
+      if e.p.nodes[it] is SRepeat {
         el::refuse(e, "a vector field built in a buffer of its own from a struct literal or a repeat");
         return null;
+      }
+      // (A record literal item is built in the element the buffer carves: its field values read.)
+      if e.p.nodes[it] is SStructLit {
+        sfs = match e.p.nodes[it] { SStructLit { fields: slf } => slf, _ => [] };
+        if el_ex_into::fields_at(e, vars, elm, ir::NdVar { n: elm }, heap_def(inner), sfs) == null {
+          return null;
+        }
+        continue;
       }
       _ = el_ex_assign::expression(e, vars, it);
     }
@@ -1761,6 +1770,10 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       // (`lower_vec_copy_bind`): `OpAppendVector(v, OpGetField(tmp, pos, vector), row)`.)
       bvec = bt is TyVector;
       biter = el_types::base(bt) is TyIterator;
+      btag = is_nullable_wrapper(e, bt);
+      btag_sd = if btag { el_ex_into::nullable_payload(e, el_types::struct_enum_def(bt)) } else { -1 };
+      // (On the first pass the member is still the declared `P?`, not its tagged wrapper.)
+      bdecl_opt = e.first_pass && bt is TyOptional && bsd >= 0 && !bol;
       bpos = ir::NdInt { n: if e.first_pass { 0 } else { field_position(e, btd, ba.name) } };
       if bnm == "" {
         if !plain {
@@ -1783,7 +1796,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bsteps += [bpw!];
         continue;
       }
-      if bnm == "_" || !(plain || bvec || biter || bol || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
+      if bnm == "_" || !(plain || bvec || biter || bol || (btag && btag_sd >= 0) || bdecl_opt || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -1791,7 +1804,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       if bv < 0 {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      bv_tp = if bol { ir::TyOptional { inner: ir::TyReference { n: bsd, dep: [] } } } else { el_types::with_deps(bt, []) };
+      bv_tp = if bol { ir::TyOptional { inner: ir::TyReference { n: bsd, dep: [] } } } else if btag && btag_sd >= 0 { ir::TyOptional { inner: ir::TyReference { n: btag_sd, dep: [] } } } else { el_types::with_deps(bt, []) };
       if (vars.annotated.contains(bv) && !el_types::is_equal(e, el_types::without_deps(el_vars::tp(vars, bv)), el_types::without_deps(bv_tp))) || !el_vars::change_var_type(e, vars, bv, bv_tp) {
         el::refuse(e, "a destructure that changes a local's type");
         return ex(ir::NdNull, ir::TyVoid);
@@ -1802,6 +1815,18 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bsteps += [el_ir::v_set(bv, el::cl(e, read_op(bt), [ir::NdVar { n: btmp }, bpos]))];
       } else if biter {
         bsteps += [el_ir::v_set(bv, el::cl(e, "OpGetDbRef", [ir::NdVar { n: btmp }, bpos]))];
+      } else if btag {
+        // (A tagged `S?` member: the payload viewed through its tag, `read_through_tag`.)
+        if !e.first_pass {
+          btk = ir::NdInt { n: el::def(e, el_types::struct_enum_def(bt)).known_type };
+          btr = el_ex_into::read_through_tag(e, vars, ex(el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, btk]), bt));
+          if btr == null {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          bsteps += [el_ir::v_set(bv, btr!.code)];
+        }
+      } else if bdecl_opt {
+        // (The first pass's declared `P?`: read on the second pass, through its tag.)
       } else if bol {
         bw_ol = el_vars::work_ref(vars, ir::TyOptional { inner: ir::TyReference { n: bsd, dep: [] } });
         if !e.first_pass {
@@ -1973,7 +1998,8 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
 pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp: ir::Node, get_rec: ir::Node, f_type: ir::TypeT) -> ir::Node? {
   site = keyed_field_site(e, vars, coll);
   if site == null {
-    return null;
+    // (No holder this port names: a plain removal, as Rust's `None` site.)
+    return el::cl(e, "OpHashRemove", [coll, get_rec, db_tp]);
   }
   members = keyed_group_members(e, site!.tp, site!.off);
   if len(members) < 2 {
@@ -2011,7 +2037,7 @@ pub struct GroupMember {
 
 // `Parser::keyed_field_site`: `OpGetField(base, off, …)`, the holder's type through `holder_type`.
 pub fn keyed_field_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> FieldSite? {
-  match coll {
+  match el_walk_places::through_null_arm(e, coll) {
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name != "OpGetField" {
         return null;
@@ -2025,9 +2051,10 @@ pub fn keyed_field_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> Field
 }
 
 // `Parser::holder_type`: the schema type a field-access base evaluates to — a record local's
-// type, or the type a nested field read names as its third operand; -1 for any other base.
+// type, the type a nested field read names as its third operand, or a vector ELEMENT's type —
+// a record of the vector's element type, its key owner; -1 for any other base.
 pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
-  match base {
+  match el_walk_places::through_null_arm(e, base) {
     NdVar { n } => {
       d = match el_types::base(el_vars::tp(vars, n)) {
         TyReference { n: r } => r,
@@ -2038,13 +2065,40 @@ pub fn holder_type(e: el::El, vars: el_vars::Vars, base: ir::Node) -> integer {
       if kt == el::NO_TYPE { -1 } else { kt }
     },
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpGetField" {
+      hnm = el::def(e, def_nr).name;
+      if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
+        helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
+        return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
+      }
+      if hnm != "OpGetField" {
         return -1;
       }
       match el_ir::unspan(args[2] ?? ir::NdNull) {
         NdInt { n } => if n >= 0 && n != el::NO_TYPE { n } else { -1 },
         _ => -1
       }
+    },
+    _ => -1
+  }
+}
+
+// `Parser::vector_element_type`: the schema type of the ELEMENT of a vector expression — a
+// local's, or a vector field's reached through `holder_type`; -1 for any other.
+pub fn vector_element_type(e: el::El, vars: el_vars::Vars, vec: ir::Node) -> integer {
+  match el_walk_places::through_null_arm(e, vec) {
+    NdVar { n } => match el_types::base(el_vars::tp(vars, n)) {
+      TyVector { inner } => {
+        vd = type_def_nr(e, el_types::base(inner));
+        if vd < 0 || el::def(e, vd).known_type == el::NO_TYPE { -1 } else { el::def(e, vd).known_type }
+      },
+      _ => -1
+    },
+    NdCall { def_nr } => {
+      if el::def(e, def_nr).name != "OpGetField" {
+        return -1;
+      }
+      vt = holder_type(e, vars, vec);
+      if vt < 0 { -1 } else { el_schema::element_of(e, vt) }
     },
     _ => -1
   }

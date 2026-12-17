@@ -195,7 +195,7 @@ fn is_amp_unary(p: syntax::Syntax, idx: integer?) -> boolean {
   }
 }
 
-fn is_coal_bin(p: syntax::Syntax, idx: integer) -> boolean {
+pub fn is_coal_bin(p: syntax::Syntax, idx: integer) -> boolean {
   cur = idx;
   #ends "each round steps into a paren's inner expression, a syntax child: the walk reaches a node that is no paren"
   while cur >= 0 && cur < len(p.nodes) {
@@ -2051,6 +2051,75 @@ fn qualifier_of(e: el::El, source: integer) -> text {
     }
   }
   best
+}
+
+// `Data::hidden_import_provider` + `hidden_import_cure` (@C98): a library this file imports
+// that uses `name` without passing it on — the error naming it and its cure, or "".
+pub fn hidden_import_cure(e: el::El, what: text, name: text) -> text {
+  libs: vector<integer> = [];
+  for pi in e.applied_imports {
+    if pi.for_source == e.source && pi.lib_source >= 0 && !libs.contains(pi.lib_source) {
+      libs += [pi.lib_source];
+    }
+  }
+  // (A library reached through a `pub use` is imported too: nearest first.)
+  li = 0;
+  #decreases len(e.applied_imports) + 1 - li
+  while li < len(libs) {
+    for pi in e.applied_imports {
+      if pi.public && pi.for_source == libs[li]! && pi.lib_source >= 0 && !libs.contains(pi.lib_source) {
+        libs += [pi.lib_source];
+      }
+    }
+    li += 1;
+  }
+  for lib in libs {
+    via = qualifier_of(e, lib);
+    if via == "" {
+      continue;
+    }
+    for key in [name, "n_{name}"] {
+      p = e.private["{lib}\t{key}"];
+      if p != null {
+        from = el::def(e, p!.nr).source;
+        q = qualifier_of(e, from);
+        if q != "" {
+          return hidden_cure_text(e, what, name, via, last_segment(q), q, from);
+        }
+      }
+    }
+    // (A bare `use` inside the library that took the name: `exported` by its source.)
+    for bi in e.applied_imports {
+      if bi.for_source == lib && !bi.star && len(bi.names) == 0 && bi.lib_source >= 0 {
+        for x in el::exported_names(e, bi.lib_source) {
+          if x.key == name || x.key == "n_{name}" {
+            bq = qualifier_of(e, bi.lib_source);
+            return hidden_cure_text(e, what, name, via, bq, bq, bi.lib_source);
+          }
+        }
+      }
+    }
+  }
+  ""
+}
+
+// `Data::hidden_import_cure` with `writable_qualifier`: `q` is writable when it is one
+// segment naming `from` itself.
+fn hidden_cure_text(e: el::El, what: text, name: text, via: text, module: text, q: text, from: integer) -> text {
+  if !q.contains("::") && el::get_source(e, q) == from {
+    return "{what} {name} — `{via}` uses it from `{q}` but does not pass it on, because a plain `use` binds for its own file only: write `{q}::{name}`, or have `{via}` pass it on with `pub use {module}::({name});`";
+  }
+  "{what} {name} — `{via}` uses it from its module `{module}` but does not pass it on, and that module has no name this file can write: have `{via}` pass it on with `pub use {module}::({name});`"
+}
+
+// The last `::` segment of a qualifier (`q.rsplit("::").next()`).
+fn last_segment(q: text) -> text {
+  r = q;
+  #decreases len(r)
+  while r.contains("::") {
+    r = r[(r.find("::") ?? 0) + 2..];
+  }
+  r
 }
 
 // `Parser::report_unknown_var`'s rungs for a name nothing binds: a variable of this function

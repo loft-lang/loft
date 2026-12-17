@@ -5,6 +5,7 @@
 // record built into or copied into the hidden return buffer; and the buffers a borrowing
 // value (a view, a text, a call's answer) is delivered into.
 use el_ex_base::*;
+use el_ex_format;
 use ir;
 use syntax::*;
 use lex;
@@ -77,7 +78,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // A `[`-led literal returned from a collection-typed function is read against the declared
     // result, its deps left out (`parse_return`, @P365): an empty `return []` is that vector, and
     // a keyed result is built in place the same way (loft#703).
-    hinted = el_types::is_collection(el_types::base(result)) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension);
+    hinted = (el_types::is_collection(el_types::base(result)) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension)) || (e.p.nodes[x!] is SString && el_ex_format::interpolation_target(e, result) >= 0);
     // `parent_tp` is `Null` there: the literal's element temp takes no context's type.
     outer_expect_node = vars.expect_node;
     outer_expect = ex(ir::NdNull, vars.expect);

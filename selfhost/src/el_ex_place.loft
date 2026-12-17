@@ -218,6 +218,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
+  // `@FR-E-Asgn-Discharge` (`keyed_receiver_discharge`): `(h ?? d)[k] = v` writes into the
+  // coalesce's throwaway default.
+  if match e.p.nodes[target] { SIndex { e: kre } => kre != null && el_diag::is_coal_bin(e.p, kre!), _ => false } && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "the left side of this assignment is a `??` coalesce");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   el_ex_loop::check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   validate_place_write(e, vars, e.at, target, place_host, p.code, op);
@@ -398,7 +406,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   tuple_reads = match el_ir::unspan(p.code) { NdTuple { items: ti } => ti, _ => [] };
   if len(tuple_reads) > 0 && p.tp is TyTuple {
     tx = el_ex_assign::expression(e, vars, rhs);
-    first = match el_ir::unspan(tuple_reads[0]!) { NdCall { args: fa } => fa, _ => [] };
+    r0 = el_ir::unspan(tuple_reads[0]!);
+    r0 = match r0 { NdCall { def_nr: r0d, args: r0a } => if el::def(e, r0d).name == "OpRefFromChildRec" && len(r0a) == 1 { el_ir::unspan(r0a[0]!) } else { r0 }, _ => r0 };
+    first = match r0 { NdCall { args: fa } => fa, _ => [] };
     fpos = match el_ir::unspan(first[1] ?? ir::NdNull) { NdInt { n: fp } => fp, _ => -1 };
     tw: ir::Node? = null;
     if op == "=" && fpos >= 0 {
@@ -637,7 +647,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   // An empty literal into a keyed FIELD empties it where it lies: `OpClearKeyed(field, tp)`, the
   // type the field read names (`parse_assign`'s keyed clear).
-  if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && vec_lit_len(e, rhs) == 0 {
+  if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && (vec_lit_len(e, rhs) == 0 || e.p.nodes[rhs] is SNull) {
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }

@@ -690,7 +690,8 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if !(writes && triplet) && !hole && (w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpAppendVector" || w == "OpPreAllocVector" || w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef" || w == "OpRefIsNull") && el_ex_call::reads_over(n, tv, h) {
         return "a `{w}` over the variable";
       }
-      stub = stub_call(e, def_nr, h);
+      // (`@FR-G-Assoc`: an associated-type holder sits in a later parameter — `__retbuf`, `extra`.)
+      stub = stub_call(e, def_nr, h) || key_spelling(cd.name).contains("#g");
       for a in cd.attributes {
         if type_mentions(a.typedef[0] ?? ir::TyVoid, h) && !stub && cd.def_type != el::DT_GENERIC && el_ex_base::placeholder_instance_template(e, def_nr) < 0 {
           return "a call over the variable";
