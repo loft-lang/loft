@@ -399,7 +399,7 @@ pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
         d = n;
       },
       TyVector { inner, dep: _ } => { work += [inner]; },
-      TyTuple { elems } => { for m in elems { work += [m]; } },
+      TyTuple { elems } => { work += elems; },
       TyEnum { n, is_ref, dep: _ } => if is_ref { d = n; },
       TySorted { n } => { d = n; },
       TyIndex { n } => { d = n; },
