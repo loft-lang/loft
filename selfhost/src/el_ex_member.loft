@@ -2527,6 +2527,13 @@ pub fn elem_stride(e: el::El, t: ir::TypeT) -> integer {
         inner_s
       }
     },
+    // `element_store_size` (`@FR-H-Stride`): a NESTED vector element is the inner vector's
+    // handle, measured by the row the outer storage is registered with — never the inner
+    // element's width.
+    TyVector { inner: _ } => {
+      vr = el_schema::content_type(e, t);
+      if vr >= 0 && vr < len(e.b.types) { e.b.types[vr]!.size } else { -1 }
+    },
     _ => -1
   }
 }

@@ -283,7 +283,9 @@ pub fn typedefs(x: Cx, names: text) -> text {
     out += "static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};\n";
   }
   if x.tables.default_none {
-    out += "static const uint8_t loft_dflt65535[1] = {{ 0 }};\n";
+    // (The name `default_name` gives it — `loft_dflt_<ident>` of `u16::MAX`, as Rust's
+    // `default_image` names every type.)
+    out += "static const uint8_t loft_dflt_{type_ident(x, 65535)}[1] = {{ 0 }};\n";
   }
   // `@FR-R-Apart` instance 2: each record of fixed-length float vectors as its value.
   out += cgen_apart::value_typedefs(x);

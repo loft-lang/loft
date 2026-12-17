@@ -464,7 +464,9 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     }
     if push != "" {
       out += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
-    } else if el_types::base(inner) is TyText || elem_size(inner) == 2 {
+    } else if el_types::base(inner) is TyText || elem_size(inner) == 2 || ((inner is TyOptional) && el_types::base(inner) is TyInteger) {
+      // (A nullable integer element with no one-op push — `vector<u8?>` — is written through
+      // the element write a vector literal's item takes: its null code and its range start.)
       at = ir::NdVar { n: elm };
       out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }]))];
       out += [el_ex_literal::elem_write(e, inner, at, x.code)];
@@ -2055,6 +2057,22 @@ pub struct FieldSite {
 pub struct GroupMember {
   pub off: integer,
   pub content: integer
+}
+
+// `assign_vector_field`'s `declared_nullable`: the field a place reads (`OpGetField(base, off,
+// …)`) is DECLARED `τ?` — read off the holder's schema, so a `?` the read gained from its holder
+// (an element, a nullable record) is not mistaken for the field's own.
+pub fn field_declared_nullable(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boolean {
+  site = keyed_field_site(e, vars, place);
+  if site == null {
+    return false;
+  }
+  for f in el_schema::struct_fields(e, site!.tp) {
+    if f.position == site!.off {
+      return f.nullable;
+    }
+  }
+  false
 }
 
 // `Parser::keyed_field_site`: `OpGetField(base, off, …)`, the holder's type through `holder_type`.

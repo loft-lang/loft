@@ -834,6 +834,10 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if !e.first_pass && context == "return from block" && len(l) > 0 && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && !el_convert::returns_a_place_that_may_be_missing(e, l[-1]!) {
     _ = el_convert::n_store_violation(e, t, result, "the return value", el_ex_null::node_start(e, stmts[-1] ?? n));
   }
+  // (A tuple tail is a store into the result's members: `narrow_tuple_members`.)
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(result) is TyTuple {
+    l = l[..-1] + [el_convert::narrow_tuple_store(e, vars, l[-1]!, t, result)];
+  }
   // …and takes the declared result's range (`guard_declared_range`) where no conversion ran.
   if !e.first_pass && !discharged && !converted && context == "return from block" && len(l) > 0 && el_types::base(result) is TyInteger && !el_convert::null_source(e, l[-1]) {
     l = l[..-1] + [el_convert::guard_range(e, l[-1], result, t, result is TyOptional)];

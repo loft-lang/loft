@@ -602,14 +602,17 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             for it in items {
               wm = el_types::base(want[it#index] ?? ir::TyVoid);
               hm = have[it#index] ?? ir::TyVoid;
-              mc = if hm is TyNull { el_convert::null_of(e, wm) } else { stored(e, vars, ex(it, hm), wm) };
+              // (A nullable value into a nullable member is stored as the `τ?` it is — `(n as u8?,
+              // n)` — never into the member's dense base, which would refuse its null.)
+              wfull = want[it#index] ?? ir::TyVoid;
+              mc = if hm is TyNull { el_convert::null_of(e, wm) } else { stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional) { wfull } else { wm }) };
               if mc == null {
                 refuse_known(e, hm, "a `return` tuple member its declared type converts: {type_kind(hm)} to {type_kind(wm)}");
                 return ex(ir::NdNull, ir::TyNever);
               }
               conv += [mc!];
             }
-            return ex(ir::NdReturn { inner: ir::NdTuple { items: conv } }, ir::TyNever);
+            return ex(ir::NdReturn { inner: el_convert::narrow_tuple_members(e, vars, ir::NdTuple { items: conv }, want, have) }, ir::TyNever);
           }
         },
         _ => {}

@@ -124,7 +124,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       continue;
     }
     for a in d.attributes {
-      match a.typedef[0] {
+      // (A nullable `vector<T>?` field is copied whole through a vector of its own too, so its
+      // wrapper is made alike: `gen_owned_vector_store` names it.)
+      match el_types::base(a.typedef[0] ?? ir::TyVoid) {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
           if !(inner is TyTuple) && nm != "" && wrapper_def_of(e, inner, nm) < 0 {
