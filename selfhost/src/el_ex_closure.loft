@@ -62,7 +62,7 @@ use el_walk_replace;
 // and, where it captures a name, its closure record `__closure_<fn>_<N>` — the body is never
 // elaborated, the refusal stands.
 // `Data::ensure_tuple_defs`: the `__tuple<…>` record of every tuple `t` holds, inner first.
-fn ensure_tuple_defs(e: el::El, t: ir::TypeT, pos: ir::Position) {
+pub fn ensure_tuple_defs(e: el::El, t: ir::TypeT, pos: ir::Position) {
   match t {
     TyTuple { elems } => {
       for m in elems {

@@ -1074,7 +1074,8 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
   out: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
   for it in items {
-    reads = match el_ir::unspan(it) { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet"), _ => false };
+    // (An out-of-line member is read through `OpRefFromChildRec`, a projection too.)
+    reads = match el_ir::unspan(it) { NdCall { def_nr: rd } => starts_with(el::def(e, rd).name, "OpGet") || el::def(e, rd).name == "OpRefFromChildRec", _ => false };
     if !reads {
       return r;
     }
@@ -1091,7 +1092,7 @@ fn tuple_field_copy(e: el::El, vars: el_vars::Vars, n: integer, r: Ex) -> Ex {
         out += [el_ir::v_block([el_ir::v_set(w, it), ir::NdVar { n: w }], owned, "tuple_member_copy")];
         tps += [owned];
       }
-    } else if n == vars.expect_node && !(mt is TyOptional) && (mb is TyVector || mb is TyReference || keyed_kind(mb)) {
+    } else if n == vars.expect_node && (!(mt is TyOptional) || mb is TyReference) && (mb is TyVector || mb is TyReference || keyed_kind(mb)) {
       if !(mb is TyReference) && froot >= 0 && vars.vars[froot].argument && !(el_vars::tp(vars, froot) is TyRefVar) {
         out += [it];
         tps += [el_types::with_deps(el_types::without_deps(mt), [froot])];

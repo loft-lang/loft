@@ -396,6 +396,20 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     get_base = match place { NdCall { def_nr: gbd, args: gba } => if starts_with(el::def(e, gbd).name, "OpGet") && len(gba) > 0 { el_ir::unspan(gba[0]!) } else { ir::NdNull }, _ => ir::NdNull };
     // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the field `l` links.)
     on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef"));
+    // (A struct's TUPLE field handed to a `&(…)` parameter, `bump(h.pair)` — `@FR-T-Ref-Src`:
+    // the field is its `__tuple<…>` record inline in the host, `OpGetField(h, pos, <tuple>)`,
+    // held in a second-pass work ref borrowing the host and linked, as a vector's element is.)
+    ftd = match el_types::base(inner) { TyReference { n: fin } => if starts_with(el::def(e, fin).name, "__tuple<") { fin } else { -1 }, _ => -1 };
+    frec = if ftd >= 0 { tuple_field_record(e, place, ftd) } else { null };
+    if frec != null {
+      if e.first_pass {
+        return arg;
+      }
+      froot = place_root(e, frec!);
+      fw = el_vars::work_ref_p2(vars, ir::TyReference { n: ftd, dep: if froot >= 0 { [froot] } else { [] } });
+      el_vars::set_skip_free(vars, fw, reason);
+      return ir::NdInsert { items: [el_ir::v_set(fw, frec!), el::cl(e, "OpCreateStack", [ir::NdVar { n: fw }])] };
+    }
     if !on_place && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
       if !e.first_pass {
         if tuple_param {
@@ -2101,5 +2115,62 @@ pub fn check_missing_place_exit(e: el::El, vars: el_vars::Vars, leaf: ir::Node, 
   fn_name = el_dispatch::original_name(def.name);
   sp = match leaf { NdSpan { pos } => pos, _ => def.position };
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a writable place return is what the place holds{why_sub}", sp.file, sp.line, sp.pos);
+  true
+}
+
+// The `__tuple<…>` record a struct's tuple FIELD read names: `get_field`'s tuple arm reads the
+// field member by member (`(OpGetField(h, 0, Pt), OpGetInt(h, 16))`), each at the field's
+// position plus its own, all off one host.  Its first member gives the host and the field's
+// position; every member is checked to read that host at its own place.  Null for any other
+// shape.
+fn tuple_field_record(e: el::El, place: ir::Node, td: integer) -> ir::Node? {
+  items = match place { NdTuple { items: ti } => ti, _ => [] };
+  attrs = el::def(e, td).attributes;
+  if len(items) == 0 || len(items) != len(attrs) {
+    return null;
+  }
+  host = ir::NdNull;
+  base = -1;
+  for it in items {
+    rd = match el_ir::unspan(it) { NdCall { def_nr: od, args: oa } => if el::def(e, od).name == "OpRefFromChildRec" && len(oa) == 1 { el_ir::unspan(oa[0]!) } else { el_ir::unspan(it) }, _ => ir::NdNull };
+    (hr, hp) = match rd {
+      NdCall { def_nr: gd, args: ga } => if starts_with(el::def(e, gd).name, "OpGet") && len(ga) >= 2 { (el_ir::unspan(ga[0]!), match el_ir::unspan(ga[1]!) { NdInt { n } => n, _ => -1 }) } else { (ir::NdNull, -1) },
+      _ => (ir::NdNull, -1)
+    };
+    if hp < 0 || !(hr is NdVar) {
+      return null;
+    }
+    mb = hp - field_position(e, td, attrs[it#index]!.name);
+    if it#index == 0 {
+      host = hr;
+      base = mb;
+    } else if mb != base || match hr { NdVar { n: hn } => match host { NdVar { n: bn } => hn != bn, _ => true }, _ => true } {
+      return null;
+    }
+  }
+  if base < 0 {
+    return null;
+  }
+  el::cl(e, "OpGetField", [host, ir::NdInt { n: base }, ir::NdInt { n: el::def(e, td).known_type }])
+}
+
+// `Parser::record_forward_ref_tuple_links` (`@FR-T-Ref-Rep`, `@FR-F-Order`): on the first pass a
+// `&(…)` parameter naming a type declared below is still the bare tuple, and the call converts
+// nothing; a tuple LOCAL handed to it is recorded all the same (`Type::Tuple(elems) =>
+// ref_tuple_is_record`), so the second pass builds the local as the record
+// `promote_forward_ref_tuple_params` links the parameter to.  Always true: the caller goes on.
+pub fn forward_tuple_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT) -> boolean {
+  fte = match pt { TyRefVar { inner: fti } => match el_types::base(fti) { TyTuple { elems: fe } => fe, _ => [] }, _ => [] };
+  fv = match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 };
+  if len(fte) == 0 || fv < 0 || vars.vars[fv].argument || !(el_types::base(el_vars::tp(vars, fv)) is TyTuple) {
+    return true;
+  }
+  if len([for fm in fte if fm is TyOptional || el_types::base(fm) is TyRoutine || el_types::base(fm) is TyTuple { 1 }]) > 0 {
+    return true;
+  }
+  fnm = el_vars::name_of(vars, fv);
+  if len([for rl in e.ref_tuple_links if rl.d == e.context && rl.name == fnm { 1 }]) == 0 {
+    e.ref_tuple_links += [el::StepOver { d: e.context, name: fnm, site: -1 }];
+  }
   true
 }

@@ -3136,7 +3136,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
 
 // The known type of the element vector `t` (`vector<text>`'s own, not the generic `vector`'s):
 // what `OpCopyRecord` copies a whole element vector at; -1 where it has no definition.
-fn element_vector_known(e: el::El, t: ir::TypeT) -> integer {
+pub fn element_vector_known(e: el::El, t: ir::TypeT) -> integer {
   inner = match el_types::base(t) { TyVector { inner: i } => i, _ => return -1 };
   nm = el_types::elem_name(e, inner);
   vd = if nm == "" { -1 } else { el::def_nr(e, "vector<{nm}>") };

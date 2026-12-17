@@ -301,6 +301,17 @@ pub fn resolve_adopted_stubs(e: el::El) {
       }
     }
   }
+  // (`Data::resolve_adopted_stubs`' last step: a tuple whose member was a stub could not register
+  // its `__tuple<…>` record — a struct field above all, `struct W { t: (integer, Q) }`, which
+  // nothing re-parses — so every signature's and field's tuple is minted now, before the layout.)
+  if len(e.adopted) > 0 {
+    for td0 in 0..len(e.b.data.definitions) {
+      el_ex_closure::ensure_tuple_defs(e, el::def(e, td0).returned[0] ?? ir::TyVoid, el::def(e, td0).position);
+      for ta0 in el::def(e, td0).attributes {
+        el_ex_closure::ensure_tuple_defs(e, ta0.typedef[0] ?? ir::TyVoid, el::def(e, td0).position);
+      }
+    }
+  }
   e.adopted = [];
   record_deferred_lambda_fields(e);
   el_ex_closure::add_field_exit_slots(e);
@@ -2782,13 +2793,20 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           if t! is TyTuple {
             rel = match t! { TyTuple { elems } => elems, _ => [] };
             rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
-            rtd = if rok { el_types::tuple_def_of(e, rel) } else { -1 };
-            if rtd < 0 {
+            // (`Data::tuple_def` mints the record where no earlier use did; a member still
+            // unresolved leaves the tuple as written, for the pass that resolves it.)
+            rtd = if rok { el_types::tuple_def(e, rel, el::pos_at(e, e.at)) } else { -1 };
+            if rtd < 0 && rok && e.first_pass {
+              rtd = -2;
+            }
+            if rtd == -1 {
               e.pending_param_stubs = saved_pps;
               el::refuse(e, "a `&` parameter of a tuple");
               return "";
             }
-            t = ir::TyReference { n: rtd, dep: [] };
+            if rtd >= 0 {
+              t = ir::TyReference { n: rtd, dep: [] };
+            }
           }
           t = ir::TyRefVar { inner: t! };
         }
@@ -2817,7 +2835,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           tuple_hoist = el_types::base(t!) is TyTuple && (!method || own_nm != "");
           can_hoist = !method || own_nm != "";
           heap_default = !el_convert::plain_scalar(el_types::base(t!)) && !(el_types::base(t!) is TyText) && !(el_types::base(t!) is TyTuple) && !(el_types::base(t!) is TyEnum && match el_types::base(t!) { TyEnum { is_ref } => !is_ref, _ => false });
-          param_hoist = !reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (hoists_default(e, init!, t!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && builds_value(e, init!)));
+          // (`default_hoisted_in_pass_1`: the hoist decision is pass 1's — a default it minted
+          // while a type named in it was still unresolved is re-parsed into that function.)
+          param_hoist = !reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (hoists_default(e, init!, t!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && builds_value(e, init!)) || (!e.first_pass && el::made_nr(e, "n_{dflt_nm}") >= 0));
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
               pvars = el_vars::new_vars(name, e.file);
@@ -4337,10 +4357,102 @@ fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt
 // read-only operands marked `const` (`mark_const_operands`, `@FR-Op-Const`).  Every driver
 // calls this one routine between its two `elab_file` passes.
 pub fn between_passes(e: el::El) {
+  adopted = [for st in e.adopted { st }];
   resolve_adopted_stubs(e);
+  promote_forward_tuple_returns(e, adopted);
+  promote_forward_ref_tuple_params(e, adopted);
   promote_forward_value_params(e);
   reserve_late_return_buffers(e);
   mark_const_operands(e);
+}
+
+// The stubs among `adopted` that resolved to a type: each stub with its target.
+fn adopted_targets(e: el::El, adopted: vector<integer>) -> vector<ir::TypeT> {
+  [for st in adopted { if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE { ir::TyUnknown { n: st } } else { el::def(e, st).returned[0] ?? ir::TyUnknown { n: st } } }]
+}
+
+// `Parser::promote_forward_tuple_returns` (`@FR-F-Order`, @C168): a tuple RETURN naming a type
+// declared below its function gets the signature it gets with the type declared above.  Pass 1
+// read the member as its stub, saw no lifetime concern and kept the bare tuple
+// (`boxed_tuple_return`); every declaration is seen now, so the members are resolved and the
+// same question is asked again — the record it mints laid out at once, before
+// `reserve_late_return_buffers` gives the boxed return its `__retbuf`.
+fn promote_forward_tuple_returns(e: el::El, adopted: vector<integer>) {
+  if len(adopted) == 0 {
+    return;
+  }
+  targets = adopted_targets(e, adopted);
+  for d in 0..len(e.b.data.definitions) {
+    dt = el::def(e, d).def_type;
+    if dt != el::DT_FUNCTION && dt != el::DT_GENERIC {
+      continue;
+    }
+    ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+    // (A nullable tuple return stays as declared, as `boxed_tuple_return` boxes the plain one.)
+    if ret is TyOptional || !(el_types::base(ret) is TyTuple) {
+      continue;
+    }
+    resolved = ret;
+    named_late = false;
+    for st in adopted {
+      tg = targets[st#index] ?? ir::TyUnknown { n: st };
+      if tg is TyUnknown {
+        continue;
+      }
+      r = rewrite_unknown(resolved, st, tg);
+      if r != null {
+        resolved = r!;
+        named_late = true;
+      }
+    }
+    if !named_late || el_types::type_has_unresolved(resolved) {
+      continue;
+    }
+    // (A generic whose return SHAPE depends on its variable keeps the bare tuple, each instance
+    // boxed on its own — the template is a function here, its shape naming the placeholder.)
+    promoted = if el_types::names_type_var(e, resolved) { resolved } else { boxed_tuple_return(e, resolved) };
+    match promoted {
+      TyReference { n: pt } => el_schema::lay_out_late(e, pt),
+      _ => {}
+    }
+    e.b.data.definitions[d].returned = [promoted];
+  }
+}
+
+// `Parser::promote_forward_ref_tuple_params` (`@FR-F-Order`, `@FR-T-Ref-Rep`): a `&(…)`
+// PARAMETER naming a type declared below its function gets the record form it gets with the type
+// declared above.  Pass 1 could not mint the `__tuple<…>` record while a member was a stub and
+// kept the bare `&(…)`; the members are resolved now, so the parameter's attribute and its
+// variable take the link to the record before pass 2 reads either.
+fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
+  if len(adopted) == 0 {
+    return;
+  }
+  for d in 0..len(e.b.data.definitions) {
+    if el::def(e, d).def_type != el::DT_FUNCTION {
+      continue;
+    }
+    for a in 0..len(el::def(e, d).attributes) {
+      at0 = el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid;
+      rel = match at0 { TyRefVar { inner: rin } => match rin { TyTuple { elems: rie } => rie, _ => [] }, _ => [] };
+      if len(rel) == 0 || len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple || el_types::type_has_unresolved(rm) { 1 }]) > 0 {
+        continue;
+      }
+      rtd = el_types::tuple_def(e, rel, el::def(e, d).position);
+      if rtd < 0 {
+        continue;
+      }
+      el_schema::lay_out_late(e, rtd);
+      linked = ir::TyRefVar { inner: ir::TyReference { n: rtd, dep: [] } };
+      e.b.data.definitions[d].attributes[a].typedef = [linked];
+      vars = el_vars::load(el::def(e, d).variables);
+      v = el_vars::var(vars, el::def(e, d).attributes[a]!.name);
+      if v >= 0 {
+        el_vars::set_type(vars, v, linked);
+        e.b.data.definitions[d].variables = el_vars::stored(vars);
+      }
+    }
+  }
 }
 
 // `Parser::promote_forward_value_params` (`@FR-F-Order`, `@FR-F-ParamValue`, @C198): a value-struct

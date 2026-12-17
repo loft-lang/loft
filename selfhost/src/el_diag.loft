@@ -1900,6 +1900,12 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
     el::diag_error(e, at, "Unknown function {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
     return;
   }
+  // (Its second rung: a library in between that uses the name without passing it on.)
+  hic = if is_var { "" } else { hidden_import_cure(e, "Unknown function", name) };
+  if hic != "" {
+    el::diag_error(e, at, hic);
+    return;
+  }
   other = false;
   for d in e.b.data.definitions {
     if d.name == "n_{name}" && d.source != e.source && d.source != el::STD_SOURCE {
@@ -2101,6 +2107,17 @@ pub fn hidden_import_cure(e: el::El, what: text, name: text) -> text {
     }
   }
   ""
+}
+
+// `Data::import_cure` (@C98): the error for a name that does not resolve because of how it was
+// imported — a bare `use` that brings in only the qualifier, or a library in between that uses
+// the name without passing it on — or "".
+pub fn import_cure(e: el::El, what: text, name: text) -> text {
+  q = bare_use_provider(e, name);
+  if q != "" {
+    return "{what} {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`";
+  }
+  hidden_import_cure(e, what, name)
 }
 
 // `Data::hidden_import_cure` with `writable_qualifier`: `q` is writable when it is one
