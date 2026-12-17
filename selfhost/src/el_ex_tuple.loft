@@ -1363,7 +1363,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
               rec = true;
             }
             opt_text = mt is TyOptional && (el_types::base(mt) is TyText);
-            if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
+            // (A plain enum member is its byte, read as a plain field is.)
+            if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
               el::refuse(e, "a member of a boxed tuple that is no plain scalar, text or record");
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }
