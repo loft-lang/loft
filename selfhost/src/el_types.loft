@@ -1737,9 +1737,24 @@ pub fn is_heap_record(t: ir::TypeT) -> boolean {
   t is TyReference || is_struct_enum(t)
 }
 
-// The name a tuple shape's record is registered under: `__tuple<integer,text>`.
+// `@FR-G-Key` — the name a tuple shape's record is registered under: `__tuple<integer,text>`.  A member that
+// names a library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells
+// it `lib::Name`, so two libraries' types of one name give two records; every other member
+// keeps its key name (loft#2933).
 fn tuple_name(e: el::El, elems: vector<ir::TypeT>) -> text {
-  "__tuple<{join([for t in elems { key_name(e, t) }], ",")}>"
+  "__tuple<{join([for t in elems { tuple_member_key(e, t) }], ",")}>"
+}
+
+fn tuple_member_key(e: el::El, t: ir::TypeT) -> text {
+  match t {
+    TyOptional { inner } => "{tuple_member_key(e, inner)}?",
+    TyRewritten { inner } => tuple_member_key(e, inner),
+    TyRefVar { inner } => "&{tuple_member_key(e, inner)}",
+    TyVector { inner } => if inner is TyUnknown { key_name(e, t) } else { "vector<{tuple_member_key(e, inner)}>" },
+    TyEnum { n } => if is_type_var_placeholder(e, n) { key_name(e, t) } else { declared_identity(e, n) },
+    TyReference { n } => if is_type_var_placeholder(e, n) { key_name(e, t) } else { declared_identity(e, n) },
+    _ => key_name(e, t)
+  }
 }
 
 // The name a definition built from types is keyed by, as the `__tuple<…>` of a tuple shape.  It

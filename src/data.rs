@@ -3751,9 +3751,7 @@ pub fn stored_tuple_offsets(
     database: &crate::database::Stores,
     elems: &[Type],
 ) -> Option<Vec<u16>> {
-    let inner_names: Vec<String> = elems.iter().map(|t| t.name(data)).collect();
-    let name = format!("__tuple<{}>", inner_names.join(","));
-    let def_nr = data.def_nr(&name);
+    let def_nr = data.def_nr(&data.tuple_key(elems));
     if def_nr == u32::MAX {
         return None;
     }
@@ -13371,6 +13369,34 @@ impl Data {
         }
     }
 
+    /// `@FR-G-Key` — the name a tuple shape's record is registered under:
+    /// `__tuple<integer,text>`.  A member that names a library's record or enum — itself,
+    /// behind `?` or `&`, or as a vector's element — spells it `x_lib::Fill`, so two
+    /// libraries' types of one name give two records; every other member keeps its key name.  The record's member types are what
+    /// reads its members, so one record for both shapes read the second library's values
+    /// through the first one's layout (loft#2933).
+    #[must_use]
+    pub fn tuple_key(&self, types: &[Type]) -> String {
+        let members: Vec<String> = types.iter().map(|t| self.tuple_member_key(t)).collect();
+        format!("__tuple<{}>", members.join(","))
+    }
+
+    /// One member of `tuple_key`: the key name, a library's type at a leaf qualified.
+    fn tuple_member_key(&self, t: &Type) -> String {
+        match t {
+            Type::Optional(inner) => format!("{}?", self.tuple_member_key(inner)),
+            Type::Rewritten(inner) => self.tuple_member_key(inner),
+            Type::RefVar(inner) => format!("&{}", self.tuple_member_key(inner)),
+            Type::Vector(inner, _) if !matches!(inner as &Type, Type::Unknown(_)) => {
+                format!("vector<{}>", self.tuple_member_key(inner))
+            }
+            Type::Enum(d, _, _) | Type::Reference(d, _) if !self.is_type_var_placeholder(*d) => {
+                self.declared_identity(*d)
+            }
+            _ => t.name(self), // schema-key — the `__tuple<…>` key every other member keeps
+        }
+    }
+
     pub fn tuple_def(&mut self, lexer: &mut Lexer, types: &[Type]) -> u32 {
         // Refuse while any member is still an unresolved forward reference.  BOTH things
         // this builds are derived from the members' spellings, and neither survives the
@@ -13394,8 +13420,7 @@ impl Data {
         if types.iter().any(Self::type_has_unresolved) {
             return u32::MAX;
         }
-        let inner_names: Vec<String> = types.iter().map(|t| t.name(self)).collect();
-        let name = format!("__tuple<{}>", inner_names.join(","));
+        let name = self.tuple_key(types);
         if let Some(nr) = self.def_names.get(&name, STD_SOURCE) {
             return nr;
         }
@@ -16963,11 +16988,7 @@ impl Data {
             // tuple shape was never registered (caller must register
             // via `tuple_def` before reaching here, e.g. in `sub_type`
             // when parsing `vector<(...)>`).
-            Type::Tuple(types) => {
-                let inner_names: Vec<String> = types.iter().map(|t| t.name(self)).collect();
-                let name = format!("__tuple<{}>", inner_names.join(","));
-                self.def_nr(&name)
-            }
+            Type::Tuple(types) => self.def_nr(&self.tuple_key(types)),
             // Plan-06 phase 4d.A.2 — fn-ref vector elements use 4-byte
             // i32 d_nr storage.  Route to `i32`'s def_nr (registered as
             // a type alias for `integer size(4)` in `default/01_code.loft`)
@@ -17055,11 +17076,7 @@ impl Data {
             // P189: tuple element types resolve to the synthetic
             // tuple struct registered by `tuple_def`.  Same lookup
             // as `type_def_nr`'s Tuple arm.
-            Type::Tuple(types) => {
-                let inner_names: Vec<String> = types.iter().map(|t| t.name(self)).collect();
-                let name = format!("__tuple<{}>", inner_names.join(","));
-                self.def_nr(&name)
-            }
+            Type::Tuple(types) => self.def_nr(&self.tuple_key(types)),
             // Plan-06 phase 4d.A.2 — fn-ref element types route to
             // `i32` (4-byte int alias) so vector storage is flat.
             // Same lookup as `type_def_nr`'s Function arm.

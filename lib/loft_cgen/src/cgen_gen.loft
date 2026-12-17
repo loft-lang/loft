@@ -392,20 +392,11 @@ fn held_type(x: Cx, w: W, v: ir::Node) -> ir::TypeT? {
 // The type of the member of a stored tuple of `elems` whose field sits at byte `pos`, read off
 // the `__tuple<…>` definition it is stored as (its name each member's `Type::name`), or null.
 fn tuple_member_type(x: Cx, elems: vector<ir::TypeT>, pos: integer) -> ir::TypeT? {
-  names: vector<text> = [];
-  missing = false;
-  for e in elems {
-    k = lower::type_key(x.b, e);
-    if k == null {
-      missing = true;
-    } else {
-      names += [k!];
-    }
-  }
-  if missing {
+  key = lower::tuple_key(x.b, elems);
+  if key == null {
     return null;
   }
-  name = "__tuple<{names.join(",")}>";
+  name = key!;
   dn = -1;
   for def in x.b.data.definitions {
     if dn < 0 && def.name == name {
@@ -432,15 +423,11 @@ fn tuple_member_type(x: Cx, elems: vector<ir::TypeT>, pos: integer) -> ir::TypeT
 }
 
 pub fn stored_tuple_offsets(x: Cx, elems: vector<ir::TypeT>) -> vector<integer>? {
-  names: vector<text> = [];
-  for e in elems {
-    k = lower::type_key(x.b, e);
-    if k == null {
-      return null;
-    }
-    names += [k!];
+  key = lower::tuple_key(x.b, elems);
+  if key == null {
+    return null;
   }
-  name = "__tuple<{names.join(",")}>";
+  name = key!;
   dn = -1;
   for def in x.b.data.definitions {
     if dn < 0 && def.name == name {

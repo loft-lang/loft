@@ -2923,10 +2923,7 @@ impl Parser {
                     };
                     if arm_of_sibling {
                         let same_shape = if let Type::Tuple(elems) = t {
-                            let names: Vec<String> =
-                                elems.iter().map(|e| e.name(&self.data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
-                            format!("__tuple<{}>", names.join(","))
-                                == self.data.def(synthetic_d_nr).name()
+                            self.data.tuple_key(elems) == self.data.def(synthetic_d_nr).name()
                         } else {
                             false
                         };
