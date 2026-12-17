@@ -2007,6 +2007,7 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
   el_vars::in_use(vars, v, true);
   if name == vars.assign_discounted {
     vars.assign_counted = true;
+    vars.assign_counted_var = v;
   }
   if !e.first_pass {
     el_vars::set_defined(vars, v);
