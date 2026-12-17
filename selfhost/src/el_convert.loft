@@ -629,7 +629,10 @@ pub fn convert(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, s
       return g;
     }
   }
-  c = convert_value(e, vars, code, src, should, explicit);
+  // A tuple's members are narrow slots of their own (`narrow_tuple_members`), asked before the
+  // equality accept as Rust's `convert` asks it: a return, an argument, a field.
+  tcode = if explicit { code } else { narrow_tuple_store(e, vars, code, src, should) };
+  c = convert_value(e, vars, tcode, src, should, explicit);
   if c == null || explicit || e.first_pass || null_source(e, code) {
     return c;
   }
@@ -872,6 +875,65 @@ fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: 
   // without that entry, so its operand is the value as it is.
   guarded = if vars.assign_seam { code } else { guard_range(e, code, should, src, true) };
   dn4_cast(e, vars, guarded, el_types::base(src), el_types::base(inner))
+}
+
+// `convert`'s `narrow_tuple_members` seam: a tuple value stored into a tuple slot — a return, an
+// argument, a body's tail — has its members narrowed; any other store is left as it is.
+pub fn narrow_tuple_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir::Node {
+  if e.first_pass {
+    return code;
+  }
+  match el_types::base(should) {
+    TyTuple { elems: s } => match el_types::base(src) { TyTuple { elems: v } => narrow_tuple_members(e, vars, code, s, v), _ => code },
+    _ => code
+  }
+}
+
+// `Parser::narrow_tuple_members` (`@FR-N-Reserve`, `@FR-I-Narrow`): a tuple literal stored into a
+// declared tuple is stored member by member, and each NULLABLE narrow member is a slot of its
+// own — the checked narrowing where the member narrows, else the slot's declared-range guard
+// (`guard_declared_range`), so the in-flight `255` of `m as u8?` lands null in a `u8?` member.
+// A join passes the slots to each arm; a block (not a `??` one) to its last operator.  (A dense
+// member's `narrow_store_checks` is not carried here.)
+pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slots: vector<ir::TypeT>, values: vector<ir::TypeT>) -> ir::Node {
+  if e.first_pass || len(slots) != len(values) {
+    return code;
+  }
+  match code {
+    NdSpan { pos: sp, inner: si } => return ir::NdSpan { pos: sp, inner: narrow_tuple_members(e, vars, si, slots, values) },
+    NdTuple { items } => {
+      if len(items) != len(slots) {
+        return code;
+      }
+      out: vector<ir::Node> = [];
+      for m in items {
+        slot = slots[m#index]!;
+        value = values[m#index]!;
+        nm = m;
+        if slot is TyOptional {
+          cn = implicit_checked_narrow(e, vars, m, value, slot);
+          if cn != null {
+            nm = cn!;
+          } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {
+            nm = guard_range(e, m, slot, value, true);
+          }
+        }
+        out += [nm];
+      }
+      return ir::NdTuple { items: out };
+    },
+    NdIf { cond: ic, t: it, f: iff } => return ir::NdIf { cond: ic, t: narrow_tuple_members(e, vars, it, slots, values), f: narrow_tuple_members(e, vars, iff, slots, values) },
+    NdBlock { block: bl } => {
+      if bl[0].name == "ncc" || len(bl[0].operators) == 0 {
+        return code;
+      }
+      b0 = bl[0];
+      b0.operators[len(b0.operators) - 1] = narrow_tuple_members(e, vars, b0.operators[len(b0.operators) - 1]!, slots, values);
+      return ir::NdBlock { block: [b0] };
+    },
+    _ => {}
+  }
+  code
 }
 
 fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {
@@ -1820,7 +1882,7 @@ pub fn convert_call_arg(e: el::El, vars: el_vars::Vars, d: integer, param_nr: in
   }
   prev = e.nstore_what;
   e.nstore_what = "parameter {param_nr + 1} of `{cn}`";
-  r = convert_store(e, vars, code, src, should);
+  r = convert_store(e, vars, narrow_tuple_store(e, vars, code, src, should), src, should);
   e.nstore_what = prev;
   r
 }

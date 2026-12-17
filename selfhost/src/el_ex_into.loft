@@ -2285,6 +2285,44 @@ pub fn keyed_sibling_view_fills(e: el::El, vars: el_vars::Vars, place: ir::Node)
   ops
 }
 
+// `Parser::group_reindex_after_vector_write` for a `+=` of a whole vector into a grouped field
+// (`o.d += rows()`): `OpAppendVector` moves the records in bulk and reaches no `record_finish`, so
+// the statement is wrapped — every OTHER view's spine reset first (`keyed_sibling_view_resets`:
+// a `+=` cleared none, and the re-index walks the whole primary), then the append, then one
+// `OpIndexGroup` per other member.  Ungrouped, the append alone.
+pub fn group_reindexed_append(e: el::El, vars: el_vars::Vars, place: ir::Node, append: ir::Node) -> vector<ir::Node> {
+  fills = keyed_sibling_view_fills(e, vars, place);
+  if len(fills) == 0 {
+    return [append];
+  }
+  uplace = el_ir::unspan(place);
+  args = match uplace { NdCall { args: pa } => pa, _ => [] };
+  off = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+  st = el::def(e, el_ex_place::record_place_def(e, vars, args[0] ?? ir::NdNull)).known_type;
+  fields = el_schema::struct_fields(e, st);
+  me = -1;
+  for f in fields {
+    if f.position == off {
+      me = f#index;
+    }
+  }
+  nrs: vector<integer> = [me];
+  for o in fields[me]!.other_indexes {
+    if o != 65535 && !nrs.contains(o) {
+      nrs += [o];
+    }
+  }
+  nrs.sort();
+  resets: vector<ir::Node> = [];
+  for nr in nrs {
+    mf = fields[nr]!;
+    if mf.position != off && (mf.other_indexes[0] ?? -1) == 65535 {
+      resets += [el::cl(e, "OpClearKeyed", [field_at_offset(uplace, mf.position, mf.content), ir::NdInt { n: mf.content + 32768 }])];
+    }
+  }
+  resets + [append] + fills
+}
+
 // `Parser::vector_clear_lowering` (`fields.rs`): non-null when clearing `place` resets group views
 // or releases linked records, else null so plain `t_6vector_clear` stands.
 pub fn vector_clear_lowering(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node>? {
@@ -3697,6 +3735,11 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   // is: Rust appends from the path read as written; so is any call answering a vector.)
   is_vec_call = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name != "OpGetField", _ => false };
   whole = copies_whole_vector(e, vars, x.code) || is_vec_call || (calls(e, x.code, "OpGetField") && el_ex_base::field_path(e, el_ir::unspan(x.code)));
+  // (A field of an unwrapped nullable local — `xs: rep!.xs` — is that local's place: the
+  // `ncr` block answers the variable, its null case a panic.)
+  if !whole && match el_ir::unspan(x.code) { NdCall { def_nr: gd, args: ga } => el::def(e, gd).name == "OpGetField" && len(ga) == 3 && match el_ir::unspan(ga[0]!) { NdBlock { block: nb } => nb[0].name == "ncr" && len(nb[0].operators) > 0 && (el_ir::unspan(el_ir::last(nb[0].operators)) is NdVar), _ => false }, _ => false } {
+    whole = true;
+  }
   // A slice (`part: c[1..3]`) is the fresh vector its range copies (`___iter_vec_N`), appended
   // as any built vector is.
   if !whole && match el_ir::unspan(x.code) { NdBlock { block } => block[0].name == "iter_vec" || block[0].name == "reading file" || block[0].name == "Append Vector" || block[0].name == "Vector comprehension" || block[0].name == "Const fill comprehension" || block[0].name == "reduce", _ => false } {
