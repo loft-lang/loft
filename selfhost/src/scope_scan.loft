@@ -164,6 +164,9 @@ pub struct Scopes {
   pub pre_lift_tmp: vector<integer>,
   pub ncc_lifts: vector<integer>,
   pub ncc_home: vector<integer>,
+  // The scopes of the `read` blocks being scanned, innermost last: each is one full
+  // expression's (`@FR-H-Drop`'s read clause).
+  pub read_scopes: vector<integer>,
   pub ncc_bound: vector<integer>,
   pub lift_texts: vector<integer>,
   pub ret_temp_counter: integer,
@@ -1552,11 +1555,18 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   outer_scope = s.scope;
   lift_watermark = len(s.lift_vars);
   scope = enter_scope(s);
+  is_read = bl.name == "read";
+  if is_read {
+    s.read_scopes += [scope];
+  }
   // The hoisted variable moves from the outer scope to the block's.
   if hoisted_ref >= 0 {
     set_scope_of(s, hoisted_ref, scope);
   }
   ls = scope_convert::convert(s, b, bl, f, is_body_return);
+  if is_read {
+    s.read_scopes = s.read_scopes[..len(s.read_scopes) - 1];
+  }
   exit_scope(s);
   // loft#722 — a lift temp minted inside a value block that its result borrows moves out.  Not
   // from a block that ends in a jump: a `return` binds its value before its frees, so the jump's
@@ -1573,8 +1583,12 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
         fresh += [v];
       }
     }
-    borrowed = result_borrow_roots(s, b, ls);
-    hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) { v }];
+    // A `read` block (one full expression) whose value holds no store borrows nothing: what it
+    // read dies at its end, which is the read clause.
+    borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls) };
+    // A `??` temp whose home lies further out (a `read` block's) is carried out whether or not
+    // this block's result borrows it.
+    hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) || (get(s.ncc_home, v) >= 0 && get(s.ncc_home, v) < scope) { v }];
     for v in hoisted {
       set_scope_of(s, v, outer_scope);
     }
@@ -2032,11 +2046,15 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
       holders += [h];
     }
   }
+  // `@FR-H-Drop`'s read clause: inside a `read` block the record dies at that block's end,
+  // after the call that reads it — not at the end of a format string's block or of another
+  // value block between.
+  home = if len(s.read_scopes) > 0 { s.read_scopes[-1]! } else { s.scope };
   for x in holders {
     unput(s.var_scope, x);
     set_remove(s.var_order, x);
     s.ncc_lifts += [x];
-    put(s.ncc_home, x, s.scope);
+    put(s.ncc_home, x, home);
   }
 }
 

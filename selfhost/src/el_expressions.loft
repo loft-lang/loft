@@ -15,6 +15,7 @@ use fold;
 use el_vars;
 use el_types;
 use el_refhome;
+use el_read_values;
 use el_schema;
 use el_convert;
 use frame;
@@ -4511,7 +4512,9 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
         }
         bl.operators = fops;
       }
-      ir::NdBlock { block: [bl] }
+      // `Parser::release_read_values`, after the owners: a value only read dies with its
+      // expression (`@FR-H-Drop`'s read clause).
+      el_read_values::release_read_values(e, vars, ir::NdBlock { block: [bl] })
     },
     _ => code
   }
