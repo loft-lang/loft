@@ -1534,7 +1534,7 @@ fn syn_projects_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
 
 // `delivered_leaf_reads`: does a value the delivery copies out of `tail` read `var` — through an
 // `if`'s arms, a block's (not a literal's, not a re-minting one's) and an insert's last operator.
-fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean {
+pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean {
   remint = el::def_nr(e, "OpDatabase");
   match el_ir::unspan(tail) {
     NdIf { t, f } => delivered_leaf_reads(e, t, var) || delivered_leaf_reads(e, f, var),

@@ -486,7 +486,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         // under a result that takes a template is built as that result.)
         keep_en = vars.expect_node;
         keep_ex = vars.expect;
-        seeded = e.p.nodes[se!] is SString && el_ex_format::interpolation_target(e, result) >= 0;
+        // (…and so is the leaving `if` whose arms are templates: its arms read against it.)
+        seeded = (e.p.nodes[se!] is SString || (e.p.nodes[se!] is SIf && !semi && s#index == len(stmts) - 1)) && el_ex_format::interpolation_target(e, result) >= 0;
         if seeded {
           vars.expect = result;
           vars.expect_node = se!;

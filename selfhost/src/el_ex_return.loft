@@ -800,6 +800,11 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     }
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
+  // (`parse_return` delivers a Reference or struct-enum value only: one the first pass cannot type
+  // — a call of a function declared below — takes no delivery there, `@FR-O-Buffer`.)
+  if e.first_pass && el_types::is_unknown(el_types::base(v.tp)) {
+    return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+  }
   // `return null` from a `τ?` record result answers the null sentinel and delivers nothing.
   if v.tp is TyNull && result is TyOptional {
     return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
@@ -915,6 +920,18 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
           NdVar { n } => {
             if !starts_with(el_vars::label(vars, n), "_") && !el_ex_if::made_in_loop(e, vars, n) {
               w = n;
+            }
+          },
+          _ => {}
+        }
+      }
+      // (A template built into its target names its builder, `__fmt_N`: `ref_return`'s `ls`, which
+      // the first exit renames the buffer onto — `@FR-F-Target-Pos`.)
+      if block[0].name == "Formatted object" && len(block[0].operators) > 0 {
+        match el_ir::unspan(el_ir::last(block[0].operators)) {
+          NdVar { n: fov } => {
+            if starts_with(el_vars::label(vars, fov), "__fmt_") {
+              w = fov;
             }
           },
           _ => {}

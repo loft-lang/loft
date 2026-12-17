@@ -37,6 +37,7 @@ use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_into;
 use el_ex_name;
+use el_retpromo;
 
 // `Parser::parse_code`: the body of the current definition, its result its declared return.
 // `rewrite_tail_tuple_with_work_ref`: the tail of a function answering a boxed tuple, built
@@ -813,6 +814,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
     }
   }
+  // (A `vector<T>?` lambda whose `if` arms are places inside one parameter or `null` — `if c
+  // { q.items } else { null }` — merges that parameter as well: `set_delivered_vector_return`.)
+  if lambda && lam_param < 0 && el_types::base(result) is TyVector && result is TyOptional {
+    lam_param = if_tail_param(e, vars, el_ex_deliver::tail_syntax(e, vars.body));
+  }
   if lam_param >= 0 && e.first_pass {
     lpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, lam_param));
     lr = el::def(e, e.context).returned[0];
@@ -1021,6 +1027,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (Any tail whose deps hold a local that cannot be the buffer — a record of another type,
     // `[a, ..] => a` binding a `__nullable<S>` — on either pass: `!ls_can_be_record_buffer`.)
     || (len(el_types::deps(b.tp)) > 0 && !ls_can_be_record_buffer(e, vars, el_types::deps(b.tp), result))
+    // (A call answering a view of a local of this frame — `wrap(done)`, `done` the local an
+    // earlier `return` renamed the buffer onto — on the second pass: `return_views_local(ls)`.)
+    || (!e.first_pass && len(el_types::deps(b.tp)) > 0 && el_ir::unspan(raw_tail(code)) is NdCall && ls_views_local(e, vars, el_types::deps(b.tp)))
     || coalesce_view_tail(e, vars, code, b.tp, result)
     || enum_view_local_tail(e, vars, code, result)
     // (A call through a function value answers a record of no buffer this frame knows: a work
@@ -1485,6 +1494,15 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           NdVar { n: p1tv } => if p1tv != p1buf && !vars.vars[p1tv].argument && !el_ex_copy::views_local(vars, p1tv) && heap_def(el_vars::tp(vars, p1tv)) >= 0 && el_ex_copy::child_allocs(e, vars, code, p1tv) < 2 {
             el_trace::retpromo(e, vars, p1tv, "Bind");
           },
+          // (A template tail built in its own builder: `Bind` on that builder, `@FR-F-Target-Pos`.)
+          NdBlock { block: p1fb } => if p1fb[0].name == "Formatted object" && len(p1fb[0].operators) > 0 {
+            match el_ir::unspan(el_ir::last(p1fb[0].operators)) {
+              NdVar { n: p1fv } => if p1fv != p1buf && !vars.vars[p1fv].argument && starts_with(el_vars::label(vars, p1fv), "__fmt_") {
+                el_trace::retpromo(e, vars, p1fv, "Bind");
+              },
+              _ => {}
+            }
+          },
           _ => {}
         }
       }
@@ -1580,6 +1598,21 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
                   bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), vmv!);
                   vm_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
                   bl.result = [if result is TyOptional { ir::TyOptional { inner: vm_own } } else { vm_own }];
+                }
+              }
+              // (`@FR-F-Target-Pos`: a template tail built in its own builder, `__fmt_N`, after an
+              // earlier exit renamed the buffer onto another's — `Bind`, copied into the buffer at
+              // the template's end as a named local is, `materialize_return_into`.)
+              fv = if vmb[0].name == "Formatted object" && len(vmb[0].operators) > 0 { match el_ir::unspan(el_ir::last(vmb[0].operators)) { NdVar { n: fvn } => fvn, _ => -1 } } else { -1 };
+              if fv >= 0 && fv != buf && !vars.vars[fv].argument && starts_with(el_vars::label(vars, fv), "__fmt_") {
+                fmay_alias = el_vars::label(vars, buf) != "__retbuf" && len([for maop in bl.operators if el_ir::sets_var(maop, buf) { 1 }]) > 0;
+                fcopy = el_ex_return::copy_into_buffer(e, vars, el_ir::last(vmb[0].operators), fv, buf, result, may_alias: fmay_alias);
+                if fcopy != null {
+                  el_trace::retpromo(e, vars, fv, "Bind");
+                  fbl = vmb[0];
+                  fbl.operators[-1] = fcopy!;
+                  fbl.result = [el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf])];
+                  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), ir::NdBlock { block: [fbl] });
                 }
               }
             },
@@ -2290,6 +2323,17 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
   if buf < 0 {
     return null;
   }
+  // (`@FR-O-Buffer`, `tail_reads_buffer`: a source that reads the buffer — `wrap(done)`, where an
+  // earlier `return done` renamed the buffer onto `done` — would see it re-minted before the copy
+  // reads it.  The work ref keeps its own store and is handed back, `SkipJoinArm`.)
+  if w != buf && el_retpromo::delivered_leaf_reads(e, value, buf) {
+    wowned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [w]);
+    wcopied = el_ex_copy::copy_arms(e, vars, value, w, td, wowned);
+    if wcopied != null {
+      bl.operators[-1] = if through_return { el_ir::respan(last, ir::NdReturn { inner: wcopied! }) } else { wcopied! };
+      return ir::NdBlock { block: [bl] };
+    }
+  }
   if w != buf {
     if !enum_result {
       el_trace::retpromo(e, vars, w, "Bind");
@@ -2348,9 +2392,32 @@ fn coalesce_default_var(tail: ir::Node) -> integer {
   }
 }
 
+// The one visible parameter every non-null arm of an `if` tail's syntax is a place inside, -2
+// for a `null` arm, -1 otherwise.
+fn if_tail_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
+  if n < 0 {
+    return -1;
+  }
+  match e.p.nodes[n] {
+    SIf { then, other } => {
+      if other == null {
+        return -1;
+      }
+      a = if_tail_param(e, vars, el_ex_deliver::tail_syntax(e, then));
+      b = if_tail_param(e, vars, other!);
+      if a == -2 { b } else if b == -2 { a } else if a >= 0 && a == b { a } else { -1 }
+    },
+    SBlock { at: _ } => if_tail_param(e, vars, el_ex_deliver::tail_syntax(e, n)),
+    SNull { at: _ } => -2,
+    SMember { e: _ } => place_param(e, vars, n),
+    SIndex { e: _ } => place_param(e, vars, n),
+    _ => -1
+  }
+}
+
 // The visible parameter a place's syntax is rooted at — through fields and plain element
 // reads (`q.items`, `w[0]`, `w[0].items`) — or -1.
-fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
+pub fn place_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
   at = n;
   #ends "at descends to the inner expression of a member or index node each round; the syntax tree is finite and anything else sets -1 or returns"
   while at >= 0 {
