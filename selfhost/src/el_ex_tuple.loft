@@ -163,6 +163,12 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // parameter is the link outside its `?`, so the bare `TyRefVar` test sees it, `@FR-N-Shape`.)
     field_member = match el_ir::unspan(x.code) { NdCall { def_nr: fmd } => el::def(e, fmd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0, _ => false };
     child_member = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && place_root(e, el_ir::unspan(x.code)) >= 0;
+    // (A tagged `S?` member of a boxed tail — a field or local read — is written through its tag
+    // by the tail (`tuple_elem_tag_write`); Rust mints the copy's `__ref_p2_N` first.)
+    boxed_tagged = in_boxed_tail && is_nullable_wrapper(e, x.tp) && (el_ir::unspan(x.code) is NdVar || field_member || child_member);
+    if boxed_tagged && !e.first_pass {
+      _ = el_vars::work_ref_p2(vars, el_types::with_deps(el_types::base(x.tp), []));
+    }
     if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
@@ -280,7 +286,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
       (el_ir::unspan(x.code) is NdIf) ||
       match el_ir::unspan(x.code) { NdBlock { block: ocb } => ocb[0].name == "ncc" || ocb[0].name == "block" || ocb[0].name == "match" || ocb[0].name == "scalar_match", _ => false }
     );
-    if !(is_scalar(x.tp) || x.tp is TyText || x.tp is TyIterator || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || boxed_child || owned_compound || plain_inner || call_rec || ncr_place) {
+    if !(is_scalar(x.tp) || x.tp is TyText || x.tp is TyIterator || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || boxed_child || boxed_tagged || owned_compound || plain_inner || call_rec || ncr_place) {
       el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

@@ -212,12 +212,8 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
             }
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
-          if spec < spec_end {
-            el::refuse(e, "a format spec on a hole of a template that builds a value");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
           x = el_ex_assign::expression(e, vars, he!);
-          if !template_hole(e, vars, target, var, x, list) {
+          if !template_hole(e, vars, target, var, x, list, spec < spec_end, hat) {
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           after = if h#index + 1 < len(parts) - 1 { (parts[h#index + 1] ?? 1) - 1 } else { last };
@@ -256,8 +252,8 @@ fn template_lit(e: el::El, vars: el_vars::Vars, target: integer, var: integer, s
 
 // `format_hole`: `hole_<kind>(var, v)`, the kind the hole's type names — a call of the target's
 // method, its argument checked and converted as any call's; a kind the target defines no method
-// for is refused (`@FR-F-Target-Kind`).
-fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, x: Ex, list: vector<ir::Node>) -> boolean {
+// for is reported, the hole skipped (`@FR-F-Target-Kind`, `@FR-F-Target-Spec`).
+fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, x: Ex, list: vector<ir::Node>, had_spec: boolean, hat: integer) -> boolean {
   t = el_types::base(x.tp);
   kind = match t {
     TyText { dep: _ } => "text",
@@ -273,17 +269,22 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
   if e.first_pass && kind == "" {
     return true;
   }
+  tnm = el::def(e, target).name;
   if kind == "" {
-    el::refuse(e, "a hole of this type in a template that builds a value: {type_kind(t)}");
-    return false;
+    if !el_types::is_unknown(t) && !(t is TyNever) {
+      el::diag_error(e, hat, "a {el_convert::source_type_name(e, t)} cannot be interpolated into a {tnm} — a hole is a scalar or a value of a named type, handed to the type rather than rendered into it");
+    }
+    return true;
+  }
+  if had_spec && !e.first_pass {
+    el::diag_error(e, hat, "a format spec has no meaning on a {tnm} hole — the value is handed to the type, not rendered, so there is nothing for the spec to format");
   }
   d = type_method(e, target, "#hole_{kind}");
   if d < 0 || len(el::def(e, d).attributes) != 2 {
-    if e.first_pass {
-      return true;
+    if !e.first_pass {
+      el::diag_error(e, hat, "{tnm} has no `operator hole_{kind}(self: {tnm}, v: {el_convert::source_type_name(e, t)})` — declare one to accept this hole");
     }
-    el::refuse(e, "a template hole the target has no method for: hole_{kind}");
-    return false;
+    return true;
   }
   c = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: var }, x.code], [el_vars::tp(vars, var), x.tp]);
   if c == null {

@@ -310,7 +310,7 @@ fn display_override_proto(x: Cx, overrides: vector<opt_names::RenderOverride>, t
         TyEnum { n: _, is_ref, dep: _ } => !is_ref,
         _ => false,
       };
-      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else { "loft_str" }];
+      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else if visible == 1 { "loft_str" } else { "int64_t" }];
       visible += 1;
     }
   }

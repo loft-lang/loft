@@ -13,9 +13,11 @@
 // that may view it, a second binding of the name).
 // Part of the parser (`@I58`).
 use syntax::*;
+use ir;
 use el;
 use el_vars;
 use el_types;
+use opt_length;
 
 pub const TRUSTED = 1;
 pub const UNTRUSTED = 0;
@@ -176,8 +178,9 @@ fn statements_after(e: el::El, i: integer, name: text, after: vector<integer>) -
 }
 
 // What statement `i` may do to the local `bname` (number `base`): UNTRUSTED for an assignment
-// through it, UNDECIDED for a call handed it or a view of it (beyond `len`), an assignment through
-// a view, a `&` of it or a removal in a loop, TRUSTED for anything else.
+// through it or a call whose callee writes what it is handed, UNDECIDED for a call to a callee not
+// resolved or defined below, a method handed it or a view of it (beyond `len`), an assignment
+// through a view, a `&` of it or a removal in a loop, TRUSTED for anything else.
 fn writes(e: el::El, vars: el_vars::Vars, i: integer, bname: text, base: integer) -> integer {
   own = match e.p.nodes[i] {
     SAssign { target } => {
@@ -200,9 +203,16 @@ fn writes(e: el::El, vars: el_vars::Vars, i: integer, bname: text, base: integer
       pure = is_len_name(e, f);
       v = TRUSTED;
       if !pure {
+        cd = callee_of(e, f);
         for a in args {
           if handed(e, vars, a, bname, base) {
-            v = UNDECIDED;
+            w = arg_writes(e, cd, a#index);
+            if w == UNTRUSTED {
+              return UNTRUSTED;
+            }
+            if w == UNDECIDED {
+              v = UNDECIDED;
+            }
           }
         }
       }
@@ -231,6 +241,37 @@ fn writes(e: el::El, vars: el_vars::Vars, i: integer, bname: text, base: integer
     }
   }
   r
+}
+
+// The definition a call's callee names (`n_<name>`), -1 for any other callee.
+fn callee_of(e: el::El, f: integer?) -> integer {
+  if f == null {
+    return -1;
+  }
+  match e.p.nodes[f!] {
+    SName { name, member } => if member == "" { el::def_nr(e, "n_{name}") } else { -1 },
+    _ => -1
+  }
+}
+
+// `writes_node`'s call arm for argument `i`: UNTRUSTED where the parameter is a `&` or the
+// callee's body writes it (`callee_param_writes`), TRUSTED where nothing writes it, UNDECIDED
+// where the callee is unknown or its body is not elaborated yet.
+fn arg_writes(e: el::El, d: integer, i: integer) -> integer {
+  if d < 0 || i >= len(el::def(e, d).attributes) {
+    return UNDECIDED;
+  }
+  pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
+  if pt is TyRefVar || el_types::base(pt) is TyRefVar {
+    return UNTRUSTED;
+  }
+  if d >= e.context {
+    return UNDECIDED;
+  }
+  if (el::def(e, d).code[0] ?? ir::NdNull) is NdNull {
+    return TRUSTED;
+  }
+  if opt_length::param_writes(e.b, d, opt_length::new_cache(e.b))[i] ?? true { UNTRUSTED } else { TRUSTED }
 }
 
 fn is_len_name(e: el::El, f: integer?) -> boolean {

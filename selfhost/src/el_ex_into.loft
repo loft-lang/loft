@@ -8,6 +8,7 @@
 // omitted field takes is LOFT.md § constructors; a linked collection group's members are
 // DATABASE.md § Clearing one member.
 use el_ex_base::*;
+use el_ex_format;
 use el_vp_census;
 use binds;
 use ir;
@@ -170,6 +171,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
               rp_u += 1;
             }
             // Re-run via `update_value` without double-reporting diagnostics (`uwrites` & `judged` already succeeded).
+            // (`@FR-N-Guard`: the re-run reads the literal from where it opens — the facts the
+            // first run's field values ended are back, as they stood for its own base.)
+            el_ex_proof::restore_facts(vars, uopen);
             o_fb = update_value(e, vars, ud, ufs, ub!);
             if !e.first_pass && el_ir::is_null(o_fb.code) {
               return ex(ir::NdNull, o_fb.tp);
@@ -247,6 +251,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else {
+      hic = if qual == "" { el_diag::hidden_import_cure(e, "unknown type", name) } else { "" };
+      if hic != "" {
+        if !e.first_pass {
+          el::diag_error(e, lat, hic);
+        }
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1764,7 +1775,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         saved_lr = vars.lit_root;
         outer_en_f = vars.expect_node;
         outer_ex_f = ex(ir::NdNull, vars.expect);
-        flc = el_ex_object::literal_context(e, at);
+        flc = if e.p.nodes[fe!] is SString && el_ex_format::interpolation_target(e, at) >= 0 { el_types::without_deps(el_types::base(at)) } else { el_ex_object::literal_context(e, at) };
         if !(flc is TyVoid) {
           vars.expect_node = fe!;
           vars.expect = flc;
