@@ -2,14 +2,13 @@
 # parse alone, `tiny`/`medium` bench/frontend's corpus on top of it (a warm run's cost).
 # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;
 # read by tests/frontend_counts.rs, which fails when a pinned count GROWS.
-# stdlib 274096 is 346 over the pin before #2914 (273750): 25 of them were already on d460a94fd9
-# and are not attributed; 321 came with #2914's parser and scope work, spread thin (dhat over
-# the six parses: `scan_args`' operand-order work +100 a parse, `parse_for`'s in-spelling +118,
-# `Type::depend` +44, against fewer stub names −108 and fewer Value and Type nodes).  The
-# program rows keep the runner's pins.
-linux-debug	medium	882752
-linux-debug	stdlib	274096
-linux-debug	tiny	23604
-linux-release	medium	882752
-linux-release	stdlib	274096
-linux-release	tiny	23604
+# Over main's 275471 / 23615 / 879424, with no `default/` declaration added: stdlib +2921 and
+# tiny +153 came with the parser's operator and value-struct work (+310 of the stdlib's with the
+# operator's read-only operands); medium +10155 with this branch's own commits before the join.
+# Neither is attributed further.
+linux-debug	medium	889579
+linux-debug	stdlib	278392
+linux-debug	tiny	23768
+linux-release	medium	889579
+linux-release	stdlib	278392
+linux-release	tiny	23768
