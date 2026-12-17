@@ -1706,7 +1706,9 @@ fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, pre
 fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp);
-  scope_scan::set_scope_of(s, tmp, s.scope);
+  // `@FR-H-Free` — a text lift is homed at the function body, where its init is: a break inside
+  // a later operand leaves the block without the block's free (`Scopes::new_value_lift`).
+  scope_scan::set_scope_of(s, tmp, if scope_fn::base(tp) is TyText { 1 } else { s.scope });
   s.var_order += [tmp];
   if scope_fn::base(tp) is TyText {
     s.lift_texts += [tmp];

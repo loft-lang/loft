@@ -1226,7 +1226,13 @@ impl Scopes<'_> {
         self.lift_counter += 1;
         let name = format!("__lift_{}", self.lift_counter);
         let tmp = function.add_temp_var(&name, tp);
-        self.var_scope.insert(tmp, self.scope);
+        // `@FR-H-Free` — a text lift is homed at the function body (scope 1), as `__blk_N` is:
+        // its init is the function root's (`lift_texts`), so the frame's exit frees it once.
+        // It is minted after the operands were scanned, so a break inside a later operand —
+        // a written `#break` taken inside the call — left the block without its free.
+        let text = matches!(tp.base(), Type::Text(_));
+        self.var_scope
+            .insert(tmp, if text { 1 } else { self.scope });
         self.var_order.push(tmp);
         match tp.base() {
             Type::Text(_) => self.lift_texts.push(tmp),
