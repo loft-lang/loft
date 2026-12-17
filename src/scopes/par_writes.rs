@@ -244,6 +244,26 @@ fn walk_deep_parent_write(
             walk_deep_parent_write(rhs, data, current_fn, taint, links, visited)
         }
         Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, taint, links, visited),
+        // P17-R1: a written capture is a link.  A closure BUILT here whose lambda writes a
+        // capture filled from tainted state writes that state when it is called; a capture of
+        // the function's own locals is its own (`p02`).  A capture is named after the variable
+        // it is filled from.
+        Value::FnRef(d, clos, _) if *clos != u16::MAX && write_taint != 0 => {
+            if current_fn == u32::MAX || (current_fn as usize) >= data.definitions.len() {
+                return None;
+            }
+            let def = &data.definitions[current_fn as usize];
+            for name in u32::try_from(*d)
+                .map_or_else(|_| Vec::new(), |d| closure_written_at(data, d, visited))
+            {
+                if let Some(v) = (0..def.variables.count()).find(|&v| def.variables.name(v) == name)
+                    && let Some(var) = captured_param_viewed_by(def, links, v, write_taint)
+                {
+                    return Some(format!(" builds a closure that writes captured `{var}`"));
+                }
+            }
+            None
+        }
         other => {
             let mut found = None;
             other.for_each_child(&mut |c| {
@@ -254,6 +274,100 @@ fn walk_deep_parent_write(
             found
         }
     }
+}
+
+/// `@FR-C-Shared`, @C93, P17-R1 — the captures `lambda` WRITES, by name: in its own body
+/// (`mutated_captures`), through a lambda it builds over them, or every capture when its body
+/// hands a capture to a function that writes that parameter or to a function value, since
+/// the walk cannot tell which capture the callee reached.  Empty for a lambda that captures
+/// nothing or only reads.  A capture is named after the outer variable it is filled from.
+/// The fallback answers "every capture", never "none": an over-approximation can only refuse.
+#[must_use]
+pub fn closure_written_captures(data: &Data, lambda: u32) -> Vec<String> {
+    closure_written_at(data, lambda, &mut HashSet::default())
+}
+
+fn closure_written_at(
+    data: &Data,
+    lambda: u32,
+    visited: &mut HashSet<(u32, u64, u64)>,
+) -> Vec<String> {
+    let key = (lambda, u64::MAX, u64::MAX);
+    if (lambda as usize) >= data.definitions.len() || !visited.insert(key) {
+        return Vec::new();
+    }
+    let def = &data.definitions[lambda as usize];
+    let rec = def.closure_record;
+    let clos_attr = def.attributes.iter().position(|a| a.name == "__closure");
+    let (Some(clos_attr), true) = (clos_attr, (rec as usize) < data.definitions.len()) else {
+        visited.remove(&key);
+        return Vec::new();
+    };
+    let captures: Vec<String> = data.definitions[rec as usize]
+        .attributes
+        .iter()
+        .map(|a| a.name.clone())
+        .collect();
+    let clos_taint = 1u64 << clos_attr.min(63);
+    let links = collect_refvar_links(def, data);
+    let mut out: Vec<String> = def
+        .mutated_captures
+        .iter()
+        .filter(|n| captures.contains(n))
+        .cloned()
+        .collect();
+    let mut every = false;
+    let mut nested = Vec::new();
+    def.code.walk(&mut |node| match node {
+        Value::FnRef(d, c, _) if *c != u16::MAX => {
+            if let Ok(d) = u32::try_from(*d) {
+                nested.push(d);
+            }
+        }
+        Value::Call(f, args) if !every && (*f as usize) < data.definitions.len() => {
+            let callee = &data.definitions[*f as usize];
+            if !callee.is_loft_defined() {
+                return;
+            }
+            for (k, a) in args.iter().enumerate() {
+                if callee
+                    .attributes
+                    .get(k)
+                    .is_some_and(|at| !at.hidden && param_can_alias_store(&at.typedef))
+                    && arg_may_alias_tainted(a, def, &links, data, clos_taint)
+                {
+                    let callee_links = collect_refvar_links(callee, data);
+                    let mask = (1u64 << k.min(63), 0);
+                    if walk_deep_parent_write(&callee.code, data, *f, mask, &callee_links, visited)
+                        .is_some()
+                    {
+                        every = true;
+                    }
+                }
+            }
+        }
+        Value::CallRef(_, args)
+            if args
+                .iter()
+                .any(|a| arg_may_alias_tainted(a, def, &links, data, clos_taint)) =>
+        {
+            every = true;
+        }
+        _ => {}
+    });
+    if every {
+        visited.remove(&key);
+        return captures;
+    }
+    for d in nested {
+        for n in closure_written_at(data, d, visited) {
+            if captures.contains(&n) && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    visited.remove(&key);
+    out
 }
 
 fn callref_parent_write(
@@ -452,8 +566,9 @@ fn captured_param_viewed_by(
                 .enumerate()
                 .find(|(_, a)| a.name == name)
             {
-                if !a.hidden
-                    && !a.label().starts_with("__")
+                // A lambda's closure record is hidden, and is a root only where
+                // `closure_written_at` asks what the lambda writes through it.
+                if (a.name == "__closure" || (!a.hidden && !a.label().starts_with("__")))
                     && (tainted_attrs & (1u64 << idx.min(63))) != 0
                 {
                     return Some(name.to_string());

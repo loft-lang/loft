@@ -1,0 +1,104 @@
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 476f447042..dc0499e498 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -11220,44 +11220,6 @@ fn collect_mutated_captures(
+     data.definitions[lambda_d_nr as usize].mutated_captures = mutated;
+ }
+ 
+-/// Mark the capture each `&` argument names: `params[i]` says argument `i` meets a `&`
+-/// parameter.  The argument names the capture as its placeholder variable on pass 1, as a read
+-/// of the closure record's slot on pass 2, or through `OpCreateStack` or an accessor chain over
+-/// either.  An argument rooted elsewhere names no capture, so it marks nothing.
+-fn mark_ref_arguments(
+-    args: &[Value],
+-    params: &[bool],
+-    captured_names: &[String],
+-    closure_param: Option<u16>,
+-    variables: &crate::variables::Function,
+-    data: &crate::data::Data,
+-    out: &mut Vec<String>,
+-) {
+-    for (arg, _) in args.iter().zip(params).filter(|(_, r)| **r) {
+-        let mut a = arg.unspan();
+-        while let Value::Call(c, inner) = a
+-            && (*c as usize) < data.definitions.len()
+-            && data.def(*c).name() == "OpCreateStack"
+-            && let Some(x) = inner.first()
+-        {
+-            a = x.unspan();
+-        }
+-        let name = if let Some(fld) = capture_field_of(a, closure_param, data) {
+-            captured_names.get(fld as usize).cloned()
+-        } else {
+-            accessor_root_var(a, data)
+-                .filter(|v| *v < variables.count())
+-                .map(|v| variables.name(v).to_string())
+-        };
+-        if let Some(name) = name
+-            && captured_names.iter().any(|c| *c == name)
+-            && !out.iter().any(|s| *s == name)
+-        {
+-            out.push(name);
+-        }
+-    }
+-}
+-
+ /// The variable an accessor chain is ROOTED at — `v` for `Var(v)`, `GetVector(Var(v), i)`,
+ /// `GetField(GetVector(Var(v), i), f)` and so on; `None` when the chain does not bottom out
+ /// in a variable.
+@@ -11404,53 +11366,11 @@ fn walk_for_mutations(
+                     }
+                 }
+             }
+-            // `@FR-F-ParamRef` — a capture handed to a `&` parameter is a write the closure
+-            // makes, as `n += 1` in its body is (P17-G7).
+-            let params = if (*d as usize) < data.definitions.len() {
+-                data.def(*d)
+-                    .attributes()
+-                    .iter()
+-                    .map(|a| matches!(a.typedef, Type::RefVar(_)))
+-                    .collect()
+-            } else {
+-                Vec::new()
+-            };
+-            mark_ref_arguments(
+-                args,
+-                &params,
+-                captured_names,
+-                closure_param,
+-                variables,
+-                data,
+-                out,
+-            );
+-            for arg in args {
+-                walk_for_mutations(arg, captured_names, closure_param, variables, data, out);
+-            }
+-        }
+-        Value::CallRef(f, args) => {
+-            let params: Vec<bool> = match (*f < variables.count()).then(|| variables.tp(*f).base())
+-            {
+-                Some(Type::Function(params, ..)) => params
+-                    .iter()
+-                    .map(|p| matches!(p.base(), Type::RefVar(_)))
+-                    .collect(),
+-                _ => Vec::new(),
+-            };
+-            mark_ref_arguments(
+-                args,
+-                &params,
+-                captured_names,
+-                closure_param,
+-                variables,
+-                data,
+-                out,
+-            );
+             for arg in args {
+                 walk_for_mutations(arg, captured_names, closure_param, variables, data, out);
+             }
+         }
+-        Value::Insert(args) | Value::Tuple(args) => {
++        Value::CallRef(_, args) | Value::Insert(args) | Value::Tuple(args) => {
+             for arg in args {
+                 walk_for_mutations(arg, captured_names, closure_param, variables, data, out);
+             }

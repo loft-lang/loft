@@ -1957,16 +1957,12 @@ impl Parser {
                 continue;
             }
             let tp = self.vars.tp(v_nr).clone();
-            if !matches!(
-                tp.base(),
-                Type::Vector(_, _)
-                    | Type::Sorted(_, _, _)
-                    | Type::Hash(_, _, _)
-                    | Type::Index(_, _, _)
-                    | Type::Radix(_, _, _)
-                    | Type::Trie(_, _, _)
-                    | Type::Reference(_, _)
-            ) {
+            // A capture the record SHARES — the one home that decides it is
+            // `closure_attr_type`, so a struct-enum, shared as a struct is, is asked too.  A `&`
+            // parameter is excluded before it: that function asks it of its pointee.
+            if matches!(tp.base(), Type::RefVar(_))
+                || !matches!(self.closure_attr_type(&tp), Type::Reference(_, d) if !d.is_empty())
+            {
                 continue;
             }
             self.lexer.to(self.vars.var_source(v_nr));
@@ -2202,6 +2198,14 @@ or build a local and use that."
             }
         }
 
+        // `@FR-L-CapWrite` — a local of this lambda that a closure nested in it writes is boxed
+        // in a cell, as a function's is (`parse_function`): pass 1 listed it, pass 2 flips it
+        // before the body reads it (P17-D12).
+        if !self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some())
+        {
+            self.flip_scalars_to_box_types();
+        }
         self.seed_abstract_params();
         self.parse_code();
         self.tuple_param_seeds = outer_seeds;
@@ -2212,6 +2216,8 @@ or build a local and use that."
             // record instead, so the placeholders its code does not name are retired.
             self.vars
                 .retire_capture_placeholders(self.data.def(d_nr).code());
+        } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
+            self.closure_parent_end(d_nr);
         }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
@@ -2689,6 +2695,12 @@ or build a local and use that."
         if infer_ret {
             self.infer_ret_defs.insert(d_nr);
         }
+        // `@FR-L-CapWrite` — as in `parse_lambda_body`: a local a nested closure writes is a cell.
+        if !self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some())
+        {
+            self.flip_scalars_to_box_types();
+        }
         self.seed_abstract_params();
         self.parse_code();
         self.tuple_param_seeds = outer_seeds;
@@ -2702,6 +2714,8 @@ or build a local and use that."
             // record instead, so the placeholders its code does not name are retired.
             self.vars
                 .retire_capture_placeholders(self.data.def(d_nr).code());
+        } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
+            self.closure_parent_end(d_nr);
         }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
@@ -3454,6 +3468,9 @@ or build a local and use that."
                 .data
                 .add_made_def(&cell_name, self.lexer.pos(), DefType::Struct);
             let value_tp = cell_value_type(tp);
+            // A tuple field inlines the synthetic `__tuple<…>` struct, which has to exist
+            // before the cell is laid out.
+            self.data.ensure_tuple_defs(&mut self.lexer, &value_tp);
             // The FLAG has to say what the TYPE says.  `add_attribute` marks every
             // attribute nullable, and a dense cell's `value` is not: that is the whole
             // reason a nullable capture takes a `__cell_opt_` of its own rather than
@@ -4048,7 +4065,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
-    /// @C74 — a mutated scalar may be captured by one closure; a second capture is refused.
+    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
+    /// coexist with it is refused.  Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
+    /// facts its closures' storage depends on are final now.  `finalize_capture_storage` runs
+    /// first because the refusal after it consumes `parent_d`'s lambda list.  A lambda body is
+    /// such a parent as a function body is (`@FR-L-CapWrite`, P17-D12).
+    pub(crate) fn closure_parent_end(&mut self, parent_d: u32) {
+        self.finalize_capture_storage(parent_d);
+        self.share_unchanged_value_captures(parent_d);
+        self.add_capture_owner_slots(parent_d);
+        self.box_nested_capture_attrs(parent_d);
+        self.reject_shared_mutable_scalar_captures(parent_d);
+        self.unrename_mixed_mid_return_locals(parent_d);
+    }
+
     pub(crate) fn reject_shared_mutable_scalar_captures(&mut self, parent_d: u32) {
         if !self.first_pass
             || parent_d == u32::MAX
@@ -4068,17 +4098,43 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 .iter()
                 .copied()
                 .filter(|&lam| {
-                    let rec = self.data.def(lam).closure_record();
+                    // The lambda's own captures: a fn field's lambdas share a union record that
+                    // holds every one's (loft#1874), so two counters over a variable each,
+                    // kept in one struct type, read as two closures over each (P17-G3).
+                    let rec = self
+                        .own_closure_record
+                        .get(&lam)
+                        .copied()
+                        .filter(|_| {
+                            !crate::env_once!(
+                                std::env::var_os("LOFT_NO_OWN_CAPTURE_COUNT").is_some()
+                            )
+                        })
+                        .unwrap_or_else(|| self.data.def(lam).closure_record());
                     rec != u32::MAX
                         && (0..self.data.attributes(rec))
                             .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)
                 })
                 .collect();
+            // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or
+            // an arm that returns and the code after it) leave the cell one owner on each run,
+            // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
+            let body = self.data.def(parent_d).code().clone();
+            let coexist = |a: u32, b: u32| {
+                crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
+                    || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
+            };
+            let pair = capturing.iter().enumerate().find_map(|(i, &a)| {
+                capturing[i + 1..]
+                    .iter()
+                    .find(|&&b| coexist(a, b))
+                    .map(|&b| (a, b))
+            });
             let capturers = capturing.len();
-            if capturers >= 2 {
+            if let Some((_, second)) = pair {
                 // At the SECOND closure that captures it — the one that makes the variable
                 // shared — not wherever the lexer stands when the function ends (loft#2089).
-                let at = *self.data.def(capturing[1]).position();
+                let at = *self.data.def(second).position();
                 diagnostic_at!(
                     self.lexer,
                     &at,
@@ -4246,6 +4302,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             | Type::Trie(c, _, _) => Type::Reference(*c, Deps::share_sentinel()),
             Type::Vector(elm, _) => {
                 Type::Reference(self.data.type_elm(elm), Deps::share_sentinel())
+            }
+            // A STRUCT-ENUM is a record in a store like a struct, so it is shared like one.
+            // Copied in, the closure missed a write through the variable, its own rebind
+            // reached nowhere, and the local stayed a capture while no record held its store,
+            // so a rebind freed that store twice (P17-D3).
+            Type::Enum(d, true, _) if !crate::keys::enum_capture_share_off() => {
+                Type::Reference(*d, Deps::share_sentinel())
             }
             _ => tp.clone(),
         }
@@ -5887,11 +5950,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
         };
+        self.keyed_stage_end = None;
         let (tp, mut ls) =
             self.build_vector_list(val, parent_tp, elm, vec, &res, &in_t, tp, is_var, is_field);
         if let Some(snapshot) = snapshot {
             self.build_snapshot_len = snapshot.len();
             for (i, op) in snapshot.into_iter().enumerate() {
+                ls.insert(i, op);
+            }
+        } else if let Some((first, last)) = self.keyed_stage_end.take()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_STAGE_CLEAR").is_some())
+            && let Some(start) = ls
+                .iter()
+                .position(|op| matches!(op.unspan(), Value::Set(t, _) if *t == first))
+            && let Some(end) = ls
+                .iter()
+                .position(|op| matches!(op.unspan(), Value::Set(t, _) if *t == last))
+                .map(|i| i + 1)
+            && start < end
+        {
+            // `(E-Asgn)` — a keyed literal that reads the destination it replaces stages those
+            // reads ahead of its first element (`new_record`).  They move to the head of the
+            // literal, ahead of the accumulator's own set-up (which re-initialises a captured
+            // destination's store), and the `=` clear goes after them, as it goes after a
+            // vector literal's snapshot (P17-D10).
+            let staged: Vec<Value> = ls.drain(start..end).collect();
+            self.build_snapshot_len = staged.len();
+            for (i, op) in staged.into_iter().enumerate() {
                 ls.insert(i, op);
             }
         }
@@ -7562,6 +7647,39 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// every append that does not look at its own container — unless `force`: the caller
     /// stages every element of a keyed literal one of whose elements reads it, ahead of the
     /// first mint, so the values keep their source order (`(E-Left)`).
+    /// The variable a literal's destination is rooted at: the variable itself, the root of a
+    /// projection, or — inside a closure — the closure parameter, for a destination read out
+    /// of the closure record (`OpGetDbRef(__closure, off)`, or a field of one).  A read of the
+    /// closure parameter names every capture, so a part that reads another capture counts as
+    /// reading the destination: it is staged, which `(E-Asgn)` allows for any part.
+    fn literal_dest_root(&self, container: &Value) -> Option<u16> {
+        match container.unspan() {
+            Value::Var(v) => Some(*v),
+            other => crate::use_analysis::projection_container_place(&self.data, other)
+                .map(|p| p.0)
+                .or_else(|| {
+                    if self.closure_param == u16::MAX {
+                        return None;
+                    }
+                    let mut at = other;
+                    while let Value::Call(d, args) = at.unspan() {
+                        let name = self.data.def(*d).name();
+                        if name == "OpGetDbRef"
+                            && matches!(args.first().map(Value::unspan),
+                                Some(Value::Var(c)) if *c == self.closure_param)
+                        {
+                            return Some(self.closure_param);
+                        }
+                        if !(name == "OpGetField" || name == "OpGetDbRef") {
+                            return None;
+                        }
+                        at = args.first()?;
+                    }
+                    None
+                }),
+        }
+    }
+
     fn stage_append_fields(
         &mut self,
         steps: &[Value],
@@ -7569,12 +7687,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         container: &Value,
         force: bool,
     ) -> (Vec<Value>, Vec<Value>) {
-        let root = match container.unspan() {
-            Value::Var(v) => Some(*v),
-            other => {
-                crate::use_analysis::projection_container_place(&self.data, other).map(|p| p.0)
-            }
-        };
+        let root = self.literal_dest_root(container);
         let untouched = || (Vec::new(), steps.to_vec());
         if self.first_pass || !crate::keys::append_staging_enabled() {
             return untouched();
@@ -8789,6 +8902,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut stage_at: Option<usize> = None;
+        // The destination's reads end where the staged values of the elements that read it
+        // end; the `=` clear goes there (P17-D10).
+        let keyed_root_read = !self.first_pass
+            && self.keyed_destination(vec, val)
+            && self
+                .literal_dest_root(&container)
+                .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
+        let mut keyed_stage_end: Option<(u16, u16)> = None;
         let link_kt = self.link_word_elem_kt(in_t);
         for p in res {
             // route through `vector_of` so narrow integer
@@ -8941,6 +9062,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     ls.splice(at..at, staged);
                     if stage_all {
                         stage_at = Some(at + staged_len);
+                    }
+                    if keyed_root_read
+                        && (stage_all || keyed_stage_end.is_none())
+                        && staged_len > 0
+                        && let Some(Value::Set(first, _)) = ls.get(at).map(Value::unspan)
+                        && let Some(Value::Set(last, _)) =
+                            ls.get(at + staged_len - 1).map(Value::unspan)
+                    {
+                        let first = keyed_stage_end.map_or(*first, |(f, _)| f);
+                        keyed_stage_end = Some((first, *last));
                     }
                 } else if !self.first_pass
                     && crate::keys::append_in_place_enabled()
@@ -9175,6 +9306,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 );
             }
         }
+        self.keyed_stage_end = keyed_stage_end;
         ls
     }
 
@@ -10909,8 +11041,26 @@ fn cell_stem(tp: &Type, data: &crate::data::Data) -> Option<String> {
             let enum_name = data.def(d_nr).name();
             Some(format!("enum_{enum_name}"))
         }
+        // P17-R1 stage 1 — a stack value a closure writes is a cell as a scalar is; the cell's
+        // `value` is read and written as an ordinary field.
+        Type::Tuple(_) if stack_kind_cells() => Some(format!("tuple_{}", stem_of(data, tp))),
         _ => None,
     }
+}
+
+/// P17-R1 stage 1 — the stack kinds a closure writes take a cell.  `LOFT_NO_STACK_KIND_CELLS`
+/// restores the closure's own copy.
+pub(crate) fn stack_kind_cells() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_STACK_KIND_CELLS").is_some())
+}
+
+/// A cell name's stem for a value spelled by its type's name: every character a name may not
+/// hold becomes `_`.
+fn stem_of(data: &crate::data::Data, tp: &Type) -> String {
+    data.type_name_str(&cell_value_type(tp))
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
 }
 
 /// The stem naming an integer cell, carrying the spec's whole storage identity.
@@ -11121,7 +11271,7 @@ fn accumulate_scalars_to_box(
                 | Type::Character
                 | Type::Text(_)
                 | Type::Enum(_, false, _)
-        );
+        ) || (matches!(tp.base(), Type::Tuple(_)) && stack_kind_cells());
         if !is_scalar {
             continue;
         }
@@ -11222,6 +11372,44 @@ fn collect_mutated_captures(
     data.definitions[lambda_d_nr as usize].mutated_captures = mutated;
 }
 
+/// Mark the capture each `&` argument names: `params[i]` says argument `i` meets a `&`
+/// parameter.  The argument names the capture as its placeholder variable on pass 1, as a read
+/// of the closure record's slot on pass 2, or through `OpCreateStack` or an accessor chain over
+/// either.  An argument rooted elsewhere names no capture, so it marks nothing.
+fn mark_ref_arguments(
+    args: &[Value],
+    params: &[bool],
+    captured_names: &[String],
+    closure_param: Option<u16>,
+    variables: &crate::variables::Function,
+    data: &crate::data::Data,
+    out: &mut Vec<String>,
+) {
+    for (arg, _) in args.iter().zip(params).filter(|(_, r)| **r) {
+        let mut a = arg.unspan();
+        while let Value::Call(c, inner) = a
+            && (*c as usize) < data.definitions.len()
+            && data.def(*c).name() == "OpCreateStack"
+            && let Some(x) = inner.first()
+        {
+            a = x.unspan();
+        }
+        let name = if let Some(fld) = capture_field_of(a, closure_param, data) {
+            captured_names.get(fld as usize).cloned()
+        } else {
+            accessor_root_var(a, data)
+                .filter(|v| *v < variables.count())
+                .map(|v| variables.name(v).to_string())
+        };
+        if let Some(name) = name
+            && captured_names.iter().any(|c| *c == name)
+            && !out.iter().any(|s| *s == name)
+        {
+            out.push(name);
+        }
+    }
+}
+
 /// The variable an accessor chain is ROOTED at — `v` for `Var(v)`, `GetVector(Var(v), i)`,
 /// `GetField(GetVector(Var(v), i), f)` and so on; `None` when the chain does not bottom out
 /// in a variable.
@@ -11303,6 +11491,14 @@ fn walk_for_mutations(
             }
             walk_for_mutations(expr, captured_names, closure_param, variables, data, out);
         }
+        // A tuple member write, `x.0 = v`, is the tuple's other spelling of a write: a
+        // `TuplePut` carrying the tuple's var number, no `OpSet*` call (P17-D1).
+        Value::TuplePut(slot, _, expr) => {
+            if *slot < variables.count() {
+                mark(variables.name(*slot), out);
+            }
+            walk_for_mutations(expr, captured_names, closure_param, variables, data, out);
+        }
         Value::Call(d, args) => {
             if (*d as usize) < data.definitions.len() {
                 // One home with `find_written_vars` — see `op_writes_first_arg`.  Asked from
@@ -11368,11 +11564,53 @@ fn walk_for_mutations(
                     }
                 }
             }
+            // `@FR-F-ParamRef` — a capture handed to a `&` parameter is a write the closure
+            // makes, as `n += 1` in its body is (P17-G7).
+            let params = if (*d as usize) < data.definitions.len() {
+                data.def(*d)
+                    .attributes()
+                    .iter()
+                    .map(|a| matches!(a.typedef, Type::RefVar(_)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            mark_ref_arguments(
+                args,
+                &params,
+                captured_names,
+                closure_param,
+                variables,
+                data,
+                out,
+            );
             for arg in args {
                 walk_for_mutations(arg, captured_names, closure_param, variables, data, out);
             }
         }
-        Value::CallRef(_, args) | Value::Insert(args) | Value::Tuple(args) => {
+        Value::CallRef(f, args) => {
+            let params: Vec<bool> = match (*f < variables.count()).then(|| variables.tp(*f).base())
+            {
+                Some(Type::Function(params, ..)) => params
+                    .iter()
+                    .map(|p| matches!(p.base(), Type::RefVar(_)))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            mark_ref_arguments(
+                args,
+                &params,
+                captured_names,
+                closure_param,
+                variables,
+                data,
+                out,
+            );
+            for arg in args {
+                walk_for_mutations(arg, captured_names, closure_param, variables, data, out);
+            }
+        }
+        Value::Insert(args) | Value::Tuple(args) => {
             for arg in args {
                 walk_for_mutations(arg, captured_names, closure_param, variables, data, out);
             }
@@ -11392,10 +11630,7 @@ fn walk_for_mutations(
             walk_for_mutations(step, captured_names, closure_param, variables, data, out);
             walk_for_mutations(body, captured_names, closure_param, variables, data, out);
         }
-        Value::Return(expr)
-        | Value::Drop(expr)
-        | Value::Yield(expr)
-        | Value::TuplePut(_, _, expr) => {
+        Value::Return(expr) | Value::Drop(expr) | Value::Yield(expr) => {
             walk_for_mutations(expr, captured_names, closure_param, variables, data, out);
         }
         _ => {}

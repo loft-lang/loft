@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: `true == 1` is a compile error.  HOLDS.
+fn main() { b = true; if b == 1 { println("one"); } }
+// EXPECT: error: cannot compare a boolean and an integer with `==`

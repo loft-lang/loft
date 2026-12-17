@@ -680,6 +680,9 @@ pub struct Parser {
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
+    /// P17-D6 — every value pass 2 handed to a `par` worker or a call that may carry a
+    /// closure in a field, judged once every body is final (`check_worker_carriers`).
+    pub(crate) carrier_arguments: Vec<closure_flow::CarrierArgument>,
     /// @PLN187 — the receiver fact of the method step being parsed (`parse_part` sets it).
     pub(crate) method_receiver: crate::data::AliasFact,
     /// @PLN187 — the positional and named argument facts of the method call being parsed.
@@ -886,6 +889,12 @@ pub struct Parser {
     /// `create_vector`, the field clear — as that site's insertion point, so the detach lands
     /// after the snapshot.  Reset per assignment beside [`Parser::assign_target`].
     pub(crate) build_snapshot_len: usize,
+    /// `(E-Asgn)` at a keyed destination, which takes no snapshot (loft#2008): the temps the
+    /// FIRST and the LAST of the literal's staged reads of the destination set.  Set by
+    /// `new_record`; `parse_vector` finds that run in the finished ops (later steps insert at
+    /// their head), moves it to the front and puts the `=` clear after it (P17-D10).  `None`
+    /// when no element reads the destination.
+    pub(crate) keyed_stage_end: Option<(u16, u16)>,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -1833,6 +1842,11 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#1874 — a lambda's OWN closure record, kept when
+    /// [`Parser::unite_field_closure_records`] points it at a union record shared with the other
+    /// lambdas of one fn field: the names the lambda itself captures, where the union holds
+    /// every lambda's.  Absent for a lambda never united.
+    pub(crate) own_closure_record: std::collections::HashMap<u32, u32>,
     /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
     /// FRAME: the body that builds its closure record), recorded on pass 1.
     pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
@@ -2214,6 +2228,10 @@ pub struct Parser {
     /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
     /// push/truncate/invalidate discipline as `narrowed_non_null`.
     pub(crate) divisor_nonzero: Vec<u16>,
+    /// `@FR-N-Guard` — the names a single-name test proved NULL on the side being parsed
+    /// (`if x == null { … }`), with the same push/truncate/put-out discipline as
+    /// `narrowed_non_null`.  Read only to word a refusal: an assignment there fills a default.
+    pub(crate) narrowed_null: Vec<u16>,
     /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
     /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
     /// and `s.field` are checked directly when every proven discriminant supports them.
@@ -2644,6 +2662,7 @@ impl Parser {
             match_subject_root: u16::MAX,
             guard_checks: Vec::new(),
             closure_arguments: Vec::new(),
+            carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
             comprehension_fact: None,
             method_receiver: crate::data::AliasFact::Plain,
@@ -2686,6 +2705,7 @@ impl Parser {
             fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
+            keyed_stage_end: None,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
@@ -2897,6 +2917,7 @@ impl Parser {
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
+            own_closure_record: std::collections::HashMap::new(),
             lambda_frames: std::collections::HashMap::new(),
             union_slot_frames: std::collections::HashMap::new(),
             value_capture_writes: std::collections::HashMap::new(),
@@ -2986,6 +3007,7 @@ impl Parser {
             const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),
             divisor_nonzero: Vec::new(),
+            narrowed_null: Vec::new(),
             variant_proven: Vec::new(),
             math_sign_proven: Vec::new(),
             text_payload_views: std::collections::HashMap::new(),

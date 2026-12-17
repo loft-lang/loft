@@ -1,0 +1,8 @@
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md) — the "not run" list, run.
+// A `&` parameter and a local of its type: a local is never the caller's place.
+// EXPECT: 6
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn one(a: &integer?) -> integer { if a == null { return -1; } y: integer? = null; y = null; r = f(a); a = r; r }
+fn main() { x = get(true); println("{one(x)}"); }

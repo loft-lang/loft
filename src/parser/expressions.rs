@@ -5363,8 +5363,14 @@ use a separate collection or add after the loop"
     /// FALLBACK is `false`: a place this does not recognise is treated as holding its record,
     /// and a `&` into it is refused rather than stored — the conservative answer, since a
     /// refusal names its cure and a stored stack address names nothing.
+    ///
+    /// A closure's shared capture is read with the same op from the lambda's `__closure`
+    /// record, and it is the variable, not a link: `x = A { … }` inside the closure rebinds
+    /// the captured enum (`@FR-L-CapHeap`) rather than repointing a `reference<E>`.
     pub(crate) fn is_stored_ref_read(&self, place: &Value) -> bool {
-        matches!(place.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetDbRef")
+        matches!(place.unspan(), Value::Call(d, a) if self.data.def(*d).name() == "OpGetDbRef"
+            && !(self.closure_param != u16::MAX
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(r)) if *r == self.closure_param)))
     }
 
     pub(crate) fn refuse_link_into_record_place(&mut self, at: &crate::lexer::Position) {
@@ -9048,22 +9054,34 @@ use a separate collection or add after the loop"
         //
         // The capture read is `OpGetDbRef(__closure, off)`, a pure read of a record field, so
         // evaluating it in the test and again in the copy is a duplicate load and nothing else.
+        // A struct-enum is shared as a struct is (`Parser::closure_attr_type`), so its bind
+        // copies the same way, and the binding keeps the enum's type.
         let capture_src_shape = s_type.base().clone();
+        let capture_record = match capture_src_shape {
+            Type::Reference(td, _) => Some((td, false)),
+            Type::Enum(td, true, _) => Some((td, true)),
+            _ => None,
+        };
         if op == "="
             && var_nr != u16::MAX
             && self.reads_a_capture_whole(code)
-            && let Type::Reference(td, _) = capture_src_shape
+            && let Some((td, an_enum)) = capture_record
         {
+            let shaped = |deps: Deps| {
+                if an_enum {
+                    Type::Enum(td, true, deps)
+                } else {
+                    Type::Reference(td, deps)
+                }
+            };
             let kt = self.data.def(td).known_type();
-            let w = self
-                .vars
-                .work_refs(&Type::Reference(td, Deps::none()), &mut self.lexer);
+            let w = self.vars.work_refs(&shaped(Deps::none()), &mut self.lexer);
             let copy_d = self.data.def_nr("OpCopyRecord");
             let db = self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]);
             let src = std::mem::replace(code, Value::Null);
             let test = self.cl("OpRefIsNull", std::slice::from_ref(&src));
             let sentinel = self.cl("OpNullRefSentinel", &[]);
-            let copied = Type::Reference(td, Deps::frame1(w));
+            let copied = shaped(Deps::frame1(w));
             let copy = crate::data::v_block(
                 vec![
                     crate::data::v_set(w, Value::Null),
@@ -9528,17 +9546,31 @@ use a separate collection or add after the loop"
             let clear = self.keyed_group_clear(to, kt, &lhs_parent_tp);
             if builds_into_dest {
                 // The construction is one opaque block: put the clear in front of it rather
-                // than inside it, or the clear erases what the block has just built.
+                // than at its end, or the clear erases what the block has just built.  A
+                // literal that stages its reads of the destination (`build_snapshot_len`) takes
+                // the clear right after them, ahead of its first element (P17-D10).
+                if let Value::Block(bl) = code
+                    && snapshot_len > 0
+                    && snapshot_len <= bl.operators.len()
+                {
+                    for (i, op) in clear.into_iter().enumerate() {
+                        bl.operators.insert(snapshot_len + i, op);
+                    }
+                    return Type::Void;
+                }
                 let mut ops = clear;
                 ops.push(code.clone());
                 *code = Value::Insert(ops);
                 return Type::Void;
             }
-            // A literal: run the clear FIRST, so the element-construction ops that follow
-            // build into an empty collection instead of appending to the old one.
+            // A literal: run the clear before the element-construction ops, so they build into
+            // an empty collection instead of appending to the old one — after the literal's
+            // staged reads of the destination (`build_snapshot_len`), which `(E-Asgn)` reduces
+            // before the write (P17-D10).
             if let Value::Insert(ls) = code {
+                let at = snapshot_len.min(ls.len());
                 for (i, op) in clear.into_iter().enumerate() {
-                    ls.insert(i, op);
+                    ls.insert(at + i, op);
                 }
             } else {
                 // `= null`: the clear, and then — for a nullable field — the ABSENT mark in its
@@ -11328,10 +11360,29 @@ use a separate collection or add after the loop"
     fn promoted_arg_seed(&mut self, ops: &[Value], shadow: u16, original: u16) -> Value {
         let shadow_tp = self.vars.tp(shadow).clone();
         crate::parser::vectors::boxed_cell_def(&shadow_tp, &self.data)
-            .and_then(|cell| self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original)))
+            .and_then(|cell| {
+                self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original))
+                    .or_else(|| self.tuple_cell_seed(shadow, cell, original))
+            })
             .or_else(|| self.tuple_param_seed(ops, shadow, original))
             .or_else(|| self.value_param_seed(shadow, original))
             .unwrap_or_else(|| v_set(shadow, Value::Var(original)))
+    }
+
+    /// P17-R1 stage 1 — the entry seed of a tuple parameter a closure writes: its cell, made
+    /// and filled member by member from the argument, as a tuple's first write fills it.
+    fn tuple_cell_seed(&mut self, shadow: u16, cell: u32, original: u16) -> Option<Value> {
+        let value = self.data.def(cell).attributes().first()?.typedef.clone();
+        let Type::Tuple(elems) = value.base().clone() else {
+            return None;
+        };
+        let kt = i32::from(self.data.def(cell).known_type());
+        let mut ops = vec![
+            v_set(shadow, Value::Null),
+            self.cl("OpDatabase", &[Value::Var(shadow), Value::Int(kt)]),
+        ];
+        ops.extend(self.emit_tuple_set_ops(&Value::Var(shadow), 0, &elems, Value::Var(original)));
+        Some(Value::Insert(ops))
     }
 
     /// `@FR-F-ParamValue` (@C198) — the entry seed of a value-struct parameter's shadow: its
@@ -12028,6 +12079,8 @@ use a separate collection or add after the loop"
                 }
                 let ops = self.emit_tuple_set_ops(&host_ref, host_field_pos, &elems_vec, rhs);
                 *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
+                // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
+                *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);
                 return Type::Void;
             }
             let var_nrs: Vec<u16> = vars
@@ -14357,6 +14410,11 @@ use a separate collection or add after the loop"
     }
 
     fn extract_boxed_var_from_lhs(&self, lhs: &Value) -> Option<u16> {
+        // P17-R1 stage 1 — a cell of a stack kind is read as its `value` field, whatever that
+        // read lowers to; its base is the cell local, a fact of the local's TYPE.
+        if let Some(v) = self.stack_kind_cell_base(lhs) {
+            return Some(v);
+        }
         let Value::Call(op_d, args) = lhs.unspan() else {
             return None;
         };
@@ -14383,6 +14441,27 @@ use a separate collection or add after the loop"
             return Some(*v_nr);
         }
         None
+    }
+
+    /// P17-R1 stage 1 — the local a read of a stack-kind cell's `value` reads through: the
+    /// first local the read names, when its type is a cell whose `value` is not a scalar.
+    /// `None` for every other read, which the scalar shapes below answer.
+    fn stack_kind_cell_base(&self, lhs: &Value) -> Option<u16> {
+        let mut first = None;
+        lhs.walk(&mut |n| {
+            if first.is_none()
+                && let Value::Var(v) = n.unspan()
+            {
+                first = Some(*v);
+            }
+        });
+        let v = first?;
+        if !self.vars.exists(v) {
+            return None;
+        }
+        let cell = crate::parser::vectors::boxed_cell_def(self.vars.tp(v), &self.data)?;
+        let value = self.data.def(cell).attributes().first()?;
+        matches!(value.typedef.base(), Type::Tuple(_)).then_some(v)
     }
 
     /// Plan-22 phase 02d-iii.d — prepend cell allocation when a

@@ -132,6 +132,72 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-L-CapOwn` — a closure build's release of the store its record's slot held
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(w, off), x)`, the rebuild prefix) reads that slot as a
+    /// pointer, so the slot must hold one: a capture the record SHARES (a `Reference` with the
+    /// share marker, the 12-byte `DbRef` the layout gives it).  A capture held INLINE has no
+    /// store in it, and the release frees whatever its bytes spell — the struct-enum capture
+    /// copied in while its local's store was released through the slot (P17-D3).
+    fn release_through_inline_slot(&mut self, ops: &[Value]) {
+        let function = self.data.def(self.d_nr).variables();
+        let (free_if, get_dbref) = (
+            self.data.def_nr("OpFreeRefIfDistinct"),
+            self.data.def_nr("OpGetDbRef"),
+        );
+        let mut found = Vec::new();
+        for op in ops {
+            let Value::If(_, then, _) = op.unspan() else {
+                continue;
+            };
+            let first = match then.unspan() {
+                Value::Insert(xs) => xs.first().map_or(&Value::Null, Value::unspan),
+                t => t,
+            };
+            let Value::Call(d, args) = first else {
+                continue;
+            };
+            let [held, fill] = args.as_slice() else {
+                continue;
+            };
+            if *d != free_if {
+                continue;
+            }
+            let (Value::Call(g, slot), Value::Var(x)) = (held.unspan(), fill.unspan()) else {
+                continue;
+            };
+            let Some(Value::Var(w)) = slot.first().map(Value::unspan) else {
+                continue;
+            };
+            if *g != get_dbref || *w >= function.count() || *x >= function.count() {
+                continue;
+            }
+            let crate::data::Type::Reference(rec, _) = function.tp(*w).base() else {
+                continue;
+            };
+            let name = function.name(*x).to_string();
+            let a = crate::scopes::capture_slot(self.data, function, *rec, &name);
+            if a == usize::MAX {
+                continue;
+            }
+            let held_as_pointer = matches!(self.data.attr_type(*rec, a), crate::data::Type::Reference(_, deps) if !deps.is_empty());
+            if !held_as_pointer {
+                found.push(name);
+            }
+        }
+        for name in found {
+            let detail = format!(
+                "the closure build releases the store its record's slot for `{name}` held, but \
+                 that slot holds `{name}` inline: it names no store"
+            );
+            self.inline_slot_found.insert(Finding {
+                kind: "wrong-end",
+                site: u32::MAX,
+                detail: detail.clone(),
+            });
+            self.find("wrong-end", u32::MAX, detail);
+        }
+    }
+
     /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
@@ -149,6 +215,11 @@ impl Run<'_> {
         }
         if let Value::Line(n) = v {
             self.line = *n;
+        }
+        if let Value::Block(b) = v
+            && b.name.starts_with("fn_ref_with_closure")
+        {
+            self.release_through_inline_slot(&b.operators);
         }
         match v {
             Value::Span(b) => self.eval(&b.1, st),
@@ -2780,6 +2851,16 @@ impl Run<'_> {
         let end_lines = self.end_lines.clone();
         let mut stop = st.clone();
         for (v, w) in release {
+            // `(H-Drop)`: the drop routine the local's scope end runs, ahead of its free
+            // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
+            if let Some(d) =
+                crate::gen_facts::stopped_cascade(self.data, self.data.def(self.d_nr), v)
+            {
+                let keep = stop.clone();
+                stop = self
+                    .eval(&Value::Call(d, vec![Value::Var(v)]), stop)
+                    .map_or(keep, |(s, _)| s);
+            }
             stop = match w {
                 Some(w) => self.free_op(
                     self.ops.free_if_distinct,
@@ -2788,6 +2869,12 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // What the stopped frame leaves live is a leak, as at any exit: a store a closure
+        // record adopted stayed allocated when its release ran no cascade (P17-D8).
+        // `LOFT_RECORDS_NO_STOP_LEAK=1` skips it.
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STOP_LEAK").is_some()) {
+            self.exit(&mut stop, "a stop at this yield");
         }
         for (site, e) in self.sites.iter_mut().zip(ends) {
             site.ends = e;

@@ -270,6 +270,9 @@ impl Parser {
         arg_val: Option<&mut Value>,
         arg_tp: Option<&Type>,
     ) {
+        if let Some(v) = arg_val.as_deref() {
+            self.record_worker_carrier(worker_name, param_name, v);
+        }
         if matches!(tp.base(), Type::RefVar(_)) {
             diagnostic!(
                 self.lexer,

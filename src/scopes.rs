@@ -87,6 +87,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod closure_keep;
 mod confinement;
@@ -135,6 +136,7 @@ pub(crate) use witness::witnessed_mix_locals;
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
 pub(crate) use capture_builds::CaptureBuilds;
+pub(crate) use capture_builds::capture_slot;
 use closure_keep::ClosureKeep;
 pub(crate) use closure_keep::pass_confined_records;
 pub use closure_keep::{ClosureClass, closure_classes, closure_param_facts};
@@ -154,7 +156,7 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
-pub use par_writes::worker_calls_parent_write_deep;
+pub use par_writes::{closure_written_captures, worker_calls_parent_write_deep};
 pub(crate) use phase::{collect_fnref_captures, collect_fnref_targets, multi_assigned_in};
 use phase::{hidden_return_buffer_var, run_scan_phase};
 pub use places::{ParamPlace, call_arg_place, compose_param_place, same_place};

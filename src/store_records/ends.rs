@@ -699,14 +699,16 @@ impl Run<'_> {
             });
             if relayed {
                 let name = self.var_name(w);
-                self.find(
-                    "wrong-end",
-                    r.site,
-                    format!(
-                        "the record `{name}` releases by its cascade a capture its frame relayed \
-                         from its own closure: that store is the caller's"
-                    ),
+                let detail = format!(
+                    "the record `{name}` releases by its cascade a capture its frame relayed \
+                     from its own closure: that store is the caller's"
                 );
+                self.relay_end_found.insert(super::Finding {
+                    kind: "wrong-end",
+                    site: r.site,
+                    detail: detail.clone(),
+                });
+                self.find("wrong-end", r.site, detail);
             }
         }
     }

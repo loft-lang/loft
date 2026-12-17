@@ -373,6 +373,9 @@ pub(super) enum ParViolation {
     /// Writing or mutating an enclosing local — write is silently dropped
     /// (scalar/text) or crashes on the read-only store clone (heap).
     Mutation,
+    /// Calling or handing on a closure made outside the arm that writes this enclosing
+    /// local (the closure local's number) — the same write, made through the closure.
+    ClosureWrite(u16),
 }
 
 /// True for the IR ops that MUTATE their host — the var reachable from the
@@ -1517,10 +1520,15 @@ impl Parser {
                 && guard_cannot_fall_through(&self.data, &bl.operators)
             {
                 for d in disjuncts(test) {
-                    if let Some((v, false)) = self.narrowing_from_condition(d)
-                        && !self.narrowed_non_null.contains(&v)
-                    {
-                        self.narrowed_non_null.push(v);
+                    match self.narrowing_from_condition(d) {
+                        Some((v, false)) if !self.narrowed_non_null.contains(&v) => {
+                            self.narrowed_non_null.push(v);
+                        }
+                        // `if v != null { return … }`: the fall-through is where `v` is null.
+                        Some((v, true)) if !self.narrowed_null.contains(&v) => {
+                            self.narrowed_null.push(v);
+                        }
+                        _ => {}
                     }
                 }
             }

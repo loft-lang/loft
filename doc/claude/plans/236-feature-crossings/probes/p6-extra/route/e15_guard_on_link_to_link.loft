@@ -1,0 +1,7 @@
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md) — the "not run" list, run.
+// The guard on a link to a link, the write by the name.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { x = get(true); l = &x; m = &l; if m == null { return; } x = null; println("{f(m)}"); }

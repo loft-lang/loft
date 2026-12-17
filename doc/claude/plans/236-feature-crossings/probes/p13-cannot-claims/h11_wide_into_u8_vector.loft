@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DATA.md: `300` into a `vector<u8>` is refused.  HOLDS.
+fn main() { v: vector<u8> = [1]; v += [300]; println("{len(v)}"); }
+// EXPECT: error: cannot implicitly narrow integer to u8

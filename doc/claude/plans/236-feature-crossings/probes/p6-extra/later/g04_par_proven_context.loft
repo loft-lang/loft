@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// A proven name handed to a `par` worker as a context argument typed `integer`.
+// EXPECT: 21
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn add(a: integer, k: integer) -> integer { a + k }
+fn main() { k = get(true); if k == null { return; } t = 0; for a in [1, 2, 3] par(b = add(a, k), 2) { t += b; } println("{t}"); }

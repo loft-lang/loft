@@ -1131,7 +1131,12 @@ impl Parser {
                 // `.base()` — the same reading its twin below takes: a `vector<τ>?` capture is
                 // a collection capture, so the body sees the collection type the source wrote
                 // rather than the shared attribute's `Reference(elem)` (loft#1209).
-                .filter(|ct| Self::is_collection_type(ct.base()));
+                // A struct-enum is shared as a `Reference` too, and read back as the enum
+                // (P17-D3), so a variant literal assigned to it converts as to any `E` place.
+                .filter(|ct| {
+                    Self::is_collection_type(ct.base())
+                        || matches!(ct.base(), Type::Enum(_, true, _))
+                });
             t = captured_collection_tp.unwrap_or_else(|| self.data.attr_type(closure_d_nr, fnr));
             // closure record is a struct — add __closure as dep so the
             // store allocation stays alive while derived text/references are in use.
@@ -1391,7 +1396,8 @@ impl Parser {
                 other => other,
             };
             let is_collection_capture = Self::is_collection_type(ctype.base())
-                || self.data.nullable_struct_payload(&ctype).is_some();
+                || self.data.nullable_struct_payload(&ctype).is_some()
+                || matches!(ctype.base(), Type::Enum(_, true, _));
             // record the capture for closure record synthesis.
             if !self.captured_names.iter().any(|(n, _)| n == name) {
                 self.captured_names.push((name.to_string(), ctype.clone()));
@@ -2162,6 +2168,12 @@ impl Parser {
             Type::Enum(_, false, _) => ("OpGetEnum", false),
             // @PLN17: byte-stored boolean read, preserving 0/1/255 (like enum).
             Type::Boolean => ("OpGetBoolean", false),
+            // P17-R1 stage 1 — a cell of a stack kind is read as the field it is, so a write
+            // through the read (`x = …`, `x.0 = …`) is the field's own assignment.
+            Type::Tuple(_) if crate::parser::vectors::stack_kind_cells() => {
+                *code = self.get_field(d_nr, 0, code.clone());
+                return value_tp;
+            }
             _ => return t,
         };
         let op_d_nr = self.data.def_nr(op_name);
@@ -6490,6 +6502,26 @@ impl Parser {
         in_type
     }
 
+    /// A closure's shared capture slot as a place, `(__closure, slot)`: the captured variable
+    /// itself (`@FR-L-CapHeap`), read as `OpGetDbRef(__closure, slot)`, which the projection
+    /// walk does not take for a field.  `x = A { a: ea(x) + 1 }` inside the closure reads the
+    /// record the variant reset clears, so it stages as the same rebind outside does (P17-D3).
+    /// `None` for anything else, which keeps the literal's behaviour for every other place.
+    fn capture_slot_place(&self, code: &Value) -> Option<(u16, u32)> {
+        let Value::Call(d, a) = code.unspan() else {
+            return None;
+        };
+        if self.closure_param == u16::MAX || self.data.def(*d).name() != "OpGetDbRef" {
+            return None;
+        }
+        match (a.first().map(Value::unspan), a.get(1).map(Value::unspan)) {
+            (Some(Value::Var(r)), Some(Value::Int(slot))) if *r == self.closure_param => {
+                Some((*r, u32::try_from(*slot).ok()?))
+            }
+            _ => None,
+        }
+    }
+
     /// @FR-R-InPlaceLiteral's staging clause — does `value` read the PLACE `(root, off)` a
     /// literal is about to be written into?
     ///
@@ -8225,7 +8257,8 @@ impl Parser {
             && !declined_place
             && !matches!(code, Value::Var(_))
             && let Some(place) = crate::use_analysis::projection_root_field_place(&self.data, code)
-            && !self.vars.is_compiler_generated(place.0)
+                .filter(|p| !self.vars.is_compiler_generated(p.0))
+                .or_else(|| self.capture_slot_place(code))
         {
             self_read_root = Some(place);
             place_hint = Some(code.clone());

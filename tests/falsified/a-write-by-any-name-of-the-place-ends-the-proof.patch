@@ -1,0 +1,172 @@
+diff --git b/src/parser/call_args.rs a/src/parser/call_args.rs
+index 5c7a705eed..4d7dcd932d 100644
+--- b/src/parser/call_args.rs
++++ a/src/parser/call_args.rs
+@@ -573,17 +573,6 @@ impl Parser {
+                     return Vec::new();
+                 }
+             }
+-            // `@FR-N-Guard` — a local `&` link handed on as it is to a `&` parameter: the
+-            // callee may write the place, so what was proven of it ends here, under every name
+-            // of the place.  Its type already matches, so no conversion asks it.
+-            if report
+-                && matches!(tp.base(), Type::RefVar(_))
+-                && let Value::Var(v) = actual_code.unspan()
+-                && matches!(self.vars.tp(*v), Type::RefVar(_))
+-            {
+-                let v = *v;
+-                self.end_proofs_of(v);
+-            }
+             actual.push(actual_code);
+         }
+         actual
+diff --git b/src/parser/condition_facts.rs a/src/parser/condition_facts.rs
+index 2202dfcf82..cdbfa19a13 100644
+--- b/src/parser/condition_facts.rs
++++ a/src/parser/condition_facts.rs
+@@ -449,30 +449,6 @@ impl Parser {
+     /// Pass 1 also records the write against every loop open in this function, which pass 2
+     /// reads at the loop's head ([`Self::loop_writes_begin`]).
+     pub(crate) fn end_proofs_of(&mut self, v: u16) {
+-        // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link
+-        // bound to it, the name a link names, a second `&` parameter that may be handed it.
+-        if !crate::env_once!(std::env::var_os("LOFT_NO_PLACE_PROOF_END").is_some()) {
+-            for other in self.vars.same_place_names(v) {
+-                self.end_proofs_by_name(other);
+-            }
+-        }
+-        self.end_proofs_by_name(v);
+-        if let Some(log) = &mut self.proof_write_log {
+-            log.push(v);
+-        }
+-        if self.first_pass {
+-            let ctx = self.context;
+-            for ((c, ..), written) in &mut self.loop_writes_open {
+-                if *c == ctx && !written.contains(&v) {
+-                    written.push(v);
+-                }
+-            }
+-        }
+-    }
+-
+-    /// The proofs recorded under the one name `v`, put out ([`Self::end_proofs_of`] asks it
+-    /// for every name of the written place).
+-    fn end_proofs_by_name(&mut self, v: u16) {
+         const GONE: u16 = u16::MAX;
+         for x in &mut self.narrowed_non_null {
+             if *x == v {
+@@ -504,6 +480,17 @@ impl Parser {
+                 *iv = GONE;
+             }
+         }
++        if let Some(log) = &mut self.proof_write_log {
++            log.push(v);
++        }
++        if self.first_pass {
++            let ctx = self.context;
++            for ((c, ..), written) in &mut self.loop_writes_open {
++                if *c == ctx && !written.contains(&v) {
++                    written.push(v);
++                }
++            }
++        }
+     }
+ 
+     /// `@FR-N-Guard` — a test that writes a name it tests (`v != null && clear(&v)`) proves
+diff --git b/src/variables/mod.rs a/src/variables/mod.rs
+index 1ab7035354..da215c82a6 100644
+--- b/src/variables/mod.rs
++++ a/src/variables/mod.rs
+@@ -734,10 +734,6 @@ pub struct Function {
+     /// owning local assigned more than once releases their store (`Scopes::pair_literal_buffers`),
+     /// kept for the static leak mirrors.  Empty on a function restored from the IR cache.
+     adopter_released: std::collections::HashSet<u16>,
+-    /// `@FR-N-Guard` — every `&` bind of this function as `(link, target)`, kept whole where
+-    /// `Variable::amp_linked_by` keeps one per target: the names that may be one place are
+-    /// the connected component of these pairs ([`Function::same_place_names`]).
+-    amp_link_edges: Vec<(u16, u16)>,
+     /// loft#1466 — the locals whose borrow list pass 2 has already rebuilt.
+     ///
+     /// A CALL RESULT's deps are the CALLEE's answer and pass 1 has not read the callee's body,
+@@ -1220,7 +1216,6 @@ impl Function {
+         Function {
+             capture_builds: None,
+             adopter_released: std::collections::HashSet::new(),
+-            amp_link_edges: Vec::new(),
+             pass2_rebuilt: std::collections::HashSet::new(),
+             untyped_binds: std::collections::HashSet::new(),
+             pass1_untyped_bind: std::collections::HashSet::new(),
+@@ -1657,7 +1652,6 @@ impl Function {
+             // The build facts belong to one finished scope pass, and a copy starts another.
+             capture_builds: None,
+             adopter_released: std::collections::HashSet::new(),
+-            amp_link_edges: other.amp_link_edges.clone(),
+             pass2_rebuilt: std::collections::HashSet::new(),
+             untyped_binds: std::collections::HashSet::new(),
+             pass1_untyped_bind: std::collections::HashSet::new(),
+@@ -2556,9 +2550,6 @@ impl Function {
+         if link == u16::MAX || target == u16::MAX || link == target {
+             return;
+         }
+-        if !self.amp_link_edges.contains(&(link, target)) {
+-            self.amp_link_edges.push((link, target));
+-        }
+         let Some(t) = self.variables.get_mut(target as usize) else {
+             return;
+         };
+@@ -2568,55 +2559,6 @@ impl Function {
+         t.amp_linked_by = link;
+     }
+ 
+-    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
+-    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
+-    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
+-    /// whose declared type can be the same place, since a caller may hand one variable to
+-    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
+-    /// A name too many only ends a proof early and warns; a name too few lets a type that
+-    /// says non-null hold null.
+-    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
+-        let mut out: Vec<u16> = Vec::new();
+-        let mut todo = vec![v];
+-        while let Some(n) = todo.pop() {
+-            for &(a, b) in &self.amp_link_edges {
+-                let other = if a == n {
+-                    b
+-                } else if b == n {
+-                    a
+-                } else {
+-                    continue;
+-                };
+-                if other != v && !out.contains(&other) {
+-                    out.push(other);
+-                    todo.push(other);
+-                }
+-            }
+-        }
+-        if (v as usize) < self.variables.len()
+-            && self.is_argument(v)
+-            && let Type::RefVar(inner) = self.tp(v)
+-        {
+-            let place = |t: &Type| match t.base() {
+-                Type::Reference(d, _) | Type::Enum(d, _, _) => {
+-                    (std::mem::discriminant(t.base()), *d)
+-                }
+-                b => (std::mem::discriminant(b), u32::MAX),
+-            };
+-            let mine = place(inner);
+-            for p in 0..self.variables.len() as u16 {
+-                if p != v
+-                    && self.is_argument(p)
+-                    && !out.contains(&p)
+-                    && matches!(self.tp(p), Type::RefVar(t) if place(t) == mine)
+-                {
+-                    out.push(p);
+-                }
+-            }
+-        }
+-        out
+-    }
+-
+     /// A `&` LINK's target lives at least as long as the link — `@FR-B-Ref-Lvalue`, whose
+     /// whole content is that the link names a PLACE, and a place whose slot has been handed
+     /// to another local is not that place any more.

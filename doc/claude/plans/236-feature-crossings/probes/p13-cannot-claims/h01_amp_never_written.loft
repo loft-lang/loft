@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DECLARATIONS.md: a `&` parameter that is never mutated is a compile error.  HOLDS.
+// Expires with value-or-place VP-R11 (ruled, not built): `&` is then never refused.
+fn show(n: &integer) -> integer { n + 1 }
+fn main() { x = 1; println("{show(x)}"); }
+// EXPECT: error: Parameter 'n' has & but is never modified

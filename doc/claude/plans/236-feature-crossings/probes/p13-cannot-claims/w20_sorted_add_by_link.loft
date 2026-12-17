@@ -1,0 +1,7 @@
+// @PLN236 P13 — a route round a refusal that holds: a write to a vector while a walk runs over it
+// (p13-cannot-claims.md § Routes).  (I-Position): the walk follows the element it gave last, whoever
+// changes the vector; an element appended ahead is given in its turn.
+// KIND: a `sorted` walk resumes by key (I-Resume); a key added ahead through a link is given.  3 rounds, keys 1+2+9.
+struct R { k: integer }
+fn main() { s: sorted<R[k]> = [R { k: 1 }, R { k: 2 }]; w = &s; n = 0; t = 0; for r in s { n += 1; t += r.k; if n == 1 { w += [R { k: 9 }]; } } println("{n} {t}"); }
+// EXPECT: 3 12

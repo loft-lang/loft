@@ -1,0 +1,8 @@
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md) — the "not run" list, run.
+// Two `&` parameters whose types cannot be one place: the write to one leaves the other proven.
+// EXPECT: 6
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn two(a: &integer?, b: &text?) -> integer { if a == null { return -1; } b = null; r = f(a); a = r; r }
+fn main() { x = get(true); t: text? = "q"; println("{two(x, t)}"); }

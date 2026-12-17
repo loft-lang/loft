@@ -1,0 +1,14 @@
+// @PLN236 P17-R1 stage 2 — the fork between a reading and a writing closure over one record (p17-closures.md).
+// A: one cell — every closure reads the name through the same holder.
+struct S { a: integer }
+struct H { v: S }
+fn main() {
+  h = H { v: S { a: 10 } };
+  g = fn() -> integer { h.v.a };
+  c = fn() -> integer { h.v.a += 1; h.v.a };
+  b = c();
+  h.v = S { a: 100 };
+  r = g();
+  w = c();
+  println("{b} {r} {w} {h.v.a}");
+}

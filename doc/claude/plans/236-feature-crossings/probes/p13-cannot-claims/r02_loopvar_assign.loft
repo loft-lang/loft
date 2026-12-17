@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// No doc claim: `=` on a loop variable under VP-R1.  Refused as ruled, naming `v[x#index] = …`.
+fn main() { v = [1, 2]; for x in v { x = x * 2; } println("{v[0]}"); }
+// EXPECT: error: `x` is a loop variable and is not assigned

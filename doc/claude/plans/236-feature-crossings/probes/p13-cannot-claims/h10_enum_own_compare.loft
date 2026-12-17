@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: an `operator compare` on a plain enum is refused.  HOLDS.
+enum Color { Red, Green, Blue }
+operator compare(self: Color, o: Color) -> Ordering { (o as integer) <=> (self as integer) }
+fn main() { println("{Color.Red < Color.Blue}"); }
+// EXPECT: error: `Color` is ordered by its declaration, so it takes no `operator compare`

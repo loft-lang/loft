@@ -13,7 +13,7 @@ use super::{Parser, Value};
 /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
 #[must_use]
 #[derive(Clone, Copy)]
-pub(crate) struct FactMark([usize; 6]);
+pub(crate) struct FactMark([usize; 7]);
 
 /// The fact stacks of one function, held aside while a lambda's body is parsed.
 #[derive(Clone)]
@@ -24,6 +24,7 @@ pub(crate) struct Facts {
     signs: Vec<(u16, super::Sign)>,
     variants: Vec<(Value, Vec<i32>)>,
     indices: Vec<(u16, crate::variables::VecKey)>,
+    null_side: Vec<u16>,
 }
 
 impl Parser {
@@ -283,6 +284,13 @@ impl Parser {
                 self.narrowed_non_null.push(v);
             }
         }
+        // A single-name test's other side: the name is null there (`if x == null { … }`).
+        if !matches!(test.unspan(), Value::If(..))
+            && let Some((v, s)) = self.narrowing_from_condition(test)
+            && s != side
+        {
+            self.narrowed_null.push(v);
+        }
         if let Some((e, s)) = self.projection_narrowing_from_condition(test)
             && s == side
         {
@@ -352,7 +360,7 @@ impl Parser {
     }
 
     /// Where every fact stack stands now.
-    fn fact_mark(&self) -> FactMark {
+    pub(crate) fn fact_mark(&self) -> FactMark {
         FactMark([
             self.narrowed_non_null.len(),
             self.narrowed_non_null_exprs.len(),
@@ -360,6 +368,7 @@ impl Parser {
             self.math_sign_proven.len(),
             self.variant_proven.len(),
             self.index_bounded.len(),
+            self.narrowed_null.len(),
         ])
     }
 
@@ -374,6 +383,7 @@ impl Parser {
             signs: std::mem::take(&mut self.math_sign_proven),
             variants: std::mem::take(&mut self.variant_proven),
             indices: std::mem::take(&mut self.index_bounded),
+            null_side: std::mem::take(&mut self.narrowed_null),
         }
     }
 
@@ -385,6 +395,7 @@ impl Parser {
         self.math_sign_proven = f.signs;
         self.variant_proven = f.variants;
         self.index_bounded = f.indices;
+        self.narrowed_null = f.null_side;
     }
 
     /// A copy of every fact stack, for code that runs before what was parsed since: an update's
@@ -397,6 +408,7 @@ impl Parser {
             signs: self.math_sign_proven.clone(),
             variants: self.variant_proven.clone(),
             indices: self.index_bounded.clone(),
+            null_side: self.narrowed_null.clone(),
         }
     }
 
@@ -428,13 +440,24 @@ impl Parser {
 
     /// Take back every fact assumed since `mark`.
     pub(crate) fn forget_facts(&mut self, mark: FactMark) {
-        let FactMark([present, projections, divisors, signs, variants, indices]) = mark;
+        let FactMark(
+            [
+                present,
+                projections,
+                divisors,
+                signs,
+                variants,
+                indices,
+                nulls,
+            ],
+        ) = mark;
         self.narrowed_non_null.truncate(present);
         self.narrowed_non_null_exprs.truncate(projections);
         self.divisor_nonzero.truncate(divisors);
         self.math_sign_proven.truncate(signs);
         self.variant_proven.truncate(variants);
         self.index_bounded.truncate(indices);
+        self.narrowed_null.truncate(nulls);
     }
 
     /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
@@ -449,6 +472,30 @@ impl Parser {
     /// Pass 1 also records the write against every loop open in this function, which pass 2
     /// reads at the loop's head ([`Self::loop_writes_begin`]).
     pub(crate) fn end_proofs_of(&mut self, v: u16) {
+        // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link
+        // bound to it, the name a link names, a second `&` parameter that may be handed it.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_PLACE_PROOF_END").is_some()) {
+            for other in self.vars.same_place_names(v) {
+                self.end_proofs_by_name(other);
+            }
+        }
+        self.end_proofs_by_name(v);
+        if let Some(log) = &mut self.proof_write_log {
+            log.push(v);
+        }
+        if self.first_pass {
+            let ctx = self.context;
+            for ((c, ..), written) in &mut self.loop_writes_open {
+                if *c == ctx && !written.contains(&v) {
+                    written.push(v);
+                }
+            }
+        }
+    }
+
+    /// The proofs recorded under the one name `v`, put out ([`Self::end_proofs_of`] asks it
+    /// for every name of the written place).
+    fn end_proofs_by_name(&mut self, v: u16) {
         const GONE: u16 = u16::MAX;
         for x in &mut self.narrowed_non_null {
             if *x == v {
@@ -456,6 +503,11 @@ impl Parser {
             }
         }
         for x in &mut self.divisor_nonzero {
+            if *x == v {
+                *x = GONE;
+            }
+        }
+        for x in &mut self.narrowed_null {
             if *x == v {
                 *x = GONE;
             }
@@ -478,17 +530,6 @@ impl Parser {
             };
             if *iv == v || base == v {
                 *iv = GONE;
-            }
-        }
-        if let Some(log) = &mut self.proof_write_log {
-            log.push(v);
-        }
-        if self.first_pass {
-            let ctx = self.context;
-            for ((c, ..), written) in &mut self.loop_writes_open {
-                if *c == ctx && !written.contains(&v) {
-                    written.push(v);
-                }
             }
         }
     }

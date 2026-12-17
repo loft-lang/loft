@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DATA.md § Write `&`: replacing the container itself ends a place, so the link is refused.  HOLDS.
+struct P { n: integer }
+fn main() { v = [P { n: 1 }]; c = &v[0]; v = [P { n: 7 }]; c.n = 5; println("{v[0].n}"); }
+// EXPECT: error: cannot give `v` a new value while `c` references a place inside it

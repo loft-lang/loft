@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md's conversion table: integer to text is "Format-only", assign through interpolation.
+// STALE by omission: `x as text` is the shorthand for "{x}" (@PLN236 C6).
+fn main() { m = 7; t = m as text; println(t); }
+// EXPECT: 7

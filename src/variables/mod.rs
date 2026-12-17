@@ -734,6 +734,10 @@ pub struct Function {
     /// owning local assigned more than once releases their store (`Scopes::pair_literal_buffers`),
     /// kept for the static leak mirrors.  Empty on a function restored from the IR cache.
     adopter_released: std::collections::HashSet<u16>,
+    /// `@FR-N-Guard` — every `&` bind of this function as `(link, target)`, kept whole where
+    /// `Variable::amp_linked_by` keeps one per target: the names that may be one place are
+    /// the connected component of these pairs ([`Function::same_place_names`]).
+    amp_link_edges: Vec<(u16, u16)>,
     /// loft#1466 — the locals whose borrow list pass 2 has already rebuilt.
     ///
     /// A CALL RESULT's deps are the CALLEE's answer and pass 1 has not read the callee's body,
@@ -1216,6 +1220,7 @@ impl Function {
         Function {
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
+            amp_link_edges: Vec::new(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -1652,6 +1657,7 @@ impl Function {
             // The build facts belong to one finished scope pass, and a copy starts another.
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
+            amp_link_edges: other.amp_link_edges.clone(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -2550,6 +2556,9 @@ impl Function {
         if link == u16::MAX || target == u16::MAX || link == target {
             return;
         }
+        if !self.amp_link_edges.contains(&(link, target)) {
+            self.amp_link_edges.push((link, target));
+        }
         let Some(t) = self.variables.get_mut(target as usize) else {
             return;
         };
@@ -2557,6 +2566,55 @@ impl Function {
             t.amp_linked_many = true;
         }
         t.amp_linked_by = link;
+    }
+
+    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
+    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
+    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
+    /// whose declared type can be the same place, since a caller may hand one variable to
+    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
+    /// A name too many only ends a proof early and warns; a name too few lets a type that
+    /// says non-null hold null.
+    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let mut todo = vec![v];
+        while let Some(n) = todo.pop() {
+            for &(a, b) in &self.amp_link_edges {
+                let other = if a == n {
+                    b
+                } else if b == n {
+                    a
+                } else {
+                    continue;
+                };
+                if other != v && !out.contains(&other) {
+                    out.push(other);
+                    todo.push(other);
+                }
+            }
+        }
+        if (v as usize) < self.variables.len()
+            && self.is_argument(v)
+            && let Type::RefVar(inner) = self.tp(v)
+        {
+            let place = |t: &Type| match t.base() {
+                Type::Reference(d, _) | Type::Enum(d, _, _) => {
+                    (std::mem::discriminant(t.base()), *d)
+                }
+                b => (std::mem::discriminant(b), u32::MAX),
+            };
+            let mine = place(inner);
+            for p in 0..self.variables.len() as u16 {
+                if p != v
+                    && self.is_argument(p)
+                    && !out.contains(&p)
+                    && matches!(self.tp(p), Type::RefVar(t) if place(t) == mine)
+                {
+                    out.push(p);
+                }
+            }
+        }
+        out
     }
 
     /// A `&` LINK's target lives at least as long as the link — `@FR-B-Ref-Lvalue`, whose
