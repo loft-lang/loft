@@ -88,3 +88,94 @@ fn a_pub_function_the_package_calls_apart_keeps_its_walk_followed() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-WalkPlain` — a number is not a function.  `x!` hands its line to `n_panic`'s
+/// `integer` parameter, and the call-site pass read every integer as a possible function
+/// number: a `!` on the line equal to `walk`'s definition number marked `walk` taken as a
+/// value, so its walk moved onto the run-time table although every call shows its two
+/// parameters apart.  The program puts the `!` on exactly that line; the walk must stay plain.
+/// The control takes `walk` as a value for real, which must still move it.
+///
+/// @falsified-at: 0b055d6793 — the `!` line counted as a function value.
+///   CHANNEL: the `LOFT_WALK_LOUD=1` report of `--native-emit` (the walk's placement).
+///   WITNESS: `walk on the table: move_param_type_unknown … n_walk` for the hit program.
+///   HOLDS: both programs answer `1 2 3 4 [8,9] 5` on both trees and both backends; the
+///   control is on the table on both trees.
+#[test]
+fn a_line_number_equal_to_a_function_number_is_not_a_function_value() {
+    let dir = std::env::temp_dir().join(format!("loft_walk_line_number_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("mkdir");
+    let head = "struct Bag { items: vector<integer> }\n\
+                fn drop_first(c: Bag) { c.items.remove(0); }\n\
+                fn walk(walked: vector<integer>, c: Bag) -> text {\n  out = \"\";\n  \
+                for n in walked { if n == 2 { drop_first(c); } out += \"{n} \"; }\n  out\n}\n";
+    let program = |pad: usize, call: &str| {
+        format!(
+            "{head}{}fn pick(a: integer?) -> integer {{\n  a!\n}}\n\
+             fn main() {{\n  b = Bag {{ items: [7, 8, 9] }};\n  v = [1, 2, 3, 4];\n  \
+             {call}\n}}\n",
+            "// padding\n".repeat(pad)
+        )
+    };
+    let direct = "println(\"{walk(v, b)}{b.items} {pick(5)}\");";
+    let as_value = "f = walk;\n  println(\"{f(v, b)}{b.items} {pick(5)}\");";
+    let loft = |args: &[&std::ffi::OsStr], loud: bool| {
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.args(args)
+            .env("LOFT_TIMEOUT", "120")
+            .env("LOFT_NO_CACHE", "1");
+        if loud {
+            cmd.env("LOFT_WALK_LOUD", "1");
+        }
+        cmd.output().expect("spawn loft")
+    };
+    let os = std::ffi::OsStr::new;
+    // `walk`'s definition number, read off the call in the listing.
+    let probe = dir.join("probe.loft");
+    fa::write(&probe, program(0, direct)).expect("probe");
+    let listing =
+        String::from_utf8_lossy(&loft(&[os("introspect"), probe.as_os_str()], false).stdout)
+            .into_owned();
+    let d_nr: usize = listing
+        .split("fn=n_walk")
+        .next()
+        .and_then(|before| before.rsplit("d_nr=").next())
+        .and_then(|n| n.split(',').next())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no call of n_walk with its d_nr in the listing:\n{listing}"));
+    // The head is 7 lines and `fn pick` one more: the `!` lands on line 9 + pad.
+    let pad = d_nr.checked_sub(9).expect("walk's number is past the head");
+    for (name, call, on_table) in [("hit", direct, false), ("taken", as_value, true)] {
+        let prog = dir.join(format!("{name}.loft"));
+        let src = program(pad, call);
+        assert_eq!(
+            src.lines().nth(d_nr - 1).map(str::trim),
+            Some("a!"),
+            "the `!` must sit on line {d_nr}"
+        );
+        fa::write(&prog, &src).expect("program");
+        let emit = loft(
+            &[os("--native-emit"), os("/dev/null"), prog.as_os_str()],
+            true,
+        );
+        let report = String::from_utf8_lossy(&emit.stderr);
+        let walked = report
+            .lines()
+            .any(|l| l.contains("walk on the table") && l.contains("n_walk"));
+        assert_eq!(
+            walked, on_table,
+            "[{name}] `walk`'s loop on the run-time table must be {on_table}:\n{report}"
+        );
+        for backend in ["--interpret", "--native"] {
+            let out = loft(&[os(backend), prog.as_os_str()], false);
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout).trim_end(),
+                "1 2 3 4 [8,9] 5",
+                "[{name} {backend}] {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

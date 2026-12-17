@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a token enum placed from its header keeps its `#lexeme` field, which a text
+// literal in another file's slice pattern matches.
+// Guards `@FR-P-Rep`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn lx_inner(v: vector<LxTok>) -> integer {
+  match v { ["(", LxNum { value }, ")"] => value, _ => -1 }
+}
+
+fn main() {
+  assert(lx_inner([lx_p("("), lx_n(42), lx_p(")")]) == 42, "the lexeme pattern matches");
+  assert(lx_inner([lx_p("["), lx_n(42), lx_p(")")]) == -1, "another lexeme does not");
+}

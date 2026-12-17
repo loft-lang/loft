@@ -947,10 +947,12 @@ impl State {
         let visible = self.data_ptr.get().map_or(1, |d| {
             d.def(o).attributes().iter().filter(|a| !a.hidden).count()
         });
-        let args: Vec<crate::host_abi::LibArg> = if visible > 1 {
-            vec![this, spec]
-        } else {
-            vec![this]
+        // `@FR-F-Spec` — a nested value has no hole of its own: the empty spec, and width 0
+        // for a `to_text(self, spec, width)`.
+        let args: Vec<crate::host_abi::LibArg> = match visible {
+            1 => vec![this],
+            2 => vec![this, spec],
+            _ => vec![this, spec, crate::host_abi::LibArg::ZERO],
         };
         let none = DbRef {
             store_nr: 0,

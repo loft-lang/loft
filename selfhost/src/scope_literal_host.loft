@@ -807,13 +807,28 @@ fn is_user_ref_field(b: ir::Bundle, f: ir::Function, holder: ir::Node, pos: inte
 }
 
 fn ref_links_param(b: ir::Bundle, d_nr: integer, p: integer, depth: integer) -> boolean {
+  seen: vector<integer> = [];
+  ref_links_param_seen(b, d_nr, p, depth, seen)
+}
+
+// `seen` holds each `(d_nr, p)` already searched with its depth (`key * 16 + depth`): one
+// searched at the same depth or shallower reached at least as far under the bound, so a repeat
+// adds nothing.  Without it a function handing `p` to N self-calls is walked N^8 times.
+fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, seen: vector<integer>) -> boolean {
   if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
     return false;
   }
-  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth)
+  key = d_nr * 4096 + p;
+  for x in seen {
+    if x / 16 == key && x % 16 <= depth {
+      return false;
+    }
+  }
+  seen += [key * 16 + depth];
+  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth, seen)
 }
 
-fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> boolean {
+fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => {
@@ -823,7 +838,7 @@ fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> b
       }
       if b.data.definitions[def_nr]!.def_type == 1 {
         for i in 0..len(args) {
-          if is_var(args[i]!, p) && ref_links_param(b, def_nr, i, depth + 1) {
+          if is_var(args[i]!, p) && ref_links_param_seen(b, def_nr, i, depth + 1, seen) {
             return true;
           }
         }
@@ -832,7 +847,7 @@ fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> b
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if ref_stores_param(b, c, p, depth) {
+    if ref_stores_param(b, c, p, depth, seen) {
       return true;
     }
   }

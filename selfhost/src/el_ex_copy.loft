@@ -37,6 +37,12 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   if el_trace::on() {
     el_trace::route(e, "materialize_return_into");
   }
+  // `@FR-F-Ret`, loft#2673 — a tail that already delivers the buffer (`rb` itself, or a block or
+  // branch already copied into it) is where the copy would put it; copied again, `OpDatabase`
+  // cleared the record before `OpCopyRecord` read it back.
+  if tail_delivers_var(e, n, rb) {
+    return n;
+  }
   // (`leaving_branch`: a branch or a block — not a literal's `Object` — that holds a `return` is
   // copied arm by arm too, the exit building into the buffer itself: the copy sits at each arm's
   // end, after any `return` the source holds, so a path that leaves copies nothing, loft#2384.)
@@ -811,7 +817,7 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
   }
-  rd = match el_types::base(t) { TyReference { n } => n, _ => -1 };
+  rd = heap_def(el_types::base(t));
   if rd < 0 || el_types::type_var(e, el_types::base(t)) >= 0 || seen.contains(v) {
     return false;
   }
@@ -1375,6 +1381,9 @@ pub fn views_an_argument(vars: el_vars::Vars, v: integer) -> boolean {
   if v < 0 || v >= len(vars.vars) || vars.vars[v].argument {
     return false;
   }
+  if vars.viewed_argument.contains(v) {
+    return true;
+  }
   for d in el_types::deps(el_vars::tp(vars, v)) {
     if d >= 0 && d < len(vars.vars) && vars.vars[d].argument {
       return true;
@@ -1429,8 +1438,50 @@ pub fn match_tail_capture(vars: el_vars::Vars, n: ir::Node) -> integer {
 fn first_arm_var(vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdIf { cond: _, t, f: _ } => first_arm_var(vars, el_ir::unspan(t)),
-    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { first_arm_var(vars, el_ir::unspan(block[0].operators[-1])) },
+    NdBlock { block } => {
+      if len(block[0].operators) == 0 {
+        return -1;
+      }
+      fv = first_arm_var(vars, el_ir::unspan(block[0].operators[-1]));
+      // (A capture of the whole subject, `whole => whole`, is a second name for it, no store
+      // of its own: the buffer is not renamed onto it.)
+      for fo in block[0].operators {
+        match el_ir::unspan(fo) { NdSet { var: fsv, inner: fsi } => { if fsv == fv && el_ir::unspan(fsi) is NdVar { return -1; } }, _ => {} }
+      }
+      fv
+    },
     NdVar { n: v } => if el_vars::name_of(vars, v).contains("#") { v } else { -1 },
     _ => -1
+  }
+}
+
+// `tail_delivers_var`: does `n` answer the variable `w` on every path — `w` itself, a block or an
+// insert ending in it, a branch whose arms do or answer null (not both null)?
+fn tail_delivers_var(e: el::El, n: ir::Node, w: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: x } => x == w,
+    NdBlock { block } => len(block[0].operators) > 0 && tail_delivers_var(e, block[0].operators[-1]!, w),
+    NdInsert { items } => len(items) > 0 && tail_delivers_var(e, items[-1]!, w),
+    NdIf { t, f } => {
+      t_null = is_null_value(e, t);
+      f_null = is_null_value(e, f);
+      (!t_null || !f_null) && (t_null || tail_delivers_var(e, t, w)) && (f_null || tail_delivers_var(e, f, w))
+    },
+    _ => false
+  }
+}
+
+// `is_null_value`: the null literal, the record sentinel, or a null converted to a type.
+fn is_null_value(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdCall { def_nr, args } => {
+      if len(args) != 0 || def_nr < 0 || def_nr >= len(e.b.data.definitions) {
+        return false;
+      }
+      nm = el::def(e, def_nr).name;
+      nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && nm.ends_with("FromNull"))
+    },
+    _ => false
   }
 }

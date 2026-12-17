@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F38: `1.0 / 0.0` and `1.0e308 * 10.0` are inf; `0.0 / 0.0` and `x % 0.0` are null.
+// EXPECT: inf inf null null
+
+fn main() {
+  z = 0.0;
+  big = 1.0e308;
+  x = 5.0;
+  println("{1.0 / z} {big * 10.0} {z / z} {x % z}");
+}

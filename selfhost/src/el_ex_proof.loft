@@ -10,6 +10,9 @@ use el_ir;
 use el_vars;
 use el_convert;
 use el_ex_vector;
+use el_head_cells;
+use el_types;
+use el_ex_assign;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,
@@ -39,6 +42,7 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
           vars.proven += [vp!];
         }
         push_bounds(vars, guard_pairs_negated(e, cond));
+        end_proofs_written_in(e, vars, cond);
       }
     },
     NdCall { def_nr, args } => {
@@ -76,6 +80,7 @@ fn assert_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) {
       push_present(vars, pp.v);
     }
   }
+  end_proofs_written_in(e, vars, test);
 }
 
 // `guard_cannot_fall_through`: a block holding a `return`, `break` or `continue`, or a call of
@@ -217,6 +222,12 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
     },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
+      if nm == "OpRefFromChildRec" {
+        hv0 = el_head_cells::head_cell_slot_var(e, vars, test);
+        if hv0 >= 0 {
+          return [DivProof { v: hv0, then: true }];
+        }
+      }
       if nm == "OpEqInt" && len(args) == 2 && is_zero(args[1]!) {
         tagged = tag_read_of(e, args[0]!);
         if tagged >= 0 && is_nullable_wrapper(e, el_vars::tp(vars, tagged)) {
@@ -225,9 +236,9 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       }
       if len(args) == 2 && (starts_with(nm, "OpEq") || starts_with(nm, "OpNe")) {
         for side in [0, 1] {
-          match el_ir::unspan(args[side]!) {
-            NdVar { n } => { if from_null(e, args[1 - side]!) { return [DivProof { v: n, then: starts_with(nm, "OpNe") }]; } },
-            _ => {}
+          hv = el_head_cells::head_cell_slot_var(e, vars, args[side]!);
+          if hv >= 0 && from_null(e, args[1 - side]!) {
+            return [DivProof { v: hv, then: starts_with(nm, "OpNe") }];
           }
         }
         return [];
@@ -241,9 +252,11 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       if nm != "OpRefIsNull" && nm != "OpVectorIsNull" && !starts_with(nm, "OpConvBoolFrom") {
         return [];
       }
-      match el_ir::unspan(args[0]!) {
-        NdVar { n } => [DivProof { v: n, then: starts_with(nm, "OpConvBoolFrom") }],
-        _ => []
+      hv1 = el_head_cells::head_cell_slot_var(e, vars, args[0]!);
+      if hv1 >= 0 {
+        [DivProof { v: hv1, then: starts_with(nm, "OpConvBoolFrom") }]
+      } else {
+        []
       }
     },
     _ => []
@@ -399,7 +412,219 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
     vars.proven += [vp!];
   }
   push_bounds(vars, if side { guard_pairs(e, test) } else { guard_pairs_negated(e, test) });
+  end_proofs_written_in(e, vars, test);
   mark
+}
+
+// `@FR-N-Guard` — a write to `v` ends every proof about it (`el_vars::put_out_proofs`).  The
+// writes are an assignment, a hand-off to a `&` parameter (the callee may store anything there)
+// and a test that writes its own subject (`end_proofs_written_in`).  The first pass also records
+// the write against every loop open in this function, which the second reads at the loop's head
+// (`loop_writes_begin`).
+pub fn end_proofs_of(e: el::El, vars: el_vars::Vars, v: integer) {
+  if v < 0 {
+    return;
+  }
+  el_vars::put_out_proofs(vars, v, true);
+  if vars.proof_log_on {
+    vars.proof_log += [v];
+  }
+  if e.first_pass {
+    for lw in e.loop_writes_open {
+      if lw.ctx == e.context && !lw.vars.contains(v) {
+        lw.vars += [v];
+      }
+    }
+  }
+}
+
+// `@FR-N-Guard` — a test that writes a name it tests (`v != null && clear(&v)`) proves nothing
+// about it on either side: the write ran after the test.  Called once the test's facts are
+// assumed; a write is a `Set` or a hand-off to a `&` parameter, which is linked as
+// `OpCreateStack(v)` (or a `&` parameter passed on as it is).
+pub fn end_proofs_written_in(e: el::El, vars: el_vars::Vars, test: ir::Node) {
+  for v in written_in(e, test) {
+    end_proofs_of(e, vars, v);
+  }
+}
+
+// The locals `n` writes: each `Set` target, and each local handed to a `&` parameter.
+fn written_in(e: el::El, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdSpan { inner } => { return written_in(e, inner); },
+    NdSet { var } => { out += [var]; },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        wd = el::def(e, def_nr);
+        create = wd.name == "OpCreateStack";
+        for a in args {
+          handed = create || (a#index < len(wd.attributes) && el_types::base(wd.attributes[a#index].typedef[0] ?? ir::TyVoid) is TyRefVar);
+          if handed {
+            match el_ir::unspan(a) {
+              NdVar { n: hv } => { out += [hv]; },
+              _ => {}
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    out += written_in(e, c);
+  }
+  out
+}
+
+// The key of the construct at syntax node `node` in the function being read (`El::writes_ahead`).
+pub fn ahead_key(e: el::El, node: integer) -> text {
+  "{e.context}:{node}"
+}
+
+// `@FR-N-Guard` — a loop body runs again after its end, so a write anywhere in it comes before
+// the next turn's reads: a proof made before the loop ends at its head for every name the body
+// writes.  The first pass records the names, keyed by the loop's body; the second ends their
+// proofs here, before a `while` condition and before a `for` body.  A proof the loop's own
+// condition makes is assumed after this, so `while cur != null { … cur = cur.next }` still reads
+// `cur` present before the advance.
+pub fn loop_writes_begin(e: el::El, vars: el_vars::Vars, body: integer) -> text {
+  key = ahead_key(e, body);
+  if e.first_pass {
+    e.loop_writes_open += [el::LoopWrites { ctx: e.context, key: key, vars: [] }];
+  } else {
+    apply_writes_ahead(e, vars, key);
+  }
+  key
+}
+
+// The second pass ends the proofs of what the construct at `key` writes later in the text but
+// runs earlier (`El::writes_ahead`, recorded on the first pass).
+pub fn apply_writes_ahead(e: el::El, vars: el_vars::Vars, key: text) {
+  wa = e.writes_ahead[key];
+  if wa != null {
+    for v in [for x in wa!.vars { x }] {
+      end_proofs_of(e, vars, v);
+    }
+  }
+}
+
+// The end of the loop `loop_writes_begin` opened: the first pass keeps what its body wrote.
+// (A loop above it that a refusal left open is closed with it.)
+pub fn loop_writes_end(e: el::El, key: text) {
+  if !e.first_pass {
+    return;
+  }
+  at = -1;
+  for lw in e.loop_writes_open {
+    if lw.key == key {
+      at = lw#index;
+    }
+  }
+  if at < 0 {
+    return;
+  }
+  written = [for x in e.loop_writes_open[at]!.vars { x }];
+  e.loop_writes_open = e.loop_writes_open[0..at];
+  keep_writes_ahead(e, key, written);
+}
+
+fn keep_writes_ahead(e: el::El, key: text, written: vector<integer>) {
+  if e.writes_ahead[key] != null {
+    e.writes_ahead[key] = null;
+  }
+  e.writes_ahead += [el::WritesAhead { key: key, vars: written }];
+}
+
+// Every fact stack, copied: the facts where an update's literal opens, for its `..base`
+// (`parse_as_at`), and for a literal read again after a revert.
+pub struct Facts {
+  pub present: vector<integer>,
+  pub present_exprs: vector<ir::Node>,
+  pub nonzero: vector<integer>,
+  pub sign_vars: vector<integer>,
+  pub sign_vals: vector<integer>,
+  pub proven: vector<el_vars::Proven>,
+  pub bounded: vector<el_vars::Bound>
+}
+
+pub fn facts_snapshot(vars: el_vars::Vars) -> Facts {
+  Facts {
+    present: [for x in vars.present { x }],
+    present_exprs: [for x in vars.present_exprs { x }],
+    nonzero: [for x in vars.nonzero { x }],
+    sign_vars: [for x in vars.sign_vars { x }],
+    sign_vals: [for x in vars.sign_vals { x }],
+    proven: [for x in vars.proven { el_vars::Proven { place: x.place, disc: x.disc, discs: [for d in x.discs { d }], then: x.then } }],
+    bounded: [for x in vars.bounded { el_vars::Bound { var: x.var, vec: x.vec } }]
+  }
+}
+
+// The facts `f` holds, back in place of the live ones.
+pub fn restore_facts(vars: el_vars::Vars, f: Facts) {
+  c = facts_snapshot_of(f);
+  vars.present = c.present;
+  vars.present_exprs = c.present_exprs;
+  vars.nonzero = c.nonzero;
+  vars.sign_vars = c.sign_vars;
+  vars.sign_vals = c.sign_vals;
+  vars.proven = c.proven;
+  vars.bounded = c.bounded;
+}
+
+fn facts_snapshot_of(f: Facts) -> Facts {
+  Facts {
+    present: [for x in f.present { x }],
+    present_exprs: [for x in f.present_exprs { x }],
+    nonzero: [for x in f.nonzero { x }],
+    sign_vars: [for x in f.sign_vars { x }],
+    sign_vals: [for x in f.sign_vals { x }],
+    proven: [for x in f.proven { el_vars::Proven { place: x.place, disc: x.disc, discs: [for d in x.discs { d }], then: x.then } }],
+    bounded: [for x in f.bounded { el_vars::Bound { var: x.var, vec: x.vec } }]
+  }
+}
+
+// `@FR-N-Guard` — the facts where an update's literal opens, its `..base` the node `base`: the
+// base is reduced there (`update_base`).  The second pass ends here the proofs of what the base
+// writes, before the field values written ahead of it are read.
+pub fn literal_opens(e: el::El, vars: el_vars::Vars, base: integer) -> Facts {
+  f = facts_snapshot(vars);
+  if !e.first_pass {
+    apply_writes_ahead(e, vars, ahead_key(e, base));
+  }
+  f
+}
+
+// `@FR-E-Record` — an update's `..base`, reduced before the field values written ahead of it: read
+// under the facts where the literal opened (`literal_opens`).
+pub fn update_base(e: el::El, vars: el_vars::Vars, opened: Facts, base: integer) -> Ex {
+  parse_as_at(e, vars, opened, ahead_key(e, base), base)
+}
+
+// `@FR-N-Guard` × `@FR-E-Record` — read code that RUNS where `at` was taken, though it is written
+// later: an update's `..base` is reduced before its field values.  It reads the facts as they
+// stood there, and the writes it makes end the live proofs after it.  The field values were read
+// before it, so the first pass records those writes under `key`, the literal, for the second to
+// apply where the literal opens (`apply_writes_ahead`).
+pub fn parse_as_at(e: el::El, vars: el_vars::Vars, at: Facts, key: text, node: integer) -> Ex {
+  live = facts_snapshot(vars);
+  restore_facts(vars, at);
+  outer_on = vars.proof_log_on;
+  outer_log = [for x in vars.proof_log { x }];
+  vars.proof_log_on = true;
+  vars.proof_log = [];
+  r = el_ex_assign::expression(e, vars, node);
+  written = [for x in vars.proof_log { x }];
+  vars.proof_log_on = outer_on;
+  vars.proof_log = outer_log;
+  restore_facts(vars, live);
+  if e.first_pass {
+    keep_writes_ahead(e, key, written);
+  }
+  for v in written {
+    end_proofs_of(e, vars, v);
+  }
+  r
 }
 
 // `collect_guard_pairs` (`@FR-N-Index` through `@FR-N-Guard`): the (index local, vector) pairs
@@ -452,7 +677,7 @@ pub fn guard_pairs_negated(e: el::El, test: ir::Node) -> vector<el_vars::Bound> 
 // An operator's name without the `Nullable` of its null-carrying twin (`original_name`'s
 // `strip_suffix("Nullable")`).
 pub fn plain_op(nm: text) -> text {
-  if nm.ends_with("Nullable") { nm[..len(nm) - 8] } else { nm }
+  if nm.ends_with("Nullable") { nm[..size(nm) - 8] } else { nm }
 }
 
 // `unwrap_cond`: a condition without its spans and boolean conversions.

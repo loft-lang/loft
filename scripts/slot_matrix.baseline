@@ -24,15 +24,3 @@ ct-parallel.int-int4.vector	-	refused
 ct-parallel.int-match.vector	-	refused
 ct-parallel.int-method.vector	-	refused
 ct-parallel.int-short.vector	-	refused
-op-concat-tail.vint-slice.hash	c	leak
-op-concat-tail.vint-slice.hash	interp	leak
-op-concat-tail.vint-slice.hash.twin	c	leak
-op-concat-tail.vint-slice.hash.twin	interp	leak
-op-concat-tail.vint-slice.index	c	leak
-op-concat-tail.vint-slice.index	interp	leak
-op-concat-tail.vint-slice.index.twin	c	leak
-op-concat-tail.vint-slice.index.twin	interp	leak
-op-concat-tail.vint-slice.sorted	c	leak
-op-concat-tail.vint-slice.sorted	interp	leak
-op-concat-tail.vint-slice.sorted.twin	c	leak
-op-concat-tail.vint-slice.sorted.twin	interp	leak

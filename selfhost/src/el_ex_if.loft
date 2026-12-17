@@ -40,6 +40,7 @@ use el_ex_proof;
 use el_ex_link;
 use el_ex_null;
 use el_ex_return;
+use el_ex_tuple;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -263,8 +264,10 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       cap_nms = [for nc0 in neg_captures { nc0.name }].join(", ");
       el::diag_error(e, e.at, "field capture `{{ {cap_nms} }}` on `is not` requires an `else` branch or a diverging body (`return`, `break`, `continue`, or `panic`)");
     }
-    if !(t.tp is TyVoid) && !el_types::is_unknown(t.tp) {
-      el::refuse(e, "an `if` with a value and no `else`");
+    if !(t.tp is TyVoid) && !(t.tp is TyNever) && !el_types::is_unknown(t.tp) {
+      if !e.first_pass {
+        el::diag_error(e, e.at, "If-expression produces a value but has no else clause; add an else branch or make the body a statement");
+      }
     }
     return ex(el_ir::v_if(c.code, t.code, ir::NdNull), t.tp);
   }
@@ -278,7 +281,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // An untyped `[]` then arm gives the `else` nothing to be read against (`true_type`
   // unknown, as a `null` arm's).
   then_empty = el_ex_literal::syntax_tail_empty(e, then) && !(el_types::base(expected) is TyVector);
-  arm_exp = if then_empty || null_then || t.tp is TyNever || t.tp is TyVoid || open_tuple(t.tp) { chain_expected } else { arm_expectation(t.tp) };
+  arm_exp = if then_empty || null_then || t.tp is TyNever || t.tp is TyVoid || open_tuple_arm(e, t.tp) { chain_expected } else { arm_expectation(t.tp) };
   else_eh = match el_types::base(t.tp) { TyEnum { n: en2 } => en2, _ => eh };
   else_prev_eh = vars.enum_hint;
   if else_eh >= 0 {
@@ -358,17 +361,19 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       _ => {}
     }
   }
-  // loft#1682 (`tuple_join_open`): an arm answering a tuple with a `null` member has no type
-  // of its own either — the arms join member by member (`join_tuple_arms`) and each tail is
-  // converted to that join (`convert_arm_tail`).  A pair that does not join is refused by name.
-  if open_tuple(t.tp) || open_tuple(f.tp) {
-    jt = join_tuple_arms(e, t.tp, f.tp);
-    if jt == null {
-      if !e.first_pass {
-        el::refuse(e, "`if` tuple arms that do not join: {type_kind(f.tp)}");
-      }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  // loft#1682 (`tuple_join_open`) & `@FR-C-Var` (`@FR-C-Tuple`): tuple arms with a `null` member
+  // or sibling enum-variant members join member by member (`join_tuple_arms`), each tail converted.
+  tuple_open = open_tuple(t.tp) || open_tuple(f.tp);
+  tuple_diff = el_types::base(t.tp) is TyTuple && el_types::base(f.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(t.tp), el_types::without_deps(f.tp));
+  jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
+  if tuple_open && jt_tup == null {
+    if !e.first_pass {
+      el::refuse(e, "`if` tuple arms that do not join: {type_kind(f.tp)}");
     }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if jt_tup != null {
+    jt = jt_tup;
     then_keeps = !open_tuple(t.tp) && match t.tp {
       TyTuple { elems: kte } => match jt! {
         TyTuple { elems: kje } => len(kte) == len(kje) && len([for km in kte if !el_types::is_equal(e, el_types::without_deps(el_types::base(km)), el_types::without_deps(el_types::base(kje[km#index]!))) { 1 }]) == 0,
@@ -453,7 +458,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       nt_tail_if = nt_vtail >= 0 && match e.p.nodes[nt_vtail] { SIf { cond: nvc } => nvc == cond, _ => false };
       nt_vrt = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
       nt_vre = match nt_vrt { TyUnknown { n: nvun } => nvun, _ => el_types::struct_enum_def(nt_vrt) };
-      nt_vp = el_ex_deliver::variant_parent(e, et);
+      nt_vp = el_types::variant_parent(e, et);
       nt_jt = if nt_tail_if && nt_vre >= 0 && nt_vre == nt_vp { ir::TyEnum { n: nt_vp, is_ref: true, dep: el_types::deps(et) } } else { et };
       return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: nt_jt });
     }
@@ -519,7 +524,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     slot_c = if is_nullable_wrapper(e, t.tp) { t } else { f };
     ptr_c = if is_nullable_wrapper(e, t.tp) { f } else { t };
     payload = el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot_c.tp));
-    same_payload = match ptr_c.tp { TyOptional { inner: pi } => match pi { TyReference { n: pn } => pn == payload, _ => false }, _ => false };
+    same_payload = struct_ref(e, el_types::base(ptr_c.tp)) == payload;
     if same_payload {
       cpt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: el_types::deps(slot_c.tp) } };
       if e.first_pass {
@@ -537,13 +542,13 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // for a sibling variant or the enum only, the `null` arm converted to the variant) — and as the
   // enum `?` where this `if` is the body's own tail and the function answers that enum: the body
   // is typed by its declared result.
-  variant_null = f.tp is TyNull && !(t.tp is TyOptional) && el_ex_deliver::variant_parent(e, t.tp) >= 0;
+  variant_null = f.tp is TyNull && !(t.tp is TyOptional) && el_types::variant_parent(e, t.tp) >= 0;
   vtail = if vars.body >= 0 { el_ex_deliver::tail_syntax(e, vars.body) } else { -1 };
   body_tail_if = vtail >= 0 && match e.p.nodes[vtail] { SIf { cond: vc } => vc == cond, _ => false };
   // (A result type declared below the function is still the forward `TyUnknown` naming it.)
   vrt = el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid);
   vre = match vrt { TyUnknown { n: vun } => vun, _ => el_types::struct_enum_def(vrt) };
-  variant_lift = variant_null && body_tail_if && vre >= 0 && vre == el_ex_deliver::variant_parent(e, t.tp);
+  variant_lift = variant_null && body_tail_if && vre >= 0 && vre == el_types::variant_parent(e, t.tp);
   // A struct enum held at its enum beside a `null` arm joins as a record does (`@FR-N-Join`).
   enum_rec_null = f.tp is TyNull && !(t.tp is TyOptional) && el_types::struct_enum_def(t.tp) >= 0 && !is_nullable_wrapper(e, t.tp);
   record_null = vector_null || variant_null || enum_rec_null || (f.tp is TyNull && !(t.tp is TyOptional) && struct_ref(e, el_types::base(t.tp)) >= 0);
@@ -578,7 +583,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     // (`do_if_acc`) is decided there.
     if e.first_pass && !(el_types::base(t.tp) is TyText) {
       // A record join keeps its arms: the first pass reads the parameters they hand back.
-      ft = if variant_lift { ir::TyEnum { n: el_ex_deliver::variant_parent(e, t.tp), is_ref: true, dep: el_types::deps(t.tp) } } else { t.tp };
+      ft = if variant_lift { ir::TyEnum { n: el_types::variant_parent(e, t.tp), is_ref: true, dep: el_types::deps(t.tp) } } else { t.tp };
       return ex(if record_null { el_ir::v_if(c.code, t.code, f.code) } else { ir::NdNull }, ir::TyOptional { inner: ft });
     }
     // A bare `null` else beside a named-width then arm (read against nothing, `arm_expectation`)
@@ -595,14 +600,14 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     }
     fb = retail(f.code, nl, tt);
     if nl != null && fb != null {
-      jt = if variant_lift { ir::TyEnum { n: el_ex_deliver::variant_parent(e, tt), is_ref: true, dep: el_types::deps(tt) } } else { tt };
+      jt = if variant_lift { ir::TyEnum { n: el_types::variant_parent(e, tt), is_ref: true, dep: el_types::deps(tt) } } else { tt };
       return ex(el_ir::v_if(c.code, tc, fb!), ir::TyOptional { inner: jt });
     }
   }
   // `@FR-C-Var` (`joins_to_enum`): two different variants of one struct enum — or a variant and
   // the enum — join to the enum, which is the expression's type; the arms keep their own.
-  ven = el_ex_deliver::variant_parent(e, t.tp);
-  if ven >= 0 && !el_types::is_equal(e, t.tp, f.tp) && (el_ex_deliver::variant_parent(e, f.tp) == ven || el_types::struct_enum_def(f.tp) == ven) {
+  ven = el_types::variant_parent(e, t.tp);
+  if ven >= 0 && !el_types::is_equal(e, t.tp, f.tp) && (el_types::variant_parent(e, f.tp) == ven || el_types::struct_enum_def(f.tp) == ven) {
     // (A variant beside the NULLABLE enum, `if c { TV { … } } else { o }`: the join is `E?`, its
     // then arm keeping its variant, typed without the store its literal mints.)
     if f.tp is TyOptional && el_types::struct_enum_def(el_types::base(f.tp)) == ven && !(t.tp is TyOptional) {
@@ -620,18 +625,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // (…and the enum beside one of its variants, `if c { t } else { TV { … } }`: the else arm was
   // read against the then arm's enum (`arm_expectation`), so its block is the enum, the literal
   // inside keeping its variant.)
-  fven = el_ex_deliver::variant_parent(e, f.tp);
-  // (Measured for a then arm that is a parameter or a field read: a local beside a variant
-  // literal (`if (s is V) { s } else { V { inner: s } }`), or a match whose first arm is itself an
-  // `if` beside a variant arm, Rust copies into the buffer arm by arm (`Bind`) — not carried,
-  // refused as before.  A local the first pass renamed onto the return buffer is a HIDDEN
-  // argument: no parameter.)
-  // (A unit variant's literal, `if c { NdNull } else { NdVar { n: i } }`, is a fresh record of
-  // the enum, no local: the join is the same.)
-  tleaf = unit_variant_tail(t.code) || match el_ir::unspan(el_ex_deliver::last_value(t.code)) { NdVar { n: tlv } => vars.vars[tlv]!.argument && !hidden_param(e, vars, tlv), NdCall { def_nr: tld } => el::def(e, tld).name == "OpGetField", _ => false };
-  if !tleaf {
-    fven = -1;
-  }
+  fven = el_types::variant_parent(e, f.tp);
   if fven >= 0 && ven < 0 && el_types::struct_enum_def(t.tp) == fven && !(t.tp is TyOptional) && !(f.tp is TyOptional) {
     fet = ir::TyEnum { n: fven, is_ref: true, dep: el_types::deps(f.tp) };
     f = ex(block_typed(f.code, fet), fet);
@@ -640,7 +634,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // against `E?` is typed so, without the store its literal mints (`arm_join_type`), and the join
   // is the then arm's `E?`, borrowing what either arm does.  An `else if` whose arms joined to
   // the dense enum is read against `E?` arm by arm.)
-  if fven < 0 && ven < 0 && tleaf && t.tp is TyOptional && !(f.tp is TyOptional) && el_types::struct_enum_def(f.tp) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(f.tp) && el_ir::unspan(f.code) is NdIf {
+  if fven < 0 && ven < 0 && t.tp is TyOptional && !(f.tp is TyOptional) && el_types::struct_enum_def(f.tp) >= 0 && el_types::struct_enum_def(el_types::base(t.tp)) == el_types::struct_enum_def(f.tp) && el_ir::unspan(f.code) is NdIf {
     fven = el_types::struct_enum_def(f.tp);
   }
   if fven >= 0 && ven < 0 && t.tp is TyOptional && el_types::struct_enum_def(el_types::base(t.tp)) == fven && !(f.tp is TyOptional) {
@@ -1143,6 +1137,15 @@ pub fn made_in_loop(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
 pub fn open_tuple(t: ir::TypeT) -> boolean {
   match el_types::base(t) {
     TyTuple { elems } => len([for x in elems if (el_types::base(x) is TyNull || open_tuple(x)) { x }]) > 0,
+    _ => false
+  }
+}
+
+// `tuple_join_open` including variant members (`@FR-C-Var`): a tuple arm naming a variant stays
+// open so a sibling arm naming another variant joins to their enum instead of failing conversion.
+pub fn open_tuple_arm(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyTuple { elems } => len([for x in elems if (el_types::base(x) is TyNull || el_types::variant_parent(e, el_types::base(x)) >= 0 || open_tuple_arm(e, x)) { x }]) > 0,
     _ => false
   }
 }

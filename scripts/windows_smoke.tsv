@@ -41,6 +41,7 @@ doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
 doc/claude/plans/236-feature-crossings/probes/cost-layer/switch_sweep.sh	--help
 doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/families-rings/fam_use.py	--help
+doc/claude/plans/236-feature-crossings/probes/p13-cannot-claims/claims.py	--help
 doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/order_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/prec_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p17-closures/capture/capture_matrix.py	--help
@@ -66,6 +67,7 @@ doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/view_matrix.
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/langs/left.py	
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/one.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/operand/operand_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p6-presence-narrowing/run_p6.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/conv.py	
 doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh	--help
@@ -93,8 +95,11 @@ doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_ta
 doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/loop_mark_sweep.py	--help
 doc/claude/plans/246-port-rule-citations/probes/port_cites.py	--help
 doc/claude/plans/249-per-file-compile/probes/gen_program.py	--help
+doc/claude/plans/249-per-file-compile/probes/placed_refusals.py	--help
 doc/claude/plans/249-per-file-compile/probes/splitdiff.py	--help
 doc/claude/plans/249-per-file-compile/probes/table_once.py	--help
+doc/claude/plans/249-per-file-compile/probes/unit_alone.py	--help
+doc/claude/plans/249-per-file-compile/probes/use_cycle/run.sh	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
@@ -212,6 +217,7 @@ scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
 scripts/timing_compare.py	--help
 scripts/try_gate.sh	--help
+scripts/unit_times.py	--help
 scripts/unreleased-work.py	--help
 scripts/unzip_keep_modes.py	--help
 scripts/user_docs_check.py	--help

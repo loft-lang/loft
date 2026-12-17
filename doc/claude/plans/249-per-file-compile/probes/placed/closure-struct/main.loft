@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a collection of a closure-carrying struct, struct placed (suite: inferred-collection-…)
+// Guards `@FR-L-Escape`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  v = V { a: 10 };
+  s1 = [Shape { area: fn(s: integer) -> integer { v.a + s }, size: 1 }];
+  s2 = [];
+  s2 += [Shape { area: fn(s: integer) -> integer { v.a + s }, size: 2 }];
+  s3 = [for i in 0..2 { Shape { area: fn(s: integer) -> integer { v.a + s }, size: i } }];
+  s4 = [1, 2].map(|i| { Shape { area: fn(s: integer) -> integer { v.a + s }, size: i } });
+  s5 = wrap(Shape { area: fn(s: integer) -> integer { v.a + s }, size: 3 });
+  assert_eq(len(s1) + len(s2) + len(s3) + len(s4) + len(s5), 6, "unreachable");
+}

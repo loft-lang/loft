@@ -24,6 +24,7 @@ use narrow;
 use bgen_text;
 use opt_text_borrow;
 use opt_store_text_borrow;
+use types;
 
 // The bytes of one function while they are written.
 pub struct Out {
@@ -106,7 +107,10 @@ fn arguments_size(def: ir::Definition) -> integer {
 // push.  `slots` holds each variable's frame position (65535: none).  `why` names what stopped
 // the writer, "" while the function is still being written whole.
 pub struct Gen {
-  b: ir::Bundle,
+  // The bundle the writer reads, shared and never copied: a writer is made for every
+  // definition, twice per program, and a copy of the whole program each time was most of a
+  // run's start.  The debug type rows it notes land in this bundle directly.
+  b: reference<ir::Bundle>,
   // Each definition's code start, and the natives' names by their number: the image's, until
   // this writer lays the whole program out and numbers the natives itself.
   starts: vector<u32>,
@@ -552,6 +556,11 @@ fn typed_null(g: Gen, tp: ir::TypeT) {
       add_op(g, "OpConstInt");
       put_i64(g.o, null);
       push_sentinel(g);
+    }
+    TyTuple { elems } => {
+      for e in elems {
+        typed_null(g, e);
+      }
     }
     _ => push_sentinel(g),
   }
@@ -1294,7 +1303,7 @@ fn own_way(g: Gen, op: integer, args: vector<ir::Node>) -> boolean {
   }
   // `value_size` packs the yielded value's byte size in its low byte and the native channel
   // tag above it; only the size moves the position (@P327).
-  if name == "OpCoroutineNext" && len(args) >= 2 {
+  if (name == "OpCoroutineNext" || name == "OpCursorPeek") && len(args) >= 2 {
     _ = generate(g, args[0]!, false);
     size = match args[1]! {
       NdInt { n } => n & 65535,
@@ -2722,6 +2731,7 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
         TyIndex { n: _, keys: _, dep: _ } => "OpGetStackRef",
         TyRadix { n: _, names: _, dep: _ } => "OpGetStackRef",
         TyTrie { n: _, key: _, dep: _ } => "OpGetStackRef",
+        TyIterator { step: _, inner: _ } => "OpGetStackRef",
         TyTuple { elems: _ } => "tuple",
         _ => "other",
       };
@@ -2754,10 +2764,6 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
     }
     if operand {
       put_u16(g.o, 0);
-    }
-    if through == "OpGetSlotRef" {
-      // A tagged link's payload position (`@C182`, C18 step 5b); none in this port's layout.
-      put_u16(g.o, 65535);
     }
     if link_sl != null && narrow::takes_min(link_sl!.kind) {
       put_i32(g.o, link_sl!.min);
@@ -3425,7 +3431,21 @@ fn size_code(g: Gen, n: ir::Node) -> integer {
     }
     NdInsert { items } => if len(items) == 0 { 0 } else { size_code(g, items[len(items) - 1]!) },
     NdCall { def_nr, args: _ } => frame::width(def_of(g, def_nr).returned[0] ?? ir::TyVoid, true),
-    NdIf { cond: _, t, f: _ } => size_code(g, t),
+    NdIf { cond: _, t, f } => {
+      st = size_code(g, t);
+      if st > 0 { st } else { size_code(g, f) }
+    }
+    NdTuple { items } => {
+      st = 0;
+      for it in items {
+        st += frame::stepped(size_code(g, it));
+      }
+      st
+    }
+    NdTupleGet { var, idx } => {
+      es = bgen_tuple::elems_of(var_of(g, var).type_def[0] ?? ir::TyVoid);
+      frame::width(es[idx] ?? ir::TyVoid, true)
+    }
     NdText { s: _ } => 16,
     NdVar { n: v } => frame::width(var_of(g, v).type_def[0] ?? ir::TyVoid, true),
     NdSpan { pos: _, inner } => size_code(g, inner),
@@ -3609,7 +3629,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
         if kind == 1 {
           _ = generate(g, dflt, false);
         } else if kind == 2 {
-          note_type(g, ret_t);
+          // `OpNullRefSentinel`, which notes no type: Rust's stub return records none here.
           push_sentinel(g);
         }
         add_return_at(g, g.fn_start, false);

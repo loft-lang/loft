@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// No doc claim: the presence idiom other languages bring, `x = x ?? 0` on a parameter, under VP-R1.
+// Refused as ruled.  Its second cure, `x: &integer?`, would write the default into the caller's variable.
+fn pad(x: integer?) -> integer { x = x ?? 0; x + 1 }
+fn main() { println("{pad(null)}"); }
+// EXPECT: error: `x` is a parameter and is not assigned

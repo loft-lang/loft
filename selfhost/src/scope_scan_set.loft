@@ -95,6 +95,16 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       rebuilt_value = true;
     }
   }
+  // A handle view given a member's handle on one path and a frame of its own on another
+  // (`handle_views`): each path sets the flag to what it delivers (`tag_handle_leaves`).
+  hv_flag = scope_scan::get(s.handed_off, v);
+  if scope_fn::has(s.handle_views, v) && hv_flag >= 0 {
+    hk = scope_handles::handle_rhs_kinds(b, value);
+    if hk[0]! && hk[1]! {
+      value = scope_handles::tag_handle_leaves(b, value, hv_flag);
+      rebuilt_value = true;
+    }
+  }
   // A scope copy of a witnessed local is the same binding under a new id: it keeps the witness
   // and the never-free mark.
   if v != ov {
@@ -348,7 +358,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   handoff_disarm: vector<ir::Node> = [];
   // Where the hand-off IS taken and the binding's type carries a hook, the work-ref stops naming
   // the store, so the binding is its one claimant (loft#1513).
-  // A handle view's flag (`handle_views`) is empty.
+  // A handle view's flag says what it holds NOW (`@FR-O-Latest`): a view of a member's handle,
+  // or a frame of its own.
+  if scope_fn::has(s.handle_views, v) && scope_scan::get(s.handed_off, v) >= 0 {
+    dk = scope_handles::handle_rhs_kinds(b, value);
+    if dk[0]! != dk[1]! {
+      handoff_disarm += [scope_fn::v_set(scope_scan::get(s.handed_off, v), ir::NdBoolean { b: dk[0]! })];
+    }
+  }
   w = scope_backings::delivered_work_ref(b, value, f);
   if w >= 0 && w != v && !scope_fn::proxy_says_owned(f, v) {
     scope_scan::vlist_set(s.construction_backing, v, [w]);
@@ -632,11 +649,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // @PLN130 F2 — the materialise copy of a view live across a disturbance of its container.
   collection_copy_tmp = -1;
   collection_copy_elem = 0;
+  keyed_copy_tmp = -1;
+  keyed_copy_tp = -1;
+  keyed_view = scope_fn::is_keyed(t) && !f.variables[v]!.amp_link && len(scope_fn::deps(f, v)) > 0;
   is_loop_view = match unspanned {
     NdVar { n: src } => own::is_loop_step_view(f, src),
     _ => false
   };
-  if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector) && scope_scan::get(s.views_to_materialise, v) >= 0 {
+  if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || keyed_view) && scope_scan::get(s.views_to_materialise, v) >= 0 {
     // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root, no
     // variable; the walk names the anchor that stands for the constant store as its container.
     mat_c = if is_loop_view || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
@@ -651,7 +671,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       all_c = true;
       if !is_loop_view {
         for d in scope_fn::deps(f, v) {
-          if d != mat_c! && !scope_fn::has(c_deps, d) {
+          if d != mat_c! && !scope_fn::has(c_deps, d) && (env_variable("LOFT_NO_OTHER_BIND_DEP") != null || scope_fn::reads_var(unspanned, d)) {
             all_c = false;
           }
         }
@@ -663,6 +683,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
         }
         if binds::owner_witness(f, v) == null || (scope_fn::is_captured(f, v) && !scope_args::is_value_branch(unspanned)) {
           f.variables[v].skip_free = false;
+        }
+        if keyed_view {
+          ktp0 = keyed_store_type_of(b, t, unspanned);
+          if ktp0 >= 0 {
+            keyed_copy_tmp = scope_scan::materialise_buffer(s, f, scope_fn::without_deps(t), v);
+            f.variables[v].skip_free = true;
+            keyed_copy_tp = ktp0;
+          }
         }
         match scope_fn::base(t) {
           TyVector { inner } => if scope_args::has_vector_wrapper(b, inner) {
@@ -888,6 +916,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       }
     },
     _ => {}
+  }
+  if keyed_copy_tmp >= 0 {
+    set_value = ir::NdInsert {
+      items: [
+        ir::NdCall { def_nr: scope_fn::def_nr(b, "OpReplaceKeyed"), args: [set_value, ir::NdVar { n: keyed_copy_tmp }, ir::NdInt { n: keyed_copy_tp }] },
+        ir::NdVar { n: keyed_copy_tmp }
+      ]
+    };
   }
   if collection_copy_tmp >= 0 {
     set_value = ir::NdInsert {
@@ -1648,6 +1684,26 @@ fn scope_in_chain(s: scope_scan::Scopes, sc: integer) -> boolean {
 // the local; where the local is inner-scoped and the buffer the function's, it takes @P378(a)'s
 // answer (`witness_buffer`), so the local's free declines while the two alias.
 fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: integer, rhs: ir::Node, at_bind: boolean, f: ir::Function) {
+  if at_bind && env_variable("LOFT_NO_LINKED_LITERAL_MOVE") == null {
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyRefVar { inner: rvi } => {
+        rv_rec = match scope_fn::base(rvi) {
+          TyReference { n: rtd } => rtd >= 0 && rtd < len(b.data.definitions) && !b.data.definitions[rtd]!.name.starts_with("__tuple<"),
+          TyEnum { is_ref: rver } => rver,
+          _ => false
+        };
+        if rv_rec && !scope_fn::link_set_repoints(b, f, v, rhs) {
+          av0 = scope_backings::construction_work_ref(scope_fn::unspan(rhs), f);
+          if av0 >= 0 && av0 != v {
+            s.moved_local = ov;
+            s.moved_av = av0;
+            return;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   if !scope_fn::is_record(scope_fn::tp(f, v)) {
     return;
   }
@@ -1680,7 +1736,8 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
     if !scope_in_chain(s, av_scope) {
       continue;
     }
-    if v_scope <= av_scope {
+    linked_move = (scope_fn::has(s.linked_moves, ov) || scope_fn::has(s.linked_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av;
+    if v_scope <= av_scope && !linked_move {
       scope_scan::put_if_absent(s.literal_buffer, av, v);
     } else if (scope_fn::has(s.literal_moves, ov) || scope_fn::has(s.literal_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av {
       if at_bind {
@@ -2053,10 +2110,14 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
-      if binds::is_loft_defined(d) || d.name.starts_with("Op") {
+      if (binds::is_loft_defined(d) && !d.returned_ref) || d.name.starts_with("Op") {
         return -1;
       }
-      for dep in scope_fn::depend(d.returned[0] ?? ir::TyVoid) {
+      rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
+      if len(rdeps) == 0 && d.returned_ref {
+        rdeps = [0];
+      }
+      for dep in rdeps {
         if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {
           continue;
         }
@@ -2595,4 +2656,49 @@ fn pair_listed(pairs: vector<integer>, a: integer, x: integer) -> boolean {
     k += 2;
   }
   false
+}
+
+fn keyed_store_type_of(b: ir::Bundle, t: ir::TypeT, unspanned: ir::Node) -> integer {
+  match unspanned {
+    NdCall { def_nr: gd, args: ga } => if gd >= 0 && gd < len(b.data.definitions) && b.data.definitions[gd]!.name == "OpGetField" && len(ga) >= 3 {
+      match scope_fn::unspan(ga[2]!) {
+        NdInt { n: ktn } => if ktn >= 0 && ktn < len(b.types) { return ktn; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  pt = match scope_fn::base(t) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(t) };
+  td = match pt {
+    TyHash { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  };
+  if td < 0 || td >= len(b.data.definitions) {
+    return -1;
+  }
+  content = b.data.definitions[td]!.known_type;
+  if content < 0 || content == 65535 {
+    return -1;
+  }
+  for tp in b.types {
+    if len(tp.parts) > 0 {
+      ok = match tp.parts[0]! {
+        PtHash { content: c } => (pt is TyHash) && c == content,
+        PtSorted { content: c } => (pt is TySorted) && c == content,
+        PtOrdered { content: c } => (pt is TySorted) && c == content,
+        PtIndex { content: c } => (pt is TyIndex) && c == content,
+        PtRadix { content: c } => (pt is TyRadix) && c == content,
+        PtTrie { content: c } => (pt is TyTrie) && c == content,
+        _ => false
+      };
+      if ok {
+        return tp#index;
+      }
+    }
+  }
+  -1
 }

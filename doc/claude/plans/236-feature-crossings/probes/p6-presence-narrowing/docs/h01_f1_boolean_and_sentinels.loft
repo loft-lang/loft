@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F1: `b == null` and `b == false` tell a null `boolean?` from false, `!b` is true for both; a `u8?` that reaches 255 reads absent (a constant 255 is refused).
+// EXPECT: true false false true true true true
+
+fn main() {
+  b: boolean? = null;
+  k: boolean? = false;
+  u: u8? = 200;
+  u += 55;
+  println("{b == null} {b == false} {k == null} {k == false} {!b} {!k} {u == null}");
+}

@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F2: `?? panic("…")` stops the program with that message when the value is absent.
+// EXPECT: error: absent here
+// WARNS: 0
+
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn f(x: integer) -> integer { x + 1 }
+fn main() {
+  x = get(false) ?? panic("absent here");
+  println("{f(x)}");
+}

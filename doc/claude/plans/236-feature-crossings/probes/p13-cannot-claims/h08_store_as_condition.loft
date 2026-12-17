@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT.md: a store is never a condition, `if v[1] = 2` is refused.  HOLDS.
+fn main() { v = [1, 2, 3]; if v[1] = 2 { println("set"); } }
+// EXPECT: error: A condition needs a value, and this expression answers nothing

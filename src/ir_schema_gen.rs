@@ -681,6 +681,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t76, "work_buffer", t4);
     db.field(t76, "pub_field", t4);
     db.field(t76, "name_made", t4);
+    db.field(t76, "lexeme", t4);
     let vec_value = db.vector(t8);
     db.field(t76, "value", vec_value);
     let vec_check = db.vector(t8);

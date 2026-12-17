@@ -217,25 +217,12 @@ fn view_place_in<'a>(
         Value::Call(d_nr, args)
             if (*d_nr as usize) < data.definitions.len() && data.def(*d_nr).returned_ref =>
         {
-            let def = data.def(*d_nr);
-            let p = if def.returned_ref_param == u16::MAX {
-                def.returned().depend().first().copied().unwrap_or(0)
-            } else {
-                def.returned_ref_param
-            };
+            let p = crate::use_analysis::returned_param(data.def(*d_nr));
             if let Some(arg) = args.get(p as usize)
                 && let Some((base_place, base_at)) = call_arg_at(arg, data)
                 && !function.is_compiler_generated(base_place.0)
             {
-                let mut callee_places = Vec::new();
-                crate::use_analysis::collect_callee_param_projections(
-                    data,
-                    def.code(),
-                    p,
-                    true,
-                    0,
-                    &mut callee_places,
-                );
+                let callee_places = crate::use_analysis::callee_return_places(data, *d_nr, true, 0);
                 if callee_places.is_empty() {
                     let d_el = base_at.depth.max(1);
                     match out.iter_mut().find(|(pl, _)| *pl == base_place) {
@@ -279,9 +266,9 @@ fn view_place_in<'a>(
         // (`@FR-P-Cap-View`).  Only a vector: a record temp of the `&`-walk lowering borrows
         // too, and naming its places would refuse writes no program made through a view.
         other => {
-            // `@C182`, C18 step 5b — a read rooted at a temp the surrounding block bound (the
-            // tag read of a linked `__nullable<S>` child, `Parser::emit_nullable_slot_read`; a
-            // `match` payload binding, `_mv_<field>_N`) views what that binding views, the
+            // A read rooted at a temp the surrounding block bound (the tag read of a nullable
+            // slot, `Parser::emit_nullable_slot_read`; a `match` payload binding,
+            // `_mv_<field>_N`) views what that binding views, the
             // read's own element hops added below it.  `LOFT_NO_TEMP_VIEW_PLACE=1` leaves such
             // a read naming no place.
             if let Some(((c, _), elems)) = crate::use_analysis::view_source_place_depth(data, other)

@@ -22,9 +22,10 @@ rules/binding/B-Ref-Reshape/a-function-parameter-handed-a-writer-anywhere-is-ref
 rules/binding/B-Ref-Reshape/a-function-parameter-handed-only-readers-answers-with-them.loft	LOFT_NO_FN_PARAM_TARGETS	MISS
 rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Ref-Reshape/a-link-and-a-plain-parameter-refuse-a-disturbance-a-view-would-survive-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
+rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft	LOFT_NO_LINK_REAIM	MISS
 rules/binding/B-Ref-Reshape/a-link-into-what-an-overwrite-releases-is-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
-rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	LOFT_NO_BY_INDEX	MISS
-rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft	LOFT_NO_CALLEE_DISTURB	MISS
+rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft	LOFT_NO_BY_INDEX	MISS
+rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused.loft	LOFT_NO_CALLEE_DISTURB	MISS
@@ -35,6 +36,7 @@ rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-
 rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft	LOFT_NO_TUPLE_PARAM_COPY	MISS
 rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
+rules/closures/L-CapHeap/a-captured-fn-local-chosen-by-a-branch-is-compared-by-its-closure.loft	LOFT_NO_CAPTURE_STORE_CLOSURE	STATIC
 rules/closures/L-CapHeap/a-projection-bound-into-a-captured-local-is-a-copy-the-frame-releases-once.loft	LOFT_NO_CAPTURED_ELEMENT_COPY	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
@@ -44,7 +46,6 @@ rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.lof
 rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_BOUND_SCOPE	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_REBIND_TURN	MISS
-rules/heap/H-Drop/2751-a-member-of-a-struct-literal-temp-handed-on-is-released-once.loft	LOFT_NO_LITERAL_MEMBER_VIEW	MISS
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
 rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	MISS
 rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS

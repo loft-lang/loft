@@ -378,7 +378,7 @@ pub(crate) fn namings_avoid_place(
                 matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == cx.root);
             // A user call: every argument that names the root is licensed when the callee's
             // own summary does not reach the watched place.
-            if name.starts_with("n_") && !matches!(def.code(), Value::Null) {
+            if name.starts_with("n_") && !cx.data.is_native_callee(*d) {
                 let places = cx.disturbed.and_then(|m| m.get(d));
                 for (i, a) in args.iter().enumerate() {
                     if matches!(a.unspan(), Value::Var(w) if *w == cx.root) {

@@ -32,7 +32,9 @@ before it — and the entry frame, which no loft call entered, answers `0`; so d
 entered from another thread (a `par` worker's first frame) or from a compiler-synthesised
 call (ST-4).  Where a frame is running now is the next frame's `line`.  Both backends answer
 the same numbers (`loft-suite/rules/rewrites/R-CallLine/1753-a-stack-frame-line-is-the-call-that-entered-it.loft`).
-`file` and `function` name the frame's own function.
+`file` and `function` name the frame's own function: a free function by its name (`chain`),
+a method as `Type.name` (`Tick.go`) and an operator by its form (`Money.plus`), never by the
+key it is stored under (`@FR-Op-Name`, `loft-suite/rules/operators/Op-Name/a-frame-names-a-method-by-its-type-and-an-operator-by-its-form.loft`).
 
 ---
 

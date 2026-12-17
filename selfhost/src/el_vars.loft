@@ -10,6 +10,7 @@ use el;
 use el_types;
 use el_ex_base;
 use el_walk_rec;
+use el_ir;
 
 pub struct VarName {
   pub name: text,
@@ -324,6 +325,8 @@ pub struct Vars {
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
+  // The locals holding a count of a text's characters (`el_length::track_char_count`)
+  pub char_count_locals: vector<integer> = [],
   // Set when an index read was trusted through a length local (`Parser::length_local_read`)
   pub len_read: boolean = false,
   // The syntax node of the body being elaborated
@@ -371,6 +374,8 @@ pub struct Vars {
   // `child_allocs` on the first pass's code, which keeps every loop body: per record made
   // through a local's field (one per appended literal), that local
   pub allocs: vector<integer>,
+  pub viewed_argument: vector<integer> = [],
+  pub referenced_members_seen: vector<integer> = [],
   // `Function::mark_inline_ref`: the `__ref_p2_N` a projection out of a call result is bound
   // in, each set to null just before the statement that fills it
   pub inline_refs: vector<integer>,
@@ -470,12 +475,24 @@ pub struct Vars {
   pub last_closure_body: integer = -1,
   // The tuple locals declared with a narrow integer member (a write to one is range-checked).
   pub narrow_tuples: vector<integer> = [],
+  // Locals bound as `&` links to keyed collection elements (`OpGetRecord`), whose whole-record
+  // writes preserve the element's key fields (`keyed_link_write`).
+  pub keyed_links: vector<integer> = [],
   // The slot variable of a `&` link to a child record (`_slot_<name>_N`), per link, in step.
   pub slot_vars: vector<integer> = [],
   pub slot_of: vector<integer> = [],
   // `Parser::pending_arg_pres` / `pending_arg_posts` (loft#2146): setup before a call and
   // store-back once it returns (a nullable struct slot linked through an owned temp, a slot link
   // read again), taken by `call_args`.
+  // `Parser::amp_present` (`@FR-B-Ref-Lvalue`): the halt check for `x = &E!`.
+  pub amp_present: vector<ir::Node> = [],
+  // The local `x = &E!` read present past its halt check, for the assignment to narrow once its
+  // own write has ended the old proofs (-1: none).
+  pub amp_narrowed: integer = -1,
+  // `@FR-N-Guard` — the names written while code is read out of its running order (an update's
+  // `..base`, `el_ex_proof::parse_as_at`), when `proof_log_on`.
+  pub proof_log_on: boolean = false,
+  pub proof_log: vector<integer> = [],
   pub arg_pres: vector<ir::Node> = [],
   pub arg_posts: vector<ir::Node> = [],
   // The syntax of the call's arguments, in `call_args`' order (-1 for a receiver): an untyped
@@ -527,6 +544,9 @@ pub struct Vars {
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,
+  // `Parser::const_operands` (`@FR-Op-Const`, @C205): the operands an `operator` holds read-only
+  // without a written `const` — a refused write names the rule.
+  pub const_operands: vector<integer>,
   // `Parser::lambda_counter`: the lambdas this body made, naming the next `__lambda_<fn>_<N>`
   pub lambdas: integer = 0,
   // The closure records (`__closure_<root>_<k>`) of the lambdas this body made — a lambda made
@@ -577,6 +597,16 @@ pub struct Vars {
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set
   // while an item is checked at an enum element; -1 elsewhere.
   pub enum_hint: integer = -1,
+  pub iterable_context: boolean = false,
+  pub wide_lit_ok: boolean = false,
+  pub head_vars: vector<integer> = [],
+  pub head_cells: vector<integer> = [],
+  pub head_payloads: vector<integer> = [],
+  pub head_enums: vector<boolean> = [],
+  pub head_denses: vector<boolean> = [],
+  pub unnarrow_head: integer = -1,
+  pub break_check_flags: vector<integer> = [],
+  pub break_check_levels: vector<integer> = [],
   // H7's loop buffer partners, `buf * 65536 + partner` (`rotate_loop_retbufs`).
   pub rot_partners: vector<integer> = [],
   // Compiler temporaries the port reads through a syntax name of its own making
@@ -662,6 +692,7 @@ pub struct Vars {
   pub const_view_places: vector<text> = [],
   pub cursor_loop_vars: vector<integer> = [],
   pub cursor_loop_gens: vector<integer> = [],
+  pub positionless_loops: vector<integer> = [],
 }
 
 pub fn new_vars(name: text, file: text) -> Vars {
@@ -1191,8 +1222,20 @@ pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
 // caller refuses by name.
 // `change_var`, recording what it refused (the local, its type, the new type) for the refusal
 // that names it.
+pub fn note_viewed_argument_deps(v: Vars, nr: integer, t: ir::TypeT) {
+  if nr < 0 || nr >= len(v.vars) {
+    return;
+  }
+  for d in el_types::deps(t) {
+    if d >= 0 && d < len(v.vars) && v.vars[d].argument && !v.viewed_argument.contains(nr) {
+      v.viewed_argument += [nr];
+    }
+  }
+}
+
 pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
   was = tp(v, nr);
+  note_viewed_argument_deps(v, nr, t);
   if nr >= 0 && nr < len(v.vars) && (t is TyOptional) {
     note_nullable_line(v, nr, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }).line);
   }
@@ -1224,23 +1267,52 @@ pub fn nullable_line(v: Vars, nr: integer) -> integer {
   0
 }
 
+// `@FR-N-Guard` — a write to `nr` ends every proof about it: present, a divisor not zero, a sign,
+// and with `all` a variant of a place that reads it and an index in bounds with `nr` as the index
+// or the vector's local.  A proof is put out IN PLACE (-1, a null place), never removed: a
+// branch's end cuts the stacks back by LENGTH (`forget_facts`), so a removal below a branch's
+// mark would let a proof made inside the branch outlive it.
+pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
+  for pi in 0..len(v.present) {
+    if v.present[pi] == nr {
+      v.present[pi] = -1;
+    }
+  }
+  for zi in 0..len(v.nonzero) {
+    if v.nonzero[zi] == nr {
+      v.nonzero[zi] = -1;
+    }
+  }
+  for si in 0..len(v.sign_vars) {
+    if v.sign_vars[si] == nr {
+      v.sign_vars[si] = -1;
+    }
+  }
+  if !all {
+    return;
+  }
+  for pv in v.proven {
+    if el_ir::mentions(pv.place, nr) > 0 {
+      pv.place = ir::NdNull;
+    }
+  }
+  for b in v.bounded {
+    bv = match el_ir::unspan(b.vec) {
+      NdVar { n } => n,
+      NdCall { args } => if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n: fb } => fb, _ => -1 } } else { -1 },
+      _ => -1
+    };
+    if b.var == nr || bv == nr {
+      b.var = -1;
+    }
+  }
+}
+
 #long "inherited"
 fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
-  // A local bound again is no longer what a guard (or a loop range) proved of it.
-  v.present = [for x in v.present if x != nr { x }];
-  v.nonzero = [for x in v.nonzero if x != nr { x }];
-  if v.sign_vars.contains(nr) {
-    ks: vector<integer> = [];
-    kv: vector<integer> = [];
-    for sv in v.sign_vars {
-      if sv != nr {
-        ks += [sv];
-        kv += [v.sign_vals[sv#index]!];
-      }
-    }
-    v.sign_vars = ks;
-    v.sign_vals = kv;
-  }
+  // A local bound again is no longer what a guard (or a loop range) proved of it: present,
+  // non-zero, a sign — each put out in place (`put_out_proofs`).
+  put_out_proofs(v, nr, false);
   cur = tp(v, nr);
   // `_` holds whatever it is given last.
   if name_of(v, nr) == "_" && !el_types::is_unknown(t) {
@@ -1263,6 +1335,10 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     },
     _ => {}
   }
+  if cur is TyUnknown && !(t is TyUnknown) {
+    set_type(v, nr, t);
+    return true;
+  }
   if el_types::is_unknown(t) || el_types::is_equal(e, cur, t) {
     // `depend_all`: the local borrows what the value borrows.
     ds = el_types::deps(t);
@@ -1271,7 +1347,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     }
     return true;
   }
-  if is_unknown(cur) {
+  if is_unknown(cur) || el_types::type_has_unresolved(cur) {
     set_type(v, nr, t);
     return true;
   }
@@ -1307,6 +1383,18 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
           set_type(v, nr, el_types::with_deps(cur, ds));
         }
         return true;
+      }
+      // `@FR-L-Null-Tag`: pass 1 typed `r = &p.inner` as `I?` before `fill_all` synthesised
+      // `__nullable<I>`; pass 2 resolves the slot link to `__nullable<I>`.
+      if !e.first_pass && v.amp_places.contains(nr) && el_ex_base::is_nullable_wrapper(e, el_types::base(t)) {
+        in_d = match inner { TyReference { n: cn } => cn, _ => -2 };
+        syn_d = el_types::struct_enum_def(el_types::base(t));
+        some_d = if syn_d >= 0 { el::variant_of(e, syn_d, "Some") } else { -1 };
+        pay_d = if some_d >= 0 && len(el::def(e, some_d).attributes) >= 2 { match el_types::base(el::def(e, some_d).attributes[1]!.typedef[0] ?? ir::TyVoid) { TyReference { n: pn } => pn, _ => -1 } } else { -1 };
+        if in_d >= 0 && in_d == pay_d {
+          set_type(v, nr, t);
+          return true;
+        }
       }
     },
     _ => {}
@@ -1405,7 +1493,8 @@ fn integer_bytes(s: ir::IntegerSpec) -> integer {
 }
 
 // `Function::variant_join` (`@FR-C-Var`): two different variants of one struct enum — or a
-// variant and the enum — joined to the enum, `?` when either is; null for any other pair.
+// variant and the enum — joined to the enum, `?` when either is, and element-wise through a tuple;
+// null for any other pair.
 pub fn variant_join(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
   cb = el_types::base(cur);
   tb = el_types::base(t);
@@ -1413,6 +1502,30 @@ pub fn variant_join(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
   te = variant_enum(e, tb);
   j: ir::TypeT? = null;
   match cb {
+    TyTuple { elems: ca } => {
+      match tb {
+        TyTuple { elems: na } => if len(ca) == len(na) {
+          widened = false;
+          out: vector<ir::TypeT> = [];
+          for cm in ca {
+            nm = na[cm#index]!;
+            mj = variant_join(e, cm, nm);
+            if mj != null {
+              widened = true;
+              out += [mj!];
+            } else if el_types::is_equal(e, cm, nm) {
+              out += [cm];
+            } else {
+              return null;
+            }
+          }
+          if widened {
+            j = ir::TyTuple { elems: out };
+          }
+        },
+        _ => {}
+      }
+    },
     TyReference { n: a, dep } => {
       match tb {
         TyReference { n: b } => { if a != b && ce >= 0 && te == ce { j = ir::TyEnum { n: ce, is_ref: true, dep: dep }; } },
@@ -1483,6 +1596,7 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.adopted = [];
   v.mid_params = [];
   v.allocs = [];
+  v.viewed_argument = [];
   // `append` keeps the inline marks: a work-ref the first pass marked stays marked.
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
@@ -1527,12 +1641,14 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
+  v.char_count_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
   v.sign_vars = [];
   v.sign_vals = [];
   v.present = [];
   v.bounded = [];
+  v.vec_links = [];
   v.vec_link_pairs = [];
   v.work_ctext = 0;
   v.work_tp2 = 0;
@@ -1684,6 +1800,14 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
     }
   }
   adopt_remint_deps(v, "_{name}_{n}", t, NameKind::Made);
+  // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass: the name pass 1 gave a
+  // moved record join can be an integer join on pass 2 (`Function::unique`).
+  if name == "_ncc" {
+    old_ncc = find(v, "_{name}_{n}", NameKind::Made);
+    if old_ncc >= 0 {
+      v.vars[old_ncc].join_moved = false;
+    }
+  }
   add_variable(v, "_{name}_{n}", t, NameKind::Made)
 }
 
@@ -1865,8 +1989,12 @@ pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   nr = add_variable(v, "__ref_{v.work_ref}", t, NameKind::Made);
   // (A `__ref_N` name is a site within one pass only: the mint claims the flags, and a
   // `skip_free` a substitution left on the name the other pass used is no longer true —
-  // a freshly minted buffer has a use, loft#1082.)
+  // a freshly minted buffer has a use, loft#1082.  `inline_ref` and `caller_hidden_buf` the
+  // same: each site that wants one marks it after the mint, and a slice subject's
+  // `inline_ref` from pass 1 kept the pass-2 return buffer of its name from being minted.)
   v.vars[nr].skip_free = false;
+  v.vars[nr].caller_hidden_buf = false;
+  v.inline_refs = [for x in v.inline_refs if x != nr { x }];
   v.work_refs = sorted_in(v.work_refs, nr);
   v.ref_sites += [RefSite { nr: nr, site: v.site }];
   nr
@@ -1988,6 +2116,9 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
 
 // `Function::depend(nr, on)`: the variable borrows `on`, its earlier borrows replaced.
 pub fn depend(v: Vars, nr: integer, on: integer) {
+  if nr >= 0 && nr < len(v.vars) && on >= 0 && on < len(v.vars) && v.vars[on].argument && !v.viewed_argument.contains(nr) {
+    v.viewed_argument += [nr];
+  }
   set_type(v, nr, el_types::with_deps(tp(v, nr), [on]));
 }
 
@@ -2013,6 +2144,39 @@ pub fn load(f: ir::Function) -> Vars {
   for x in f.variables {
     v.vars += [x];
     v.defined += [x.argument];
+    if starts_with(x.name, "__ref_") && !starts_with(x.name, "__ref_p2_") {
+      kx = (x.name[6..] as integer?) ?? -1;
+      if kx > v.work_ref {
+        v.work_ref = kx;
+      }
+    }
+    if starts_with(x.name, "__vdb_") {
+      kx = (x.name[6..] as integer?) ?? -1;
+      if kx > v.work_vdb {
+        v.work_vdb = kx;
+      }
+    }
+    if starts_with(x.name, "__work_c") {
+      kx = (x.name[8..] as integer?) ?? -1;
+      if kx > v.work_ctext {
+        v.work_ctext = kx;
+      }
+    }
+    if starts_with(x.name, "__work_") && !starts_with(x.name, "__work_c") && x.name != "__work_ret" {
+      kx = (x.name[7..] as integer?) ?? -1;
+      if kx > v.work_text {
+        v.work_text = kx;
+      }
+      if x.made && !v.work_texts.contains(x#index) {
+        v.work_texts += [x#index];
+      }
+    }
+    if starts_with(x.name, "__ref_p2_") {
+      kx = (x.name[9..] as integer?) ?? -1;
+      if kx > v.work_ref_p2 {
+        v.work_ref_p2 = kx;
+      }
+    }
   }
   for n in f.names {
     bind(v, n.name, kind_of(n.made), n.nr);

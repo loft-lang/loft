@@ -1855,9 +1855,7 @@ impl Stores {
     #[must_use]
     pub fn child_rec_is_value(&self, content: u16) -> bool {
         (content as usize) < self.types.len()
-            && (!self.types[content as usize].name.starts_with("__")
-                // `@C182` — a recursive struct's `τ?` field links its tagged `__nullable<τ>`.
-                || self.types[content as usize].name.starts_with("__nullable<"))
+            && !self.types[content as usize].name.starts_with("__")
     }
 
     /// P213: register a `Parts::ChildRec(content)` type — a 4-byte u32
@@ -3221,14 +3219,15 @@ impl Stores {
     /// OFFSET (`OpGetField(w, 16, …)`) and a container-qualified write carries the field
     /// NUMBER (`OpNewRecord(w, tp, 1)`).  Anything comparing the two — asking whether a view
     /// and a disturbance name the same place — has to convert, and this is where.
-    /// `u16::MAX` when `tp` is not a struct or `idx` is past its fields, which every caller
-    /// reads as "cannot say" rather than as an offset.
+    /// `u16::MAX` when `tp` is not a struct (or names no type: a template's body holds an
+    /// unresolved one) or `idx` is past its fields, which every caller reads as "cannot say"
+    /// rather than as an offset.
     #[must_use]
     pub fn field_position(&self, tp: u16, idx: u16) -> u16 {
-        if tp == u16::MAX {
+        let Some(t) = self.types.get(usize::from(tp)) else {
             return u16::MAX;
-        }
-        if let Parts::Struct(f) | Parts::EnumValue(_, f) = &self.types[tp as usize].parts {
+        };
+        if let Parts::Struct(f) | Parts::EnumValue(_, f) = &t.parts {
             f.get(idx as usize).map_or(u16::MAX, |fld| fld.position)
         } else {
             u16::MAX

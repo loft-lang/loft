@@ -1008,6 +1008,30 @@ impl ClosureKeep {
     }
 }
 
+/// `LOFT_NO_BRANCH_JOIN_SHARE=1` reads a fn-ref local set from a value branch as holding a
+/// record of its own, as before loft#2923: the branch's arms are not read for another holder.
+fn branch_join_share() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_BRANCH_JOIN_SHARE").is_some())
+}
+
+/// The results a value branch can yield: each arm of an `If`, and the LAST operator of a
+/// value `Block` or an `Insert`, seen through a `Span` — the wrappers
+/// `Scopes::arm_tails_need_binding` reads through.  Anything else is its own result, so a
+/// shape this does not open is read whole, and the caller's fallback (`foreign`) answers it.
+fn branch_results<'v>(node: &'v Value, out: &mut Vec<&'v Value>) {
+    match node.unspan() {
+        Value::If(_, t, f) => {
+            branch_results(t, out);
+            branch_results(f, out);
+        }
+        Value::Block(bl) if bl.name != "fn_ref_with_closure" && !bl.operators.is_empty() => {
+            branch_results(&bl.operators[bl.operators.len() - 1], out);
+        }
+        Value::Insert(ops) if !ops.is_empty() => branch_results(&ops[ops.len() - 1], out),
+        _ => out.push(node),
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -> ClosureKeep {
     if crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_KEEP").is_some()) {
@@ -1116,6 +1140,24 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 }
                 Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                 Value::Null | Value::Int(_) => {}
+                // A value branch is the same sharing as `h = x` on every path that yields
+                // another holder (`pick = if c { fwd } else { inner }`, loft#2923): read each
+                // arm's result as the plain right-hand side is read (`@FR-L-CapKeep`: a copy
+                // in another local is one more name, released once by the last).
+                Value::If(..) | Value::Block(_) | Value::Insert(_) if branch_join_share() => {
+                    let mut tails = Vec::new();
+                    branch_results(rhs, &mut tails);
+                    for t in tails {
+                        match t.unspan() {
+                            Value::Var(x) if keep.holders.contains(x) => *shared = true,
+                            Value::Block(b) if b.name == "fn_ref_with_closure" => {}
+                            Value::Null | Value::Int(_) => {}
+                            _ => {
+                                foreign.insert(*h);
+                            }
+                        }
+                    }
+                }
                 _ => {
                     foreign.insert(*h);
                 }

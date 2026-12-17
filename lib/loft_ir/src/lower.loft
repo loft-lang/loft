@@ -23,6 +23,7 @@ use frame;
 use eq;
 use ret_adopt;
 use char_walk;
+use crt;
 
 // What kind of value a node, a variable or a result is, and so which stack holds it.
 pub enum Kind {
@@ -2315,21 +2316,80 @@ fn is_vector(ts: vector<ir::TypeT>) -> boolean {
 
 // The `main_vector<T>` wrapper of vector type `ts` (`Data::owned_vector_type`): the type of the
 // definition named `main_vector<` the element's key name `>`; null when the image has none.
+fn is_type_placeholder(d: ir::Definition, nr: integer) -> boolean {
+  len(d.attributes) == 0 && d.def_type == 5 && match d.returned[0] ?? ir::TyVoid {
+    TyReference { n, dep: _ } => n == nr,
+    _ => false,
+  }
+}
+
+fn wrapper_disambig(b: ir::Bundle, t0: ir::TypeT, seen: &vector<integer>, out: &text) {
+  cur = t0;
+  #ends "cur steps into one inner type former per round"
+  while true {
+    bt = binds::base(cur);
+    d = match bt {
+      TyReference { n, dep: _ } => n,
+      TyEnum { n, is_ref: _, dep: _ } => n,
+      _ => -1,
+    };
+    if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) && !is_type_placeholder(b.data.definitions[d]!, d) {
+      dnm = b.data.definitions[d]!.name;
+      earlier = false;
+      for fd in 0..d {
+        fdef = b.data.definitions[fd]!;
+        ft = fdef.def_type;
+        if fdef.name == dnm && !is_type_placeholder(fdef, fd) && (ft == 5 || ft == 3 || ft == 4 || ft == 7 || ft == 11) {
+          earlier = true;
+          break;
+        }
+      }
+      if earlier {
+        seen += [d];
+        out += "#{d}";
+      }
+      return;
+    }
+    match bt {
+      TyVector { inner, dep: _ } => { cur = inner; }
+      TyRefVar { inner } => { cur = inner; }
+      TyRewritten { inner } => { cur = inner; }
+      TyTuple { elems } => {
+        for m in elems {
+          wrapper_disambig(b, m, seen, out);
+        }
+        return;
+      }
+      _ => { return; }
+    }
+  }
+}
+
+pub fn wrapper_name_of(b: ir::Bundle, inner: ir::TypeT) -> text? {
+  key = type_key(b, inner);
+  if key == null {
+    return null;
+  }
+  out = "main_vector<{key!}>";
+  seen: vector<integer> = [];
+  wrapper_disambig(b, inner, seen, out);
+  out
+}
+
 pub fn main_vector_of(b: ir::Bundle, ts: vector<ir::TypeT>) -> integer? {
   t = ts[0];
   if t == null {
     return null;
   }
-  key = match binds::base(t) {
-    TyVector { inner: i, dep: _ } => type_key(b, i),
+  name = match binds::base(t) {
+    TyVector { inner: i, dep: _ } => wrapper_name_of(b, i),
     _ => null,
   };
-  if key == null {
+  if name == null {
     return null;
   }
-  name = "main_vector<{key}>";
   for d in b.data.definitions {
-    if d.name == name {
+    if d.name == name! {
       return d.known_type;
     }
   }
@@ -2381,6 +2441,65 @@ pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
     }
     _ => null,
   }
+}
+
+// `@FR-G-Key`, `Data::tuple_key`: the name a tuple shape's record is registered under.  A member that names a
+// library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells it
+// `lib::Name`, so two libraries' types of one name give two records; every other member keeps
+// its key name (loft#2933).  Null where a member has no key name.
+pub fn tuple_key(b: ir::Bundle, elems: vector<ir::TypeT>) -> text? {
+  names: vector<text> = [];
+  for e in elems {
+    k = tuple_member_key(b, e);
+    if k == null {
+      return null;
+    }
+    names += [k!];
+  }
+  "__tuple<{names.join(",")}>"
+}
+
+fn tuple_member_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyOptional { inner } => {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "{k}?" }
+    }
+    TyRewritten { inner } => tuple_member_key(b, inner),
+    TyRefVar { inner } => {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "&{k}" }
+    }
+    TyVector { inner, dep: _ } => if inner is TyUnknown {
+      type_key(b, t)
+    } else {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "vector<{k}>" }
+    },
+    TyEnum { n, is_ref: _, dep: _ } => declared_identity(b, n),
+    TyReference { n, dep: _ } => declared_identity(b, n),
+    _ => type_key(b, t),
+  }
+}
+
+// `Data::declared_identity` for a tuple member: a library's type by `lib::Name`; a type of the
+// standard library or the program, an instance (`<`) or a placeholder by its key name.
+fn declared_identity(b: ir::Bundle, n: integer) -> text? {
+  d = b.data.definitions[n];
+  if d == null {
+    return null;
+  }
+  df = d!;
+  if binds::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
+    return df.name;
+  }
+  label = "#{df.source}";
+  for u in b.data.source_labels {
+    if u.source == df.source {
+      label = u.name;
+    }
+  }
+  "{label}::{df.name}"
 }
 
 // `Cx::root_type`: the store type a value of type `t` is minted as — a record's or struct enum's

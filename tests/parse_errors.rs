@@ -2511,6 +2511,19 @@ fn p85c_named_fn_inside_fn_emits_diagnostic() {
     );
 }
 
+/// @C63 — an `operator` is a method of its type and is defined at file scope as a `fn` is; one
+/// inside a body is refused by name rather than as a syntax error (`Expect token ;`).
+#[test]
+fn c63_operator_inside_fn_emits_diagnostic() {
+    code!(
+        "struct T { x: integer }\nfn test() {\n  operator plus(self: T, o: T) -> T { o }\n  x = 5;\n}"
+    )
+    .error(
+        "'operator' definitions must be at file scope, not inside a function or block \
+         at c63_operator_inside_fn_emits_diagnostic:3:3",
+    );
+}
+
 #[test]
 fn c61_nested_same_name_loop_rejected() {
     // C61: nested `for i { for i { } }` silently aliases the outer
@@ -3663,52 +3676,36 @@ fn b_ref_reshape_removal_moving_linked_element_is_followed() {
     .result(Value::Int(99));
 }
 
-/// B-Ref-Reshape (c) — the removal is in the CALLEE, through a `&` parameter: loft#779's own
-/// repro, and @PLN130 probe 26, carried as a known-FAIL through the whole plan.  It was the
-/// cell with no diagnostic of any kind.
+/// `@FR-B-Ref-Reshape` (c) — the removal is in the CALLEE, through a `&` parameter (loft#779's
+/// repro): the element handed beside its container follows it, so the write lands.
 #[test]
-fn b_ref_reshape_callee_removal_under_amp_param_is_error() {
+fn b_ref_reshape_callee_removal_under_amp_param_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: &Box, all: &vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           shift(v[2], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           shift(v[2], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_callee_removal_under_amp_param_is_error:1:1",
-    )
+    .result(Value::Int(992))
     .advice(
         "`&` on parameter `target` only slows it down here — a `&`-reference is \
          double-indirect on every access, and field mutation already propagates to \
-         the caller without it at b_ref_reshape_callee_removal_under_amp_param_is_error:1:70",
+         the caller without it at b_ref_reshape_callee_removal_under_amp_param_follows_the_element:1:70",
     );
 }
 
-/// B-Ref-Reshape (d) — the same call with the `&` DROPPED from the view parameter.
-///
-/// Refused too, and that is measured rather than assumed: a plain struct parameter aliases the
-/// caller's element exactly as a `&` one does, so this loses the same write.  loft's own
-/// `warn_redundant_amp` advice tells authors the `&` here is pointless — if only the `&`
-/// spelling were refused, taking that advice would trade a compile error for a silent lost
-/// write.  (Probe 40 cell X9 is the measurement: `fn w(t: Box) { t.n = 99 }` called as
-/// `w(v[2])` writes 99 into the caller's `v`.)
+/// `@FR-B-Ref-Reshape` (d) — the same call with the `&` DROPPED from the view parameter.  A
+/// plain struct parameter aliases the caller's element exactly as a `&` one does, so it follows
+/// the element as the `&` one does: taking `warn_redundant_amp`'s advice changes no answer.
 #[test]
-fn b_ref_reshape_callee_removal_under_plain_param_is_error() {
+fn b_ref_reshape_callee_removal_under_plain_param_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: Box, all: &vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           shift(v[2], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           shift(v[2], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_callee_removal_under_plain_param_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
 /// B-Ref-Reshape (e) — the removal is TWO calls down.
@@ -4329,42 +4326,31 @@ fn b_ref_reshape_callee_local_removal_still_compiles() {
     .result(Value::Int(154));
 }
 
-/// loft#1554 — the CALL-SITE half of `(B-Ref-Reshape)` reads the callee's DISTURBANCE
-/// (@PLN164 C3's fact), not only a removal through a bare `&vector` parameter.  The rule names
-/// four events and exempts no parameter spelling: *"A plain PARAMETER is NOT exempt"*.  Each
-/// cell below compiled and read or wrote the element that moved, on both backends, with nothing
-/// said.  (1) a PLAIN vector container.
+/// `@FR-B-Ref-Reshape` — the CALL-SITE half reads the callee's DISTURBANCE, whatever the
+/// parameter's spelling (loft#1554 (1), a PLAIN vector container): the element follows across
+/// the removal.
 #[test]
-fn b_ref_reshape_call_site_removal_through_a_plain_vector_is_error() {
+fn b_ref_reshape_call_site_removal_through_a_plain_vector_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           shift(v[2], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           shift(v[2], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_removal_through_a_plain_vector_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
-/// loft#1554 (2) — the container is a FIELD of a struct parameter.
+/// `@FR-B-Ref-Reshape` — the container is a FIELD of a struct parameter (loft#1554 (2)): the
+/// element follows across the removal.
 #[test]
-fn b_ref_reshape_call_site_removal_from_a_field_is_error() {
+fn b_ref_reshape_call_site_removal_from_a_field_follows_the_element() {
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } \
-         fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
-           shift(b.items[2], b); print(\"{b.items[1].n}\\n\"); }"
+         fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
+           shift(b.items[2], b); b.items[1].n * 10 + len(b.items) }"
     )
-    .error(
-        "cannot pass both `b` and a reference into it to `shift` — `shift` removes from `bag`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_removal_from_a_field_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
 /// `@FR-B-Ref-Reshape` (@C193) — a GROWTH of a container that is a FIELD of a struct parameter:
@@ -4396,23 +4382,18 @@ fn b_ref_reshape_call_site_growth_two_frames_down_follows_the_element() {
     .result(Value::Int(993));
 }
 
-/// loft#1554 (5) — the CALL CONTEXT: inside a format string the element argument stays a
-/// NULLABLE read (`OpGetVectorNullable`), the second spelling of the projection.  Refused as a
-/// statement and as a binding before, this one printed the moved element's stale bytes.
+/// `@FR-B-Ref-Reshape` — the CALL CONTEXT: inside a format string the element argument stays
+/// a NULLABLE read (`OpGetVectorNullable`), the second spelling of the projection (loft#1554
+/// (5)).  The element follows across the removal, so the callee reads the record it was handed.
 #[test]
-fn b_ref_reshape_call_site_inside_a_format_string_is_error() {
+fn b_ref_reshape_call_site_inside_a_format_string_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: Box, all: &vector<Box>) -> integer { all.remove(0); target.n } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           print(\"{shift(v[2], v)}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           r = \"{shift(v[2], v)}\"; (r as integer ?? 0) * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_inside_a_format_string_is_error:1:1",
-    );
+    .result(Value::Int(332));
 }
 
 /// loft#1554 (6) — a `?`-DISCHARGED element argument is the same projection: its present arm
@@ -4450,39 +4431,32 @@ fn b_ref_reshape_call_site_element_bound_earlier_from_a_field_runs() {
     );
 }
 
-/// loft#1554 (8) — the FIELD itself handed in as the container, beside an element of it.
+/// `@FR-B-Ref-Reshape` — the FIELD itself handed in as the container, beside an element of it
+/// (loft#1554 (8)): the element follows across the callee's removal, so the write lands on
+/// the record that moved to index 1.
 #[test]
-fn b_ref_reshape_call_site_field_passed_as_the_container_is_error() {
+fn b_ref_reshape_call_site_field_passed_as_the_container_follows_the_element() {
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
-           shift(b.items[2], b.items); print(\"{b.items[1].n}\\n\"); }"
+         fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
+           shift(b.items[2], b.items); b.items[1].n * 10 + len(b.items) }"
     )
-    .error(
-        "cannot pass both `b` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_field_passed_as_the_container_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
-/// loft#1554 (9) — a reference INTO an element (a struct field of it) is a place inside the
-/// container as much as the element is.
+/// `@FR-B-Ref-Reshape` — a reference INTO an element (a struct field of it) is a place inside
+/// the container as much as the element is (loft#1554 (9)): it follows the element across the
+/// removal.
 #[test]
-fn b_ref_reshape_call_site_reference_into_an_element_is_error() {
+fn b_ref_reshape_call_site_reference_into_an_element_follows_the_element() {
     code!(
         "struct In { k: integer } struct Out { inner: In, n: integer } \
          fn shift(target: In, all: vector<Out>) { all.remove(0); target.k = 99; } \
-         fn test() { v = [Out { inner: In { k: 1 }, n: 11 }, Out { inner: In { k: 2 }, n: 22 }]; \
-           shift(v[1].inner, v); print(\"{v[0].inner.k}\\n\"); }"
+         fn test() -> integer { v = [Out { inner: In { k: 1 }, n: 11 }, Out { inner: In { k: 2 }, n: 22 }]; \
+           shift(v[1].inner, v); v[0].inner.k * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_reference_into_an_element_is_error:1:1",
-    );
+    .result(Value::Int(991));
 }
 
 /// loft#1554 (10) — a STRUCT-ENUM element aliases its record exactly as a struct does.
@@ -6264,7 +6238,7 @@ fn operator_plus_of_the_wrong_shape() {
 #[test]
 fn operator_times_on_a_built_in_type() {
     code!("operator times(self: integer, k: text) -> integer { self + len(k) }\nfn test() { }")
-        .error("`operator times` defines `*` for a type of its own package, and `integer` is not one; a built-in type already has its arithmetic at operator_times_on_a_built_in_type:1:52");
+        .error("`operator times` defines `*` for a type of its own package, and `integer` is not one; a built-in type already has its arithmetic; a built-in `self` takes a definition only where the other operand is a struct or enum of this package at operator_times_on_a_built_in_type:1:52");
 }
 
 #[test]

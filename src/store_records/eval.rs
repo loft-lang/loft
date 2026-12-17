@@ -505,7 +505,7 @@ impl Run<'_> {
                 Some((s, val))
             }
             Value::CallRef(g, args) => {
-                let (mut s, _) = self.args(args, st)?;
+                let (mut s, vals) = self.args(args, st)?;
                 self.shapes_call_ref(&mut s, *g);
                 // @C180 — a closure a FACTORY answered names the arguments it shares (the call's
                 // answer, `captured_params`): calling it reads them.
@@ -532,7 +532,8 @@ impl Run<'_> {
                         }
                     }
                 }
-                Some((s, Val::unknown()))
+                let answer = self.value_call_answer(v, *g, &vals, &mut s);
+                Some((s, answer))
             }
             // A fn-ref holds its closure record.
             Value::FnRef(_, w, _) if *w != u16::MAX => {
@@ -1205,7 +1206,35 @@ impl Run<'_> {
             .corr
             .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
         bound.pts.extend(held.into_iter().map(Pt::Store));
+        if let crate::bind_lowering::FirstArm::CallRefJoin { base, .. }
+        | crate::bind_lowering::FirstArm::NullableCallJoin { base, .. }
+        | crate::bind_lowering::FirstArm::CallJoin { base, .. } = arm
+        {
+            bound.pts.extend(Self::join_adopts_slots(s, base, value));
+        }
         bound
+    }
+
+    /// The record a parameter's stored reference names (`Pt::Slot`) beside a join's witness
+    /// that does not name it: `OpBindOrCopy` compares store numbers, finds the linked record
+    /// outside the witness's store and ADOPTS it, so `x` names the caller's record from here
+    /// on (`@FR-H-RefHome`, loft#2916: a link read handed to a joining callee, the holder `g`
+    /// the witness).  A witness naming the slot itself — the link bound to a temp — copies it.
+    /// A join on no one base copies everything.  `LOFT_RECORDS_NO_JOIN_ADOPT_SLOT=1` reads
+    /// such a record as copied.
+    pub(super) fn join_adopts_slots(s: &State, base: u16, value: &Val) -> Vec<Pt> {
+        if base == u16::MAX
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ADOPT_SLOT").is_some())
+        {
+            return Vec::new();
+        }
+        let witness = Self::pts(s, base);
+        value
+            .pts
+            .iter()
+            .copied()
+            .filter(|p| matches!(p, Pt::Slot(..)) && !witness.contains(p))
+            .collect()
     }
 
     /// A runtime join copies only what lies in its witness's store and ADOPTS everything
@@ -1403,6 +1432,11 @@ impl Run<'_> {
         }
         let mut target: Option<u16> = None;
         let mut other = false;
+        /// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
+        fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
+            let Value::Var(v) = a else { return false };
+            vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+        }
         fn walk(
             node: &Value,
             link: u16,
@@ -1431,9 +1465,9 @@ impl Run<'_> {
                             && !crate::env_once!(
                                 std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
                             )
-                            && matches!(args.first().map(Value::unspan), Some(Value::Var(v))
-                                if vars.is_argument(*v)
-                                    && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))) =>
+                            && args
+                                .first()
+                                .is_some_and(|a| names_link_param(a.unspan(), vars)) =>
                     {
                         match args.first().map(Value::unspan) {
                             Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
@@ -1698,8 +1732,8 @@ impl Run<'_> {
             }
             return Ok(Some((s, Val::null())));
         }
-        // A lazy buffer's guarded `Set(v, Null)` is where its store is made (`set_var`).
-        if crate::bind_lowering::lazy_buffer_mints_at(function, x, val) {
+        // An owned vector's or a lazy buffer's later `Set(v, Null)` makes its store (`set_var`).
+        if crate::bind_lowering::vector_null_mints_at(function, x, val) {
             let mut st = st;
             let site = self.site(node, Origin::Mint);
             let k = Self::fresh(&mut st, site);
@@ -1811,6 +1845,7 @@ impl Run<'_> {
                     .corr
                     .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
                 bound.pts.extend(held.into_iter().map(Pt::Store));
+                bound.pts.extend(Self::join_adopts_slots(&s, base, &value));
                 bound
             }
             ReArm::OpaqueCallRef { .. } => {
@@ -2263,6 +2298,7 @@ impl Run<'_> {
         let mut head = None;
         for _ in 0..peeled_passes() {
             self.loops.push((None, None));
+            from.hooked_this_pass.clear();
             let out = self.seq(body, from);
             let (brk, cont) = self.loops.pop().unwrap_or_default();
             exits = join_opt(exits, brk);
@@ -2276,15 +2312,20 @@ impl Run<'_> {
             return exits.map(|s| (s, Val::null()));
         };
         self.normalize(&mut head);
+        head.hooked_this_pass.clear();
         for pass in 0..LOOP_PASSES {
             self.loops.push((None, None));
-            let out = self.seq(body, head.clone());
+            let mut pass_in = head.clone();
+            pass_in.hooked_this_pass.clear();
+            let out = self.seq(body, pass_in);
             let (brk, cont) = self.loops.pop().unwrap_or_default();
             exits = join_opt(exits, brk);
             let again = join_opt(join_opt(Some(head.clone()), out.map(|(s, _)| s)), cont)
                 .expect("the head state is a path");
             let mut again = again;
             self.normalize(&mut again);
+            // A pass's own hooks are no fact of the head: each pass starts with none.
+            again.hooked_this_pass.clear();
             if again == head || self.imprecise {
                 break;
             }

@@ -17,6 +17,8 @@ use el_vars;
 use el_types;
 use el_ex_object;
 use scope_fn;
+use scope_par_writes;
+use binds;
 use diagnostics;
 
 // `Parser::record_closure_arguments` — each argument of the call to `callee` that
@@ -28,6 +30,16 @@ pub fn record_closure_arguments(e: el::El, vars: el_vars::Vars, callee: integer,
   }
   for a in actual {
     k = a#index;
+    // P17-D6 — a record or variant argument may carry a closure in a field.
+    if k < len(el::def(e, callee).attributes) && el_ex_object_heap(el::def(e, callee).attributes[k]!.typedef[0] ?? ir::TyVoid) {
+      cv: vector<integer> = [];
+      sources(a, cv);
+      if len(cv) > 0 {
+        cxt = arg_toks[k] ?? -1;
+        cat = if cxt > 0 { cxt } else { vars.call_at };
+        e.carriers += [el::CarrierArg { function: e.context, value: cv, worker: "", param: "", callee: callee, arg: k, at: if cat >= 0 { el::start_pos_at(e, cat) } else { ir::Position { file: e.file, line: e.line, pos: 0 } } }];
+      }
+    }
     if el_ex_object::fn_ref_source_captures(e, vars, a) {
       xt = arg_toks[k] ?? -1;
       at = if xt > 0 { xt } else { vars.call_at };
@@ -226,6 +238,7 @@ fn kept_here(e: el::El, function: integer, ks: Keeps) {
 // callee keeps that parameter: in its own body, or by passing it on to a callee that keeps it
 // (a fixpoint over the forwards).
 pub fn check_closure_keeps(e: el::El) {
+  check_worker_carriers(e);
   if len(e.ca_callee) == 0 {
     return;
   }
@@ -283,5 +296,298 @@ pub fn check_closure_keeps(e: el::El) {
       continue;
     }
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' keeps it in a collection or a struct field, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", at.file, at.line, at.pos);
+  }
+}
+
+// `heap_def_nr` of a parameter's type, a fn type aside: a record or a struct enum, which may
+// carry a closure in a field.
+fn el_ex_object_heap(t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  }
+}
+
+// `Parser::record_worker_carrier` (P17-D6) — a `par` worker's argument (`worker`, `param`) that
+// may carry a closure record in a field, for `check_worker_carriers`.
+pub fn record_worker_carrier(e: el::El, worker: text, param: text, val: ir::Node, at: integer) {
+  if e.first_pass {
+    return;
+  }
+  cv: vector<integer> = [];
+  sources(val, cv);
+  if len(cv) > 0 {
+    e.carriers += [el::CarrierArg { function: e.context, value: cv, worker: worker, param: param, callee: -1, arg: -1, at: if at >= 0 { el::start_pos_at(e, at) } else { ir::Position { file: e.file, line: e.line, pos: 0 } } }];
+  }
+}
+
+// `carriers_of` (P17-D6) — the variables of `function` that carry a closure writing its capture,
+// each with the capture it writes: a place rooted at the variable received the lambda's number
+// (`OpSetInt4(x…, pos, FnRefDnr(t))`, `t` set to the lambda), or the variable was assigned from
+// one that carries it.  A struct literal, a variant literal and a field write all lower to that
+// write.  Anything else carries nothing here: a fn-typed value is judged where it is passed
+// (@C93's function-argument refusal, `check_closure_keeps`).
+pub struct Carriers {
+  pub vars: vector<integer>,
+  pub names: vector<text>
+}
+
+fn carriers_of(e: el::El, function: integer) -> Carriers {
+  def = el::def(e, function);
+  lam_t: vector<integer> = [];
+  lam_d: vector<integer> = [];
+  w_root: vector<integer> = [];
+  w_t: vector<integer> = [];
+  from_to: vector<integer> = [];
+  from_x: vector<integer> = [];
+  stack: vector<ir::Node> = [def.code[0] ?? ir::NdNull];
+  #ends "each node is popped once"
+  while len(stack) > 0 {
+    n = stack[-1]!;
+    stack = stack[..-1];
+    match n {
+      NdSet { var: t, inner } => {
+        match el_ir::unspan(inner) {
+          NdInt { n: ld } => {
+            lam_t += [t];
+            lam_d += [ld];
+          },
+          _ => {}
+        }
+        s: vector<integer> = [];
+        sources(inner, s);
+        for x in s {
+          from_to += [t];
+          from_x += [x];
+        }
+      },
+      NdCall { def_nr: op, args } => {
+        if op >= 0 && op < len(e.b.data.definitions) && el::def(e, op).name == "OpSetInt4" && len(args) == 3 {
+          match el_ir::unspan(args[2]!) {
+            NdFnRefDnr { n: ft } => {
+              root = carrier_base_var(args[0]!);
+              if root >= 0 {
+                w_root += [root];
+                w_t += [ft];
+              }
+            },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+    for c in rev(scope_fn::children(n)) {
+      stack += [c];
+    }
+  }
+  out = Carriers { vars: [], names: [] };
+  for root in w_root {
+    t = w_t[root#index]!;
+    d = -1;
+    for lt in lam_t {
+      if lt == t {
+        d = lam_d[lt#index]!;
+      }
+    }
+    if d < 0 || d >= len(e.b.data.definitions) || el::def(e, d).closure_record < 0 || el::def(e, d).closure_record == el::NONE {
+      continue;
+    }
+    written = scope_par_writes::closure_written_captures(e.b, d);
+    if len(written) > 0 && !out.vars.contains(root) {
+      out.vars += [root];
+      out.names += [written[0]!];
+    }
+  }
+  changed = true;
+  #ends "a fixpoint: each pass adds a carrier, of which there are finitely many"
+  while changed {
+    changed = false;
+    for to in from_to {
+      x = from_x[to#index]!;
+      if !out.vars.contains(to) && out.vars.contains(x) {
+        nm = "";
+        for cvv in out.vars {
+          if cvv == x {
+            nm = out.names[cvv#index]!;
+          }
+        }
+        out.vars += [to];
+        out.names += [nm];
+        changed = true;
+      }
+    }
+  }
+  out
+}
+
+// `Value::base_var`: the variable a value is, or the first argument of the call it is, down.
+fn carrier_base_var(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { args } => if len(args) > 0 { carrier_base_var(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// `worker_params_here` (P17-D6) — the parameters of `function` it hands to a `par` worker as an
+// argument, by number, directly or through a local assigned from the parameter.  Each parameter
+// passed on as another call's argument is a forward (`ks.fw_*`), for the caller's fixpoint.  A
+// worker's arguments follow the worker's number in the stdlib's `parallel_*` call.
+fn worker_params_here(e: el::El, function: integer, ks: Keeps) -> vector<integer> {
+  def = el::def(e, function);
+  f = def.variables;
+  from_to: vector<integer> = [];
+  from_x: vector<integer> = [];
+  extras: vector<integer> = [];
+  call_d: vector<integer> = [];
+  call_k: vector<integer> = [];
+  call_x: vector<integer> = [];
+  stack: vector<ir::Node> = [def.code[0] ?? ir::NdNull];
+  #ends "each node is popped once"
+  while len(stack) > 0 {
+    n = stack[-1]!;
+    stack = stack[..-1];
+    match n {
+      NdSet { var: t, inner } => {
+        s: vector<integer> = [];
+        sources(inner, s);
+        for x in s {
+          from_to += [t];
+          from_x += [x];
+        }
+      },
+      NdCall { def_nr: d, args } => {
+        if d >= 0 && d < len(e.b.data.definitions) {
+          callee = el::def(e, d);
+          if starts_with(callee.name, "n_parallel_") && ir::is_stdlib_source(callee.position.file) {
+            for a in args {
+              if a#index >= 5 {
+                sources(a, extras);
+              }
+            }
+          } else if binds::is_loft_defined(callee) {
+            for a in args {
+              s2: vector<integer> = [];
+              sources(a, s2);
+              for x in s2 {
+                call_d += [d];
+                call_k += [a#index];
+                call_x += [x];
+              }
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+    for c in rev(scope_fn::children(n)) {
+      stack += [c];
+    }
+  }
+  for d in call_d {
+    for p in reach_back(from_to, from_x, [call_x[d#index]!]) {
+      if p >= 0 && p < len(f.variables) && f.variables[p]!.argument {
+        ks.fw_caller += [function];
+        ks.fw_param += [p];
+        ks.fw_callee += [d];
+        ks.fw_arg += [call_k[d#index]!];
+      }
+    }
+  }
+  [for v in reach_back(from_to, from_x, extras) if v >= 0 && v < len(f.variables) && f.variables[v]!.argument { v }]
+}
+
+// `Parser::check_worker_carriers` (P17-D6) — refuse each recorded value that carries a closure
+// writing its capture into a `par` worker: at the `par` site, or at a call whose callee hands
+// that parameter to a worker, itself or through a further call (a fixpoint over the forwards).
+// A worker takes no link (@C93), and a written capture is one (P17-R1).
+pub fn check_worker_carriers(e: el::El) {
+  if len(e.carriers) == 0 {
+    return;
+  }
+  records = e.carriers;
+  e.carriers = [];
+  // (`runs`: each function asked, flattened with the parameters it hands to a worker.)
+  ks = Keeps { fn_nr: [] };
+  queue: vector<integer> = [for r in records if r.callee >= 0 { r.callee }];
+  #ends "each callee is asked once"
+  while len(queue) > 0 {
+    fq = queue[len(queue) - 1]!;
+    queue = [for q in queue if q#index < len(queue) - 1 { q }];
+    if ks.fn_nr.contains(fq) || fq < 0 || fq >= len(e.b.data.definitions) {
+      continue;
+    }
+    ks.fn_nr += [fq];
+    start = len(ks.fw_callee);
+    for p in worker_params_here(e, fq, ks) {
+      if !kept_has(ks, fq, p) {
+        ks.kept_fn += [fq];
+        ks.kept_param += [p];
+      }
+    }
+    i = start;
+    #ends "the forwards are a finite list"
+    while i < len(ks.fw_callee) {
+      queue += [ks.fw_callee[i]!];
+      i += 1;
+    }
+  }
+  changed = true;
+  #ends "a fixpoint: each pass adds a running parameter, of which there are finitely many"
+  while changed {
+    changed = false;
+    for caller in ks.fw_caller {
+      j = caller#index;
+      if kept_has(ks, ks.fw_callee[j]!, ks.fw_arg[j]!) && !kept_has(ks, caller, ks.fw_param[j]!) {
+        ks.kept_fn += [caller];
+        ks.kept_param += [ks.fw_param[j]!];
+        changed = true;
+      }
+    }
+  }
+  held_fn: vector<integer> = [];
+  held: vector<Carriers> = [];
+  for r in records {
+    if r.function < 0 || r.function >= len(e.b.data.definitions) {
+      continue;
+    }
+    hi = -1;
+    for hf in held_fn {
+      if hf == r.function {
+        hi = hf#index;
+      }
+    }
+    if hi < 0 {
+      held_fn += [r.function];
+      held += [carriers_of(e, r.function)];
+      hi = len(held) - 1;
+    }
+    hc = held[hi]!;
+    name = "";
+    for v in r.value {
+      if name == "" {
+        for hv in hc.vars {
+          if hv == v && name == "" {
+            name = hc.names[hv#index]!;
+          }
+        }
+      }
+    }
+    if name == "" {
+      continue;
+    }
+    if r.callee < 0 {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "par worker '{r.worker}': '{r.param}' holds a closure that writes captured `{name}` — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows; give it a closure that only reads, or make the write outside the parallel loop", r.at.file, r.at.line, r.at.pos);
+      continue;
+    }
+    if !kept_has(ks, r.callee, r.arg) {
+      continue;
+    }
+    def = el::def(e, r.callee);
+    callee_name = if starts_with(def.name, "n_") { def.name[2..] } else { def.name };
+    param = if r.arg < len(def.variables.variables) { def.variables.variables[r.arg]!.name } else { "" };
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a closure that writes captured `{name}` cannot be passed to '{callee_name}' as '{param}': '{callee_name}' runs it in a par worker, whose captured state is READ-ONLY — pass a closure that only reads, or make the write outside the parallel loop", r.at.file, r.at.line, r.at.pos);
   }
 }

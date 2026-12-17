@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: `1 < x < 10` is a compile error.  HOLDS.
+fn main() { x = 5; if 1 < x < 10 { println("in"); } }
+// EXPECT: error: comparison operators do not chain

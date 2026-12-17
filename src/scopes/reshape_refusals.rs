@@ -355,6 +355,37 @@ fn names_element_in(value: &Value, place: ParamPlace, function: &Function, data:
 /// argument names, where the argument reads that place itself: `f(c.teams[1].parts[1], c)` is
 /// `c`, two.  The temp a lifting preamble binds is read through its `Set`; a variable bound
 /// earlier is `None`, so nothing is spared on it.
+/// Does `arg` name an element of a keyed collection (a `hash`, an `index`, a `sorted`) — its
+/// element read, below any field steps, a lookup by key (`OpGetRecord`)?  The cure a refusal
+/// offers for such an element is its key.  Any other shape answers no, which keeps the
+/// position cure: the answer chooses words, never whether the call is refused.
+fn names_a_keyed_element(arg: &Value, data: &Data) -> bool {
+    let read = |v: &Value| {
+        let mut n = v.tail().unspan();
+        loop {
+            match n {
+                Value::Call(d, a) if data.def(*d).name() == "OpGetField" && !a.is_empty() => {
+                    n = a[0].tail().unspan();
+                }
+                Value::Call(d, _) => return data.def(*d).name() == "OpGetRecord",
+                _ => return false,
+            }
+        }
+    };
+    let Value::Var(t) = arg_target(arg, data) else {
+        return read(arg);
+    };
+    let mut found = false;
+    arg.walk(&mut |n| {
+        if let Value::Set(s, rhs) = n
+            && *s == *t
+        {
+            found = read(rhs);
+        }
+    });
+    found
+}
+
 fn arg_element_depth(arg: &Value, data: &Data) -> Option<(u16, u8)> {
     let read = |v: &Value| {
         crate::use_analysis::projection_place_depth(data, v).map(|((root, _), d)| (root, d))
@@ -506,7 +537,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
 /// `param`, never used it after, and condemned no view the plain walk does not — a view the
 /// body takes THROUGH `param` (`f = e`) carries the alias on.  Anything the walk cannot see
 /// keeps the refusal.
-fn param_dead_at_disturbance(
+pub(super) fn param_dead_at_disturbance(
     data: &Data,
     callee: u32,
     place: ParamPlace,
@@ -515,9 +546,42 @@ fn param_dead_at_disturbance(
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
 ) -> bool {
+    // @PLN249 B10 — a callee placed from its header answers as its header carries it.
+    if let Some(fact) = super::placed_fact(data, callee, super::FACT_DEAD_AT) {
+        let want = format!("{},{}:{param}", place.0, place.1);
+        return fact.is_some_and(|f| f.split(' ').any(|t| t == want));
+    }
+    dead_params(data, callee, place, &[param], removed, disturbed, database).contains(&param)
+}
+
+/// Can a parameter of type `ptype` name an element of a container?  What the call check
+/// asks of a parameter before it asks [`param_dead_at_disturbance`]: a record or
+/// struct-enum (`τ?` peeled), or a `&` to a scalar or a text, which links the element itself.
+fn may_name_element(ptype: &Type) -> bool {
+    match ptype.base() {
+        Type::RefVar(inner) => {
+            matches!(inner.base(), Type::Text(_))
+                || crate::data::is_scalar(inner)
+                || inner.heap_def_nr().is_some()
+        }
+        tp => tp.heap_def_nr().is_some(),
+    }
+}
+
+/// Of `params`, those [`param_dead_at_disturbance`] answers yes for at `place` in `callee`:
+/// the walk without seeds is taken once for all of them.
+fn dead_params(
+    data: &Data,
+    callee: u32,
+    place: ParamPlace,
+    params: &[u16],
+    removed: &RemovedParams,
+    disturbed: Option<&DisturbedParams>,
+    database: &crate::database::Stores,
+) -> Vec<u16> {
     let cdef = data.def(callee);
-    if matches!(cdef.code, Value::Null) {
-        return false;
+    if matches!(cdef.code, Value::Null) || params.is_empty() {
+        return Vec::new();
     }
     // @C187 — a place a closure CAPTURED is a variable of the rewritten body
     // (`capture_view`), so the walk is seeded on that body as it is on a parameter's.
@@ -525,7 +589,7 @@ fn param_dead_at_disturbance(
         None
     } else {
         let Some(view) = super::disturbance::capture_view(data, callee) else {
-            return false;
+            return Vec::new();
         };
         let Some(cv) = view
             .slot_of_var
@@ -533,7 +597,7 @@ fn param_dead_at_disturbance(
             .find(|(_, s)| **s == place.0)
             .map(|(v, _)| *v)
         else {
-            return false;
+            return Vec::new();
         };
         Some((view, cv))
     };
@@ -552,13 +616,129 @@ fn param_dead_at_disturbance(
             cdef.position.line,
             seeds,
             None,
+            false,
         )
     };
     let (plain, _, _, _) = walk(&[]);
-    let (seeded, reached, _, _) = walk(&[(param, place.0, place.1)]);
-    reached.contains(&param)
-        && !seeded.contains_key(&param)
-        && seeded.keys().all(|v| plain.contains_key(v))
+    params
+        .iter()
+        .copied()
+        .filter(|&param| {
+            let (seeded, reached, _, _) = walk(&[(param, place.0, place.1)]);
+            reached.contains(&param)
+                && !seeded.contains_key(&param)
+                && seeded.keys().all(|v| plain.contains_key(v))
+        })
+        .collect()
+}
+
+/// @PLN249 B10 — [`param_dead_at_disturbance`]'s answers for every loft function, which a
+/// caller asks of a callee placed from its header: each place the function disturbs or
+/// removes from (`slot,inner`) with each parameter already dead there, as `slot,inner:param`.
+pub(super) fn dead_at_facts(
+    data: &Data,
+    database: &crate::database::Stores,
+) -> std::collections::HashMap<u32, String> {
+    let removed = removed_params_map(data);
+    let disturbed =
+        crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
+    let mut out = std::collections::HashMap::new();
+    for d in 0..data.definitions() {
+        if !data.has_loft_body(d) {
+            continue;
+        }
+        let mut places: Vec<ParamPlace> = disturbed
+            .as_ref()
+            .and_then(|m| m.get(&d))
+            .map(|m| m.keys().copied().collect())
+            .unwrap_or_default();
+        if let Some(params) = removed.get(&d) {
+            places.extend(params.iter().map(|k| (*k, ANY_FIELD)));
+        }
+        places.sort_unstable();
+        places.dedup();
+        // Only the parameters the call check asks about: one that can name an element, and
+        // not the place's own.
+        let asked: Vec<u16> = data
+            .def(d)
+            .attributes
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| may_name_element(&a.typedef))
+            .filter_map(|(j, _)| u16::try_from(j).ok())
+            .collect();
+        let mut dead = Vec::new();
+        let attrs = &data.def(d).attributes;
+        for &place in &places {
+            // An argument naming an element inside the place has a type the place's own can
+            // hold: a parameter whose record no value of that type holds is never asked.
+            let holder = (place.0 & CAPTURE_SLOT_BIT == 0)
+                .then(|| attrs.get(usize::from(place.0)).map(|a| &a.typedef))
+                .flatten();
+            let params: Vec<u16> = asked
+                .iter()
+                .copied()
+                .filter(|&j| j != place.0)
+                .filter(|&j| {
+                    let (Some(holder), Some(rec)) = (
+                        holder,
+                        attrs[usize::from(j)]
+                            .typedef
+                            .base()
+                            .heap_def_nr()
+                            .or_else(|| match attrs[usize::from(j)].typedef.base() {
+                                Type::RefVar(inner) => inner.heap_def_nr(),
+                                _ => None,
+                            }),
+                    ) else {
+                        return true;
+                    };
+                    crate::typedef::type_reaches(
+                        data,
+                        holder,
+                        rec,
+                        &mut std::collections::HashSet::default(),
+                    )
+                })
+                .collect();
+            let found = dead_params(
+                data,
+                d,
+                place,
+                &params,
+                &removed,
+                disturbed.as_ref(),
+                database,
+            );
+            dead.extend(found.iter().map(|j| format!("{},{}:{j}", place.0, place.1)));
+        }
+        if !dead.is_empty() {
+            out.insert(d, dead.join(" "));
+        }
+    }
+    out
+}
+
+/// Can a parameter of type `ptype`, handed `arg`, NAME an element — the only kind of parameter
+/// a callee's growth or removal pins to a position?  A plain scalar or a text copies, so there
+/// is nothing pinned.  A scalar `&` parameter links to the element itself (@FR-B-Ref-Lvalue),
+/// and a `&text` parameter handed a text field or element links that place too (@PLN167 C3):
+/// the argument is then the place op itself, never the `OpCreateStack` of a text variable,
+/// which names no element.  A collection parameter names its container, not an element: the
+/// call-site refusal does not judge it, and nothing asks whether the callee is done with it.
+pub(super) fn param_names_an_element(data: &Data, ptype: &Type, arg: &Value) -> bool {
+    let text_place_link = matches!(ptype.base(),
+            Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
+        && data.is_store_text_arg(arg);
+    let scalar_link = text_place_link
+        || matches!(ptype.base(), Type::RefVar(inner) if crate::data::is_scalar(inner));
+    let ptp = match ptype.base() {
+        Type::RefVar(inner) => inner.as_ref(),
+        _ => ptype,
+    };
+    // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or struct-enum
+    // parameter aliases its element exactly as the dense one does.
+    ptp.heap_def_nr().is_some() || scalar_link
 }
 
 /// @C187 — can a callee end a place inside a value of this type?  Only by growing or removing
@@ -595,7 +775,7 @@ pub(super) fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) 
 /// @C193, @PLN236 C13 step 2 — a call refused because a callee GROWS the container one argument
 /// names while another argument names an element of it: the call node, the element
 /// argument's position and the container's.  `by_index` hands such a call the callee's
-/// by-index form.
+/// by-index form where the callee grows or removes from the container (`grown`, `reshaped`).
 pub(super) struct GrowthHazard {
     pub call: *const Value,
     /// The definition the call reaches: its own callee, or the one function a function
@@ -604,6 +784,8 @@ pub(super) struct GrowthHazard {
     pub elem: usize,
     pub container: usize,
     pub grown: bool,
+    /// @PLN236 C13 step 5 — the callee removes from the container (`ViewCause::Reshaped`).
+    pub reshaped: bool,
 }
 
 pub(super) fn def_reshape_refusals(
@@ -634,6 +816,11 @@ pub(super) fn def_reshape_hazards(
     let function = &def.variables;
     let file = def.position.file;
     let mut out: Vec<ReshapeRefusal> = Vec::new();
+    // Part (1)'s reports of a compiler temporary handed to a callee, by their place in `out`,
+    // with the line and the callee: part (2) refuses the same call for the argument the author
+    // wrote, which a reader can find, so the temporary's report is dropped where it does.
+    let mut temp_reports: Vec<(usize, u32, u32)> = Vec::new();
+    let mut calls_refused: HashSet<(u32, u32)> = HashSet::default();
     // (1) — a `&` link this frame holds, still live where its container is disturbed. Every
     // cause the walk reports is refused: each one ends the place the reference names, and a
     // reference that cannot reach its source is not what `&` asked for.  That includes the
@@ -667,6 +854,7 @@ pub(super) fn def_reshape_hazards(
             def.position.line,
             &[],
             copy_rule,
+            true,
         )
         .0
     };
@@ -892,6 +1080,11 @@ pub(super) fn def_reshape_hazards(
                  it after the last use of `{view_name}`, {cure}"
             ),
         };
+        if let Some(callee) = d.via
+            && function.is_compiler_generated(view)
+        {
+            temp_reports.push((out.len(), d.line, callee));
+        }
         out.push(ReshapeRefusal {
             file: file.to_string(),
             line: d.line,
@@ -1029,6 +1222,17 @@ pub(super) fn def_reshape_hazards(
                     .collect()
             })
             .unwrap_or_default();
+        // The places the callee CLEARS: no element survives, so the index is no cure.
+        let cleared_at: HashSet<ParamPlace> = disturbed
+            .zip(callee)
+            .and_then(|(d, c)| d.get(&c))
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, d)| d.cleared)
+                    .map(|(p, _)| *p)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(params) = callee.and_then(|c| removed.get(&c)) {
             places.extend(params.iter().map(|k| {
                 (
@@ -1061,27 +1265,10 @@ pub(super) fn def_reshape_hazards(
                 if j == k || reported.contains(&(k, j)) {
                     continue;
                 }
-                // Only a parameter that can NAME an element is a hazard; a plain scalar or a
-                // text copies, so there is nothing pinned to a position.  A scalar `&`
-                // parameter links to the element itself (@FR-B-Ref-Lvalue), so it names one.
                 let Some(ptype) = param_type(j) else {
                     continue;
                 };
-                // A `&text` parameter handed a text field or element links that place too
-                // (@PLN167 C3): the argument is then the place op itself, never the
-                // `OpCreateStack` of a text variable, which names no element.
-                let text_place_link = matches!(ptype.base(),
-                        Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
-                    && data.is_store_text_arg(arg);
-                let scalar_link = text_place_link
-                    || matches!(ptype.base(), Type::RefVar(inner) if crate::data::is_scalar(inner));
-                let ptp = match ptype.base() {
-                    Type::RefVar(inner) => inner.as_ref(),
-                    _ => ptype,
-                };
-                // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or
-                // struct-enum parameter aliases its element exactly as the dense one does.
-                if ptp.heap_def_nr().is_none() && !scalar_link {
+                if !param_names_an_element(data, ptype, arg) {
                     continue;
                 }
                 // `@FR-B-Disturb` — "the overwritten place itself does not end": an argument
@@ -1150,6 +1337,7 @@ pub(super) fn def_reshape_hazards(
                         elem: j,
                         container: k,
                         grown: cause == ViewCause::Grown,
+                        reshaped: cause == ViewCause::Reshaped,
                     });
                 }
                 // The callee as the call names it, and its parameters as the reason names them.
@@ -1204,6 +1392,20 @@ pub(super) fn def_reshape_hazards(
                          of it, so a write through {vparam} would be lost. Pass the INDEX \
                          instead and read the element again after the call"
                     )
+                } else if cleared_at.contains(&(slot, inner)) {
+                    // `@FR-B-Disturb` — a clear releases every element: a position kept
+                    // across the call names the new contents, not the caller's element.
+                    let cparam = if inner == ANY_FIELD {
+                        cparam
+                    } else {
+                        format!("a part of {cparam}")
+                    };
+                    format!(
+                        "{fname} clears {cparam} or gives it a new value, which releases every \
+                         element while {vparam} still references one, so a write through \
+                         {vparam} would be lost. Pass a value that does not live inside \
+                         `{cname}` instead"
+                    )
                 } else if cause == ViewCause::Released {
                     format!(
                         "{fname} writes null into a slot of {cparam}, which frees the \
@@ -1219,25 +1421,39 @@ pub(super) fn def_reshape_hazards(
                          does not live inside `{cname}` instead"
                     )
                 } else {
-                    let (does, why, after) = if cause == ViewCause::Grown {
-                        (
+                    // A keyed element is named again by its key, not a position.
+                    let keyed = names_a_keyed_element(arg, data);
+                    let (does, why, after) = match (cause == ViewCause::Grown, keyed) {
+                        (true, _) => (
                             "grows",
                             "and a container that outgrows its allocation moves every element",
                             "growth",
-                        )
-                    } else {
-                        (
+                        ),
+                        (false, true) => (
+                            "removes from",
+                            "which frees the record its key names",
+                            "removal",
+                        ),
+                        (false, false) => (
                             "removes from",
                             "which renumbers the remaining elements",
                             "removal",
-                        )
+                        ),
+                    };
+                    let (by, again) = if keyed {
+                        ("KEY", "look the element up again")
+                    } else {
+                        ("INDEX", "read the element again")
                     };
                     format!(
                         "{fname} {does} {cparam}, {why} while {vparam} still \
                          references one, so a write through {vparam} would be lost. Pass \
-                         the INDEX instead and read the element again after the {after}"
+                         the {by} instead and {again} after the {after}"
                     )
                 };
+                if let Some(c) = callee {
+                    calls_refused.insert((line, c));
+                }
                 out.push(ReshapeRefusal {
                     file: file.to_string(),
                     line,
@@ -1246,6 +1462,11 @@ pub(super) fn def_reshape_hazards(
             }
         }
     });
+    for (at, line, callee) in temp_reports.into_iter().rev() {
+        if calls_refused.contains(&(line, callee)) {
+            out.remove(at);
+        }
+    }
     out.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.message.cmp(&b.message)));
     out.dedup_by(|a, b| a.line == b.line && a.message == b.message);
     out

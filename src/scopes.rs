@@ -114,6 +114,9 @@ mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
+mod placed_facts;
+pub(crate) use placed_facts::*;
+pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
 mod phase;
 mod places;
@@ -154,7 +157,7 @@ use last_use::{
 };
 use move_elide::{elide_borrows, move_elide};
 pub use par_safety::sub_rule_is_pure;
-pub use par_writes::worker_calls_parent_write_deep;
+pub use par_writes::{closure_written_captures, worker_calls_parent_write_deep};
 pub(crate) use phase::{collect_fnref_captures, collect_fnref_targets, multi_assigned_in};
 use phase::{hidden_return_buffer_var, run_scan_phase};
 pub use places::{ParamPlace, call_arg_place, compose_param_place, same_place};
@@ -267,8 +270,13 @@ struct Scopes<'s> {
     /// statement's, as a lift is, so a value block's hoist moves them as it moves a lift.
     ncc_lifts: Vec<u16>,
     /// The scope each of `ncc_lifts` belongs to: the statement's, which its bind inside the
-    /// `??` block is one deeper than.  The buffer pairing reads it (`pair_call_buffers`).
+    /// `??` block is one deeper than, or the innermost `read` block's around it.  The buffer
+    /// pairing reads it (`pair_call_buffers`); a value block's hoist carries a temp outward
+    /// while its home lies further out.
     ncc_home: HashMap<u16, u16>,
+    /// The scopes of the `read` blocks being scanned, innermost last: each is one full
+    /// expression's (`@FR-H-Drop`'s read clause, `Parser::release_read_values`).
+    read_blocks: Vec<u16>,
     /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
     /// arms, block tails and a chain's fallback arms): those stay the binding's
     /// (`ncc_statement_scope`).
@@ -754,6 +762,7 @@ struct Scopes<'s> {
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes");
+    data.scoped = true;
     // The functions this call checks: every rewrite below acts on theirs alone.  A function
     // the pass already settled (`variables.done`: an earlier load's, or one decoded from the
     // program cache's image) holds every rewrite's result, and a second run is not a no-op —
@@ -768,6 +777,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
+    crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");

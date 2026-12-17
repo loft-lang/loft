@@ -1,0 +1,25 @@
+// a1: a write through a returned value leaves its source, on a direct call and through a value; want `1 2 0 0 0 | 11 22 33 44 55`
+struct In { n: integer }
+struct H { inner: In, m: integer }
+fn proj(p: H) -> In { p.inner }
+fn whole(p: H) -> H { p }
+fn main() {
+  // direct: a returned projection of a parameter, written through
+  h1 = H { inner: In { n: 1 }, m: 0 };
+  r1 = proj(h1); r1.n = 11;
+  // through a value
+  g = proj;
+  h2 = H { inner: In { n: 2 }, m: 0 };
+  r2 = g(h2); r2.n = 22;
+  // whole parameter, direct and value
+  h3 = H { inner: In { n: 3 }, m: 0 };
+  r3 = whole(h3); r3.m = 33;
+  w = whole;
+  h4 = H { inner: In { n: 4 }, m: 0 };
+  r4 = w(h4); r4.m = 44;
+  // a lambda answering its capture
+  cap = H { inner: In { n: 5 }, m: 0 };
+  c = fn() -> H { cap };
+  r5 = c(); r5.m = 55;
+  println("{h1.inner.n} {h2.inner.n} {h3.m} {h4.m} {cap.m} | {r1.n} {r2.n} {r3.m} {r4.m} {r5.m}");
+}

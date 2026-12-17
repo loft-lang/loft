@@ -58,7 +58,11 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   vars.active_values += [ir::NdNull];
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [ir::NdInt { n: len(temps) }, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])]));
   fc = loop_filter(e, vars, h.filter);
+  // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
+  // start, the range's own facts included.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   if e.first_pass {
@@ -174,6 +178,9 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
       hi_n = h;
     },
     _ => {}
+  }
+  if hi_n != null && match e.p.nodes[hi_n!] { SAs { tp: ctp } => ctp != null && match e.p.nodes[ctp!] { STy { name: ctn } => ctn == "iterator", _ => false }, _ => false } {
+    return null;
   }
   // (`lo..`, an open range, counts to the largest integer, inclusive — the walk stops at it rather
   // than stepping past it, `i#index == max` tested first: an inclusive range stops on the value it
@@ -509,7 +516,11 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
+  // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
+  // start, the range's own facts included.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
@@ -651,6 +662,16 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
                   }
                   return el_ir::respan(n, unrolled);
                 }
+                if !e.first_pass {
+                  sv_f = match el_ir::unspan(args[3]!) { NdVar { n: svn } => svn, _ => -1 };
+                  concrete_f = if sv_f >= 0 && sv_f < len(vars.vars) {
+                    el_types::peel_link(el_vars::tp(vars, sv_f))
+                  } else {
+                    el_types::peel_link(el_types::close_open(e, substitute(ir::TyReference { n: holder, dep: [] }, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]))
+                  };
+                  el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, concrete_f)}");
+                }
+                return ir::NdNull;
               }
             }
           },
@@ -724,7 +745,11 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el_ex_iter_attr::range_steps_last(e, rw.steps));
   fc = loop_filter(e, vars, h.filter);
   facts = el_ex_proof::assume_range(vars, rw.lo, rw.end_var, lv);
+  // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
+  // start, the range's own facts included.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
   b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];

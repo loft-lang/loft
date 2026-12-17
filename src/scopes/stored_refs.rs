@@ -153,15 +153,33 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
     // call site passing a local record, which otherwise re-walks the transitive call graph
     // from an empty memo per call.
     let _written_params = crate::use_analysis::written_params_summary_lazy(data);
+    let (functions, pairs) = param_pairs(data, database);
+    let mut out = StoredRefs::default();
+    for &d in &functions {
+        crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
+        run(data, database, d, &pairs, &mut out);
+    }
+    one_host_per_own_record(&mut out);
+    one_holder_per_copied_home(&mut out);
+    out
+}
+
+/// The functions with a body here, and every function's callee summary, closed over calls: a
+/// function that hands its own parameters to a callee which links them links them too.  A
+/// function placed from its header (@PLN249) starts from what its header says.
+fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<ParamPair>>) {
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
             matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
         })
         .collect();
-    // The callee summaries, closed over calls: a function that hands its own parameters to a
-    // callee which links them links them too.
     let mut pairs: HashMap<u32, Vec<ParamPair>> = HashMap::default();
+    for &d in &data.bodied_elsewhere {
+        if let Some(Some(text)) = super::placed_fact(data, d, super::FACT_STORED_PAIRS) {
+            pairs.insert(d, decode_pairs(text));
+        }
+    }
     loop {
         let mut changed = false;
         for &d in &functions {
@@ -180,14 +198,51 @@ pub fn stored_reference_homes(data: &Data, database: &Stores) -> StoredRefs {
             break;
         }
     }
-    let mut out = StoredRefs::default();
-    for &d in &functions {
-        crate::data::checkpoint_def("parse/stored-reference-homes", data, d);
-        run(data, database, d, &pairs, &mut out);
+    (functions, pairs)
+}
+
+/// The callee summaries as a header carries them, per function with a body: one pair per
+/// entry, `holder,home,root,carried,field`, entries apart by a space.
+pub(super) fn pair_facts(data: &Data, database: &Stores) -> std::collections::HashMap<u32, String> {
+    if crate::keys::ref_home_disabled() || !database.has_reference_fields() {
+        return std::collections::HashMap::new();
     }
-    one_host_per_own_record(&mut out);
-    one_holder_per_copied_home(&mut out);
-    out
+    let (functions, pairs) = param_pairs(data, database);
+    functions
+        .into_iter()
+        .filter_map(|d| {
+            let ps = pairs.get(&d).filter(|ps| !ps.is_empty())?;
+            let text: Vec<String> = ps
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{},{},{},{},{}",
+                        p.holder,
+                        p.home,
+                        u8::from(p.root),
+                        u8::from(p.carried),
+                        p.field
+                    )
+                })
+                .collect();
+            Some((d, text.join(" ")))
+        })
+        .collect()
+}
+
+fn decode_pairs(text: &str) -> Vec<ParamPair> {
+    text.split(' ')
+        .filter_map(|e| {
+            let mut f = e.splitn(5, ',');
+            Some(ParamPair {
+                holder: f.next()?.parse().ok()?,
+                home: f.next()?.parse().ok()?,
+                root: f.next()? == "1",
+                carried: f.next()? == "1",
+                field: f.next()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// A home copied out to two different holders is refused: the two may live in different

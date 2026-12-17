@@ -353,6 +353,9 @@ pub(crate) fn capture_build_backings(
     // two builds gives them different stores (@FR-O-Latest), which the capture NAME cannot say
     // and which decides whether one of them may be made to borrow (@FR-L-CapOwn).
     let mut generation: HashMap<u16, u32> = HashMap::default();
+    // `@FR-L-CapOne` — the root whose store each local names through a view or a fn alias, at
+    // the root's generation when the local was bound to it ([`CaptureBuilds::adopted_root`]).
+    let mut root_of: HashMap<u16, (u16, u32)> = HashMap::default();
     // `@FR-L-CapOne` — a build over a NULL collection local first gives it a store
     // (`if OpRefIsNull(c) { c = <buffer field> }`, loft#1218).  Every build runs that step before
     // it captures, and only the first one finds `c` absent, so the step never changes which
@@ -431,6 +434,9 @@ pub(crate) fn capture_build_backings(
                     .entry(record)
                     .or_default()
                     .push((c, *generation.get(&c).unwrap_or(&0)));
+                if let Some(&r) = root_of.get(&c) {
+                    out.adopted_root.insert((record, c), r);
+                }
                 for &b in minted.get(&c).into_iter().flatten() {
                     out.buffer_adopted.entry(b).or_default().push((record, c));
                 }
@@ -452,10 +458,17 @@ pub(crate) fn capture_build_backings(
                 out.reassigned_after_build.insert(*v);
             }
             let held_before = latest.get(v).copied();
+            let mut root_now: Option<(u16, u32)> = None;
             match crate::use_analysis::view_root_slots(data, rhs).as_deref() {
                 Some([root]) if bind_views_root(function, *v, rhs, *root) => {
                     let holder = store_holder(&latest, *root);
                     latest.insert(*v, holder);
+                    root_now = Some(
+                        root_of
+                            .get(&holder)
+                            .copied()
+                            .unwrap_or((holder, *generation.get(&holder).unwrap_or(&0))),
+                    );
                 }
                 // A call that delivers into a hidden return buffer (`c = mk(5)` lowers to
                 // `c = n_mk(5, __ref_1)`) is backed by that buffer: it is the store a build
@@ -473,10 +486,36 @@ pub(crate) fn capture_build_backings(
                     latest.remove(v);
                 }
             }
+            // A fn local bound to another fn local (`pick = fwd`) holds that local's closure
+            // record (`@FR-L-CapHeap`): the same root.
+            if root_now.is_none()
+                && matches!(function.tp(*v).base(), Type::Function(..))
+                && let Value::Var(w) = rhs.unspan()
+                && *w != *v
+                && matches!(function.tp(*w).base(), Type::Function(..))
+            {
+                root_now = Some(
+                    root_of
+                        .get(w)
+                        .copied()
+                        .unwrap_or((*w, *generation.get(w).unwrap_or(&0))),
+                );
+            }
             // …and the local now names a different store, so a build after this one adopts
             // something the builds before it never held.
             let slot_step = crate::keys::null_slot_generation()
                 && null_slot_sets.contains(&std::ptr::from_ref(node));
+            // A null local's slot step points it into the store it already names: no new root,
+            // as it is no new generation.
+            match root_now {
+                _ if slot_step => {}
+                Some(r) if crate::keys::capture_root_group() => {
+                    root_of.insert(*v, r);
+                }
+                _ => {
+                    root_of.remove(v);
+                }
+            }
             if builds_records {
                 out.assigned.insert(*v);
             }
@@ -542,6 +581,9 @@ pub(crate) fn capture_build_backings(
                         .entry(*record)
                         .or_default()
                         .push((*c, *generation.get(c).unwrap_or(&0)));
+                    if let Some(&r) = root_of.get(c) {
+                        out.adopted_root.insert((*record, *c), r);
+                    }
                     for &b in minted.get(c).into_iter().flatten() {
                         out.buffer_adopted.entry(b).or_default().push((*record, *c));
                     }
@@ -865,6 +907,21 @@ pub(super) fn join_capture_witness(
                     .is_some_and(|arms| arms.contains(&v)))
             && capture_is_adopted(data, function, built_with, c)
         })
+}
+
+/// The store captured local `c` holds, as a store operand: a fn-ref's closure half
+/// (`OpFnRefClosure(c)`), any other capture itself.  [`join_capture_witness`]'s release compares
+/// `v` against it, and a fn-ref is no store reference: read as one, the comparison is a pun the
+/// interpreter tolerates and the C backend refuses (`pick = if c { fwd } else { inner }`
+/// captured by a lambda).  `LOFT_NO_CAPTURE_STORE_CLOSURE=1` passes the fn-ref itself.
+pub(super) fn capture_store(function: &Function, c: u16, data: &Data) -> Value {
+    if matches!(function.tp(c).base(), Type::Function(..))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_STORE_CLOSURE").is_some())
+    {
+        call("OpFnRefClosure", c, data)
+    } else {
+        Value::Var(c)
+    }
 }
 
 /// Is captured local `w` released by the closure record that adopts it, so a literal work-ref

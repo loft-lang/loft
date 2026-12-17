@@ -3804,6 +3804,67 @@ use #count instead"
         }
     }
 
+    /// `@FR-F-Spec-Radix` — `.P` on a text is its maximum width: the RENDERING is cut to its
+    /// first `P` characters, then the width pads what is left (`{s:8.3}`), as Python and Rust
+    /// do.  A spec tunes ⟦v⟧, so a null text is cut as the `null` it renders.  Lowered as the
+    /// rendering into a scratch text and the stdlib's `char_slice` over it: no operator has
+    /// room for a precision on a text, and the composition is what the rule says.
+    fn append_cut_text(
+        &mut self,
+        list: &mut Vec<Value>,
+        start: &str,
+        var: Value,
+        format: &Value,
+        state: &OutputState,
+    ) {
+        let split = OutputState {
+            width: state.width.clone(),
+            float: state.float,
+            ..crate::parser::OUTPUT_DEFAULT
+        };
+        let (_, width, precision) = Self::append_data_fp(split, format.clone());
+        let wv = self.vars.work_text(&mut self.lexer);
+        list.push(v_set(wv, Value::Text(String::new())));
+        let plain = OutputState {
+            width: Value::Int(0),
+            float: false,
+            ..crate::parser::OUTPUT_DEFAULT
+        };
+        self.append_data_text(list, "OpFormat", Value::Var(wv), format.clone(), plain);
+        let slice = self.data.def_nr("t_4text_char_slice");
+        let cut = self.text_fn_call(slice, vec![Value::Var(wv), Value::Int(0), precision]);
+        let outer = OutputState {
+            width,
+            float: false,
+            ..*state
+        };
+        self.append_data_text(list, start, var, cut, outer);
+    }
+
+    /// A call of the text-returning function `d_nr` with its visible arguments, the hidden
+    /// `&text` result buffer each such function takes supplied from the caller-buffer pool, as
+    /// an ordinary call's is (`try_bound_to_text_call`).
+    fn text_fn_call(&mut self, d_nr: u32, visible: Vec<Value>) -> Value {
+        let mut visible = visible.into_iter();
+        let mut args = Vec::new();
+        for a in 0..self.data.attributes(d_nr) {
+            if matches!(self.data.attr_type(d_nr, a).base(), Type::RefVar(_)) {
+                let wv = self.vars.caller_text_buf(&mut self.lexer);
+                args.push(v_block(
+                    vec![
+                        v_set(wv, Value::Text(String::new())),
+                        self.cl("OpCreateStack", &[Value::Var(wv)]),
+                    ],
+                    Type::Reference(self.data.def_nr("reference"), crate::data::Deps::frame1(wv)),
+                    "text_fn_work",
+                ));
+            } else if let Some(v) = visible.next() {
+                args.push(v);
+            }
+        }
+        Value::Call(d_nr, args)
+    }
+
     pub(crate) fn append_data_fp(state: OutputState, fmt: Value) -> (Value, Value, Value) {
         let mut a_width = state.width;
         let mut p_rec = Value::Int(-1); // -1 = no precision specified; 0 = :.0
@@ -3979,7 +4040,13 @@ use #count instead"
     /// `re_resolve_call` substitutes the stub with the concrete
     /// type's implementation, just like an explicit
     /// `x.to_text()` call site.
-    fn try_bound_to_text_call(&mut self, d_nr: u32, format: &Value, spec: &str) -> Option<Value> {
+    fn try_bound_to_text_call(
+        &mut self,
+        d_nr: u32,
+        format: &Value,
+        spec: &str,
+        width: &Value,
+    ) -> Option<Value> {
         // `@FR-F-Render`, `@C177` — an enum's own `operator to_text` renders it as a struct's
         // does, and a variant held as itself renders as its enum's value.
         let d_nr = self.data.display_owner(d_nr);
@@ -4060,8 +4127,11 @@ use #count instead"
         // Before the instance can be made (the first pass) the field dump stands in.
         if self.data.def_type(stub_nr) == DefType::Generic {
             let mut types = vec![Type::Reference(d_nr, crate::data::Deps::none())];
-            if self.data.visible_params(stub_nr).len() == 2 {
+            if self.data.visible_params(stub_nr).len() >= 2 {
                 types.push(Type::Text(crate::data::Deps::none()));
+            }
+            if self.data.visible_params(stub_nr).len() == 3 {
+                types.push(crate::data::I64.clone());
             }
             match self.operator_instance(stub_nr, "to_text", &types) {
                 Ok(m) if m != u32::MAX => stub_nr = m,
@@ -4092,6 +4162,7 @@ use #count instead"
         // omission.
         let mut args = vec![format.clone()];
         let mut spec_given = false;
+        let mut width_given = false;
         for a in 1..self.data.attributes(stub_nr) {
             match self.data.attr_type(stub_nr, a) {
                 // The user's `spec: text`. At most one — a second `text`
@@ -4101,6 +4172,16 @@ use #count instead"
                 Type::Text(_) if !spec_given => {
                     spec_given = true;
                     args.push(Value::str(spec));
+                }
+                // `@FR-F-Spec` — the third shape's `width: integer`: the hole's width, a number
+                // or an integer variable, `0` when the hole names none.  It follows the spec, so
+                // an integer before it is no shape this hook defines.
+                Type::Integer(_) if spec_given && !width_given => {
+                    width_given = true;
+                    args.push(match width.unspan() {
+                        Value::Null => Value::Int(0),
+                        other => other.clone(),
+                    });
                 }
                 Type::RefVar(_) => {
                     // The hook's hidden `&text` result buffer is the caller's, so it comes from
@@ -4402,7 +4483,7 @@ use #count instead"
                     "Zero-padding has no effect on {}",
                     tp.source_name(&self.data)
                 );
-            } else if has_precision && !matches!(tp, Type::Float | Type::Single) {
+            } else if has_precision && !matches!(tp, Type::Float | Type::Single | Type::Text(_)) {
                 // @FR-F-Spec — `.P` asks for fractional digits, and only `float` and
                 // `single` have them.  Their two arms are also the only ones that call
                 // `append_data_fp`, which is what splits a dotted `W.P` into a width and a
@@ -4417,7 +4498,7 @@ use #count instead"
                     self.lexer,
                     Level::Error,
                     "a precision has no effect on {} — `.N` sets fractional digits, \
-                     which only `float` and `single` have",
+                     which only `float` and `single` have, or cuts a text to N characters",
                     tp.source_name(&self.data)
                 );
             }
@@ -4435,8 +4516,16 @@ use #count instead"
         // than widening one op signature per family.  The flags that belong to the RENDER
         // — `#` and the `:j` radix, which `db_format` carries — stay on the inner call;
         // only the field-shaping ones move out.
+        // A type with its own `operator to_text` is not one of them: its text is appended
+        // with the padding (`append_user_text_unless_null`), and the operator receives the
+        // hole's width (`@FR-F-Spec`), which the scratch rendering would zero.  The DATA form
+        // (`:j`) never reaches the operator, so it composes as the record does.
+        let own_text = state.radix >= 0
+            && matches!(tp, Type::Reference(d, _) | Type::Enum(d, _, _)
+                if self.data.render_override(d) != u32::MAX);
         if !self.first_pass
             && state.width != Value::Int(0)
+            && !own_text
             && matches!(
                 tp,
                 Type::Character | Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, _, _)
@@ -4462,6 +4551,9 @@ use #count instead"
             Type::Boolean => {
                 let value = self.cl("OpCastTextFromBool", std::slice::from_ref(format));
                 self.append_data_text(list, start, var, value, state);
+            }
+            Type::Text(_) if state.float || matches!(state.width.unspan(), Value::Float(_)) => {
+                self.append_cut_text(list, start, var, format, &state);
             }
             Type::Text(_) => {
                 self.append_data_text(list, start, var, format.clone(), state);
@@ -4565,7 +4657,8 @@ use #count instead"
                 // concrete type's impl at instantiation time.
                 // `@C177`, `(F-Mode)` — the JSON radix is the DATA form: never the override.
                 if state.radix >= 0
-                    && let Some(text_call) = self.try_bound_to_text_call(d_nr, format, state.spec)
+                    && let Some(text_call) =
+                        self.try_bound_to_text_call(d_nr, format, state.spec, &state.width)
                 {
                     self.append_user_text_unless_null(
                         list, start, var, format, &tp, text_call, state,
@@ -4619,7 +4712,7 @@ use #count instead"
                 if state.radix >= 0
                     && self.data.render_override(d_nr) != u32::MAX
                     && let Some(text_call) =
-                        self.try_bound_to_text_call(d_nr, format, state.spec) =>
+                        self.try_bound_to_text_call(d_nr, format, state.spec, &state.width) =>
             {
                 self.append_user_text_unless_null(list, start, var, format, &tp, text_call, state);
             }
@@ -6095,8 +6188,12 @@ use #count instead"
             self.vars.clear_write_state();
             let spelling = self.loop_spelling.take();
             let facts = self.assume_range(&range_bounds, for_var);
+            // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven
+            // at its start, the range's own facts included.
+            let loop_writes = self.loop_writes_begin(&for_pos);
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_block("for", &mut block, &Type::Void);
+            self.loop_writes_end(loop_writes);
             // `@FR-F-Ends` — a body that is refused is not the program that would run: its walk
             // gets no verdict (the refusal names the cure).
             if let Some(walk) = collection_walk.take()

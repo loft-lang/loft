@@ -19,6 +19,7 @@ use diagnostics;
 use scope_nested_refs;
 use scope_reshape_refusals;
 use scope_handoff;
+use post_scope_dead_stores;
 
 struct VarMove {
   name: text,
@@ -263,12 +264,65 @@ fn type_refuses_copy_in(b: ir::Bundle, tp: ir::TypeT, seen: &vector<integer>) ->
 // or holds a generator, whose handle owns its frame without any hook, `@FR-G-Hold`) and does NOT
 // lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
 pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
+  if el_types::base(tp) is TyIterator {
+    return false;
+  }
   seen: vector<integer> = [];
   type_refuses_copy_in(b, tp, seen)
 }
 
 fn type_spends_on_move(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   type_refuses_copy(b, tp) || (el_types::base(tp) is TyIterator)
+}
+
+fn syn_is_owned_generator_source(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
+  idx = idx0;
+  #ends "unwraps at most finitely many SParen nodes"
+  while idx >= 0 && idx < len(p.nodes) && (p.nodes[idx]! is SParen) {
+    idx = match p.nodes[idx]! { SParen { e } => e ?? -1, _ => -1 };
+  }
+  if idx < 0 || idx >= len(p.nodes) {
+    return false;
+  }
+  match p.nodes[idx]! {
+    SName { name, member } => if member == "" {
+      st = el_types::base(find_var_type(def.variables, name));
+      (st is TyIterator) && len(el_types::deps(st)) == 0
+    } else { false },
+    SCall { f } => if f != null {
+      match p.nodes[f!]! {
+        SName { name: cname, member: cmem } => if cmem == "" {
+          vtp = el_types::base(find_var_type(def.variables, cname));
+          match vtp {
+            TyFunction { result } => { return el_types::base(result) is TyIterator; },
+            _ => {}
+          }
+          for cd in b.data.definitions {
+            if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cname}" {
+              rt = el_types::base(cd.returned[0] ?? ir::TyVoid);
+              if (rt is TyIterator) && len(el_types::deps(rt)) == 0 {
+                return true;
+              }
+            }
+          }
+          false
+        } else { false },
+        _ => false
+      }
+    } else { false },
+    SMember { name: mname, call: mcall } => if mcall {
+      for cd2 in b.data.definitions {
+        if cd2.def_type == el::DT_FUNCTION && cd2.name.ends_with("_{mname}") {
+          rt2 = el_types::base(cd2.returned[0] ?? ir::TyVoid);
+          if (rt2 is TyIterator) && len(el_types::deps(rt2)) == 0 {
+            return true;
+          }
+        }
+      }
+      false
+    } else { false },
+    _ => false
+  }
 }
 
 fn find_var_type(f: ir::Function, name: text) -> ir::TypeT {
@@ -494,6 +548,32 @@ fn syn_root_var(p: syntax::Syntax, idx: integer) -> text {
   ""
 }
 
+// The type of a tuple place a name and its projections spell (`t`, `t.0`, `(t.0)`), or null.
+fn syn_tuple_place_type(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> ir::TypeT? {
+  if idx < 0 || idx >= len(p.nodes) {
+    return null;
+  }
+  match p.nodes[idx]! {
+    SName { name, member } => if member == "" { find_var_type(def.variables, name) } else { null },
+    SParen { e: pe } => if pe != null { syn_tuple_place_type(b, p, def, pe!) } else { null },
+    STupleGet { e: te, index: ti } => {
+      if te == null {
+        return null;
+      }
+      up = syn_tuple_place_type(b, p, def, te!);
+      if up == null {
+        return null;
+      }
+      match el_types::base(up!) {
+        TyTuple { elems } => if ti >= 0 && ti < len(elems) { elems[ti]! } else { null },
+        TyReference { n } => if n >= 0 && n < len(b.data.definitions) && ti >= 0 && ti < len(b.data.definitions[n]!.attributes) && len(b.data.definitions[n]!.attributes[ti]!.typedef) > 0 { b.data.definitions[n]!.attributes[ti]!.typedef[0]! } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
 #long "inherited"
 fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx: integer) -> boolean {
   if idx < 0 || idx >= len(p.nodes) {
@@ -536,7 +616,9 @@ fn expr_type_refuses(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx:
       if recv == null { return false; }
       rname = syn_root_var(p, recv!);
       if rname != "" {
-        rtp = el_types::base(find_var_type(def.variables, rname));
+        // The receiver's own type, a nested projection followed down (`t.0.1` reads member 1
+        // of `t.0`, not of `t`).
+        rtp = el_types::base(syn_tuple_place_type(b, p, def, recv!) ?? find_var_type(def.variables, rname));
         if rtp is TyTuple { elems } {
           if index >= 0 && index < len(elems) {
             return type_refuses_copy(b, elems[index]!);
@@ -856,6 +938,18 @@ fn check_bind_slot(
     }
     return;
   }
+  if lname != "" && el_types::base(find_var_type(def.variables, lname)) is TyIterator {
+    match p.nodes[expr_idx]! {
+      SName { name: snm, member: smemb } => if smemb == "" && !lifted {
+        sown = resolve_view_owner(view_owners, snm);
+        if sown != snm {
+          upsert_view_owner(view_owners, lname, sown);
+        }
+      },
+      _ => {}
+    }
+    return;
+  }
   match p.nodes[expr_idx]! {
     SParen { e: pe } => {
       if pe != null {
@@ -1163,7 +1257,22 @@ fn check_reads_of_spent(cx: el::El, idx: integer, moved_vars: vector<VarMove>, s
       if hi != null { check_reads_of_spent(cx, hi!, moved_vars, spent_seen, ""); }
     }
     SIterWrap { e: se } => { if se != null { check_reads_of_spent(cx, se!, moved_vars, spent_seen, ""); } }
-    SVarAttr { arg } => { if arg != null { check_reads_of_spent(cx, arg!, moved_vars, spent_seen, ""); } }
+    SVarAttr { at: va_at, var: va_nm, arg } => {
+      if va_nm != "" && va_nm != skip_lhs_name {
+        for mv in moved_vars {
+          if mv.name == va_nm {
+            rln = el::start_pos_at(cx, va_at).line;
+            key = "{rln}:{mv.moved_line}:{va_nm}";
+            if !spent_seen.contains(key) {
+              spent_seen += [key];
+              el::diag_error_coded(cx, "read-after-move", va_at, "`{va_nm}` is read after its value moved at line {mv.moved_line} — the structure it moved into releases it now");
+            }
+            return;
+          }
+        }
+      }
+      if arg != null { check_reads_of_spent(cx, arg!, moved_vars, spent_seen, ""); }
+    }
     SComprehension { source, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
       if filter != null { check_reads_of_spent(cx, filter!, moved_vars, spent_seen, ""); }
@@ -1214,10 +1323,19 @@ fn walk_fn_lints(
       saved_def_len = len(loop_defined);
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
-      for bn in fbinds {
-        loop_vars += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
+      if !syn_is_owned_generator_source(b, cx.p, def, source) {
+        for bn in fbinds {
+          loop_vars += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
+        }
       }
       add_loop_refills(cx.p, body, loop_defined);
+      // The loop's own names are set again at the head of every pass (the step's assignment,
+      // a refill to `@FR-H-Spent`): one moved in a pass is not read by the next.
+      for fbn in fbinds {
+        if !loop_defined.contains(fbn) {
+          loop_defined += [fbn];
+        }
+      }
       if filter != null {
         walk_fn_lints(cx, b, def, filter!, true, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
@@ -1689,8 +1807,10 @@ fn walk_expr_structures(
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
       inner_lv: vector<VarMove> = [for lv in loop_vars { lv }];
-      for bn in fbinds {
-        inner_lv += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
+      if !syn_is_owned_generator_source(b, cx.p, def, source) {
+        for bn in fbinds {
+          inner_lv += [VarMove { name: bn, moved_line: 0, owner: src_owner }];
+        }
       }
       if filter != null {
         walk_expr_structures(cx, b, def, filter!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
@@ -1795,7 +1915,7 @@ fn superseded_fold_diagnostics(e: el::El, b: ir::Bundle) {
     candidates = ["n_{succ}"];
     if binds::split_key_kind(def.name) == binds::KEY_METHOD {
       rest = binds::split_key_rest(def.name);
-      candidates += ["{def.name[0..len(def.name) - len(rest)]}{succ}"];
+      candidates += ["{def.name[0..size(def.name) - size(rest)]}{succ}"];
     }
     y = -1;
     for c in candidates {
@@ -1901,6 +2021,9 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
     return;
   }
   superseded_fold_diagnostics(e, b);
+  if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
+    post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
+  }
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

@@ -276,7 +276,8 @@ fn display_override_call(x: Cx, overrides: vector<opt_names::RenderOverride>, tp
         TyEnum { n: _, is_ref, dep: _ } => !is_ref,
         _ => false,
       };
-      args += [if visible == 0 && plain_enum { "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)" } else if visible == 0 { "r" } else { "loft_lit(cx, \"\", 0)" }];
+      // `@FR-F-Spec` — a nested value hands the empty spec and width 0.
+      args += [if visible == 0 && plain_enum { "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)" } else if visible == 0 { "r" } else if visible == 1 { "loft_lit(cx, \"\", 0)" } else { "INT64_C(0)" }];
       visible += 1;
     } else {
       work_buf = match a.typedef[0]! {
@@ -309,7 +310,7 @@ fn display_override_proto(x: Cx, overrides: vector<opt_names::RenderOverride>, t
         TyEnum { n: _, is_ref, dep: _ } => !is_ref,
         _ => false,
       };
-      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else { "loft_str" }];
+      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else if visible == 1 { "loft_str" } else { "int64_t" }];
       visible += 1;
     }
   }

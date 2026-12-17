@@ -41,8 +41,10 @@ use el_ex_iter_attr;
 use el_ex_literal;
 use el_loop_walk;
 use el_diag;
+use el_ex_tuple;
+use el_def_package;
 
-fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
+pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
   b = el_types::without_deps(b0);
   if el_types::is_equal(e, a, b) {
@@ -338,7 +340,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       binds += [m!];
     }
   }
-  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: head_len + tail_len, exact: false } }
+  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
 // Is `n` a single-element alternation (`[(A | B)]`): a group of two or more branches, each one
@@ -865,9 +867,9 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   }
   // The arm that wins advances the cursor past the run and its tail.
   if len(cur) > 0 {
-    binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end })];
+    binds += el_ex_match::cursor_advance(e, cur, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end });
   }
-  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: head_len + tail_len, exact: false } }
+  el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
 // A variant pattern at one element of a slice (`[Kw { k }, ..rest]`): its test and its field
@@ -1028,7 +1030,7 @@ pub fn forward_field_type(e: el::El, ft: ir::TypeT) -> ir::TypeT {
 // import cure, else the mismatch naming the pattern as written.
 fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text) -> boolean {
   if member != "" && !el::use_exists(e, name) {
-    if !e.first_pass {
+    if !e.first_pass && !el_def_package::unknown_library(e, name, e.at) {
       el::diag_error(e, e.at, "Unknown library '{name}'");
     }
     return true;
@@ -1054,6 +1056,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   if e.first_pass && pd > 0 && el::def(e, pd).def_type == el::DT_UNKNOWN {
     match e.p.nodes[pn] {
       PWild => { return r; },
+      PNull => { return r; },
       PName { name, member, fields: _ } => {
         if (if member == "" { name } else { member }) != el::def(e, pd).name {
           el::refuse(e, "a struct pattern of another type than the subject");
@@ -1069,6 +1072,9 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
   }
   match e.p.nodes[pn] {
     PWild => {},
+    // `@FR-N-Match`: a nullable record subject's `null` arm asks its store pointer
+    // (`OpRefIsNull`) and names no field.
+    PNull => { r.conds += [el::cl(e, "OpRefIsNull", [x.code])]; },
     PName { name, member, fields } => {
       if !struct_pattern_names(e, pd, name, member) {
         return null;
@@ -1512,11 +1518,17 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
               // (The wrapper is made late on the first pass: the field is admitted there, read raw.)
-              nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
+              opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && struct_ref(e, el_types::base(ft)) >= 0;
+              ptr_ref = match el_types::base(ft) { TyReference { n: prn, dep: prdp } => prdp.contains(el_types::MARKER) && prn >= 0, _ => false };
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, subj);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
-              } else if ft is TyVector || opt_vec || ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
+              } else if ptr_ref {
+                sroot_p = el_ex_match::match_borrow_source(e, vars, subj);
+                inner_p = el_types::with_deps(el_types::base(ft), if sroot_p >= 0 { [sroot_p] } else { [] });
+                ft = if ft is TyOptional { ir::TyOptional { inner: inner_p } } else { inner_p };
+              } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
                 // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                 // root where the subject is read in place (`match_borrow_source`).
                 sroot = el_ex_match::match_borrow_source(e, vars, subj);
@@ -1859,7 +1871,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   // integer?)`) is no conversion: it stands, and the match joins it (`join_tuple_arms`).
   if el_types::base(x.tp) is TyTuple && el_types::base(expected) is TyTuple {
     tj = el_ex_if::join_tuple_arms(e, expected, x.tp);
-    if tj != null && el_types::is_equal(e, tj!, expected) {
+    if tj != null {
       return x;
     }
   }
@@ -2114,6 +2126,9 @@ pub fn condition(e: el::El, c: Ex) -> Ex? {
 // `Parser::parse_while`: the condition (a boolean), then a loop that leaves where the condition
 // does not hold — `if !cond { break }` — and runs the body, a block expecting nothing.
 pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?, at: integer, marked: boolean) -> Ex {
+  // `@FR-N-Guard` — the condition runs again after the body: what the body writes is not proven
+  // here, before the condition is read.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, body ?? cond);
   c0 = el_ex_assign::expression(e, vars, cond);
   _ = start_loop(e, vars);
   cc = condition(e, c0);
@@ -2132,6 +2147,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
   b = el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];

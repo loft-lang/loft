@@ -315,6 +315,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // (`unique_elm_var`: an element of a record type — a template's type variable among them — is
   // typed as that type, so an instance at a scalar drops the element's borrows with it.)
   elm_n = match el_types::base(elm) { TyReference { n } => n, _ => 0 };
+  el_vars::note_viewed_argument_deps(vars, v, x.tp);
   // loft#1840 — `@FR-B-Copy`: the local now holds a COPY of a place, so a `+=` into it that
   // nothing reads is a lost write (`mark_copy_bound`, read by the `lost-write` lint).  Not for
   // the self-assign, which copies nothing.
@@ -324,10 +325,6 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // (A constant's view is read whole as a bare variable is — `is_const_view` makes the verdict
   // `CopyVar`, not a field read: the first pass keeps the view's borrow and mints nothing.)
   field_read = owned_field || (!(el_ir::unspan(x.code) is NdVar) && !calls(e, el_ir::unspan(x.code), "OpConstRef") && !reads_a_capture_whole(e, x.code));
-  if vars.amp_vectors.contains(v) {
-    el::refuse(e, "a whole-vector rebind of a vector local a `&` links (refilled in place)");
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   // A nullable local keeps its type and takes the whole-value replace, whatever the source.  A
   // visible parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a hidden or
   // compiler-made one is a buffer filled in place: refused.
@@ -347,7 +344,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
       TyInteger { spec: _ } => if bnm == "" { -1 } else if el_schema::schema_type(e, bnm) >= 0 { el_schema::schema_type(e, bnm) } else { el_schema::content_type(e, elm) },
       _ => if bnm == "" { -1 } else { el_schema::schema_type(e, bnm) }
     };
-    if bnm != "" && brec >= 0 && el::def_nr(e, "main_vector<{bnm}>") >= 0 {
+    if bnm != "" && brec >= 0 && el_schema::wrapper_def_of(e, elm, bnm) >= 0 {
       el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
       return ex(ir::NdInsert { items: [
         el::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
@@ -385,9 +382,20 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
+  // A vector local a `&` links that already owns its store (`v = a; g = &v; … v = b`) keeps it:
+  // the store is cleared and refilled in place, so the link goes on naming the vector `v` holds
+  // (`lower_vec_copy_bind`'s reassignment arm, where `vec_copy_needs_db` answers no).
+  kept: vector<integer> = [];
+  if vars.amp_vectors.contains(v) && !in_arm {
+    for kd in el_types::deps(el_vars::tp(vars, v)) {
+      if kd >= 0 && kd < len(vars.vars) && starts_with(el_vars::label(vars, kd), "__vdb_") && !el_types::deps(x.tp).contains(kd) {
+        kept += [kd];
+      }
+    }
+  }
   // The bind's read gives the local the source's borrow, which the copy then strips: the local
   // arrives owning nothing, so it is always given a store of its own.
-  el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+  el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), kept));
   nm = el_types::elem_name(e, elm);
   if nm == "" && el_ex_base::has_nullable_vec_elem(elm) {
     nm = el_ex_base::registration_name(e, elm);
@@ -401,11 +409,28 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
       _ => if nm == "" { -1 } else { el_schema::schema_type(e, nm) }
     }
   };
-  if nm == "" || el::def_nr(e, "main_vector<{nm}>") < 0 || rec < 0 {
+  if nm == "" || el_schema::wrapper_def_of(e, elm, nm) < 0 || rec < 0 {
     el::refuse(e, "a whole-vector copy bind of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  cel_tp = if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
+  if len(kept) > 0 {
+    kop = if opt_dest || opt_src { "OpReplaceVector" } else { "OpAppendVector" };
+    kstage: vector<ir::Node> = [];
+    ksrc = x.code;
+    // (A source that reads the local itself is copied aside before the clear.)
+    if el_ir::reads_var(x.code, v) {
+      krows = vector_rows(e, elm, 0, true);
+      if krows == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      ktmp = el_vars::create_unique(vars, "_vcopy_rhs", ir::TyVector { inner: elm, dep: [] });
+      el_vars::set_defined(vars, ktmp);
+      kstage = el_ex_literal::literal_store(e, vars, ktmp, krows!) + [el::cl(e, kop, [ir::NdVar { n: ktmp }, x.code, ir::NdInt { n: rec }])];
+      ksrc = ir::NdVar { n: ktmp };
+    }
+    return ex(ir::NdInsert { items: kstage + [el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, kop, [ir::NdVar { n: v }, ksrc, ir::NdInt { n: rec }])] }, ir::TyVoid);
+  }
+  cel_tp =if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
   cel = el_vars::create_unique(vars, "elm", cel_tp);
   ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_dest || opt_src);
   if ops == null {
@@ -425,13 +450,22 @@ pub fn vec_copy_ops(e: el::El, vars: el_vars::Vars, v: integer, src: ir::Node, e
     return null;
   }
   r = rows!;
+  copy_op = if replace { "OpReplaceVector" } else { "OpAppendVector" };
+  pre: vector<ir::Node> = [];
+  src_val = src;
+  if el_ir::reads_var(src, v) {
+    tmp = el_vars::create_unique(vars, "_vcopy_rhs", ir::TyVector { inner: elm, dep: [] });
+    el_vars::set_defined(vars, tmp);
+    pre = el_ex_literal::literal_store(e, vars, tmp, r) + [el::cl(e, copy_op, [ir::NdVar { n: tmp }, src, ir::NdInt { n: rec }])];
+    src_val = ir::NdVar { n: tmp };
+  }
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   el_vars::depend(vars, v, db);
-  [
+  pre + [
     el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
     el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
     el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
-    el::cl(e, if replace { "OpReplaceVector" } else { "OpAppendVector" }, [ir::NdVar { n: v }, src, ir::NdInt { n: rec }])
+    el::cl(e, copy_op, [ir::NdVar { n: v }, src_val, ir::NdInt { n: rec }])
   ]
 }
 
@@ -497,32 +531,23 @@ pub fn jo_arm_copy(e: el::El, vars: el_vars::Vars, b: Ex) -> Ex? {
 pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: integer = -1) -> integer {
   // `vec_arm_copies`: a value block or an insert is its last operator; a block that yields
   // nothing (a diverging arm) or nothing at all cannot be written out as a bind.
-  c = el_ir::unspan(code);
-  #ends "each round steps into the last operator of a block or insert: the IR is a finite tree, so another node breaks"
-  while true {
-    next: ir::Node? = null;
-    match c {
-      NdBlock { block } => {
-        bl = block[0];
-        if len(bl.operators) == 0 || el_types::base(bl.result[0]) is TyVoid || el_types::base(bl.result[0]) is TyNull {
-          return -1;
-        }
-        next = el_ir::unspan(bl.operators[-1]!);
-      },
-      NdInsert { items } => {
-        if len(items) == 0 {
-          return -1;
-        }
-        next = el_ir::unspan(items[-1]!);
-      },
-      _ => {}
-    }
-    if next == null {
-      break;
-    }
-    c = next!;
-  }
-  match c {
+  match code {
+    NdSpan { inner } => sinkable_arms(e, vars, inner, target: target),
+    NdBlock { block } => {
+      if block[0].name == "tvfield" {
+        return if copies_whole_vector(e, vars, code) { 1 } else { 0 };
+      }
+      if len(block[0].operators) == 0 || el_types::base(block[0].result[0]) is TyVoid || el_types::base(block[0].result[0]) is TyNull {
+        return -1;
+      }
+      sinkable_arms(e, vars, block[0].operators[-1]!, target: target)
+    },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return -1;
+      }
+      sinkable_arms(e, vars, items[-1]!, target: target)
+    },
     NdIf { cond: _, t, f } => {
       a = sinkable_arms(e, vars, t, target: target);
       b = sinkable_arms(e, vars, f, target: target);
@@ -533,8 +558,13 @@ pub fn sinkable_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, target: int
     // keeps the value it has; a whole local or a vector field read off an owned record copies
     // (`classify_vec_bind`).
     NdVar { n } => if n == target || el_vars::is_compiler_generated(vars, n) { 0 } else { 1 },
-    _ => if copies_whole_vector(e, vars, c) { 1 } else { 0 }
+    _ => if copies_whole_vector(e, vars, code) { 1 } else { 0 }
   }
+}
+
+fn vec_copy_bind_code(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node {
+  cb = vec_copy_bind(e, vars, v, x, in_arm: true);
+  el_ir::clone_node(cb.code)
 }
 
 // The "ncc" block of a `??` over a field, its arms bound to `v`: the held view copied where
@@ -564,12 +594,16 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
             if !vars.sunk_vectors.contains(v) {
               vars.sunk_vectors += [v];
             }
-            bl.operators[1] = ir::NdIf { cond: cond, t: el_ir::v_set(v, t), f: sink_arm(e, vars, v, f, x.tp) };
+            c0 = el_ir::clone_node(bl.operators[0]!);
+            cc = el_ir::clone_node(cond);
+            ct = el_ir::clone_node(t);
+            cf = el_ir::clone_node(f);
+            ctp = el_ir::clone_type(x.tp);
+            c1 = ir::NdIf { cond: cc, t: el_ir::v_set(v, ct), f: sink_arm(e, vars, v, cf, ctp) };
+            return ir::NdBlock { block: [ir::Block { name: bl.name, operators: [c0, c1], result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
           },
           _ => { return null; }
         }
-        bl.result = [ir::TyVoid];
-        return ir::NdBlock { block: [bl] };
       }
       if held < 0 {
         return null;
@@ -579,12 +613,18 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
           if !vars.sunk_vectors.contains(v) {
             vars.sunk_vectors += [v];
           }
-          bl.operators[1] = ir::NdIf { cond: cond, t: vec_copy_bind(e, vars, v, ex(t, el_types::base(el_vars::tp(vars, held))), in_arm: true).code, f: sink_arm(e, vars, v, f, x.tp) };
+          c0 = el_ir::clone_node(bl.operators[0]!);
+          cc = el_ir::clone_node(cond);
+          ct = el_ir::clone_node(t);
+          cf = el_ir::clone_node(f);
+          ctp = el_ir::clone_type(x.tp);
+          t_sunk = vec_copy_bind_code(e, vars, v, ex(ct, el_types::base(el_vars::tp(vars, held))));
+          f_sunk = sink_arm(e, vars, v, cf, ctp);
+          c1 = ir::NdIf { cond: cc, t: t_sunk, f: f_sunk };
+          return ir::NdBlock { block: [ir::Block { name: bl.name, operators: [c0, c1], result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] };
         },
         _ => { return null; }
       }
-      bl.result = [ir::TyVoid];
-      ir::NdBlock { block: [bl] }
     },
     _ => null
   }
@@ -605,7 +645,7 @@ pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
   if !vars.sunk_vectors.contains(v) {
     vars.sunk_vectors += [v];
   }
-  sunk = sink_arm(e, vars, v, x.code, x.tp);
+  sunk = sink_arm(e, vars, v, el_ir::clone_node(x.code), el_ir::clone_type(x.tp));
   if !e.first_pass {
     owners: vector<integer> = [];
     arm_bind_stores(e, vars, sunk, v, owners);
@@ -677,40 +717,68 @@ fn arm_bind_stores(e: el::El, vars: el_vars::Vars, node: ir::Node, var_nr: integ
 }
 
 pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::TypeT) -> ir::Node {
+  if match n { NdBlock { block: tvb } => tvb[0].name == "tvfield", _ => false } {
+    cn = el_ir::clone_node(n);
+    ct = el_ir::clone_type(el_types::base(t));
+    if copies_whole_vector(e, vars, cn) {
+      return vec_copy_bind_code(e, vars, v, ex(cn, ct));
+    }
+    return el_ir::v_set(v, cn);
+  }
   match n {
     // The bind is written inside the span, where the tail stood.
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: sink_arm(e, vars, v, inner, t) },
-    NdIf { cond, t: a, f } => ir::NdIf { cond: cond, t: sink_arm(e, vars, v, a, t), f: sink_arm(e, vars, v, f, t) },
+    NdSpan { pos, inner } => {
+      si = sink_arm(e, vars, v, inner, t);
+      ir::NdSpan { pos: ir::Position { file: pos.file, line: pos.line, pos: pos.pos }, inner: si }
+    },
+    NdIf { cond, t: a, f } => {
+      cc = el_ir::clone_node(cond);
+      st = sink_arm(e, vars, v, a, t);
+      sf = sink_arm(e, vars, v, f, t);
+      ir::NdIf { cond: cc, t: st, f: sf }
+    },
     // A block yielding its own buffer (a literal's `_vec_N`) is the arm's value as it stands,
     // bound whole; any other block binds its last operator and stops yielding a value.
     NdBlock { block } => {
-      bl = block[0];
-      own = match el_ir::unspan(bl.operators[-1] ?? ir::NdNull) { NdVar { n: x } => el_vars::is_compiler_generated(vars, x), _ => false };
-      if own || len(bl.operators) == 0 {
-        return el_ir::v_set(v, n);
+      if len(block[0].operators) == 0 || match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n: x } => el_vars::is_compiler_generated(vars, x), _ => false } {
+        cn = el_ir::clone_node(n);
+        return el_ir::v_set(v, cn);
       }
-      bl.operators[len(bl.operators) - 1] = sink_arm(e, vars, v, bl.operators[-1]!, t);
-      bl.result = [ir::TyVoid];
-      ir::NdBlock { block: [bl] }
+      bl = block[0];
+      k = len(bl.operators);
+      lead: vector<ir::Node> = [for i in 0..k - 1 { el_ir::clone_node(bl.operators[i]!) }];
+      tail_sunk = sink_arm(e, vars, v, bl.operators[k - 1]!, t);
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: lead + [tail_sunk], result: [ir::TyVoid], scope: bl.scope, var_size: bl.var_size }] }
     },
     NdInsert { items } => {
       if len(items) == 0 {
-        return n;
+        return ir::NdInsert { items: [] };
       }
-      items[len(items) - 1] = sink_arm(e, vars, v, items[-1]!, t);
-      ir::NdInsert { items: items }
+      k = len(items);
+      lead: vector<ir::Node> = [for i in 0..k - 1 { el_ir::clone_node(items[i]!) }];
+      tail_sunk = sink_arm(e, vars, v, items[k - 1]!, t);
+      ir::NdInsert { items: lead + [tail_sunk] }
     },
     NdVar { n: src } => {
       if src == v {
         return ir::NdInsert { items: [] };
       }
+      cn = ir::NdVar { n: src };
       if el_vars::is_compiler_generated(vars, src) {
-        return el_ir::v_set(v, n);
+        return el_ir::v_set(v, cn);
       }
       // The arm a `??` takes where its subject is present copies it as present.
-      vec_copy_bind(e, vars, v, ex(n, el_types::base(el_vars::tp(vars, src))), in_arm: true).code
+      ct = el_ir::clone_type(el_types::base(el_vars::tp(vars, src)));
+      vec_copy_bind_code(e, vars, v, ex(cn, ct))
     },
-    _ => if copies_whole_vector(e, vars, n) { vec_copy_bind(e, vars, v, ex(n, el_types::base(t)), in_arm: true).code } else { el_ir::v_set(v, n) }
+    _ => {
+      cn = el_ir::clone_node(n);
+      ct = el_ir::clone_type(el_types::base(t));
+      if copies_whole_vector(e, vars, cn) {
+        return vec_copy_bind_code(e, vars, v, ex(cn, ct));
+      }
+      el_ir::v_set(v, cn)
+    }
   }
 }
 

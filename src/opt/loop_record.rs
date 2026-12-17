@@ -650,7 +650,7 @@ impl<'a> Lit<'a> {
             return;
         }
         let native = (op as usize) >= self.data.definitions.len()
-            || matches!(self.data.def(op).code(), Value::Null)
+            || self.data.is_native_callee(op)
             || !self.data.def(op).rust().is_empty();
         let deps = if native {
             Vec::new()

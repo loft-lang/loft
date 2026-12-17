@@ -23,6 +23,7 @@ use scope_capture_adoption;
 use scope_handles;
 use scope_scan_set;
 use scope_witness;
+use scope_alias_partition;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out

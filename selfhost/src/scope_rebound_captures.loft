@@ -304,7 +304,7 @@ fn rebound_walk(root_code: ir::Node, n: ir::Node, f: ir::Function, ops: scope_sc
         if w != null && off != null && x != null && scope_fn::fn_label(f, w!).starts_with("___clos_") {
           xname = scope_fn::fn_label(f, x!);
           if xname.starts_with("__own_") {
-            cap = xname[6..len(xname)];
+            cap = xname[6..size(xname)];
             for c in rebound {
               if scope_fn::name(f, c) == cap {
                 put_owner(rb.owners, w!, c, off!);

@@ -15,6 +15,8 @@
 
 use ir;
 use el;
+use crt;
+use state;
 
 // The function name of operator `op`: `OpAddInt` -> `add_int`; `OpReturn` -> `op_return`.
 pub fn operator_name(op: text) -> text {
@@ -184,8 +186,9 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
   out = "\npub fn {fn_name(def.name)}(s: state::State) {{\n";
   for a in def.attributes {
     if !a.name.starts_with("_") && !a.mutable {
-      // An operand its template does not name is read unbound.
-      named = if body.contains(a.name) { "{a.name} = " } else { "" };
+      // An operand its template does not name is read and dropped (`_ =`: a dropped result is
+      // warned).
+      named = if body.contains(a.name) { "{a.name} = " } else { "_ = " };
       out += "  {named}s.code_{width(a.typedef[0] ?? ir::TyVoid)}();\n";
     }
   }
@@ -195,8 +198,8 @@ fn operator_fn(def: ir::Definition, body: text) -> text {
     if !a.name.starts_with("_") && a.mutable {
       w = width(a.typedef[0] ?? ir::TyVoid);
       // A boolean is tri-state on the stack (0, 1, 255 for null): read as its byte (`@PLN17`).
-      // An argument its template does not name is popped unbound (`let _ = @r` in `#rust`).
-      bind = if body.contains(a.name) { "{a.name} = " } else { "" };
+      // An argument its template does not name is popped and dropped (`let _ = @r` in `#rust`).
+      bind = if body.contains(a.name) { "{a.name} = " } else { "_ = " };
       out += "  {bind}s.get_stack_{if w == "bool" { "u8" } else { w }}();\n";
     }
     k -= 1;

@@ -1335,6 +1335,8 @@ impl Parser {
             if source == u16::MAX && self.own_lib.as_deref() == Some(first_ident) {
                 source = self.data.source;
             }
+            let at = *self.lexer.pos();
+            self.note_qualifier(first_ident, source, &at);
             if source != u16::MAX {
                 if !self.first_pass
                     && source != self.data.source
@@ -1369,7 +1371,7 @@ impl Parser {
                     return None;
                 }
             } else if !self.first_pass && via_enum.is_some() {
-                diagnostic!(self.lexer, Level::Error, "Unknown library '{first_ident}'");
+                self.unknown_library(first_ident);
                 let _ = self.scan_forward_capture_names(true);
                 return None;
             } else if !self.first_pass && e_nr != u32::MAX {

@@ -850,8 +850,13 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
         .chain(vr.params.keys())
         .copied()
         .filter(|&d| {
+            // @PLN249 B10 — in a per-file build every function another file can call keeps
+            // its record for those callers, a `#package` sibling's included: their units are
+            // written apart from this one.
             let def = data.def(d);
-            def.pub_visible && def.native.is_empty() && def.def_type == DefType::Function
+            (def.pub_visible || (data.per_file && data.callable_elsewhere(d)))
+                && def.native.is_empty()
+                && def.def_type == DefType::Function
         })
         .collect();
     public.sort_unstable();

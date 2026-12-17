@@ -15,6 +15,17 @@ use super::{Parser, Value};
 #[derive(Clone, Copy)]
 pub(crate) struct FactMark([usize; 6]);
 
+/// The fact stacks of one function, held aside while a lambda's body is parsed.
+#[derive(Clone)]
+pub(crate) struct Facts {
+    present: Vec<u16>,
+    projections: Vec<Value>,
+    divisors: Vec<u16>,
+    signs: Vec<(u16, super::Sign)>,
+    variants: Vec<(Value, Vec<i32>)>,
+    indices: Vec<(u16, crate::variables::VecKey)>,
+}
+
 impl Parser {
     /// Are these the same projection, ignoring SOURCE POSITIONS?
     ///
@@ -299,6 +310,7 @@ impl Parser {
             crate::parser::operators::collect_guard_pairs_negated(test, &self.data, &caps)
         };
         self.index_bounded.extend(pairs);
+        self.end_proofs_written_in(test);
         mark
     }
 
@@ -351,6 +363,69 @@ impl Parser {
         ])
     }
 
+    /// Every fact stack, emptied, for a body parsed inside another (a lambda): the names it
+    /// proves are the enclosing function's, numbered apart from the body's own.
+    /// [`Self::restore_facts`] puts them back.
+    pub(crate) fn take_facts(&mut self) -> Facts {
+        Facts {
+            present: std::mem::take(&mut self.narrowed_non_null),
+            projections: std::mem::take(&mut self.narrowed_non_null_exprs),
+            divisors: std::mem::take(&mut self.divisor_nonzero),
+            signs: std::mem::take(&mut self.math_sign_proven),
+            variants: std::mem::take(&mut self.variant_proven),
+            indices: std::mem::take(&mut self.index_bounded),
+        }
+    }
+
+    /// The enclosing function's facts, back after the body [`Self::take_facts`] emptied them for.
+    pub(crate) fn restore_facts(&mut self, f: Facts) {
+        self.narrowed_non_null = f.present;
+        self.narrowed_non_null_exprs = f.projections;
+        self.divisor_nonzero = f.divisors;
+        self.math_sign_proven = f.signs;
+        self.variant_proven = f.variants;
+        self.index_bounded = f.indices;
+    }
+
+    /// A copy of every fact stack, for code that runs before what was parsed since: an update's
+    /// `..base` ([`Self::parse_as_at`]), and a literal parsed again after a revert.
+    pub(crate) fn facts_snapshot(&self) -> Facts {
+        Facts {
+            present: self.narrowed_non_null.clone(),
+            projections: self.narrowed_non_null_exprs.clone(),
+            divisors: self.divisor_nonzero.clone(),
+            signs: self.math_sign_proven.clone(),
+            variants: self.variant_proven.clone(),
+            indices: self.index_bounded.clone(),
+        }
+    }
+
+    /// `@FR-N-Guard` × `(E-Record)` — parse code that RUNS where `at` was taken, though it is
+    /// written later: an update's `..base` is reduced before its field values.  It reads the
+    /// facts as they stood there, and the writes it makes end the live proofs after it.  The
+    /// field values were parsed before it, so pass 1 records those writes under `key`, the
+    /// literal, for pass 2 to apply where the literal opens ([`Self::apply_writes_ahead`]).
+    pub(crate) fn parse_as_at<R>(
+        &mut self,
+        at: &Facts,
+        key: (u32, u32, u32),
+        parse: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let live = self.take_facts();
+        self.restore_facts(at.clone());
+        let outer_log = self.proof_write_log.replace(Vec::new());
+        let r = parse(self);
+        let written = std::mem::replace(&mut self.proof_write_log, outer_log).unwrap_or_default();
+        self.restore_facts(live);
+        if self.first_pass {
+            self.writes_ahead.insert(key, written.clone());
+        }
+        for v in written {
+            self.end_proofs_of(v);
+        }
+        r
+    }
+
     /// Take back every fact assumed since `mark`.
     pub(crate) fn forget_facts(&mut self, mark: FactMark) {
         let FactMark([present, projections, divisors, signs, variants, indices]) = mark;
@@ -360,6 +435,129 @@ impl Parser {
         self.math_sign_proven.truncate(signs);
         self.variant_proven.truncate(variants);
         self.index_bounded.truncate(indices);
+    }
+
+    /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
+    /// a sign, a variant, an index in bounds of `v` or with `v` as the index.  The writes are
+    /// an assignment, a hand-off to a `&` parameter (the callee may store anything there) and
+    /// a test that writes its own subject ([`Self::end_proofs_written_in`]).
+    ///
+    /// A proof is put out IN PLACE, never removed: a branch's end cuts the stacks back by
+    /// LENGTH ([`Self::forget_facts`]), so a removal below a branch's mark would let a proof
+    /// made inside the branch outlive it.
+    ///
+    /// Pass 1 also records the write against every loop open in this function, which pass 2
+    /// reads at the loop's head ([`Self::loop_writes_begin`]).
+    pub(crate) fn end_proofs_of(&mut self, v: u16) {
+        const GONE: u16 = u16::MAX;
+        for x in &mut self.narrowed_non_null {
+            if *x == v {
+                *x = GONE;
+            }
+        }
+        for x in &mut self.divisor_nonzero {
+            if *x == v {
+                *x = GONE;
+            }
+        }
+        for (slot, _) in &mut self.math_sign_proven {
+            if *slot == v {
+                *slot = GONE;
+            }
+        }
+        for (subj, _) in &mut self.variant_proven {
+            if super::expressions::ir_mentions_var(subj, v) {
+                *subj = Value::Null;
+            }
+        }
+        for (iv, vk) in &mut self.index_bounded {
+            let base = match vk {
+                crate::variables::VecKey::Var(b)
+                | crate::variables::VecKey::Field(b, ..)
+                | crate::variables::VecKey::OpenField(b, ..) => *b,
+            };
+            if *iv == v || base == v {
+                *iv = GONE;
+            }
+        }
+        if let Some(log) = &mut self.proof_write_log {
+            log.push(v);
+        }
+        if self.first_pass {
+            let ctx = self.context;
+            for ((c, ..), written) in &mut self.loop_writes_open {
+                if *c == ctx && !written.contains(&v) {
+                    written.push(v);
+                }
+            }
+        }
+    }
+
+    /// `@FR-N-Guard` — a test that writes a name it tests (`v != null && clear(&v)`) proves
+    /// nothing about it on either side: the write ran after the test.  Called once the test's
+    /// facts are assumed; a write is a `Set` or a hand-off to a `&` parameter, which convert
+    /// lowers to `OpCreateStack(v)` (or passes a `&` parameter on as it is).
+    pub(crate) fn end_proofs_written_in(&mut self, test: &Value) {
+        let mut written = Vec::new();
+        test.any_node(&mut |n| {
+            match n {
+                Value::Set(v, _) => written.push(*v),
+                Value::Call(d, args) => {
+                    let def = self.data.def(*d);
+                    let create = def.name() == "OpCreateStack";
+                    for (k, a) in args.iter().enumerate() {
+                        let handed = create
+                            || def.attributes().get(k).is_some_and(|at| {
+                                matches!(at.typedef.base(), crate::data::Type::RefVar(_))
+                            });
+                        if handed && let Value::Var(v) = a.unspan() {
+                            written.push(*v);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            false
+        });
+        for v in written {
+            self.end_proofs_of(v);
+        }
+    }
+
+    /// `@FR-N-Guard` — a loop body runs again after its end, so a write anywhere in it comes
+    /// before the next turn's reads: a proof made before the loop ends at its head for every
+    /// name the body writes.  Pass 1 records the names, keyed by the loop's keyword; pass 2
+    /// ends their proofs here, before a `while` condition and before a `for` body.  A proof the
+    /// loop's own condition makes is assumed after this, so `while cur != null { … cur =
+    /// cur.next }` still reads `cur` present before the advance.
+    pub(crate) fn loop_writes_begin(&mut self, at: &crate::lexer::Position) -> (u32, u32, u32) {
+        let key = (self.context, at.line, at.pos);
+        if self.first_pass {
+            self.loop_writes_open.push((key, Vec::new()));
+        } else {
+            self.apply_writes_ahead(key);
+        }
+        key
+    }
+
+    /// Pass 2 — end the proofs of what the construct at `key` writes later in the text but
+    /// runs earlier (`writes_ahead`, recorded on pass 1).
+    pub(crate) fn apply_writes_ahead(&mut self, key: (u32, u32, u32)) {
+        if let Some(written) = self.writes_ahead.get(&key).cloned() {
+            for v in written {
+                self.end_proofs_of(v);
+            }
+        }
+    }
+
+    /// The end of the loop [`Self::loop_writes_begin`] opened: pass 1 keeps what its body wrote.
+    pub(crate) fn loop_writes_end(&mut self, key: (u32, u32, u32)) {
+        if self.first_pass
+            && self.loop_writes_open.last().is_some_and(|(k, _)| *k == key)
+            && let Some((k, written)) = self.loop_writes_open.pop()
+        {
+            self.writes_ahead.insert(k, written);
+        }
     }
 
     /// The variable a HEAP null test names, when `test` is one.

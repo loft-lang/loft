@@ -8,4 +8,4 @@ fn gen(n: integer) -> iterator<integer> {
   r = R { v: 0 };
   for _i in 0..n { r.v += 1; yield r.v; }
 }
-fn main() { a = gen(3); println("{next(a) ?? -1},{next(a) ?? -1}"); }
+fn main() { a = gen(3); println("{a#next ?? -1},{a#next ?? -1}"); }

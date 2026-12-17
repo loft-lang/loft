@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a placed template's instance is refused once (suite: a-generic-format-hole-…)
+// Guards `@FR-G-Mono`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  // @EXPECT_ERROR: Zero-padding has no effect on text
+  a = zp("ab");
+  // @EXPECT_ERROR: Zero-padding has no effect on boolean
+  b = zp(true);
+  // @EXPECT_ERROR: a precision has no effect on integer
+  c = fl(5);
+  // @EXPECT_ERROR: `x` has no effect on float
+  e = hx(2.5);
+}

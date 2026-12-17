@@ -1283,7 +1283,7 @@ impl Parser {
         // parsed yet when the call instantiates, so the monomorph above was built from the
         // PASS-1 body.  Record it and re-derive once the whole file is through.
         if !self.first_pass {
-            if self.pass2_bodies.contains(&g_nr) {
+            if self.pass2_bodies.contains(&g_nr) || self.data.final_templates.contains(&g_nr) {
                 self.pass2_bodies.insert(d_nr);
             } else {
                 self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
@@ -1848,33 +1848,53 @@ impl Parser {
                 .find(|(h, _)| *h as i32 == *holder)
                 .map_or(Type::Unknown(0), |(_, t)| t.clone());
             let (append, append_value) = (*append, *append_value as u16);
-            let (mut spec, token) = (spec.clone(), token.clone());
-            let mut eff_radix = *radix;
-            // `@PLN99` × `@FR-G-Mono` — when the concrete struct defines its own `operator
-            // to_text(self, spec: text)`, a single-letter spec like `:j` that the template parsed
-            // into `state.radix` belongs in `state.spec`, matching concrete `"{c:j}"`.
-            // `@C177`, `@FR-F-Mode` — except the JSON radix: `:j` is the DATA form, which never
-            // reaches the override, in an instance as in concrete code.
-            if spec.is_empty()
-                && eff_radix != 10
-                && eff_radix >= 0
-                && let Type::Reference(fd, _) = concrete.base()
-                && self.data.def_type(*fd) == DefType::Struct
-            {
-                let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
-                if m != u32::MAX && self.data.def(m).operator_form() {
-                    spec = Self::radix_letter(eff_radix).to_string();
+            let mut spec = spec.clone();
+            let mut token = token.clone();
+            let (mut eff_radix, mut dir) = (*radix, *dir);
+            let (mut plus, mut note, mut float) = (*plus, *note, *float);
+            let mut width = args[2].clone();
+            // `@FR-G-Mono` × `@FR-F-Spec` — the hole kept its spec as written; when the concrete
+            // type owns its spec, the instance reads it as the hand-written twin does: the
+            // field-shaping front pads, the rest reaches the type's `operator to_text`.  The
+            // template's built-in reading stands for every other type.  `@C177`, `@FR-F-Mode` —
+            // except the DATA form, `:j`, which never reaches the override.
+            if !spec.is_empty() && self.type_owns_spec(&concrete) {
+                let shape = Self::field_shape(&spec);
+                if Self::spec_is_data(&shape.rest) {
+                    spec.clear();
+                } else {
+                    let mut rest = shape.rest;
+                    if shape.width > 0 {
+                        width = Value::Int(shape.width);
+                    } else if matches!(width.unspan(), Value::Var(_))
+                        && let Some((_, after)) = Self::leading_name(&rest)
+                    {
+                        // The template read the name as the width (`{x:cols}`).
+                        rest = after.to_string();
+                    } else {
+                        width = Value::Int(0);
+                    }
+                    if let Some(fill) = shape.fill {
+                        token = fill.to_string();
+                    } else {
+                        token = " ".to_string();
+                    }
+                    dir = shape.dir.unwrap_or(2);
+                    spec = rest;
                     eff_radix = 10;
+                    (plus, note, float) = (false, false, false);
                 }
+            } else {
+                spec.clear();
             }
             let state = OutputState {
                 radix: eff_radix,
-                width: args[2].clone(),
+                width,
                 token: &token,
-                plus: *plus,
-                note: *note,
-                dir: *dir,
-                float: *float,
+                plus,
+                note,
+                dir,
+                float,
                 spec: &spec,
             };
             let format = args[1].clone();

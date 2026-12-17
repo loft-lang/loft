@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_LITERALS.md: `character == text` is a compile error.  HOLDS.
+fn main() { t = "hi"; c = t[0]; if c == "h" { println("same"); } else { println("differ"); } }
+// EXPECT: error: No matching operator '==' on 'character' and 'text'

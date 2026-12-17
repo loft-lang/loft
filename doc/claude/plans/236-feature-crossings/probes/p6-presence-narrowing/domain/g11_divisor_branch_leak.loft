@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a write inside a branch does not let the branch's divisor proof outlive it.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { a = 5; d = 0; if a == 0 { return; } if d != 0 { a = 0; } println("{f(100 / d)}"); }

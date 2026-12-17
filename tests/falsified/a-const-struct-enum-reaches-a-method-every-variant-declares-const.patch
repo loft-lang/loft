@@ -1,0 +1,13 @@
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index f97d745250..1abd53805f 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -529,7 +529,7 @@ impl Parser {
+                 enum_tp
+             },
+             default: Value::Null,
+-            constant: all_const(&self.data, None),
++            constant: all_const(&self.data, None) && false,
+             // Synthesized receiver — no `&` / `const` token in any source file to point at.
+             ref_pos: (0, 0),
+             const_pos: (0, 0),

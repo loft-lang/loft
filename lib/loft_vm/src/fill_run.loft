@@ -7,6 +7,7 @@
 // returns to the position past the code it was given.
 
 use ir;
+use show;
 use state;
 use fill;
 use crt;
@@ -116,6 +117,9 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   if s.native == state::PAR_BLOCK {
     s.native = -1;
     par_block(img, s);
+  } else if s.native == state::DISPLAY_OVERRIDE {
+    s.native = -1;
+    run_display_overrides(img, s);
   } else if s.native == state::PAR_RETURNED {
     // A `par` worker returned: its answer taken, then the job's next worker entered at the
     // same depth, or after the last the job's result left for the caller.
@@ -290,7 +294,195 @@ pub struct DefEntryFrame {
   pub vec_bufs: vector<integer>,
 }
 
+fn override_def_for(b: ir::Bundle, type_nr: integer) -> integer {
+  defs = b.data.definitions;
+  if type_nr < 0 || type_nr >= len(defs) {
+    return -1;
+  }
+  d0 = defs[type_nr]!;
+  owner = if d0.def_type == 4 && d0.parent != type_nr && d0.parent >= 0 && d0.parent < len(defs) { d0.parent } else { type_nr };
+  def = defs[owner]!;
+  if def.name == "" || (def.def_type != 3 && def.def_type != 5) {
+    return -1;
+  }
+  mangled = "t_{def.name.size()}{def.name}_#to_text";
+  found = -1;
+  for x in defs {
+    if x.name == mangled && found < 0 && ir::kept_hook(b.data, x#index, owner, -1) >= 0 {
+      found = x#index;
+    }
+  }
+  if found < 0 {
+    for x2 in defs {
+      if x2.name == mangled && x2.source == def.source && ir::kept_hook(b.data, x2#index, owner, -1) >= 0 {
+        found = x2#index;
+        break;
+      }
+    }
+  }
+  if found >= 0 && defs[found]!.operator_form {
+    return found;
+  }
+  -1
+}
+
+// `@C177` — register every type's `operator to_text` display override on `s`.
+pub fn install_overrides(b: ir::Bundle, s: state::State) {
+  s.ov_tps = [];
+  s.ov_fns = [];
+  s.ov_plans = [];
+  for d in b.data.definitions {
+    kt = d.known_type;
+    if kt < 0 || kt == 65535 || s.ov_tps.contains(kt) {
+      continue;
+    }
+    o = override_def_for(b, d#index);
+    if o < 0 {
+      continue;
+    }
+    odef = b.data.definitions[o]!;
+    plan = 0;
+    shift = 1;
+    vis = 0;
+    ok = true;
+    for a in odef.attributes {
+      atp = a.typedef[0] ?? ir::TyVoid;
+      if !a.hidden {
+        plain_enum = match binds::base(atp) { TyEnum { is_ref: er } => !er, _ => false };
+        // `@FR-F-Spec` — a nested value has no hole of its own: the empty spec (3) and, for a
+        // `to_text(self, spec, width)`, width 0 (5).
+        code = if vis == 0 && plain_enum { 2 } else if vis == 0 { 1 } else if vis == 1 { 3 } else { 5 };
+        plan += code * shift;
+        shift *= 8;
+        vis += 1;
+      } else {
+        wbuf = match atp { TyRefVar { inner: wi } => wi is TyText, _ => false };
+        if wbuf {
+          plan += 4 * shift;
+          shift *= 8;
+        } else {
+          ok = false;
+        }
+      }
+    }
+    if ok && vis >= 1 {
+      s.ov_tps += [kt];
+      s.ov_fns += [o];
+      s.ov_plans += [plan];
+    }
+  }
+}
+
+fn run_display_overrides(img: ir::RunImage, s: state::State) {
+  piece = s.ov_piece;
+  hits = s.ov_hits;
+  tkind = s.ov_target_kind;
+  toff = s.ov_target_off;
+  s.ov_piece = "";
+  s.ov_hits = [];
+  s.ov_target_kind = 0;
+  s.ov_target_off = 0;
+  saved_sp = s.stack_pos;
+  saved_ip = s.code_pos;
+  end_pc = len(img.code);
+  texts: vector<text> = [];
+  nhits = len(hits) / 4;
+  for k in 0..nhits {
+    if s.stopped {
+      break;
+    }
+    hs = hits[4 * k] ?? state::NULL_STORE;
+    hr = hits[4 * k + 1] ?? 0;
+    hp = hits[4 * k + 2] ?? 0;
+    htp = hits[4 * k + 3] ?? -1;
+    oi = -1;
+    for ot in s.ov_tps {
+      if ot == htp && oi < 0 {
+        oi = ot#index;
+      }
+    }
+    if oi < 0 {
+      texts += [""];
+      continue;
+    }
+    fn_nr = s.ov_fns[oi] ?? -1;
+    plan0 = s.ov_plans[oi] ?? 0;
+    tbufs: vector<integer> = [];
+    empty_tb = -1;
+    pscan = plan0;
+    #ends "pscan divides by 8 each round until 0"
+    while pscan > 0 {
+      ac = pscan % 8;
+      pscan = pscan / 8;
+      if ac == 3 && empty_tb < 0 {
+        s.ensure_stack(24);
+        empty_tb = s.stack_pos;
+        crt::slot_text_init(s.stk, empty_tb);
+        s.stack_pos += 24;
+      } else if ac == 4 {
+        s.ensure_stack(24);
+        tb = s.stack_pos;
+        crt::slot_text_init(s.stk, tb);
+        tbufs += [tb];
+        s.stack_pos += 24;
+      }
+    }
+    args_base = s.stack_pos;
+    pfill = plan0;
+    tbi = 0;
+    #ends "pfill divides by 8 each round until 0"
+    while pfill > 0 {
+      ac2 = pfill % 8;
+      pfill = pfill / 8;
+      if ac2 == 1 {
+        s.put_stack_dbref(state::DbRef { store_nr: hs, rec: hr, pos: hp });
+      } else if ac2 == 2 {
+        eb = crt::get_w(crt::W_BYTE, hs, hr, hp, 0, 0) ?? 0;
+        s.put_stack_u8(eb);
+      } else if ac2 == 3 {
+        s.ensure_stack(16);
+        crt::stack_str_of_text(s.stk, s.stack_pos, empty_tb);
+        s.stack_pos += 16;
+      } else if ac2 == 5 {
+        s.put_stack_i64(0);
+      } else if ac2 == 4 {
+        tb2 = tbufs[tbi] ?? 0;
+        tbi += 1;
+        s.put_stack_dbref(state::DbRef { store_nr: s.stk, rec: 1, pos: 8 + tb2 });
+      }
+    }
+    args_size = s.stack_pos - args_base;
+    s.code_pos = end_pc;
+    s.fn_call(fn_nr, args_size, img.starts[fn_nr] ?? 0);
+    run_to(img, s, end_pc);
+    ans = if !s.stopped && s.stack_pos >= args_base + 16 { crt::stack_str(s.stk, args_base) ?? "null" } else { "null" };
+    texts += [ans];
+    for tb_free in tbufs {
+      crt::slot_text_free(s.stk, tb_free);
+    }
+    if empty_tb >= 0 {
+      crt::slot_text_free(s.stk, empty_tb);
+    }
+    s.stack_pos = saved_sp;
+  }
+  s.stack_pos = saved_sp;
+  s.code_pos = saved_ip;
+  if s.stopped {
+    return;
+  }
+  filled = show::fill_display_marks(piece, texts);
+  if tkind == 1 {
+    if s.slot_ok(toff) {
+      crt::slot_text_append(s.stk, toff, filled);
+    }
+  } else if tkind == 2 {
+    r = s.get_var_dbref(toff);
+    crt::ref_text_append(r.store_nr, r.rec, r.pos, filled);
+  }
+}
+
 pub fn prepare_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer) -> DefEntryFrame {
+  install_overrides(b, s);
   ef = DefEntryFrame { ok: false, args_base: 0, argv_store: state::NULL_STORE, end_pc: len(img.code), text_bufs: [], vec_bufs: [] };
   def = b.data.definitions[d];
   if def == null {

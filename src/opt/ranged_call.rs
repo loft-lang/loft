@@ -477,7 +477,7 @@ fn prelude_fields(data: &Data, bl: &Block, lp: &Block, fields: &mut Vec<GuardFie
     let calls_user = prelude.iter().any(|op| {
         op.any_node(&mut |n| {
             matches!(n, Value::Call(c, _) if (*c as usize) < data.definitions.len()
-                && data.def(*c).is_loft_defined())
+                && data.loft_defined(*c))
         })
     });
     if calls_user {

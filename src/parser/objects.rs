@@ -27,15 +27,15 @@ pub(crate) struct GroupMember {
 /// where that prelude ends.
 /// A spec a type owns, split by `Parser::field_shape`: the field-shaping part every type's
 /// spec has, and the rest, which the type's `operator to_text(self, spec)` receives.
-struct FieldShape {
+pub(super) struct FieldShape {
     /// The pad character, when one is written before the alignment.
-    fill: Option<char>,
+    pub(super) fill: Option<char>,
     /// `<` −1, `^` 0, `>` 1; `None` keeps the default alignment.
-    dir: Option<i32>,
+    pub(super) dir: Option<i32>,
     /// The minimum field width, 0 for none.
-    width: i32,
+    pub(super) width: i32,
     /// What is left — the type's own spec, as written.
-    rest: String,
+    pub(super) rest: String,
 }
 
 #[derive(Default)]
@@ -828,6 +828,7 @@ impl Parser {
             if source == u16::MAX && self.own_lib.as_deref() == Some(name) {
                 source = self.data.source;
             }
+            self.note_qualifier(name, source, name_pos);
             if let Some((id, id_pos)) = self.lexer.has_identifier_pos() {
                 call_pos = id_pos;
                 // `@FR-F-Surface` — `lib::name` reaches only what `use lib::*` would.
@@ -920,7 +921,7 @@ impl Parser {
                     "`{name}` is this package's own module, bound by `use self::{name};` — it has no `{name}::` qualifier.\n  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.\n  fix: drop the qualifier (`use self::{name};` already imports its names bare), or bind one with `use self::{name} as <alias>;` and write `<alias>::`.\n  note: an alias DOES take the shared slot, so choose a name no other package would — `{pkg}_{name}` rather than `{name}`."
                 );
             } else {
-                diagnostic!(self.lexer, Level::Error, "Unknown library '{name}'");
+                self.unknown_library(name);
             }
             // Consume a trailing call so the parser does not also choke on the
             // arguments and emit a second, less-helpful error.
@@ -934,7 +935,9 @@ impl Parser {
                     }
                 }
             }
-            return Type::Unknown(0);
+            // Reported: `Never`, as an unknown function's call is, so the expression around it
+            // adds no error of its own.
+            return self.reported_call(code);
         }
         // vector<T>.parse(text) — parse a JSON array into a vector of T.
         if nm == "vector" && self.lexer.has_token("<") {
@@ -1269,7 +1272,7 @@ impl Parser {
                 // @PLN25 DN3 flow-narrowing: a read of a var PROVEN non-null by an enclosing
                 // guard types as the peeled base, not `τ?` (see `narrowed_non_null`).
                 if self.narrowed_non_null.contains(&v_nr) {
-                    t = t.base().clone();
+                    t = proven_present(&t);
                 }
                 self.var_usages(v_nr, true);
                 // `@FR-B-Copy`: a plain whole-value bind COPIES, so the destination is
@@ -1350,7 +1353,7 @@ impl Parser {
                 t = self.vars.tp(v_nr).depending(v_nr);
                 // @PLN25 DN3 flow-narrowing: proven non-null in this branch → peeled base.
                 if self.narrowed_non_null.contains(&v_nr) {
-                    t = t.base().clone();
+                    t = proven_present(&t);
                 }
                 self.var_usages(v_nr, true);
                 *code = Value::Var(v_nr);
@@ -1845,9 +1848,15 @@ impl Parser {
                     }
                     _ => None,
                 };
+                // `@FR-Op-Order` — a name a comparison follows is that comparison's left operand,
+                // and one starting `<=>`'s right operand is its right: the expected type is the
+                // answer's (`r: Ordering = Low <=> High`), not its own.
+                let cmp_operand = self.next_is_comparison()
+                    || self.cmp_rhs_at == Some((name_pos.line, name_pos.pos));
                 if let Some(want) = expected_enum
                     && !variant_enums.is_empty()
                     && !variant_enums.contains(&want)
+                    && !cmp_operand
                 {
                     let want_name = self.data.def(want).name().to_string();
                     let owners: Vec<String> = variant_enums
@@ -4094,22 +4103,20 @@ impl Parser {
             // would run (`append_user_text_unless_null`).  `peel_link` reads through the
             // marker a struct or variant literal carries on the first pass too, so both
             // passes read one spec grammar for `{B { x: 7 }:>9q}`.
-            let owns_spec = if let Type::Reference(fd, _) | Type::Enum(fd, _, _) = tp.peel_link() {
-                // An enum's own `to_text` owns its spec as a struct's does; a variant held as
-                // itself takes its enum's.
-                let fd = &self.data.display_owner(*fd);
-                matches!(self.data.def_type(*fd), DefType::Struct | DefType::Enum) && {
-                    let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
-                    // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
-                    m != u32::MAX
-                        && self.data.def(m).operator_form()
-                        && (1..self.data.attributes(m))
-                            .any(|a| matches!(self.data.attr_type(m, a).base(), Type::Text(_)))
-                }
-            } else {
-                false
-            };
+            let owns_spec = self.type_owns_spec(&tp);
             let had_spec = self.lexer.has_token(":");
+            // `@FR-G-Mono`, `@FR-F-Spec` — a hole on a bound type variable keeps its spec as
+            // written: the instance whose type owns its spec hands that type the spec, as the
+            // hand-written twin does (`Parser::resolve_pending_formats`).
+            let type_var_spec = if had_spec
+                && !owns_spec
+                && let Type::Reference(tv, _) = tp.peel_link()
+                && self.data.is_type_var_placeholder(*tv)
+            {
+                self.owned_spec_text()
+            } else {
+                String::new()
+            };
             let owned = if had_spec && owns_spec {
                 let raw = self.owned_spec_text();
                 let shape = Self::field_shape(&raw);
@@ -4131,10 +4138,25 @@ impl Parser {
                     if let Some(dir) = shape.dir {
                         state.dir = dir;
                     }
+                    let mut rest = shape.rest;
                     if shape.width > 0 {
                         state.width = Value::Int(shape.width);
+                    } else if let Some((name, after)) = Self::leading_name(&rest)
+                        && self.names_integer_variable(name)
+                    {
+                        // `@FR-F-Spec` — a width is digits or an integer variable in scope, for a
+                        // type that owns its spec as for a number (`{n:w}`): `{t:cols}` pads by
+                        // `cols` and hands it to a `to_text(self, spec, width)`.  Any other word
+                        // is the type's spec, as written.
+                        let (name, after) = (name.to_string(), after.to_string());
+                        let pos = *self.lexer.pos();
+                        let mut w = Value::Null;
+                        let mut parent = Type::Unknown(0);
+                        self.parse_var(&mut w, &name, &mut parent, &pos);
+                        state.width = w;
+                        rest = after;
                     }
-                    spec_string = shape.rest;
+                    spec_string = rest;
                 } else {
                     if let LexResult {
                         has: LexItem::Token(t),
@@ -4222,6 +4244,7 @@ impl Parser {
                         }
                     }
                     state.radix = self.get_radix();
+                    spec_string = type_var_spec;
                 }
             }
             state.spec = &spec_string;
@@ -4743,7 +4766,7 @@ impl Parser {
     /// optional `<` `>` `^`, and an optional width — digits not starting with `0`.  A leading
     /// `0` is the zero pad, which fills a NUMBER (`@FR-F-Spec-Zero`): it is no field-shaping,
     /// so it stays with the rest (`0.00` is the type's).
-    fn field_shape(spec: &str) -> FieldShape {
+    pub(super) fn field_shape(spec: &str) -> FieldShape {
         let chars: Vec<char> = spec.chars().collect();
         let align = |c: char| match c {
             '<' => Some(-1),
@@ -4786,6 +4809,51 @@ impl Parser {
             width,
             rest: chars[at..].iter().collect(),
         }
+    }
+
+    /// `@FR-F-Spec` — does a value of `tp` own its spec: an `operator to_text` with a `spec:
+    /// text` parameter on its struct or enum (a variant held as itself takes its enum's)?
+    /// Such a hole hands the spec to the type; any other reads the built-in grammar.  Only an
+    /// `operator to_text` owns the spec (`@FR-Op-Mark`).
+    pub(super) fn type_owns_spec(&self, tp: &Type) -> bool {
+        let (Type::Reference(fd, _) | Type::Enum(fd, _, _)) = tp.peel_link() else {
+            return false;
+        };
+        let fd = self.data.display_owner(*fd);
+        matches!(self.data.def_type(fd), DefType::Struct | DefType::Enum) && {
+            let m = self.type_method(fd, &crate::data::Data::op_key("to_text"));
+            m != u32::MAX
+                && self.data.def(m).operator_form()
+                && (1..self.data.attributes(m))
+                    .any(|a| matches!(self.data.attr_type(m, a).base(), Type::Text(_)))
+        }
+    }
+
+    /// The name a spec's rest opens with, and what follows it: `cols` and `compact` in
+    /// `colscompact` cannot be told apart, so a name runs to the first character that cannot
+    /// continue one.  `None` when the rest does not open with a name.
+    pub(super) fn leading_name(rest: &str) -> Option<(&str, &str)> {
+        let first = rest.chars().next()?;
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return None;
+        }
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        Some((&rest[..end], &rest[end..]))
+    }
+
+    /// Is `name` an integer variable this hole can read — a local, or a capture of the
+    /// enclosing function's?  `@FR-F-Spec`: only such a name is a width; any other word in an
+    /// owned spec is the type's.
+    fn names_integer_variable(&self, name: &str) -> bool {
+        let v = self.vars.var(crate::variables::VarName::written(name));
+        if v != u16::MAX {
+            return matches!(self.vars.tp(v).base(), Type::Integer(_));
+        }
+        self.capture_context
+            .iter()
+            .any(|(n, t)| n == name && matches!(t.base(), Type::Integer(_)))
     }
 
     /// Does the item ahead, after a spec's fill and flags, start its WIDTH — read as code — or
@@ -6809,13 +6877,7 @@ impl Parser {
         let demote = if direct_demote() {
             let d = self.cl(
                 "OpDemoteRec",
-                &[
-                    Value::Var(h),
-                    Value::Int(off),
-                    Value::Int(tp),
-                    Value::Int(i32::from(u16::MAX)),
-                    Value::Int(i32::from(u16::MAX)),
-                ],
+                &[Value::Var(h), Value::Int(off), Value::Int(tp)],
             );
             v_block(vec![d], Type::Void, "demote")
         } else {
@@ -7690,10 +7752,17 @@ impl Parser {
     fn open_literal(&mut self, open: u32, code: &mut Value) -> Type {
         let mut fields = vec![Value::Int(open as i32)];
         let mut base = None;
+        let facts_at_open = self.facts_snapshot();
+        let open_at = *self.lexer.peek_pos();
+        let ahead = (self.context, open_at.line, open_at.pos);
+        if !self.first_pass {
+            self.apply_writes_ahead(ahead);
+        }
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
             if self.lexer.has_token("..") {
-                base = Some(self.open_update_base(open));
+                // `(E-Record)` — the base is reduced before the field values written ahead of it.
+                base = Some(self.parse_as_at(&facts_at_open, ahead, |p| p.open_update_base(open)));
                 break;
             }
             let field_link = self.lexer.link();
@@ -8816,6 +8885,13 @@ impl Parser {
             .map(|p| p.0);
         let place_mode = staged && place_root.is_some();
         let link = self.lexer.link();
+        // `@FR-N-Guard` — the facts where the literal starts: its base is reduced there, and a
+        // parse begun again from `link` starts from them, not from what the first try wrote.
+        let facts_at_open = self.facts_snapshot();
+        let ahead = (self.context, literal_pos.line, literal_pos.pos);
+        if !self.first_pass {
+            self.apply_writes_ahead(ahead);
+        }
         let work = self.vars.work_ref();
         let work_p2 = self.vars.work_ref_p2();
         self.lexer.token("{");
@@ -9032,7 +9108,8 @@ impl Parser {
         }
         let base_pos = *self.lexer.peek_pos();
         let mut base = Value::Null;
-        let base_tp = self.expression(&mut base);
+        // `(E-Record)` — the base is reduced before the field values written ahead of it.
+        let base_tp = self.parse_as_at(&facts_at_open, ahead, |p| p.expression(&mut base));
         self.lexer.has_token(",");
         if !self.lexer.peek_token("}") {
             if !self.first_pass {
@@ -9081,6 +9158,7 @@ impl Parser {
             && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
         {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             self.update_staged_next = true;
             self.update_place = place;
@@ -9103,6 +9181,7 @@ impl Parser {
                 || self.stages_need_the_copy(&staged_values, &stage_temps, &roots)
             {
                 self.lexer.revert(link);
+                self.restore_facts(facts_at_open.clone());
                 self.abandon_work_refs(work, work_p2);
                 return self.parse_object_update(td_nr, code, None, literal_pos);
             }
@@ -9139,6 +9218,7 @@ impl Parser {
             && !crate::env_once!(std::env::var_os("LOFT_NO_UPDATE_STAGE").is_some())
         {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             self.update_staged_next = true;
             return self.parse_object_update(td_nr, code, Some(dest), literal_pos);
@@ -9148,11 +9228,13 @@ impl Parser {
             && self.stages_need_the_copy(&staged_values, &stage_temps, &[dest])
         {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
         }
         if !fresh && (!ends_here || reads_dest || into_caller) {
             self.lexer.revert(link);
+            self.restore_facts(facts_at_open.clone());
             self.abandon_work_refs(work, work_p2);
             return self.parse_object_update(td_nr, code, None, literal_pos);
         }
@@ -10696,4 +10778,13 @@ pub(crate) fn collection_groups_of(
 /// five-op form it replaces.
 pub(crate) fn direct_demote() -> bool {
     !crate::env_once!(std::env::var("LOFT_NO_DIRECT_DEMOTE").is_ok_and(|v| v != "0"))
+}
+
+/// `@FR-N-Guard` — the type a read of a name proven present has: `τ?` reads as `τ`, and a `&`
+/// parameter or link `&τ?` as `&τ` (the `&` records the route, the proof is about the value).
+fn proven_present(t: &Type) -> Type {
+    match t.base() {
+        Type::RefVar(inner) => Type::RefVar(Box::new(inner.base().clone())),
+        other => other.clone(),
+    }
 }

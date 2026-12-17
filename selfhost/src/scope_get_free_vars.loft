@@ -882,7 +882,7 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
     if hook != null {
       ls += [hook!];
     }
-    ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: c }] }];
+    ls += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, scope_capture_builds::capture_store(b, f, c)] }];
   } else if scope_capture_builds::reassigned_join_capture_slot(s, b, f, s.capture_build_backing, v) >= 0 {
     // loft#1725 — the same for a capture REASSIGNED after its build, witnessed by the record's
     // slot; a record never built holds nothing.

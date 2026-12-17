@@ -23,6 +23,8 @@ case $MODE in
           [ -n "$pg" ] && out=$(timeout 60 node "$here/../p3-field-links/html_run.js" "$pg" 2>&1 | tr -d '\n') ;;
 esac
 last=$(printf '%s\n' "$out" | grep -v '^$' | tail -1)
+# the joined page output holds every line before the last too (a cost cell's timings): its end is the last line
+[ "$MODE" = html ] && [ -n "$exp" ] && case $out in *"$exp") last=$exp ;; esac
 case $exp in
   error:*|error\[*|warning*) if grep -qF -- "$exp" err; then v=ok; elif [ $rc -ne 0 ]; then v="rc=$rc"; else v=DIFF; fi ;;
   *) if [ "$last" = "$exp" ] && [ $rc -eq 0 ]; then v=ok; elif [ $rc -ne 0 ]; then v="rc=$rc"; else v=DIFF; fi ;;

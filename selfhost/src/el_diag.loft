@@ -601,6 +601,12 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, at: int
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
   _ = st;
   if inner != null && !is_addressable_syn(cx.p, inner) {
+    pos = el::pos_at(cx, at);
+    for dg in cx.diags.entries {
+      if dg.level == diagnostics::DG_ERROR && dg.file == pos.file && dg.line == pos.line && dg.message.contains("a `&` to a tuple names a place") {
+        return;
+      }
+    }
     el::diag_error(cx, at, "`&` requires an addressable operand (variable, field, or element)");
   }
 }
@@ -856,6 +862,22 @@ fn target_is_non_pointer_field(p: syntax::Syntax, b: ir::Bundle, def: ir::Defini
   }
 }
 
+fn report_bare_amp(cx: el::El, idx: integer) -> boolean {
+  match cx.p.nodes[idx]! {
+    SUnary { at, op: uop, e: ue } => {
+      if uop == "&" {
+        uname = if ue == null { "a" } else {
+          match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
+        };
+        el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&{uname}` discards the reference. Drop it, or write `name = &{uname}` to bind one");
+        return true;
+      }
+    }
+    _ => {}
+  }
+  false
+}
+
 #long "inherited"
 fn walk_fn_syn_diags(
   cx: el::El,
@@ -906,17 +928,8 @@ fn walk_fn_syn_diags(
     SStmt { e: se, semi } => {
       if se != null {
         // Check bare `&a;` or block-final `&a` statement discarding a reference (`@FR-B-Ref-AnnotationOnly`):
-        match cx.p.nodes[se!]! {
-          SUnary { at, op: uop, e: ue } => {
-            if uop == "&" {
-              uname = if ue == null { "a" } else {
-                match cx.p.nodes[ue!]! { SName { name: un } => un, _ => "a" }
-              };
-              el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`); a bare `&{uname}` discards the reference. Drop it, or write `name = &{uname}` to bind one");
-              return;
-            }
-          }
-          _ => {}
+        if report_bare_amp(cx, se!) {
+          return;
         }
         walk_fn_syn_diags(cx, b, def, se!, is_gen, semi == false && false, st);
       }
@@ -940,7 +953,9 @@ fn walk_fn_syn_diags(
         el::diag_error(cx, at, "a generator has no `return` — use `break` to end it early, or forward another generator's values with `for v in <generator>() {{ yield v; }}`");
       }
       if je != null {
-        walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
+        if !(kind == "return" && report_bare_amp(cx, je!)) {
+          walk_fn_syn_diags(cx, b, def, je!, is_gen, false, st);
+        }
       }
       clear_all_unread(st);
     }
@@ -1381,7 +1396,9 @@ fn walk_fn_syn_diags(
     }
     SHole { at, e: he, spec, spec_end } => {
       if he != null {
-        walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
+        if !report_bare_amp(cx, he!) {
+          walk_fn_syn_diags(cx, b, def, he!, is_gen, false, st);
+        }
         if spec < spec_end {
           sp = hole_spec_text(cx.p, spec, spec_end);
           k = infer_simple_syn_kind(cx, b, def, he);
@@ -1428,6 +1445,10 @@ fn walk_fn_syn_diags(
     }
     SPostfix { e: pe } => {
       if pe != null { walk_fn_syn_diags(cx, b, def, pe!, is_gen, false, st); }
+    }
+    // A tuple member read (`u.1#next`) reads the tuple.
+    STupleGet { e: tge } => {
+      if tge != null { walk_fn_syn_diags(cx, b, def, tge!, is_gen, false, st); }
     }
     SString { parts } => {
       for pt in parts { walk_fn_syn_diags(cx, b, def, pt, is_gen, false, st); }
@@ -2548,8 +2569,7 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   }
   pt = a.typedef[0] ?? ir::TyVoid;
   is_link = el_types::base(pt) is TyRefVar;
-  peeled = el_types::base(el_types::peel_link(pt));
-  is_heap = !is_link && (peeled is TyReference || peeled is TyVector || peeled is TySorted || peeled is TyIndex || peeled is TyRadix || peeled is TyTrie || peeled is TyHash || (match peeled { TyEnum { is_ref } => is_ref, _ => false }));
+  is_heap = !is_link && el_types::names_callers_value(pt);
   if !is_link && !is_heap {
     return;
   }
@@ -2568,9 +2588,11 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   }
 }
 
+// An operator's key reads as its form (`@FR-Op-Name`): `plus`, never `#plus`.
 pub fn redefined_fn(e: el::El, at: integer, name: text, prev_nr: integer) {
   pos = el::def(e, prev_nr).position;
-  el::diag_error(e, at, "Cannot redefine '{name}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
+  shown = if name.starts_with("#") { name[1..] } else { name };
+  el::diag_error(e, at, "Cannot redefine '{shown}' (already defined at {pos.file}:{pos.line}:{pos.pos})");
 }
 
 fn parse_unfillable_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> text {
@@ -2720,6 +2742,7 @@ fn visibility_def(e: el::El, d_nr: integer) -> integer {
 }
 
 pub fn check_qualified_visibility(e: el::El, lib_source: integer, lib: text, name: text, at: integer) -> boolean {
+  el::note_qualifier(e, lib, lib_source, at);
   if e.first_pass || lib_source < 0 || lib_source == el::STD_SOURCE || lib_source == e.source {
     return false;
   }
@@ -2806,6 +2829,10 @@ pub fn refuse_building_a_name_only_type(e: el::El, d_nr: integer, at: integer) -
 }
 
 pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at: integer) -> boolean {
+  if e.skip_next_vis {
+    e.skip_next_vis = false;
+    return false;
+  }
   if e.first_pass || d_nr < 0 {
     return false;
   }
@@ -2819,6 +2846,9 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
   lib = library_of(owner.position.file);
   shown = def.name;
   if kind == "field" || kind == "literal-field" || kind == "pattern-field" || kind == "key" {
+    if !owner.pub_visible && (kind == "literal-field" || kind == "pattern-field") {
+      return false;
+    }
     if kind == "literal-field" && def.def_type != el::DT_ENUM_VALUE {
       return false;
     }
@@ -2852,4 +2882,78 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
     return false;
   }
   false
+}
+
+// Reject duplicate index declarations (`@FR-Col-Group`, `@FR-L-Null`, loft#1428).
+pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir::TypeT, at: integer) {
+  match el_types::base(a_type) {
+    TyIndex { n: elem, keys } => {
+      for prev in el::def(e, d_nr).attributes {
+        if prev.name == a_name {
+          break;
+        }
+        match el_types::base(prev.typedef[0] ?? ir::TyVoid) {
+          TyIndex { n: o_elem, keys: o_keys } => {
+            if o_elem == elem && len(o_keys) == len(keys) {
+              same = true;
+              for k in keys {
+                ok = o_keys[k#index]!;
+                if ok.name != k.name || ok.asc != k.asc {
+                  same = false;
+                }
+              }
+              if same {
+                spelled = [for k in keys { if k.asc { k.name } else { "-{k.name}" } }].join(",");
+                shown = "index<{el::def(e, elem).name}[{spelled}]>";
+                el::diag_error(e, at, "'{a_name}' and '{prev.name}' are both '{shown}' in the same structure — two indexes cannot share records, because an index keeps its tree links in a field of the record and one field of links cannot hold two trees. Give the second route a different kind ('hash' or 'sorted' over the same records), or index a different key");
+                return;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+// `Data::reached_from`: the libraries file `source` reaches — those it names in a `use`, and
+// those a library it reaches names in one.
+fn reached_from(e: el::El, source: integer) -> vector<integer> {
+  seen: vector<integer> = [];
+  todo: vector<integer> = [source];
+  #ends "each source is pushed once, when it is first seen"
+  while len(todo) > 0 {
+    s = todo[len(todo) - 1];
+    todo = [for t in todo[0..len(todo) - 1] { t }];
+    for pi in e.applied_imports {
+      lib = pi.lib_source;
+      if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {
+        seen += [lib];
+        todo += [lib];
+      }
+    }
+  }
+  seen
+}
+
+// `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C209): refuse each noted qualifier whose library its
+// file does not reach.  Asked after the second pass, when every file's `use`s are applied.
+pub fn check_qualifier_reach(e: el::El) {
+  said: vector<text> = [];
+  for q in e.qualifier_reach {
+    key = "{q.file}:{q.line}:{q.pos}";
+    if said.contains(key) || reached_from(e, q.from).contains(q.lib) {
+      continue;
+    }
+    said += [key];
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", reach_refusal(q.name), q.file, q.line, q.pos);
+  }
+  e.qualifier_reach = [];
+}
+
+// The `@FR-F-Reach` refusal of qualifier `name`, with its cure.
+pub fn reach_refusal(name: text) -> text {
+  "`{name}::` names a library this file does not `use` — another file of the program loading it does not reach this one\n  fix: add `use {name};` to this file"
 }

@@ -337,8 +337,7 @@ fn promote_in(e: el::El, d: integer) -> integer {
     if !admit(e, code, vars, v, db) {
       continue;
     }
-    if dead_store(e, code, v) {
-      el::refuse(e, "a work-buffer candidate written and not read (the dead-store decline)");
+    if dead_store(e, vars, code, v) {
       continue;
     }
     // `move_after_arguments`: a local numbered before an argument takes the table's last
@@ -674,7 +673,8 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
       return false;
     }
   }
-  !answer_can_hold(r, i)
+  seen: vector<integer> = [];
+  !answer_can_hold(e, r, i, seen)
 }
 
 // Can an answer of type `t` hold parameter `i`'s store past the call?  At any depth: a type
@@ -682,19 +682,45 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
 // (`@FR-O-ViewField`) — or a function value or a generator frame, which can keep the argument
 // it was handed and walk it after the call (`@FR-G-Arg-Rebind`).  A type of no other shape
 // holds a store, so the rest answer no.
-fn answer_can_hold(t: ir::TypeT, i: integer) -> boolean {
+fn answer_can_hold(e: el::El, t: ir::TypeT, i: integer, seen: &vector<integer>) -> boolean {
   if t is TyFunction || t is TyIterator || el_types::deps(t).contains(i) {
     return true;
   }
   match t {
-    TyOptional { inner } => answer_can_hold(inner, i),
-    TyRefVar { inner } => answer_can_hold(inner, i),
-    TyRewritten { inner } => answer_can_hold(inner, i),
-    TyVector { inner } => answer_can_hold(inner, i),
+    TyOptional { inner } => answer_can_hold(e, inner, i, seen),
+    TyRefVar { inner } => answer_can_hold(e, inner, i, seen),
+    TyRewritten { inner } => answer_can_hold(e, inner, i, seen),
+    TyVector { inner } => answer_can_hold(e, inner, i, seen),
     TyTuple { elems } => {
       for x in elems {
-        if answer_can_hold(x, i) {
+        if answer_can_hold(e, x, i, seen) {
           return true;
+        }
+      }
+      false
+    },
+    TyReference { n: d } => {
+      if d >= 0 && d < len(e.b.data.definitions) && !seen.contains(d) {
+        seen += [d];
+        for a in el::def(e, d).attributes {
+          if answer_can_hold(e, a.typedef[0] ?? ir::TyVoid, i, seen) {
+            return true;
+          }
+        }
+      }
+      false
+    },
+    TyEnum { n: d, is_ref } => {
+      if is_ref && d >= 0 && d < len(e.b.data.definitions) && !seen.contains(d) {
+        seen += [d];
+        for cd in e.b.data.definitions {
+          if cd.parent == d && cd.def_type == el::DT_ENUM_VALUE {
+            for va in cd.attributes {
+              if answer_can_hold(e, va.typedef[0] ?? ir::TyVoid, i, seen) {
+                return true;
+              }
+            }
+          }
         }
       }
       false
@@ -704,14 +730,14 @@ fn answer_can_hold(t: ir::TypeT, i: integer) -> boolean {
 }
 
 // `dead_store_accesses`' decline, read conservatively: `v` named only by its trio and as the
-// destination of writes (`OpSet…`), never read — the per-variable access classification of
-// @PLN107 S1.
-fn dead_store(e: el::El, code: ir::Node, v: integer) -> boolean {
+// destination of writes (`OpSet…`), never read.
+fn dead_store(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
   // `appended_copy` (loft#1840): a local a bind filled by one whole copy, which the program then
   // appends to — the append's own ops write into it and observe nothing of its content.
   counts: vector<integer> = [0, 0];
   el_ex_base::fills(e, code, v, false, counts);
-  (counts[0]! + counts[1]!) > 0 && reads_of(e, code, v, counts[0]! >= 1 && counts[1]! >= 1) == 0
+  appended_copy = (vars.vars[v]!.user_appended && vars.vars[v]!.copy_bound) || (counts[0]! >= 1 && counts[1]! >= 1);
+  (counts[0]! + counts[1]!) > 0 && reads_of(e, code, v, appended_copy) == 0
 }
 
 fn reads_of(e: el::El, n: ir::Node, v: integer, appended_copy: boolean) -> integer {

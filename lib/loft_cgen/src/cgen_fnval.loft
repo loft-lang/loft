@@ -54,8 +54,24 @@ fn sig_params(key: text) -> vector<SigParam> {
   if head == "" {
     return out;
   }
-  for p in head.split(',') {
-    colon = p.find(":") ?? p.size();
+  // Cut at the commas outside brackets: a tuple's shape (`tuple(int,int)`) holds commas.
+  parts: vector<text> = [];
+  depth = 0;
+  start = 0;
+  for i in 0..head.size() {
+    c = head.byte_at(i);
+    if c == 40 {
+      depth += 1;
+    } else if c == 41 {
+      depth -= 1;
+    } else if c == 44 && depth == 0 {
+      parts += [head[start..i]];
+      start = i + 1;
+    }
+  }
+  parts += [head[start..head.size()]];
+  for p in parts {
+    colon = p.rfind(":") ?? p.size();
     out += [SigParam { shape: p[0..colon], mode: if p[colon + 1..p.size()] == "1" { 1 } else if p[colon + 1..p.size()] == "2" { 2 } else { 0 } }];
   }
   out
@@ -101,6 +117,14 @@ fn value_signature(b: ir::Bundle, d: integer) -> text {
       return "";
     }
     parts += ["{shape}:{link}"];
+  }
+  // `@FR-I-Break` — the flags of the `#break` parameters follow the visible ones, as the
+  // call through the value hands them.
+  bshape = cgen_types::ctype(ir::TyBoolean) ?? return "";
+  for a in def.attributes {
+    if a.hidden && a.name.starts_with("__brk_") {
+      parts += ["{bshape}:1"];
+    }
   }
   ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, 0) ?? return "" };
   "{parts.join(",")}->{ret}"
@@ -154,10 +178,16 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
   };
   uses_vec_buf = false;
   rb_used = false;
+  n_visible = len([for a0 in def.attributes if !a0.hidden && a0.name != "__closure" { 1 }]);
+  flags = 0;
   for a in def.attributes {
     t = a.typedef[0] ?? ir::TyVoid;
     if a.name == "__closure" {
       args += ["f.clos"];
+    } else if a.hidden && a.name.starts_with("__brk_") {
+      // `@FR-I-Break` — the caller's flag, after the visible arguments.
+      args += ["a{n_visible + flags}"];
+      flags += 1;
     } else if !a.hidden {
       // (`value_signature`'s bound: a mask names parameters 0..62, `1 << 63` being null.)
       if a#index < 63 && (places[visible] ?? false) {

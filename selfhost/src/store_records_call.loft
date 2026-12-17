@@ -262,8 +262,36 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
 }
 
-// An `OpFreeRef` of a record whose type owns a droppable, on a store no path here ran the hook
-// on, releases the resource without its hook (`@FR-H-Drop`; the lease of `@PLN228` P9).
+// `@FR-H-Drop` — the release a scope end runs on a value of type `tp`: a record's cascade, a
+// collection's own cascade over its elements, `NONE` for a type whose end runs no hook
+// (`Data::release_cascade_nr`; the scope pass's `scope_drops::collection_cascade_nr`).
+fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  def = own::heap_def_nr(tp);
+  if def != null {
+    return opt_names::drop_cascade_nr(b, def!);
+  }
+  match binds::base(tp) {
+    TyVector { inner, dep: _ } => {
+      want = scope_fn::without_deps(inner);
+      for d in b.data.definitions {
+        if d.def_type == 6 {
+          match d.returned[0] ?? ir::TyVoid {
+            TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
+              return opt_names::drop_cascade_nr(b, d#index);
+            },
+            _ => {}
+          }
+        }
+      }
+      opt_names::NONE
+    },
+    _ => opt_names::NONE,
+  }
+}
+
+// An `OpFreeRef` of a record or a collection whose type owns a droppable, on a store no path
+// here ran the hook on, releases the resource without its hook (`@FR-H-Drop`; the lease of
+// `@PLN228` P9).
 fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if d != r.ops.free_ref
       || !any_drop_hook_of(r.b)
@@ -281,12 +309,17 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   tp = f.variables[v]!.type_def[0] ?? ir::TyVoid;
-  def = own::heap_def_nr(tp);
-  if def == null {
+  // A collection's release is its own cascade over the elements, as the scope pass emits it
+  // (`release_cascade_nr`); `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records alone.
+  collection = match binds::base(tp) {
+    TyVector { inner: _, dep: _ } => true,
+    _ => false,
+  };
+  if collection && env_on("LOFT_RECORDS_NO_COLLECTION_HOOK") {
     return;
   }
   cr = opt_lease::copy_reach(r.b, tp);
-  if !(cr.refused || cr.leases) || opt_names::drop_cascade_nr(r.b, def!) == opt_names::NONE {
+  if !(cr.refused || cr.leases) || release_cascade_nr(r.b, tp) == opt_names::NONE {
     return;
   }
   fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
@@ -314,6 +347,9 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       if pair_a(du) == sk {
         return;
       }
+    }
+    if iset_has(st.placeholders, sk) {
+      return;
     }
   }
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
@@ -637,7 +673,8 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     return PreCallRes { done: true, put_ref: false, out: StepOut { st: s2, val: val_null() }, st: clone_state(st) };
   }
   // `OpFnRefDetachShared(old, new)` nulls `old`'s closure half where it shares the store `new`
-  // names (loft#1609), followed where the share is certain.
+  // names (loft#1609), followed where the share is certain, and where `new` names one store `old`
+  // may hold among others.  `LOFT_RECORDS_NO_DETACH_PART=1` reads that case as keeping it.
   if nm == "OpFnRefDetachShared" && !env_on("LOFT_RECORDS_NO_DETACH_SHARED") {
     ov = first_var(args, 0);
     nv = first_var(args, 1);
@@ -698,8 +735,36 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         }
         st.stores = next_s;
       }
+      named_ks = stores_of(named);
       if one || same || copy {
         bind_var(r, st, old, val_null());
+      } else if len(named_ks) == 1 {
+        pk = pt_store(named_ks[0]!);
+        all_k = true;
+        k_or_null = true;
+        for p in named {
+          if !pt_eq(p, pk) {
+            all_k = false;
+            if p.kind != PT_NULL { k_or_null = false; }
+          }
+        }
+        got = info_get(st.stores, named_ks[0]!);
+        if all_k && pts_has(held, pk) && !env_on("LOFT_RECORDS_NO_DETACH_PART") {
+          // …or `new` names exactly one store `old` MAY hold among others (loft#2923): after
+          // the detach `old` names that store on no path and keeps the rest.
+          st.vars = vpts_put(st.vars, old, pts_add(pts_rem(held, pk), pt_null()));
+          if got != null {
+            st.stores = stores_put(st.stores, forget_holder(got!, old));
+          }
+        } else if k_or_null && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
+          // …or that one store or null while `old` holds it on every path (loft#2925): the
+          // two are its alternative holders after the detach.
+          st.vars = vpts_put(st.vars, old, pts_add(held, pt_null()));
+          ni = got!;
+          ni.live = iset_rem(ni.live, old);
+          ni.alts = normal_alts([AltSet { vars: iset_add(ni.live, old) }, AltSet { vars: iset_add(ni.live, new_v) }], ni.live);
+          st.stores = stores_put(st.stores, ni);
+        }
       }
       return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };
     }
@@ -848,6 +913,10 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           }
         }
         nk = fresh_store(st, site);
+        fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+        if x >= 0 && x < len(fvars) && fvars[x]!.caller_hidden_buf && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+          st.placeholders = iset_add(st.placeholders, nk);
+        }
         corr = iset_add(corr, nk);
         Val { pts: pts_add(kept2, pt_store(nk)), corr: corr }
       };
@@ -1232,6 +1301,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.dropped = joined.dropped;
                 s.dropped_unless = joined.dropped_unless;
                 s.dropped_must = joined.dropped_must;
+                s.placeholders = joined.placeholders;
                 s.lease_copied = joined.lease_copied;
                 s.tagged = joined.tagged;
                 s.rel = joined.rel;
@@ -1933,6 +2003,21 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
+  // A buffer's store stays a placeholder only through a callee that answers a store of its own;
+  // one that may answer the buffer, or answers what is not followed, fills it.
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  for a in args {
+    match binds::unspan_node(a) {
+      NdVar { n: bv } => if bv >= 0 && bv < len(fvars) && starts_with(fvars[bv]!.name, "__ref_") {
+        for k in stores_of(state_pts(s, bv)) {
+          if sum.kind != SUM_FRESH || pts_has(val.pts, pt_store(k)) {
+            s.placeholders = iset_rem(s.placeholders, k);
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }
@@ -1955,5 +2040,50 @@ fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
   for k in owners {
     sm = slot_map_get(st.slots, k) ?? [];
     st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: [pt_store(h)], corr: [h] }));
+  }
+}
+
+// `Run::value_call_answer`: what a call through a function value answers.  A keyed collection
+// (`@FR-H-Free`, @PLN239 P4 S7): a store of its own, or one of the call's arguments' stores — a
+// keyed lambda copies any capture it answers, so the caller frees the answer unless it is an
+// argument's.  Read so, a caller that copies the answer and frees nothing leaves that store live
+// at its exit, which is the leak.  A VECTOR through a function value (`@FR-O-Opaque`'s vector
+// exception, loft#2922): the buffer the call hands its target, a store of its own and never an
+// argument's — a lambda forwarding another copies that one's answer in (@PLN239 P4 S7 step 4a) —
+// so the caller frees it, whatever the value's type says it borrows; a place return stays
+// unknown.  A call whose target is known (`callee_of`) is lowered from that target's own answer
+// and stays unknown, as anything else does.
+// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
+pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: vector<Val>, st: State) -> Val {
+  keyed = binds::keyed_value_call(r.b, r.d_nr, v) != null;
+  if env_variable("LOFT_RECORDS_NO_VALUE_CALL_FRESH") != null || binds::callee_of(r.b, r.defs, v) != null || !keyed && !vector_value_call(r, g) {
+    return val_unknown();
+  }
+  site = add_site(r, nid, OR_VALUE_CALL, g);
+  k = fresh_store(st, site);
+  pts: vector<Pt> = [pt_store(k)];
+  if !keyed {
+    return Val { pts: pts, corr: [k] };
+  }
+  for a in vals {
+    for p in a.pts {
+      if p.kind != PT_NULL {
+        pts = pts_add(pts, p);
+      }
+    }
+  }
+  Val { pts: pts, corr: [k] }
+}
+
+// `Run::vector_value_call`: does a call through `g`, a function value, answer a vector in the
+// buffer it hands (no place return)?
+fn vector_value_call(r: Run, g: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if g < 0 || g >= len(f.variables) {
+    return false;
+  }
+  match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
+    TyFunction { result, consts } => scope_fn::base(result) is TyVector && (consts & (1 << 32)) == 0,
+    _ => false
   }
 }

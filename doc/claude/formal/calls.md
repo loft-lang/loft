@@ -149,6 +149,9 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
 
 ### Parameter binding — by TYPE, not uniform
 
+The rules below bind the parameters of every function, a lambda included (`fn(p: V) { … }`
+and `|p| { … }`), whichever body declares it.
+
 ```
   (F-ParamScalar)  a scalar parameter (integer/float/single/boolean/character) is bound to a
                    COPY of the argument: nothing the callee does changes the caller's value.
@@ -206,6 +209,8 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    is a representation choice, admitted only where nothing the call runs can
                    write a store, the condition (F-ParamText) states for a text, and the callee
                    only reads the value: one it returns, stores or captures is its own (@C198).
+                   A hook's `self` is no such parameter: the hook acts on the value itself —
+                   the one ending, the new copy, the format target (operators.md Op-Hook).
   (F-ParamRef)     a `&`-typed parameter (binding.md) is the EXPLICIT write-back channel: a
                    whole-value `p = e` on a `&T` parameter DOES write through to the caller.
                    It is TRANSITIVE: passing a `&T` parameter on to another `&T` parameter
@@ -635,6 +640,32 @@ its declaration is a forward-reference stub, not an item: it travels with any im
 in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one file,
 `a-module-names-its-importers-*.loft` across two.
 
+### A qualifier names a library its file reaches
+
+```
+  (F-Reach)   a qualifier `L::` written in file F names library L only when F reaches L: F
+              names L in a `use` (`use L;`, `use L::…`, `use L as m;` for `m::`,
+              `use self::L`), or a library F reaches names L in a `use`, and so on.  A file
+              that writes no `use` reaches the libraries loaded for the qualifiers it names
+              (Disp-Trigger).  F's own package name and the standard library are reached.  A
+              qualifier on a library F does not reach is refused where it is written, naming
+              the cure (`use L;`), whatever other files of the program load L and in whatever
+              order (@C209).
+```
+
+**In words.** What a file can name is decided by the file and what it uses, never by the rest
+of the program.  A library that some other file happens to load first is not a promise: the
+same file would compile or not depending on the order `main` lists its `use`s, and a file
+compiled on its own would mean something else than in the program.  Reaching a library
+through one you use is a promise, because the library you use always loads it.
+
+*Anchors:* `Parser::check_qualifier_reach` (`src/parser/qualifier_reach.rs`), asked after the
+second pass over what each qualifier site noted (`note_qualifier`: `parse_var`, the type
+parser, the two pattern parsers); `Data::reached_from` (`src/data.rs`), the closure over
+`Data::uses_of` and the libraries loaded for a no-`use` file's qualifiers; a file placed from its
+header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
+`loft-suite/rules/calls/F-Reach/`.
+
 ### Where an item is declared changes nothing a program can observe
 
 ```
@@ -656,8 +687,8 @@ in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one
             (T-Ref-Rep)'s record, (F-Ret)'s boxed tuple, (T-Record)'s loop element,
             (G-Mono)'s instance, (G-Default)'s body, (C-Shared)'s context argument,
             (E-Record)'s update, (E-Is)'s variant test, (T-Recursive)'s field,
-            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator, and
-            (N-Join)'s join.
+            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator,
+            (F-ParamValue)'s copy, and (N-Join)'s join.
 ```
 
 **In words.** Moving a declaration is never a change to the program.  The compiler reads a
@@ -677,6 +708,43 @@ callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-it
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
 
 
+### `exit(n)` ends the program where it is called
+
+```
+  (F-Exit) `exit(n)` ends the program at the call, in every build.  What the program wrote
+           before it — its standard output, its standard error and its files — is written, in
+           the order it was written.  The process's exit status is `n` modulo 256 (`exit(300)`
+           is 44, `exit(-1)` is 255): the program's own verdict (@C200).  No program code runs
+           after the call: no statement after it, and no `operator drop` of any frame, `par`
+           worker or generator.  The program's memory and handles go back with the process.
+           The call ends the program from any depth: a callee, a closure, a generator's body,
+           a `par` worker (its siblings end with it), a release hook (the hooks still to run
+           are skipped).
+           `exit(n)` never returns, so as the right of `??` or the arm of a null test it narrows
+           as `return` does (C-Never, E-Coalesce).
+           Under `loft test` it ends the TEST, as a failure that names the code (`exit(n)`); the
+           run goes on with the next test, and what the ended test made is released (@C196).
+           In a sandboxed script it is refused at admission.
+           `panic` and a failed `assert` end the program the same way where they halt it: an
+           abrupt end runs no program code, a normal end runs every release (H-Drop).  Under
+           `--production` they log and go on (@C66, E-Assert); `exit` is not demoted (@C208).
+```
+
+**In words.** `exit` is a shell's `exit`: the program has said its last word, and the status
+is that word.  Nothing the program wrote is lost, and nothing the program would still do runs —
+a release hook is the program's code, so it is skipped like a statement after the call.  A hook
+whose effect outlives the process (a temporary file, a lock file, a terminal's mode) is
+therefore not run by `exit`; such a program ends with `return` from `main` instead.
+
+*Anchors:* DESIGN_DECISIONS @C208; `n_exit` (`src/native.rs`) and `RuntimeError::exit`
+(`src/runtime_error.rs`), which halt the interpreter's dispatch and leave through
+`exit_program`; `loft_exit` (`src/c/loft_rt.h`), which flushes and exits, or ends the test;
+`is_halt_call` (`src/parser/control.rs`), the never-returning reading `??` and a null test
+share.  Guards: `tests/exit_codes.rs` (`an_exit_ends_the_program_where_it_is_called_on_both_backends`,
+the process: status, output, files, hooks, every depth;
+`an_exit_in_a_test_names_its_code_on_both_backends`, the test runner) and
+`loft-suite/rules/calls/F-Exit/`.
+
 ---
 
 ## Deviations
@@ -695,6 +763,9 @@ measurement that closed it — is the companion [calls-history.md](calls-history
 
 ## Conformance
 
+- **Exit (`F-Exit`)** — `println("a"); print("b"); exit(300); println("c")` writes `a\nb`,
+  exits with status 44 and runs no `operator drop`; under `loft test` the test fails as
+  `exit(300)` and the next test runs.
 - **Arg order (`F-Args`)** — `add(tag("A"), tag("B"))` prints `AB` before returning.
 - **A block yields its tail (`F-Block`)** — `fn f() -> integer { { 5 } }` is `5`, at any
   nesting depth, for every tail kind (a literal, a local, an operator expression, a call, a

@@ -11,7 +11,8 @@ lowerings off, so it re-creates a class of defect on today's build.
 
 Each run gets one verdict:
 
-  MISS    the runtime found a leak, a use after free or a refused wrong free,
+  MISS    the runtime found a leak, a use after free, a refused wrong free or a value
+          released twice,
           and the checker reported nothing: a hole in the checker
   CAUGHT  both found something
   MASKED  a switched run whose checker findings are all ones the same cell
@@ -59,7 +60,10 @@ import json
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FAULTS = [
-    ("leak", re.compile(r"store\(s\) not freed at exit|stores not freed at program exit")),
+    # A leak that grows per call and is released at exit crosses a cell's `@STORE_LIMIT`
+    # ceiling (armed below, as the suite runner arms it) before the exit report can see it.
+    ("leak", re.compile(r"store\(s\) not freed at exit|stores not freed at program exit"
+                        r"|store table exhausted")),
     # A read through a freed store: named by strict stores, or caught by the poisoned
     # record number (`LOFT_POISON` fills a freed record, so its reference reads as corrupt).
     # The strict child-record check (`Stores::ref_from_child_rec`) is the same fault reached
@@ -71,6 +75,9 @@ FAULTS = [
     ("wrong-free", re.compile(r"loft: BUG \(#(?:306|405)\)")),
     # A free of an already-freed store (`LOFT_DOUBLE_FREE`'s census): harmless only while
     # nothing takes the slot in between, so the compiler removes it (STORE_RECORDS.md).
+    # A drop hook run again on a value already released (`@FR-H-DropOnce`'s run-time check,
+    # the same words on both backends).
+    ("drop-twice", re.compile(r"a value was released twice")),
     ("re-free", re.compile(r"\[double-free\] [1-9][0-9]* re-free"
                            # the C runtime's refusal of the same free (`loft_free_ref`)
                            r"|a store was freed twice")),
@@ -102,7 +109,10 @@ ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
                          "unwritten-free", "out-of-scope", "copied-lease", "reset-read"},
            # A release of a slot nothing wrote frees the frame's leftover: the stack store
            # (refused) or a stale reference's store (a re-free) — loft#2759.
-           "wrong-free": {"wrong-end", "unwritten-free"}}
+           "wrong-free": {"wrong-end", "unwritten-free"},
+           # One value whose hook runs twice: two hooks on one store, or a copy that shares
+           # its source's lease.
+           "drop-twice": {"hook-twice", "copied-lease", "double-end"}}
 
 
 def matched(faults, red_kinds):
@@ -116,6 +126,8 @@ def matched(faults, red_kinds):
         fs.remove("wrong")
     return all(ANSWERS.get(f, set()) & rk for f in fs)
 ARMED = re.compile(r"@ARMED:(.*)")
+# A cell's `// @STORE_LIMIT: n`: the store ceiling its leak crosses (`loft-suite run` arms it).
+STORE_LIMIT = re.compile(r"^\s*//\s*@STORE_LIMIT:\s*(\d+)", re.M)
 # The checker mode: the store records (`check-records`, with the scope check).
 ORACLE = ["check-records"]
 # `--wrong`: a failed test is a run-time fault of kind `wrong`.
@@ -169,8 +181,12 @@ def run(loft, cell, switch, timeout):
     env["LOFT_FAULT_LOG"] = fault_log
     try:
         with open(cell, encoding="utf-8", errors="replace") as fh:
-            for line in ARMED.findall(fh.read()):
-                env.update(ARMED_SWITCH.findall(line))
+            src = fh.read()
+        for line in ARMED.findall(src):
+            env.update(ARMED_SWITCH.findall(line))
+        limit = STORE_LIMIT.search(src)
+        if limit:
+            env["LOFT_STORE_LIMIT"] = limit.group(1)
     except OSError:
         pass
     # `LOFT_NO_A+LOFT_NO_B`: a pairing that names two cures (`catches_records.py`) sets both.
@@ -337,10 +353,13 @@ def main():
         sys.exit(f"own_sweep: no program {c} here or under {a.suite}")
     cells = [resolve(c) for c in a.cell] or cells_of(os.path.abspath(a.suite), a.chapter)
     switches = a.switch if a.switch is not None else [""]
-    jobs = [(c, s) for s in switches for c in cells]
+    # One cell's runs go in sequence on one worker: a cell writes its files (a trace) beside
+    # itself, so two of its switches at once read each other's writes and both answer wrong.
+    def runs_of(c):
+        return [run(a.loft, c, s, a.timeout) for s in switches]
     results = []
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-        results = list(ex.map(lambda j: run(a.loft, j[0], j[1], a.timeout), jobs))
+        results = [r for rs in ex.map(runs_of, cells) for r in rs]
     # A switched run answers its faults only with findings its cell's no-switch run lacks.
     baseline = {r[0]: r[6] for r in results if r[1] == "" and r[2] != "timeout"}
     rows = []

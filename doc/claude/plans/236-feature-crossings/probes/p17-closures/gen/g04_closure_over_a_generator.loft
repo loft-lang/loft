@@ -6,9 +6,9 @@
 fn gen(n: integer) -> iterator<integer> { for i in 0..n { yield i * 10; } }
 fn main() {
   it = gen(4);
-  nxt = fn() -> integer { next(it) ?? -1 };
+  nxt = fn() -> integer { it#next ?? -1 };
   a = nxt(); b = nxt();
-  c = next(it) ?? -1;
+  c = it#next ?? -1;
   d = nxt(); e = nxt();
   println("{a} {b} {c} {d} {e}");
 }

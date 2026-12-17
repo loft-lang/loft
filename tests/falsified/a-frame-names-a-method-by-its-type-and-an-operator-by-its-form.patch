@@ -1,0 +1,13 @@
+diff --git a/src/data.rs b/src/data.rs
+index 5456fcf4bb..03fe734dbd 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -6111,7 +6111,7 @@ impl Definition {
+     /// `Money.plus`), any other key as it is.
+     #[must_use]
+     pub fn trace_name(&self) -> String {
+-        if self.name.starts_with("n_") || self.name.starts_with("t_") {
++        if self.name.starts_with("n_") {
+             Self::reader_name_of_key(&self.name)
+         } else {
+             self.name.clone()

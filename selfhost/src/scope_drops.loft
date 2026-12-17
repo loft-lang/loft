@@ -34,7 +34,7 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
       if cnr == opt_names::NONE {
         return null;
       }
-      subject = delivered_binding(f, v);
+      subject = if scope_fn::has(s.self_dropping_buffers, v) { v } else { delivered_binding(f, v) };
       if subject < 0 {
         return null;
       }
@@ -464,6 +464,20 @@ pub fn vector_rebind_release(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Nod
     return out;
   }
   new_backing = scope_backings::literal_backing_of(rhs, f, s.ops.get_field);
+  nr_p = vector_cascade_nr(s, b, f, v);
+  if new_backing >= 0 && nr_p != opt_names::NONE && scope_scan::list_has_key(s.producer_owned, ov) {
+    for pb in scope_scan::list_of(s.producer_owned, ov) {
+      mb = scope_scan::mapped(s, pb);
+      if !scope_scan::in_scope(s, mb) {
+        continue;
+      }
+      out += [
+        ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: mb }] }, t: ir::NdCall { def_nr: nr_p, args: [ir::NdVar { n: mb }] }, f: ir::NdNull },
+        free_ref(s, mb),
+        scope_fn::v_set(mb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+      ];
+    }
+  }
   for c in scope_scan::list_of(s.vector_backings, ov) {
     if c == new_backing || !scope_scan::in_scope(s, c) {
       continue;
@@ -488,6 +502,10 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
     return no_pre_post();
   }
   v = scope_scan::mapped(s, ov);
+  if scope_scan::list_has_key(s.producer_owned, ov) {
+    rhs0 = match scope_fn::unspan(stmt) { NdSet { inner } => inner, _ => ir::NdNull };
+    return producer_owned_rebind(s, b, v, rhs0, scope_scan::list_of(s.producer_owned, ov), f);
+  }
   if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) {
     return no_pre_post();
   }
@@ -524,7 +542,10 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   for bf in buffers {
     take: vector<ir::Node> = [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.ref_alias, args: [ir::NdVar { n: v }] })];
     if bf == incoming {
+      // Detached, then given a store of its own: a callee that fills the buffer it was handed
+      // owes the caller nothing for a sentinel (`@FR-O-Buffer`, loft#2919).
       take += [scope_fn::v_set(bf, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      take += [scope_fn::v_set(bf, ir::NdNull)];
     }
     pre += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, ir::NdVar { n: bf }] }, t: ir::NdNull, f: ir::NdInsert { items: take } }];
   }
@@ -540,6 +561,127 @@ pub fn vector_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, 
   post += [free_ref(s, tmp)];
   post += [scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
   PrePost { some: true, pre: pre, post: post, waits: false }
+}
+
+fn producer_release_ops(s: scope_scan::Scopes, nr: integer, x: integer) -> vector<ir::Node> {
+  [
+    ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: x }] }, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: x }] }, f: ir::NdNull },
+    free_ref(s, x),
+    scope_fn::v_set(x, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
+  ]
+}
+
+fn producer_owned_rebind(s: scope_scan::Scopes, b: ir::Bundle, v: integer, rhs: ir::Node, bufs: vector<integer>, f: ir::Function) -> PrePost {
+  cb0 = scope_backings::call_buffer_of(rhs, f);
+  if cb0 < 0 {
+    return no_pre_post();
+  }
+  cb = scope_scan::mapped(s, cb0);
+  nr = vector_cascade_nr(s, b, f, v);
+  if nr == opt_names::NONE {
+    return no_pre_post();
+  }
+  put_ref = opt_names::image_def_nr(b, "OpPutRef");
+  if !scope_scan::in_scope(s, v) {
+    return PrePost { some: true, pre: [], post: [ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: cb }, ir::NdVar { n: v }] }], waits: false };
+  }
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, v)));
+  s.lift_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__vdisp_{s.lift_counter}", tp);
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  s.var_order += [tmp];
+  sentinel = ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] };
+  pre: vector<ir::Node> = [
+    scope_fn::v_set(tmp, sentinel),
+    ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: tmp }, ir::NdVar { n: cb }] },
+    scope_fn::v_set(cb, sentinel),
+    // Given a store of its own: a callee that fills the buffer it was handed answers an empty
+    // vector for a sentinel (`@FR-O-Buffer`, loft#2919).
+    scope_fn::v_set(cb, ir::NdNull)
+  ];
+  post: vector<ir::Node> = [ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: cb }, ir::NdVar { n: v }] }] + producer_release_ops(s, nr, tmp);
+  for o in bufs {
+    mo = scope_scan::mapped(s, o);
+    if mo != cb && scope_scan::in_scope(s, mo) {
+      post += producer_release_ops(s, nr, mo);
+    }
+  }
+  PrePost { some: true, pre: pre, post: post, waits: false }
+}
+
+fn producer_owned_walk(s: scope_scan::Scopes, n: ir::Node, f: ir::Function, v: integer, bufs: vector<integer>, counts: vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var, inner } => if var == v {
+      ui = scope_fn::unspan(inner);
+      if !(ui is NdNull) && scope_backings::literal_backing_of(inner, f, s.ops.get_field) < 0 {
+        cb = scope_backings::call_buffer_of(inner, f);
+        if cb >= 0 && scope_fn::has(bufs, cb) {
+          counts[0] += 1;
+        } else {
+          counts[2] = 0;
+        }
+      }
+    },
+    NdCall { def_nr, args } => if def_nr != s.ops.ref_is_null && def_nr != s.ops.conv_bool_from_ref {
+      hit = false;
+      for a in args {
+        match scope_fn::unspan(a) {
+          NdVar { n: bv } => if scope_fn::has(bufs, bv) { hit = true; },
+          _ => {}
+        }
+      }
+      if hit {
+        counts[1] += 1;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    producer_owned_walk(s, c, f, v, bufs, counts);
+  }
+}
+
+pub fn producer_owned_vectors(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function, call_buffers: vector<scope_scan::VarList>, backings: vector<scope_scan::VarList>) -> vector<scope_scan::VarList> {
+  out: vector<scope_scan::VarList> = [];
+  if env_variable("LOFT_NO_PRODUCER_OWNED") != null {
+    return out;
+  }
+  for entry in call_buffers {
+    v = entry.v;
+    bufs = entry.items;
+    inner = match scope_fn::base(scope_fn::tp(f, v)) { TyVector { inner: elem } => elem, _ => ir::TyVoid };
+    if inner is TyVoid || collection_cascade_nr(s, b, inner) == opt_names::NONE
+      || scope_fn::is_argument(f, v) || scope_fn::is_captured(f, v) || scope_fn::is_compiler_generated(f, v) {
+      continue;
+    }
+    lit = scope_scan::list_of(backings, v);
+    deps_ok = true;
+    for d in scope_fn::deps(f, v) {
+      if !scope_fn::has(bufs, d) && !scope_fn::has(lit, d) {
+        deps_ok = false;
+      }
+    }
+    if !deps_ok {
+      continue;
+    }
+    counts: vector<integer> = [0, 0, 1];
+    producer_owned_walk(s, code, f, v, bufs, counts);
+    if counts[2]! == 1 && counts[0]! == counts[1]! {
+      shared = false;
+      for bf in bufs {
+        for other in call_buffers {
+          if other.v != v && scope_fn::has(other.items, bf) {
+            shared = true;
+          }
+        }
+      }
+      if !shared {
+        out += [scope_scan::VarList { v: v, items: bufs }];
+      }
+    }
+  }
+  out
 }
 
 // `@FR-H-Drop` for a vector local promoted onto the

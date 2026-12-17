@@ -473,8 +473,7 @@ through calls: what it cannot see, no `deps` can.
 - *The null of a slot.* A `τ?` slot whose payload has a record of its own
   (`Data::payload_has_home`, set by `Data::note_stored_ref_targets` before the nullable wrappers
   are made) lays the payload out as a `ChildRec` link (`Data::field_is_out_of_line`): the
-  slot's null releases it through `remove_claims`, a write through a slot cell through
-  `Stores::set_tagged_child` (`loft_set_tagged_child`), and a value over a present payload goes
+  slot's null releases it through `remove_claims`, and a value over a present payload goes
   in place (`Parser::towards_set`'s tagged-source arm, `nullable_slot_write_from`).
 - *The clear of a root vector.* `Stores::clear_vector_release` (`loft_vec_clear_release_body`)
   makes the store again in place and keeps its marks as `OpDatabase` does.
@@ -809,7 +808,20 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  statement is that value's scope, as `{ _q = make(1); }` is: the compiler
                  binds it in a block of its own.  `_ = make(1)` is the same discard written
                  out (F-Unread, @C201), and its value dies at the same point.  A discarded variable or member read (`x;`,
-                 `w.d;`) is no death: its owner still holds it.
+                 `w.d;`) is no death: its owner still holds it;
+               - the end of the EXPRESSION that made it, for a fresh value no name holds and
+                 the program only READS — an argument (`len(mk())`, `cnt(mk())`), a
+                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` walks
+                 (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
+                 loop's test at each evaluation).  A statement is that expression, and so is
+                 a test: the value dies before anything after it runs, as if bound in a
+                 block of its own (`x = { t = mk(); len(t) };`), which is how the compiler
+                 holds it (loft#2917).  A value HANDED ON is not read: bound (`r = mk()`),
+                 stored (`b.f = mk()`, a literal's field), appended (`w += mk()`, which
+                 MOVES its elements, H-Move) or returned, it dies with its new holder.  A
+                 bind that can still borrow from the value (`e = mk()[1]`) holds it: the
+                 whole lives as long as that name.  A value an arm makes (`a || len(mk()) > 1`,
+                 `x ?? mk()`) is made only when that arm runs, and dies at the same end.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,
              because a leak costs memory and a double free corrupts.  A drop's two failures
@@ -909,6 +921,14 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              is still used (binding.md B-Disturb) is a COMPILE-TIME ERROR reported at the
              disturbance and naming the view — (B-Ref-Reshape), for a view the author did
              not spell with `&`.
+  (H-Drop-Value) a VALUE STRUCT that declares `operator drop` declares `operator copy` as well: the
+             declaration of the drop is a COMPILE-TIME ERROR without it, naming the two cures —
+             give it `operator copy`, or declare it a `struct`.  A value struct is copied where
+             a struct is viewed: a parameter, `self` and an operator's operands (calls.md
+             F-ParamValue), a field or element read out (B-Copy) — so a type that may not be
+             copied (H-Copy-Refuse) is refused at almost every use, each time at the use
+             instead of at the cause.  A plain struct is passed and read in place, so a drop
+             without a copy stays legal there (@C207).
   (H-Elide)  the compiler may elide a copy of a type with `operator copy` together with the drop
              of the structure the copy would have made, where @C86's transparent-link
              conditions hold.  Neither hook may rely on running for an elided copy.

@@ -337,7 +337,10 @@ pub fn duplicate_fn_names(data: &Data) -> HashSet<String> {
         if !matches!(def.def_type(), DefType::Function | DefType::Dynamic) {
             continue;
         }
-        if !seen.insert(def.name()) {
+        // A per-file build names every function outside the standard library by its file
+        // ([`disambiguated_fn_ident`]), so only the standard library's own duplicates count:
+        // a duplicate elsewhere is one this file's unit cannot see when it is built apart.
+        if (!data.per_file || def.is_stdlib()) && !seen.insert(def.name()) {
             dups.insert(def.name().to_string());
         }
         let ident = rust_fn_ident(def.name());
@@ -378,7 +381,11 @@ pub fn disambiguated_fn_ident(
     // nothing defines.
     let runtime_provided = *def.code() == crate::data::Value::Null
         && crate::file_access::is_stdlib_source(def.position().file.as_str());
-    let base = if dups.contains(name) && !runtime_provided {
+    // @PLN249 B10b — a per-file build compiles a file apart from the program's others, so a
+    // function's name may not depend on which other files define the same name: every one
+    // outside the standard library carries its file, which every program loads whole.
+    let by_file = data.per_file && !def.is_stdlib();
+    let base = if (dups.contains(name) || by_file) && !runtime_provided {
         // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md):
         // the same in every checkout and run, and the same in a placed worker, which is handed
         // the program's roots.
@@ -392,7 +399,7 @@ pub fn disambiguated_fn_ident(
         }
         // C23-R7 — a function the compiler made beside a program's function of the same name
         // (`fn __lambda_main_0` beside the lambda) is told apart by its kind, not its file.
-        if def.made && data.any_source_nr(name) != u32::MAX {
+        if def.made && (by_file || data.any_source_nr(name) != u32::MAX) {
             format!("{name}_made_m{h:08x}")
         } else {
             format!("{name}_m{h:08x}")

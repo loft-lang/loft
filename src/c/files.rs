@@ -59,24 +59,26 @@ impl Cx<'_> {
 
     /// Every registered type's writer and reader.
     pub(crate) fn ser_code(&self) -> String {
-        let types = self.ser_types.borrow();
+        let types = self.table_order(&self.ser_types.borrow());
         let mut out = String::new();
-        for &tp in types.iter() {
+        for &tp in &types {
+            let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,
-                "static void loft_ser{tp}(loft_cx *cx, loft_text *b, loft_ref r, int le);\nstatic void loft_de{tp}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n);"
+                "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le);\nstatic void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n);"
             );
         }
-        for &tp in types.iter() {
+        for &tp in &types {
+            let sx = self.table_suffix(tp);
             let _ = writeln!(
                 out,
-                "static void loft_ser{tp}(loft_cx *cx, loft_text *b, loft_ref r, int le) {{"
+                "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le) {{"
             );
             self.ser_body(&mut out, tp);
             out.push_str("}\n");
             let _ = writeln!(
                 out,
-                "static void loft_de{tp}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n) {{"
+                "static void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n) {{"
             );
             self.de_body(&mut out, tp);
             out.push_str("}\n");
@@ -93,7 +95,8 @@ impl Cx<'_> {
                     let _ = writeln!(
                         out,
                         "    loft_ser{}(cx, b, loft_field(cx, r, {}), le);",
-                        f.content, f.position
+                        self.table_suffix(f.content),
+                        f.position
                     );
                 }
             }
@@ -114,6 +117,7 @@ impl Cx<'_> {
                 out.push_str("    loft_put(cx, b, loft_u32(cx, s, r.rec, r.pos), 4, le);\n");
             }
             Parts::Vector(elem) => {
+                let esx = self.table_suffix(*elem);
                 let size = self.stores.size(*elem);
                 let _ = writeln!(
                     out,
@@ -137,7 +141,7 @@ impl Cx<'_> {
                 }
                 let _ = writeln!(
                     out,
-                    "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{elem}(cx, b, e, le);\n    }}"
+                    "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{esx}(cx, b, e, le);\n    }}"
                 );
             }
             Parts::Byte(min, _) if *min != 0 => {
@@ -181,7 +185,8 @@ impl Cx<'_> {
                     let _ = writeln!(
                         out,
                         "    loft_de{}(cx, loft_field(cx, r, {}), le, d + {off}, n > {off} ? n - {off} : 0);",
-                        f.content, f.position
+                        self.table_suffix(f.content),
+                        f.position
                     );
                     off += self.stores.binary_size(f.content);
                 }
@@ -204,6 +209,7 @@ impl Cx<'_> {
                 "    uint32_t u = (uint32_t) loft_take(cx, d, 4, le);\n    memcpy(loft_at(cx, s, r.rec, r.pos), &u, 4);\n",
             ),
             Parts::Vector(elem) => {
+                let esx = self.table_suffix(*elem);
                 let size = self.stores.size(*elem);
                 let wire = match self.stores.binary_size(*elem) {
                     0 => usize::from(size),
@@ -212,7 +218,7 @@ impl Cx<'_> {
                 if size != 0 {
                     let _ = writeln!(
                         out,
-                        "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{elem}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}"
+                        "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{esx}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}"
                     );
                 }
             }

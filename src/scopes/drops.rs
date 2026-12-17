@@ -189,8 +189,8 @@ impl Scopes<'_> {
     /// delivered binding), so once the local names the new value nothing names the old one.
     /// Before the statement, a local whose value lives in one of its call buffers (store
     /// identity) is aliased into a displaced temp.  Where the statement's own call is handed that
-    /// same buffer, the buffer is detached, so the callee mints a fresh one rather than clearing
-    /// the elements still owed their release.  After the new value, the temp's elements are
+    /// same buffer, the buffer is detached and given a fresh store, so the callee fills that
+    /// one rather than clearing the elements still owed their release.  After the new value, the temp's elements are
     /// released, every buffer sharing its store is set to the sentinel (the sweep would free it
     /// again), and the store is freed.
     pub(super) fn vector_call_rebind(
@@ -254,7 +254,11 @@ impl Scopes<'_> {
                 Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(v)]),
             )];
             if Some(b) == incoming {
+                // Detached, then given a store of its own: a callee that fills the buffer it
+                // was handed (a returned local built in place) owes the caller nothing for a
+                // sentinel, so the call would answer an empty vector (`@FR-O-Buffer`).
                 take.push(v_set(b, sentinel()));
+                take.push(v_set(b, Value::Null));
             }
             pre.push(v_if(distinct(v, b), Value::Null, Value::Insert(take)));
         }
@@ -290,9 +294,11 @@ impl Scopes<'_> {
     /// buffers.  `@FR-O-Owner` holds by construction: one producer names the value, every other
     /// holds the sentinel, so the release is by NAME and asks nothing at run time.
     ///
-    /// Before the call `b` is taken aside and set to the sentinel: it holds the value displaced
-    /// here when this site bound it last, and the sentinel otherwise, and a sentinel buffer
-    /// makes the callee mint, so the value `f` reads is never the one it clears.  After the
+    /// Before the call `b` is taken aside and given a store of its own: it holds the value
+    /// displaced here when this site bound it last, and the sentinel otherwise.  The fresh store
+    /// keeps the value `f` reads apart from the one it clears, and is the live buffer a callee
+    /// that fills its buffer in place needs: handed the sentinel, that callee answers an empty
+    /// vector (`@FR-O-Buffer`).  After the
     /// call `b` is pointed at the new value (its record, which the binding names — on the
     /// interpreter a filled buffer can still name the empty record it held) by a raw slot write, then the taken
     /// value and every other buffer of `v` are released through their own cascade and set to
@@ -341,7 +347,12 @@ impl Scopes<'_> {
         let tmp = function.add_temp_var(&format!("__vdisp_{}", self.lift_counter), &tp);
         self.var_scope.insert(tmp, self.scope);
         self.var_order.push(tmp);
-        let pre = vec![v_set(tmp, sentinel()), put(tmp, b), v_set(b, sentinel())];
+        let pre = vec![
+            v_set(tmp, sentinel()),
+            put(tmp, b),
+            v_set(b, sentinel()),
+            v_set(b, Value::Null),
+        ];
         let mut post = vec![put(b, v)];
         post.extend(release(tmp));
         for &o in bufs {
@@ -732,24 +743,15 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
     // owns, and for every other type it IS the bare hook (`Data::drop_cascade_nr`), so a
     // program with no containers is unchanged.
     let nr = match function.tp(v).base() {
-        // A struct-enum binding is a heap record exactly as a `Reference` one is — it just
-        // carries a discriminator at its head — so it drops the same way. Reading only
-        // `Reference` here is why an enum's cascade was synthesized and then never called
-        // (@PLN139 stage D).
-        Type::Reference(d, _) | Type::Enum(d, true, _) => data.drop_cascade_nr(*d),
-        // `@FR-H-Drop` / D-heap-13 — and reading only those two is why a COLLECTION a call
-        // answers released nothing: its backing is the callee's return buffer, typed as the
-        // bare collection, so this gate turned it away.  `@FR-H-Move` makes `d = mkv()` a move
-        // and `@FR-H-Drop` owes its elements a release at the owner's scope end.
-        //
-        // The cascade called is the COLLECTION's own (`collection_def_nr`), not the wrapper
-        // record's, and that is measured rather than stylistic: handing the wrapper's
-        // cascade this binding's DbRef releases on `--native` and silently does nothing on
-        // `--interpret`, because a `vector<T>` binding's address is the wrapper record's on
-        // native alone (`@1,8` there, `@1,12` here — the discrepancy
-        // `Stores::clear_vector_release` carries, and why IT asks the store's SHAPE rather
-        // than an offset).  A collection cascade walks `self`, so one IR releases on both.
-        Type::Vector(elem, _) => data.drop_cascade_nr(data.collection_def_nr(elem)),
+        // A record, a struct-enum binding and a COLLECTION each run their own cascade
+        // (`Data::release_cascade_nr`).  `@FR-H-Drop` / D-heap-13: a collection a call answers
+        // is backed by the callee's return buffer, typed as the bare collection, and
+        // `@FR-H-Move` makes `d = mkv()` a move, so its elements are owed a release at the
+        // owner's scope end (`Stores::clear_vector_release` carries why the cascade is the
+        // collection's own, not the wrapper record's).
+        tp @ (Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)) => {
+            data.release_cascade_nr(tp)
+        }
         // loft#1601, @FR-G-Hold — a keyed collection whose records hold a generator releases
         // their frames through its type's walk; its records run no hook (`@FR-H-Drop-Not`).
         keyed if data.keyed_holds_generator(keyed) => data.def_nr(&data.keyed_frames_name(keyed)),

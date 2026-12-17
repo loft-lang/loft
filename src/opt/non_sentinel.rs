@@ -405,8 +405,14 @@ fn assigned_in(code: &Value, p: u16) -> bool {
 /// trusted for nothing), so `fn get_pixel(…) { …; data[i] ?? 0 }` answers true through the
 /// discharge and a body that can return a parameter or an arithmetic result answers false.
 /// Memoised per definition for the generation run (see [`NnMemo`]); a cycle answers false at the re-entry,
-/// which only declines.  A native (no body) answers false.
-fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
+/// which only declines.  A native (no body) answers false; a callee placed from its header
+/// answers as its header says, the answer its body gave where it was compiled (@PLN249 B16).
+pub(crate) fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
+    if let Some(placed) =
+        crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_RETURNS_NON_SENTINEL)
+    {
+        return placed.is_some();
+    }
     if let Some(known) = data
         .nn_memo
         .with(|m: &mut NnMemo| m.returns.get(&d_nr).copied())

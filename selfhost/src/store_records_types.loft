@@ -64,6 +64,9 @@ pub const OR_COPY = 4;
 pub const OR_PLACE = 5;
 // A store a call's answer holds for its callee (`held_by_answer`).
 pub const OR_HELD = 6;
+// A keyed collection a call through the function value in variable `origin_nr` answers: a store
+// of its own, or one of the call's arguments' stores (@PLN239 P4 S7).
+pub const OR_VALUE_CALL = 7;
 
 // The slot such a store sits in, in each store the answer names: no field's offset, and not
 // -2147483648, an unknown offset.
@@ -765,6 +768,11 @@ pub struct State {
   pub dropped: vector<integer>,
   pub dropped_unless: vector<integer>,
   pub dropped_must: vector<integer>,
+  // `@FR-H-Drop`, the placeholder clause: stores minted into a caller's hidden call buffer (the
+  // record pool's `@FR-R-Reuse` mint) that no call has answered on any path reaching here where they are live.  Such a store holds a
+  // record nobody built, so its bare free skips no hook.  `LOFT_RECORDS_NO_PLACEHOLDER=1` reads
+  // every such store as built.
+  pub placeholders: vector<integer>,
   // The stores whose lease a code-generator copy took, with the copy's variable: a hook run on
   // either later is the second drop of one value (`@FR-H-Lease`).
   pub lease_copied: vector<LeaseEntry>,

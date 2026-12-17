@@ -147,6 +147,14 @@ a-pattern-capture-takes-the-type-its-pattern-matched (6).
 **Probe:** 2561-a-record-copied-out-of-a-view-is-absent-where-its-source-is (8),
 a-tail-match-answer-materialised-into-a-work-ref-is-freed-once (4),
 each-pass-frees-the-answer-it-copied (3).
+**The `!` read (`el_expressions.loft`, "a record tail that views its argument through a `!`
+read"):** its holdout is the H-FreeTwice cell
+`a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on`.  A second shape meets it and
+has no program of its own: a tail call handed a place read through `!`, which the callee
+answers (`fn ident(e: D) -> D { e }`, `fn f(g: G, d: integer) -> D { ident(g.b.defs[d]!) }`),
+with or without a `reference<T>` field on the way.  The port of this item adds it to
+`rules/heap/H-RefHome/2915-a-record-answered-through-a-link-is-the-callers-own.loft`'s routes
+test.
 
 ## R8 — a literal of something other than a declared struct
 

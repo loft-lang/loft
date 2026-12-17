@@ -109,6 +109,59 @@ pub struct UseSource {
   pub source: integer
 }
 
+// `@FR-F-Reach` — a qualifier the second pass resolved to a library: the file it is written in,
+// the qualifier, the library and where (`Parser::qualifier_reach`).
+pub struct QualNote {
+  pub from: integer,
+  pub name: text,
+  pub lib: integer,
+  pub file: text,
+  pub line: integer,
+  pub pos: integer
+}
+
+// The names a construct's code writes, which run before code written ahead of them
+// (`El::writes_ahead`).
+pub struct WritesAhead {
+  pub key: text,
+  pub vars: vector<integer>
+}
+
+// A loop open on the first pass (`El::loop_writes_open`): its function, its key and the names its
+// body writes so far.
+pub struct LoopWrites {
+  pub ctx: integer,
+  pub key: text,
+  pub vars: vector<integer>
+}
+
+// P17-D6 — one value pass 2 handed on that may carry a closure record in a field or a variant's
+// payload: a `par` worker's argument (`worker`, `param`) or a call's (`callee`, `arg`; -1 for a
+// worker).  `value` is the variables the value is.
+pub struct CarrierArg {
+  pub function: integer,
+  pub value: vector<integer>,
+  pub worker: text,
+  pub param: text,
+  pub callee: integer,
+  pub arg: integer,
+  pub at: ir::Position
+}
+
+pub struct GuardCheck {
+  pub def_nr: integer,
+  pub root: integer,
+  pub guard: ir::Node,
+  pub at: integer
+}
+
+pub struct SubruleEdge {
+  pub from_def: integer,
+  pub callee: integer,
+  pub at: integer,
+  pub consuming: boolean
+}
+
 pub struct SourceLabel {
   pub name: text,
   pub source: integer
@@ -200,6 +253,25 @@ pub struct LambdaFrame {
   pub frame: integer
 }
 
+pub struct LateCallJoin {
+  pub ctx: integer,
+  pub v: integer,
+  pub callee: text,
+  pub line: integer
+}
+
+pub struct LateLambdaRet {
+  pub lambda: integer,
+  pub callee: text,
+  pub set_param0: boolean
+}
+
+pub struct VarNullLine {
+  pub ctx: integer,
+  pub v: integer,
+  pub line: integer
+}
+
 // loft#2886: slot `slot` of union closure record `rec` belongs to frame `frame`
 // (`Parser::union_slot_frames`).
 pub struct SlotFrame {
@@ -230,6 +302,92 @@ pub struct SubruleCallSite {
   pub callee: integer,
   pub name: text,
   pub at: integer,
+}
+
+pub struct ForwardGenericSite {
+  pub fn_nr: integer,
+  pub attr_nr: integer,
+  pub stub: integer,
+  pub args: vector<ir::TypeT>,
+}
+
+pub struct AmbigImport {
+  pub into: integer,
+  pub key: text,
+  pub winner: integer,
+  pub rival: integer
+}
+
+pub struct SlotLinkFact {
+  pub ctx: integer,
+  pub name: text,
+  pub field: boolean,
+  pub other: boolean,
+  pub inline: boolean,
+  pub whole: boolean,
+  pub passed: boolean
+}
+
+pub struct HeadMark {
+  pub ctx: integer,
+  pub name: text
+}
+
+pub struct HeadHanded {
+  pub ctx: integer,
+  pub name: text,
+  pub callee_d: integer,
+  pub callee_name: text,
+  pub param_idx: integer
+}
+
+pub struct HeadLink {
+  pub ctx: integer,
+  pub link: text,
+  pub target: text
+}
+
+pub struct ForwardBind {
+  pub ctx: integer,
+  pub name: text,
+  pub kind: integer,
+  pub target: text,
+  pub nullable: boolean
+}
+
+pub struct UnresolvedLinkBind {
+  pub ctx: integer,
+  pub link: text,
+  pub root: text,
+  pub path: vector<text>
+}
+
+pub struct MintedHead {
+  pub ctx: integer,
+  pub name: text,
+  pub cell_d: integer,
+  pub payload_d: integer,
+  pub is_enum: boolean,
+  pub dense: boolean
+}
+
+pub struct DenseHeadLink {
+  pub ctx: integer,
+  pub link: integer,
+  pub head_name: text
+}
+
+pub struct CursorBreakEdge {
+  pub caller: integer,
+  pub param: text,
+  pub callee_name: text,
+  pub param_idx: integer
+}
+
+pub struct RefMember {
+  pub ctx: integer,
+  pub t: integer,
+  pub k: integer
 }
 
 pub struct El {
@@ -306,6 +464,10 @@ pub struct El {
   pub ca_callee: vector<integer>,
   pub ca_arg: vector<integer>,
   pub ca_at: vector<ir::Position>,
+  // `Parser::carrier_arguments` (P17-D6): every value pass 2 handed to a `par` worker or a call
+  // that may carry a closure in a field, judged once every body is final
+  // (`el_closure_flow::check_worker_carriers`).
+  pub carriers: vector<CarrierArg>,
   // `Parser::declared_fn_names` for the file being read (`fn_words_file`): every word that
   // follows the word `fn` in its text, as often as it does (`file_has_pending_fn`).
   pub fn_words_file: text,
@@ -348,6 +510,13 @@ pub struct El {
   // `Parser::trace_vars` (`LOFT_STATE_TRACE`'s `var` point): per function and pass, the spelled
   // types of its variables as the trace last printed them.  Empty unless the trace is on.
   pub trace_vars: hash<TraceSeen[key]>,
+  // `@FR-N-Guard` — the names written by code that runs before code written ahead of it, by
+  // function and syntax node of the construct (`<context>:<node>`): a loop's body, which runs
+  // again before its head, and an update's `..base`, which runs before its field values.
+  // Filled on the first pass, applied where the construct starts on the second.
+  pub writes_ahead: hash<WritesAhead[key]>,
+  // The loops open on the first pass, innermost last, with the names written in each so far.
+  pub loop_writes_open: vector<LoopWrites>,
   // The first token of the expression node being elaborated, -1 outside any expression: where
   // a refusal or a special route is met, as `Lexer::pos` is for the Rust front end's trace.
   // Set and restored by `el_ex_assign::expression`.
@@ -355,6 +524,13 @@ pub struct El {
   pub null_widened: vector<integer>,
   // The definitions declared `value struct`: a comparison of two is spelled field by field.
   pub value_structs: vector<integer>,
+  pub match_subject_roots: vector<integer> = [],
+  pub guard_checks: vector<GuardCheck> = [],
+  pub subrule_edges: vector<SubruleEdge> = [],
+  pub in_return_type: boolean = false,
+  pub in_param_attr: integer = -1,
+  pub pending_param_stubs: vector<ForwardGenericSite> = [],
+  pub forward_generic_sites: vector<ForwardGenericSite> = [],
   // `Attribute::lexeme` (@PLN35): the `#lexeme` fields of token-enum variants, `"<def>:<field>"`
   // — parse-time only, as Rust's is (no image carries it).
   pub lexeme_fields: vector<text>,
@@ -421,6 +597,7 @@ pub struct El {
   pub pending: vector<PendingImport>,
   pub applied_imports: vector<PendingImport>,
   pub deferred_imports: vector<PendingImport>,
+  pub qualifier_reach: vector<QualNote>,
   pub loading: vector<integer>,
   // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
@@ -440,11 +617,6 @@ pub struct El {
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
   pub referenced_locals: vector<integer>,
-  // `referenced_members` / `referenced_members_seen` (`@FR-H-RefHome`): a tuple local's member a
-  // stored reference names, `"{context}:{t}:{k}"` — met on either pass, and met on the second
-  // pass so far (`el_ex_into::note_member_home`).
-  pub referenced_members: vector<text> = [],
-  pub referenced_members_seen: vector<text> = [],
   // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
   // what `isolate_replaced_walk_sources` rewrites once every body exists.
   pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
@@ -464,9 +636,15 @@ pub struct El {
   pub forward_bound_holders: vector<integer> = [],
   pub deferred_lambda_fields: vector<DeferredLambdaField> = [],
   pub lambda_frames: vector<LambdaFrame> = [],
+  pub last_forward_call: text = "",
+  pub pending_reduce_fwd_init: text = "",
+  pub late_call_joins: vector<LateCallJoin> = [],
+  pub late_lambda_returns: vector<LateLambdaRet> = [],
+  pub late_null_lines: vector<VarNullLine> = [],
   pub union_slot_frames: vector<SlotFrame> = [],
   pub closure_args: vector<ClosureArgSite> = [],
   pub subrule_calls: vector<SubruleCallSite> = [],
+  pub referenced_members: vector<RefMember> = [],
   pub slot_link_field: vector<integer> = [],
   pub slot_link_other: vector<integer> = [],
   pub slot_link_whole: vector<integer> = [],
@@ -480,7 +658,23 @@ pub struct El {
   pub cursor_snippet: vector<ir::TypeT> = [],
   pub cursor_lambda_sites: vector<integer> = [],
   pub refused_type_templates: vector<integer> = [],
-  pub base_def_count: integer = 0
+  pub ambiguous_imports: vector<AmbigImport> = [],
+  pub skip_next_vis: boolean = false,
+  pub dollar_record: integer = -1,
+  pub base_def_count: integer = 0,
+  pub slot_link_facts: vector<SlotLinkFact> = [],
+  pub slot_whole_before: vector<integer> = [],
+  pub head_marks: vector<HeadMark> = [],
+  pub head_handed: vector<HeadHanded> = [],
+  pub head_copied: vector<HeadMark> = [],
+  pub head_refused_links: vector<HeadMark> = [],
+  pub head_links: vector<HeadLink> = [],
+  pub late_link_binds: vector<HeadLink> = [],
+  pub forward_binds: vector<ForwardBind> = [],
+  pub unresolved_link_binds: vector<UnresolvedLinkBind> = [],
+  pub minted_heads: vector<MintedHead> = [],
+  pub dense_head_links: vector<DenseHeadLink> = [],
+  pub cursor_param_edges: vector<CursorBreakEdge> = []
 }
 
 pub struct DeferredPar {
@@ -567,6 +761,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     cast_decls: [],
     decl_line: 0,
     trace_vars: [],
+    writes_ahead: [],
     at: -1,
     null_widened: [],
     value_structs: [],
@@ -599,6 +794,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     pending: [],
     applied_imports: [],
     deferred_imports: [],
+    qualifier_reach: [],
     loading: [],
     name_only: [],
     ambiguous: [],
@@ -608,6 +804,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     speculative: [],
     loft_ops: [],
     referenced_locals: [],
+    referenced_members: [],
     pass1_ended: [],
     unsettled_calls: 0,
     ret_site_unsettled: false,
@@ -768,8 +965,23 @@ pub fn diag_at_coded(el: El, lvl: integer, code: text, at: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, lvl, code, msg, pos.file, pos.line, pos.pos);
 }
 
+// `@FR-F-Reach` (@C209) — `Parser::note_qualifier`: a qualifier `name` the second pass resolved
+// to library `lib`, noted for `check_qualifier_reach`.  None of the standard library's, and none
+// naming the file itself or the standard library: those are reached by definition.
+pub fn note_qualifier(el: El, name: text, lib: integer, at: integer) {
+  if el.first_pass || el.default || lib < 0 || lib == STD_SOURCE || lib == el.source {
+    return;
+  }
+  p = start_pos_at(el, at);
+  el.qualifier_reach += [QualNote { from: el.source, name: name, lib: lib, file: p.file, line: p.line, pos: p.pos }];
+}
+
 pub fn diag_error(el: El, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
+}
+
+pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
+  diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
 }
 
 // @FR-F-Mark (@C199) — the reason a deviation marker carries is its point,
@@ -1005,6 +1217,7 @@ pub fn reset_uses(el: El) {
   el.pending = [];
   el.applied_imports = [];
   el.deferred_imports = [];
+  el.match_subject_roots = [];
 }
 
 // Whether `src` is a source elaborated in this compilation unit (the main program or a library
@@ -1114,7 +1327,7 @@ fn as_tested(place: text) -> text {
   #decreases len(d)
   while d != "" && d != "/" {
     parent = dir_of(d);
-    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[len(parent) + 1..] };
+    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[size(parent) + 1..] };
     if last == "tests" {
       return if parent == "/" { "/src" } else if parent == "" { "src" } else { "{parent}/src" };
     }
@@ -1228,7 +1441,7 @@ pub fn exported_names(el: El, lib: integer) -> vector<DefName> {
   r: vector<DefName> = [];
   for n in el.names {
     if n.key.starts_with(prefix) {
-      name = n.key[len(prefix)..];
+      name = n.key[size(prefix)..];
       if passes_on(el, n.nr) && !is_private_import(el, lib, name, n.nr) {
         r += [DefName { key: name, nr: n.nr }];
       }
@@ -1247,6 +1460,9 @@ pub fn bind_import(el: El, name: text, into: integer, d: integer, public: boolea
     el.names[k] = null;
     el.names += [DefName { key: k, nr: d }];
   } else if sitting!.nr != d {
+    if def(el, sitting!.nr).source != into && def(el, sitting!.nr).def_type != DT_UNKNOWN && def(el, d).def_type != DT_UNKNOWN {
+      el.ambiguous_imports += [AmbigImport { into: into, key: name, winner: sitting!.nr, rival: d }];
+    }
     return;
   }
   if public {
@@ -1288,7 +1504,7 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
     prefix = "{lib}\t";
     for n in el.names {
       if n.key.starts_with(prefix) {
-        name = n.key[len(prefix)..];
+        name = n.key[size(prefix)..];
         if shared_with(el, lib, name, n.nr, into) {
           r += [DefName { key: name, nr: n.nr }];
         }
@@ -1308,6 +1524,52 @@ pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stu
     }
     bind_import(el, n.key, into, n.nr, public, over_stub: over_stub);
   }
+}
+
+pub fn check_ambiguous_import(el: El, bare: text, at: integer) {
+  if el.first_pass || bare == "" {
+    return;
+  }
+  rep_key = "{el.source}\t{bare}";
+  if el.ambiguity_reported.contains(rep_key) {
+    return;
+  }
+  srcs: vector<integer> = [];
+  for ai in el.ambiguous_imports {
+    if ai.into == el.source && (ai.key == bare || ai.key == "n_{bare}") {
+      ws = def(el, ai.winner).source;
+      rs = def(el, ai.rival).source;
+      if ws != el.source && ws != STD_SOURCE && !srcs.contains(ws) {
+        srcs += [ws];
+      }
+      if rs != el.source && rs != STD_SOURCE && !srcs.contains(rs) {
+        srcs += [rs];
+      }
+    }
+  }
+  if len(srcs) < 2 {
+    return;
+  }
+  el.ambiguity_reported += [rep_key];
+  spellings: vector<text> = [];
+  for s in srcs {
+    sp = "{source_label(el, s)}::{bare}";
+    if !spellings.contains(sp) {
+      spellings += [sp];
+    }
+  }
+  // Insertion sort `spellings` alphabetically to match Rust's `spellings.sort()`.
+  for i in 1..len(spellings) {
+    cur = spellings[i]!;
+    j = i;
+    #decreases j
+    while j > 0 && spellings[j - 1]! > cur {
+      spellings[j] = spellings[j - 1]!;
+      j -= 1;
+    }
+    spellings[j] = cur;
+  }
+  diag_error(el, at, "`{bare}` is declared by more than one package here — write {join(spellings, \" or \")} to say which");
 }
 
 // `Data::import_operators`: the `operator` definitions `lib` publishes, bound privately in
@@ -1352,7 +1614,7 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     prefix = "{lib}\t";
     for n in el.names {
       if n.key.starts_with(prefix) {
-        k = n.key[len(prefix)..];
+        k = n.key[size(prefix)..];
         if method_name_of_key(k) == name && !is_private_import(el, lib, k, n.nr) && (def(el, n.nr).pub_visible || shared_with(el, lib, k, n.nr, into)) {
           methods += [DefName { key: k, nr: n.nr }];
         }
@@ -1563,6 +1825,13 @@ pub fn set_returned(el: El, d: integer, tp: ir::TypeT) {
 // is registered and looked up under `#<form>` so the bare name stays free for user functions.
 pub fn is_operator_form_name(name: text) -> boolean {
   name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name == "drop" || name == "copy" || name == "lit" || name.starts_with("to_") || name.starts_with("hole_")
+}
+
+// `Data::operator_form_answers_value` (`@FR-Op-Const`, @C205): a form that backs an expression
+// answering a value, whose operator leaves its operands as they were.  `next`, `lit`,
+// `hole_<kind>`, `copy` and `drop` change their receiver by design and are not here.
+pub fn operator_form_answers_value(name: text) -> boolean {
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name.starts_with("to_")
 }
 
 pub fn op_key(form: text) -> text {
@@ -1826,12 +2095,12 @@ fn beneath(file: text, dir: text) -> text {
   dd = dir;
   #decreases len(dd)
   while dd.ends_with("/") {
-    dd = dd[..len(dd) - 1];
+    dd = dd[..size(dd) - 1];
   }
   if dd == "" || !file.starts_with("{dd}/") {
     return "";
   }
-  file[len(dd) + 1..]
+  file[size(dd) + 1..]
 }
 
 // `@FR-G-Iface` (`Data::expand_interface_bounds`): transitive superinterface closure, sub-first.

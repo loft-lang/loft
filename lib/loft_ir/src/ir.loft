@@ -190,6 +190,7 @@ pub struct Attribute {
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
   pub pub_field: boolean, // @C140 — a field declared `pub`
   pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
+  pub lexeme: boolean, // @PLN35 — a token variant's field a text literal in a slice pattern matches
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,
@@ -885,6 +886,50 @@ pub fn source_name_of_key(key: text) -> text {
     k = rest[1..];
   }
   if len(k) > 2 { k[2..] } else { k }
+}
+
+// port: Definition::reader_name_of_key — the name a reader knows definition key `key`
+// by, as a trace and a frame show it: a method's `Type.name` — an operator by its form
+// (`@FR-Op-Name`), a receiver by the type it names, without the marks a key adds to tell two
+// types apart (`T#7#g2` is `T`) — and any other key as `source_name_of_key` decodes it.
+pub fn reader_name_of_key(key: text) -> text {
+  if !key.starts_with("t_") {
+    return source_name_of_key(key);
+  }
+  body = key[2..];
+  digits = 0;
+  #decreases len(body) - digits
+  while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+    digits += 1;
+  }
+  if digits == 0 {
+    return source_name_of_key(key);
+  }
+  n = body[0..digits] as integer ?? 0;
+  spelling = body.char_slice(digits, digits + n);
+  rest = body.char_slice(digits + n, len(body));
+  if !rest.starts_with("_") {
+    return source_name_of_key(key);
+  }
+  ty = "";
+  marks = false;
+  for c in spelling {
+    if c == '#' {
+      marks = true;
+    } else if !(marks && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')) {
+      marks = false;
+      ty += c;
+    }
+  }
+  name = rest[1..];
+  at = name.find("@");
+  if at != null {
+    name = name[..at!];
+  }
+  if name.starts_with("#") {
+    name = name[1..];
+  }
+  "{ty}.{name}"
 }
 
 // port: file_access::is_stdlib_source — is `file` a standard-library source: a directory named

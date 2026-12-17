@@ -4,6 +4,7 @@ port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_drop.loft
+port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_keys.loft
 port	selfhost/src/el_op_def.loft
 port	selfhost/src/el_types.loft
@@ -13,7 +14,6 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft
 registered	@FR-H-WriteLocked-Static	A struct constant's element handed to a writing parameter is copied at the call, not at the constant's declaration.	selfhost/src/el_ex_call.loft
 registered	@C123	The port refuses a `both` first parameter by name (`parse_function`'s "a method: both"), so it owes no deprecation warning for one.
-registered	@FR-I-Break	The port refuses a `c#break` that has no loop in this frame by name (`var_attr`'s "a variable attribute: #break"), so a parameter that declares `#break` takes no hidden `__brk_` flag.	selfhost/src/el_ex_null.loft
 registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_call.loft
 registered	@PLN107	The site is a dead-store debug dump behind a switch the port does not have, and a switch is never carried.
 registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
@@ -23,7 +23,6 @@ registered	@C117	The dense member of a group whose vector holds `S?` is the prog
 registered	@FR-F-Return	The empty-body warning (`empty-body-return`) is the port's syntax-diagnostics walk, not the definitions' elaborator.	selfhost/src/el_diag.loft
 registered	@FR-L-Upgrade-Source	The port records no default sources: their one reader, the layout baseline check, is not ported.
 registered	@FR-L-Upgrade-Routine	The port refuses a store load in a program with `upgrade` routines by name (`synth_upgrade_drain`), so it makes no routine.
-registered	@FR-C-Tuple	A tuple field default that is not hoisted is refused by name (`field_default_value`: "a field default of this kind"), and a hoisted one converts in its own function.
 registered	loft#703	A keyed collection field default builds a value, and the port refuses it by name (`field_default_value`: "a field default of this kind").
 registered	@FR-H-Copy-Refuse	The refusal of a copy that reaches a generator handle is the port's post-scope lint, so the copy cascade has no iterator arm to skip.	selfhost/src/post_scope_lints.loft
 registered	@C113	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Null/1428-a-nullable-index-field-is-still-an-index.loft shows it
@@ -49,3 +48,5 @@ registered	loft#1003	the port owes it: a missing advice and warnings (`not-null-
 registered	loft#923	the port owes it: it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
 registered	loft#2227	the port owes it: it loads no `#native` library of its own (the VM holds the standard library's natives only, `lib/loft_vm/src/native_table.loft`), so a native answering a heap value never reaches this check
 registered	tests/fixtures/c_abi	The fixture is the Rust tree's ABI probe, which showed a run-time caller cannot detect a wrong arity; the port checks a `#c` binding's signature against its declaration where it is declared, as the Rust does (the plan 246 cells w29 and x07 pass both halves).
+registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@FR-F-Spec	the port keeps the format spec in its format elaboration	selfhost/src/el_ex_format.loft

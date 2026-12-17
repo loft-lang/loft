@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
@@ -6,6 +6,7 @@ port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_refhome.loft
+port	selfhost/src/el_ex_frame_release.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
@@ -17,9 +18,7 @@ registered	@C192	The port's list-unlink refusal and `slot#remove` are kept besid
 registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a variable bind in its syntax diagnostics walk (`walk_fn_syn_diags`).	selfhost/src/el_diag.loft
 registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
 registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
-registered	@FR-C-Num	The port's implicit numeric widening is `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
-registered	@FR-C-Tuple	A store meets a tuple field's type in the port's `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Var	A variant meets its enum's slot in the port's `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Write	The port's sandbox admission walks the syntax tree and judges an append to a caller's collection there, not at the assignment.	selfhost/src/sandbox.loft
@@ -85,8 +84,8 @@ registered	@FR-O-Borrow-Scalar	The port keeps a link's target alive along a chai
 registered	loft#941	The port copies a boxed tuple's record member out of the call's buffer in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#1557	The port builds a destructured record member into a work ref of its own in `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	loft#959	The port refuses a destructure whose arity does not match before lowering it, in `destructure_assign`.	selfhost/src/el_ex_object.loft
-registered	loft#1675	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Cons/1675-a-keyed-tuple-member-filled-from-a-vector-holds-its-records.loft shows it
 registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/2497-a-return-naming-a-record-declared-below-is-that-record.loft shows it
 registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#1961	the port owes it: a body deeper than half the tree-depth limit is refused

@@ -427,7 +427,7 @@ fn p185_late_local_after_inner_loop() {
         for i in 0..3 {
             body += \"{i}\";
         }
-        key = path[(path.find(\"/\") ?? 0) + 1..path.len() - 5];
+        key = path[(path.find(\"/\") ?? 0) + 1..size(path) - 5];
         out += `
           {key}
         `;

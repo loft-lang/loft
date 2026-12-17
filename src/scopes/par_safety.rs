@@ -47,7 +47,10 @@ fn walk_sub_rule_pure(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> boo
         ) => false,
         Purity::Impure(ImpureCategory::ParentWrite) => true,
         Purity::Unknown => {
-            if matches!(def.code, Value::Null) {
+            // @PLN249 B10 — a callee placed from its header answers as its body did.
+            if let Some(fact) = super::placed_fact(data, d_nr, super::FACT_SUB_RULE_PURE) {
+                fact.is_some()
+            } else if matches!(def.code, Value::Null) {
                 true
             } else {
                 !def.code.any_node(&mut |n| match n {

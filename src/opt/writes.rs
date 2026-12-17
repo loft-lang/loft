@@ -1228,7 +1228,11 @@ impl Kind for InPlaceOnly {
                     return true;
                 }
                 let callee = data.def(*op);
-                if matches!(callee.code(), Value::Null) {
+                // A placed callee's body is another file's: unknown, so not in place only.
+                if data.bodied_elsewhere.contains(op) {
+                    return true;
+                }
+                if data.is_native_callee(*op) {
                     !(native_op_is_store_free(callee)
                         || crate::opt::loop_records::in_place_set(
                             data,
@@ -1291,7 +1295,7 @@ pub(crate) fn retbuf_only_writer(
                 return true;
             }
             let callee = data.def(*op);
-            if matches!(callee.code(), Value::Null) {
+            if data.is_native_callee(*op) {
                 if native_op_is_store_free(callee) {
                     return false;
                 }

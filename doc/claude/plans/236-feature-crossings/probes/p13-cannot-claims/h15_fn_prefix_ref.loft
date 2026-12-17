@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_LITERALS.md: the `fn double` spelling of a function value is refused.  HOLDS.
+fn double(x: integer) -> integer { x * 2 }
+fn main() { v = [1, 2]; w = map(v, fn double); println("{w[1]}"); }
+// EXPECT: error: Use the function name directly, without 'fn' prefix

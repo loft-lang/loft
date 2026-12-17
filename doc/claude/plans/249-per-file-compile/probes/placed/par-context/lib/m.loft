@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub struct Bag {
+  pub n: integer
+}
+pub struct Holder {
+  pub cb: fn(integer) -> integer
+}
+pub fn bump_cfg(self: Bag, delta: integer) {
+  self.n += delta;
+}
+pub fn w_int(x: integer, k: integer) -> integer {
+  x + k
+}
+pub fn w_amp0(x: &integer) -> integer {
+  x += 1;
+  x
+}
+pub fn w_amp(x: integer, k: &integer) -> integer {
+  k += x;
+  x
+}
+pub fn apply_fn(x: integer, f: fn(integer) -> integer) -> integer {
+  f(x)
+}
+pub fn apply_bag(x: integer, b: Bag, f: fn(Bag) -> integer) -> integer {
+  x + f(b)
+}
+pub fn apply_holder(x: integer, h: Holder) -> integer {
+  f = h.cb;
+  f(x)
+}
+pub fn id_bag(b: Bag) -> integer {
+  b.n
+}
+pub fn w_mut_via_helper(x: integer, bag: Bag) -> integer {
+  bag.bump_cfg(x);
+  x
+}

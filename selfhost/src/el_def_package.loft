@@ -32,6 +32,7 @@ use el_walk_replace;
 use el_ir;
 use own;
 use el_definitions;
+use el_diag;
 
 // `parse_file`'s use region: a library is loaded the first time a `use` names it — elaborated
 // under a source of its own, ahead of this file's definitions, as the Rust parser switches to
@@ -421,7 +422,7 @@ fn inline_field(v: text, field: text) -> text {
     body = body[1..];
   }
   if body.ends_with("}}") {
-    body = body[..len(body) - 1];
+    body = body[..size(body) - 1];
   }
   for part in body.split(',') {
     eq = part.find("=");
@@ -572,7 +573,7 @@ fn flag_lib_entry(e: el::El, id: text) -> text {
 // when it is that package (its last name is `id` and it holds a manifest, loft#408), else
 // `<dir>/<id>` — where that directory and its entry exist; "".
 fn manifest_entry_in(dir: text, id: text) -> text {
-  last = if script_dir(dir) == "" { dir } else { dir[len(script_dir(dir)) + 1..] };
+  last = if script_dir(dir) == "" { dir } else { dir[size(script_dir(dir)) + 1..] };
   pkg = if last == id && exists("{dir}/loft.toml") { dir } else { "{dir}/{id}" };
   if !exists(pkg) {
     return "";
@@ -636,7 +637,7 @@ fn package_lib_path(e: el::El, id: text, root: text) -> text {
     }
   }
   if !exists(c) && len(e.file) >= 5 {
-    c = "{e.file[..len(e.file) - 5]}/{id}.loft";
+    c = "{e.file[..size(e.file) - 5]}/{id}.loft";
   }
   if shadowed(c, id, root) {
     c = "";
@@ -788,7 +789,7 @@ fn registry_has(id: text) -> boolean {
 // The last name of a path.
 fn file_name_of(p: text) -> text {
   d = script_dir(p);
-  if d == "" { p } else { p[len(d) + 1..] }
+  if d == "" { p } else { p[size(d) + 1..] }
 }
 
 // `Parser::beside_dir`: the importing file's directory, `.` for a file named without one.
@@ -965,7 +966,7 @@ pub fn package_root(f: text) -> text {
 
 // `packages::script_dir`: everything before the last `/`.
 fn script_dir(f: text) -> text {
-  i = len(f) - 1;
+  i = size(f) - 1;
   while i >= 0 && f[i] != '/' {
     i -= 1;
   }
@@ -976,6 +977,19 @@ fn script_dir(f: text) -> text {
 fn tests_base_dir(dir: text) -> text {
   i = dir.find("/tests/");
   if i == null { "" } else { dir[..i!] }
+}
+
+// `Parser::unknown_library`: "Unknown library" for a qualifier `name` that names no loaded
+// library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
+// with its cure, in whatever order the program loads it.  False when this port cannot tell (a
+// library only `LOFT_LIB`, an installed package or the registry could answer): the caller refuses.
+pub fn unknown_library(e: el::El, name: text, at: integer) -> boolean {
+  f = lib_path(e, name);
+  if f == "" {
+    return false;
+  }
+  el::diag_error(e, at, if exists(f) { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
+  true
 }
 
 // `Parser::lib_path`'s probes a program outside a package reaches: the project's `lib/`, the
@@ -1000,7 +1014,7 @@ fn lib_path(e: el::El, id: text) -> text {
     f = "{base_dir}/lib/{id}.loft";
   }
   if !exists(f) && len(e.file) >= 5 {
-    f = "{e.file[..len(e.file) - 5]}/{id}.loft";
+    f = "{e.file[..size(e.file) - 5]}/{id}.loft";
   }
   if !exists(f) {
     for l in e.lib_dirs {

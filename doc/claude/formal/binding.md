@@ -377,6 +377,15 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   is the event on the place that view names.  With `w = t.left`, the write
                   `w.left = null` releases `t.left.left`, and ends a view `n = t.left.left`
                   exactly as `t.left.left = null` does.
+                  A REMOVAL or a GROWTH does not end a link to an element, or a walk's
+                  loop variable, where the compiler FOLLOWS the move: the place names its
+                  element after it (B-Ref-Reshape says which moves a link follows,
+                  iteration.md I-Position and I-Item which a walk follows; @C190, @C191,
+                  @C193), and where the removal takes that element itself it names a copy
+                  kept of it, whose changes land nowhere.  The events that end such a place
+                  are the others: a re-key or a reorder, a replacement of the container, an
+                  overwrite of the element, and a removal or a growth the compiler does not
+                  follow.
   (B-Ref-Reshape) DISTURBING a container while a `&` reference into it is still LIVE is
                   a COMPILE-TIME ERROR.  These are the shapes where B-Ref-Alias could
                   not hold, and declining them is what makes B-Ref-Alias unconditional
@@ -413,12 +422,30 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   an append made inline by a statement that does not name the link, a
                   loop's appends included; an integer index written after the bind is
                   read from a copy taken at the bind.  A REMOVAL by position made by a
-                  statement of its own in the bind's block, from the vector the link
-                  names a whole element of, is honoured too: the compiler moves the
-                  link's position beside it, and where it takes the link's own element
-                  the link names a copy of that element the frame owns, which can be
-                  read and changed while its changes land nowhere (C14).  The link's
-                  bind ends there.  A link bound by a LITERAL KEY follows an add to
+                  statement of its own in the bind's block — or in an arm of an `if`,
+                  a block of its own or a loop under it — from the vector the link
+                  names an element of, a record field of one at a constant position,
+                  or a vector or text field of the element itself, is honoured too:
+                  the compiler moves the link's position beside it, and where it
+                  takes the link's own element the link names a copy the frame owns
+                  of what it named — the element, or the field's record, or that
+                  field of a copy of the element — which can be read and changed
+                  while its changes land nowhere (C14).  A link whose copy would own
+                  a droppable follows a removal only where the compiler sees it lies
+                  elsewhere, both positions constants that differ, and keeps the
+                  refusal otherwise: the removed element is the author's to release
+                  (@FR-H-Drop-Not), and a kept copy would add a release the author
+                  never wrote.  An INSERT by
+                  position made the same way is honoured likewise: the compiler moves
+                  the link's position one up where the insert lay at or before it, and
+                  an insert outside the vector, which inserts nothing, moves nothing.
+                  Every such move after the bind is followed, two in a row and a loop's
+                  every turn alike: the position, and whether the link's element is
+                  gone, are one state the compiler writes beside the bind and moves at
+                  each move, and once the element is gone the link stays on its copy.
+                  The constant positions that let a droppable's link follow are those
+                  of the first move made once after the bind.  A GROWTH after a
+                  followed move keeps the refusal.  A link bound by a LITERAL KEY follows an add to
                   its keyed collection likewise, bound again once the add is filed,
                   where the add writes a key literal other than the link's; an add
                   under the link's own key replaces its element and stays refused.
@@ -426,9 +453,13 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   everything it calls, only appends: a call handed an element and its
                   container calls the callee's by-index form, which takes the
                   element's indices and binds the link in its own frame, and a link
-                  open across such a call is bound again after it (@C193).  An insert
-                  or a removal a callee makes, a container it gives a new value, and an
-                  index the compiler does not evaluate again stay refused (@C191).
+                  open across such a call is bound again after it (@C193); an insert or
+                  a removal by position the callee makes as a statement of its own
+                  block, or of an arm under it, is followed in that form, as in a
+                  frame — a removal of the element itself leaving the callee's link
+                  on its kept copy (C14).  A move a callee makes anywhere else, a
+                  container it gives a new value, and an index the compiler does not
+                  evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule

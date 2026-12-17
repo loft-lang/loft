@@ -525,7 +525,7 @@ impl FnWriter<'_> {
         let sc = self.cx.sidecar_of(tp);
         let show = if self.cx.show_type(tp).is_ok() {
             self.cx.swap_worlds.borrow_mut().insert(tp);
-            format!("loft_swap_show{tp}")
+            format!("loft_swap_show{}", self.cx.table_suffix(tp))
         } else {
             "0".to_string()
         };

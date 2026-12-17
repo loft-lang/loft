@@ -34,7 +34,11 @@ fn main() {
 ";
 
 fn introspect(src: &str, envs: &[(&str, &str)]) -> String {
-    let root = std::env::temp_dir().join(format!("loft_slice_copy_{}", std::process::id()));
+    // A directory per call: the tests of this binary run in parallel, and one removing a
+    // shared directory took another's probe with it.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("loft_slice_copy_{}_{n}", std::process::id()));
     fa::create_dir_all(&root).expect("scratch dir");
     let path = root.join("probe.loft");
     fa::write(&path, src).expect("write probe");

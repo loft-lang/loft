@@ -70,6 +70,19 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
   record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
   one borrowing the other's store, are distinct.
+- **Call through a value, keyed** — a call through a function value whose answer is a keyed
+  collection answers a store of its own or one of its arguments' stores (@PLN239 P4 S7): a
+  caller that copies the answer and frees nothing leaves that store live at its exit, a leak.
+  The callee's half: a lambda answering a keyed collection its closure captured is a
+  `wrong-end` finding, since the caller frees the answer and the closure frees it again.
+  `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
+  is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
+- **Call through a function value, a vector** — answers a store of its own, the buffer the
+  call hands its target, and never an argument's (`@FR-O-Opaque`'s vector exception, loft#2922), <!-- doc-lint: ok -->
+  whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
+  nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
+  whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
+  borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
 - **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
   every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
   call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
@@ -231,7 +244,8 @@ neither the destination nor a bracket's protected argument names it: a call that
 argument on some path hands the caller's store to that free (`LOFT_RECORDS_NO_PARAM_SOURCE_FREE=1`
 leaves it unreported).  A plain free of a variable that may name the caller's store beside
 stores of the frame's own is one too: nothing at run time tells the paths apart
-(`LOFT_RECORDS_NO_MAYBE_PARAM_END=1`).  A record written whole through a `&` parameter that is
+(`LOFT_RECORDS_NO_MAYBE_PARAM_END=1`), and so is one that may name the record a parameter's
+stored reference links to (`h.link`, `@FR-H-RefHome`; `LOFT_RECORDS_NO_MAYBE_SLOT_END=1`).  A record written whole through a `&` parameter that is
 another argument's store (`out = args[1]!`, a view of `x`) is a wrong end as well: the caller's
 local then names a record it does not own, and its release frees it
 (`LOFT_RECORDS_NO_AMP_PARAM_STORE=1` leaves it unreported).  A capture a lambda reads out of its own closure record
@@ -313,11 +327,20 @@ held whole reads what its holder names), and a re-mint gives fresh content a fre
 with no release function (a closure record that only borrows its captures) holds no lease, and a
 free the code generator does not emit releases nothing.  A copy the code generator makes out of a
 local takes its source's lease per STORE: a move while the source's store is freed bare, the
-second drop where a hook still runs on it.  Reported as `copied-lease`: that hook, and a copy
+second drop where a hook still runs on it.  A copy of a MEMBER (`OpCopyRecord(OpGetField(w, …),
+dst)`, or out of a block whose value is `w`, as a `!`-unwrapped call's) leaves `w` whole, so it
+shares `w`'s lease: a hook on `w` after it is the second drop of the member.  Reported as `copied-lease`: that hook, and a copy
 out of an argument or an element, of a type owning a droppable with no `OpCopy`
 (`@FR-H-Lease`); a hook on a value its hand-off flag says moved; a return of a store every path
-ran the hook on (`@FR-H-DropOnce`); an `OpFreeRef` of such a store no path ran the hook on
-(`@FR-H-Drop`).
+ran the hook on (`@FR-H-DropOnce`).  Reported as `hook-twice`: a hook on a live store whose hook
+already ran on every path since the current loop pass began, through any name of the store
+(`hooked_this_pass`, cleared where a pass starts; `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns it off,
+`LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks the hook's own name only) — the same question across a
+loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  And as `copied-lease`: an `OpFreeRef` of
+such a store, a record's or a collection's (`Data::release_cascade_nr`;
+`LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
+caller's call buffer, and answered by no call on any path here (the callee answered a store of
+its own), it holds a record nobody built (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads it as built).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
 element of a parameter's collection is the caller's record, so a reference written there naming
 a record this frame releases is read by the caller after its end
@@ -362,7 +385,10 @@ the end.
 A bind that joins at run time, first or a reassignment, copies what lies in its witness's
 store and adopts the rest, so a store the value names while another variable holds it (a branch arm's call that
 answered into the frame's buffer) has both as holders, and a free through each is a second
-free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).
+free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).  The record a
+parameter's stored reference names lies outside the witness's store unless the witness names
+that record itself, so such a join adopts it, and the bound local then names the caller's
+record (`@FR-H-RefHome`; `LOFT_RECORDS_NO_JOIN_ADOPT_SLOT=1` reads it as copied).
 A native is read by its declaration: `-> T[p]` answers a view of parameter `p`, and a public
 native none of whose parameters holds a store answers a store of its own; any other native's
 answer is not followed (`LOFT_RECORDS_NO_NATIVE_ANSWERS=1` follows none).
@@ -410,6 +436,15 @@ release (`tuple_fn_mirror`); `LOFT_NO_TUPLE_FN_MIRROR=1` switches it off, and
 `LOFT_RECORDS_NO_TUPLE_FN_FRESH=1` reads such an answer as holding nothing.  A fn-ref that
 stands down (`OpFnRefDetachShared`) while null on some path stands down there too: a null
 fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alone).
+Where the other name holds exactly one store the standing-down fn-ref MAY hold among others (a
+branch's binding, `pick = if c { fwd } else { fwd2 }`), the fn-ref names that store on no path
+after it and keeps the rest (`LOFT_RECORDS_NO_DETACH_PART=1` reads it as keeping every store).
+Where the other name holds that one store or null (`inner` capturing nothing) while the fn-ref
+holds it on every path, the two are its alternative holders: a release of the fn-ref ends it only
+where the fn-ref still names it (`LOFT_RECORDS_NO_DETACH_MAYBE=1` keeps the fn-ref a certain
+holder).  A guarded free whose witness is a fn-ref's closure record (`OpFnRefClosure(c)`, a join
+capture's) declines where that record may be the store (`LOFT_RECORDS_NO_CLOSURE_WITNESS=1`
+reads the witness as naming nothing).
 A tuple member's free retires every work-ref an assignment made that member's claimant, where
 it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
 `LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
@@ -703,7 +738,9 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
-`LOFT_NO_LOOP_CAPTURE_GROUP=1` lets each own it, and both cascades free it.  A call that
+`LOFT_NO_LOOP_CAPTURE_GROUP=1` lets each own it, and both cascades free it.  Two captures
+through different locals over one root (a view `p = s.inner`, a fn alias `pick = fwd`) group by
+the root at its assignment; `LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names.  A call that
 delivers into the caller's hidden buffer gets no second owner from `own_fresh_binds`;
 `LOFT_FRESH_BIND_BESIDE_BUFFER=1` gives it one.  A yielded tuple unboxed from a call's record
 hands that record's work-ref to the consumer (`yield_handed_temps`), and one unboxed from an

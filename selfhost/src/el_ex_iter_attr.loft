@@ -21,6 +21,13 @@ use el_ex_place;
 use el_ex_vector;
 use el_ex_loop;
 use el_ex_walk;
+use el_ex_store;
+use el_head_cells;
+use el_convert;
+use el_ex_name;
+use el_ex_null;
+use el_ex_object;
+use el_ex_frame_release;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -76,6 +83,9 @@ pub fn cursor_last(e: el::El, vars: el_vars::Vars, c: integer) -> Ex? {
   if el_types::base(item) is TyTuple {
     vars.last_why = "looks one item ahead, and a tuple has no null to show the end";
     return null;
+  }
+  if e.first_pass {
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   // (A record looked at is a view of the one the cursor keeps: `peek`'s own rule.)
   seen_tp = match el_types::base(item) { TyReference { n: _ } => el_types::with_deps(item, [c]), TyEnum { is_ref } => if is_ref { el_types::with_deps(item, [c]) } else { item }, _ => item };
@@ -367,6 +377,7 @@ fn is_link_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
   vars.amp_places.contains(v)
     || vars.slot_of.contains(v)
     || e.slot_links.contains(e.context * 65536 + v)
+    || el_head_cells::find_slot_fact(e, e.context, el_vars::name_of(vars, v)) >= 0
     || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)
 }
 
@@ -374,6 +385,9 @@ fn is_link_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
 pub fn remove_through_link(e: el::El, vars: el_vars::Vars, name: text, v: integer, at: integer) -> Ex? {
   if !is_link_var(e, vars, v) {
     return null;
+  }
+  if e.first_pass && !vars.vars[v].argument {
+    el_head_cells::note_slot_whole_write(e, name);
   }
   d = out_of_line_struct(e, el_vars::tp(vars, v));
   fa = list_link_field(e, d);
@@ -552,6 +566,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     return ex(ir::NdNull, ir::TyVoid);
   }
   // Active loop walking a cursor (`for x in it { x#remove }`):
+  el_vars::in_use(vars, lv, true);
   cli = len(vars.cursor_loop_vars) - 1;
   #decreases cli
   while cli >= 0 {
@@ -602,7 +617,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     };
     krem0 = el::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]);
     if el_types::holds_generator(e, elem, []) {
-      rel0 = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: step_kl });
+      rel0 = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: step_kl });
       if rel0 != null {
         return ex(ir::NdInsert { items: [rel0!, krem0] }, ir::TyVoid);
       }
@@ -629,8 +644,20 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     if db_tp >= 0 && is_source_place(e, scoll) {
       rec = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, if at >= 0 { at + 3 } else { 0 }));
       hrem = el::cl(e, "OpHashRemove", [scoll, ir::NdVar { n: rec }, ir::NdInt { n: db_tp }]);
+      hfield = match scoll { NdCall { def_nr: hfd } => el::def(e, hfd).name == "OpGetField", _ => false };
+      hsite: el_ex_object::FieldSite? = if hfield { el_ex_object::keyed_field_site(e, vars, scoll) } else { null };
+      hmembers = if hsite != null { el_ex_object::keyed_group_members(e, hsite!.tp, hsite!.off) } else { [] };
+      if len(hmembers) >= 2 {
+        hgops: vector<ir::Node> = [];
+        for hm in hmembers {
+          if hm.off != hsite!.off {
+            hgops += [el::cl(e, "OpHashRemove", [el_ex_into::field_at_offset(scoll, hm.off, content: hm.content), ir::NdVar { n: rec }, ir::NdInt { n: hm.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+          }
+        }
+        hrem = ir::NdInsert { items: hgops + [hrem] };
+      }
       if el_types::holds_generator(e, elem, []) {
-        hrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
+        hrel = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
         if hrel != null {
           return ex(ir::NdInsert { items: [hrel!, hrem] }, ir::TyVoid);
         }
@@ -694,9 +721,9 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
         it_kt = if it_d >= 0 { el::def(e, it_d).known_type } else { -1 };
         it_sz = if it_kt >= 0 && it_kt < len(e.b.types) { e.b.types[it_kt]!.size } else { 12 };
         slot = el::cl(e, "OpGetVector", [vcu, ir::NdInt { n: it_sz }, ir::NdVar { n: idx }]);
-        vrel = el_ex_base::element_frame_release(e, vars, elem, slot);
+        vrel = el_ex_frame_release::element_frame_release(e, vars, elem, slot);
       } else {
-        vrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: step_v });
+        vrel = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: step_v });
       }
       if vrel != null {
         return ex(ir::NdInsert { items: [vrel!, vrem] }, ir::TyVoid);
@@ -744,7 +771,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
         krem = ir::NdInsert { items: kgops + [krem] };
       }
       if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
-        kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
+        kfrel = el_ex_frame_release::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
         if kfrel != null {
           return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
         }

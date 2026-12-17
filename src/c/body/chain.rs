@@ -338,8 +338,7 @@ impl FnWriter<'_> {
                     true
                 }
                 Value::Call(d, _) => {
-                    (*d as usize) < data.definitions.len()
-                        && !matches!(data.def(*d).code(), Value::Null)
+                    (*d as usize) < data.definitions.len() && !data.is_native_callee(*d)
                 }
                 _ => false,
             })

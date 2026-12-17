@@ -1,0 +1,123 @@
+diff --git b/src/scopes/disturbance.rs a/src/scopes/disturbance.rs
+index 87ac5a738b..d69517ebd1 100644
+--- b/src/scopes/disturbance.rs
++++ a/src/scopes/disturbance.rs
+@@ -1024,11 +1024,6 @@ pub struct ParamDisturbance {
+     /// the reshape (the cause with a remedy at the container), and still adds to it — the
+     /// one fact a walk over it needs (`@FR-F-Ends`).
+     pub grows: bool,
+-    /// The place is CLEARED — `p.clear()`, or a whole new value `p = [..]`, which lowers to a
+-    /// clear and appends: every element it held is released, so no position the caller kept
+-    /// names anything of its after the call, and the refusal's cure is not the index
+-    /// (`@FR-B-Disturb`).
+-    pub cleared: bool,
+ }
+ 
+ impl ParamDisturbance {
+@@ -1040,7 +1035,6 @@ impl ParamDisturbance {
+             span,
+             opaque: false,
+             grows: cause == ViewCause::Grown,
+-            cleared: false,
+         }
+     }
+ 
+@@ -1060,7 +1054,6 @@ impl ParamDisturbance {
+         };
+         self.opaque |= other.opaque;
+         self.grows |= other.grows;
+-        self.cleared |= other.cleared;
+         *self != before
+     }
+ }
+@@ -1131,7 +1124,6 @@ fn disturbed_param_places(
+                     span: None,
+                     opaque: false,
+                     grows: false,
+-                    cleared: true,
+                 },
+             );
+         }
+@@ -1166,7 +1158,6 @@ fn disturbed_param_places(
+                     span: None,
+                     opaque: false,
+                     grows: true,
+-                    cleared: false,
+                 },
+             );
+         }
+@@ -1185,7 +1176,6 @@ fn disturbed_param_places(
+                     span: None,
+                     opaque: false,
+                     grows: false,
+-                    cleared: false,
+                 },
+             );
+         }
+@@ -1327,7 +1317,6 @@ fn closure_capture_places(
+                     span: None,
+                     opaque: false,
+                     grows: false,
+-                    cleared: true,
+                 },
+             );
+         }
+@@ -1469,7 +1458,6 @@ fn through_fn_values(
+                     span: None,
+                     opaque: true,
+                     grows: false,
+-                    cleared: false,
+                 };
+                 opaque.push((place, d));
+             }
+@@ -1577,7 +1565,6 @@ pub fn disturbed_params_map(
+                 span: d.span,
+                 opaque: d.opaque,
+                 grows: d.grows,
+-                cleared: d.cleared,
+             };
+             if record_param(out.entry(caller).or_default(), place, up) {
+                 if trace {
+diff --git b/src/scopes/reshape_refusals.rs a/src/scopes/reshape_refusals.rs
+index b64ccd18c3..98c4975efc 100644
+--- b/src/scopes/reshape_refusals.rs
++++ a/src/scopes/reshape_refusals.rs
+@@ -1029,17 +1029,6 @@ pub(super) fn def_reshape_hazards(
+                     .collect()
+             })
+             .unwrap_or_default();
+-        // The places the callee CLEARS: no element survives, so the index is no cure.
+-        let cleared_at: HashSet<ParamPlace> = disturbed
+-            .zip(callee)
+-            .and_then(|(d, c)| d.get(&c))
+-            .map(|m| {
+-                m.iter()
+-                    .filter(|(_, d)| d.cleared)
+-                    .map(|(p, _)| *p)
+-                    .collect()
+-            })
+-            .unwrap_or_default();
+         if let Some(params) = callee.and_then(|c| removed.get(&c)) {
+             places.extend(params.iter().map(|k| {
+                 (
+@@ -1215,20 +1204,6 @@ pub(super) fn def_reshape_hazards(
+                          of it, so a write through {vparam} would be lost. Pass the INDEX \
+                          instead and read the element again after the call"
+                     )
+-                } else if cleared_at.contains(&(slot, inner)) {
+-                    // `@FR-B-Disturb` — a clear releases every element: a position kept
+-                    // across the call names the new contents, not the caller's element.
+-                    let cparam = if inner == ANY_FIELD {
+-                        cparam
+-                    } else {
+-                        format!("a part of {cparam}")
+-                    };
+-                    format!(
+-                        "{fname} clears {cparam} or gives it a new value, which releases every \
+-                         element while {vparam} still references one, so a write through \
+-                         {vparam} would be lost. Pass a value that does not live inside \
+-                         `{cname}` instead"
+-                    )
+                 } else if cause == ViewCause::Released {
+                     format!(
+                         "{fname} writes null into a slot of {cparam}, which frees the \

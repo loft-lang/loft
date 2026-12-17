@@ -771,7 +771,7 @@ pub fn null_of(e: el::El, t: ir::TypeT) -> ir::Node? {
   }
   // (A keyed collection's null is the reference sentinel too, and so is a vector's: Rust's
   // `null` arm beside a vector arm of a `vector<T>?` result answers `OpNullRefSentinel`.)
-  if t is TyReference || el_types::keyed_elem(t) >= 0 || t is TyVector {
+  if t is TyReference || el_types::keyed_elem(t) >= 0 || t is TyVector || t is TyIterator {
     d = el::def_nr(e, "OpNullRefSentinel");
     return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
   }
@@ -916,6 +916,21 @@ fn int_alias_name(tp: ir::TypeT) -> text {
       "integer"
     }
     _ => "integer"
+  }
+}
+
+// port: Parser::operator_form_written — the form a program writes for the operator `form`
+// (`@FR-Op-Name`): `a + b` for `plus`, `x as Money` for a conversion, `m` its definition when
+// known.  "" for a hook, which has no form to write.
+pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
+  if form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_") {
+    return "";
+  }
+  match form {
+    "plus" => "a + b", "minus" => "a - b", "times" => "a * b", "divided_by" => "a / b",
+    "remainder" => "a % b", "negate" => "-a", "compare" => "a <=> b",
+    "next" => "for x in it {{ … }}", "to_text" => "x as text",
+    _ => if m < 0 { "x as …" } else { "x as {source_type_name(e, el_types::base(el::def(e, m).returned[0] ?? ir::TyVoid))}" }
   }
 }
 
@@ -1271,7 +1286,11 @@ fn leaf_text(e: el::El, vars: el_vars::Vars, leaf: ir::Node, declare: text, plac
     NdCall { def_nr } => {
       df = el::def(e, def_nr);
       if df.def_type == el::DT_FUNCTION && !df.name.starts_with("Op") {
-        return "`{ir::source_name_of_key(df.name)}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
+        // `@FR-Op-Name` — an operator is named by the form the program wrote (`x as Money`).
+        nm = ir::source_name_of_key(df.name);
+        written = if nm.starts_with("#") { operator_form_written(e, nm[1..], def_nr) } else { "" };
+        shown = if written != "" { written } else { nm };
+        return "`{shown}` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback{declare}";
       }
     },
     _ => {}
@@ -1548,6 +1567,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         // not an empty store (@PLN25), a struct enum's not a discriminant byte (loft#1065), and a
         // `JsonValue?` place keeps its null rather than `JNull` (`@FR-D-Opt`).  A type variable's
         // null waits for its binding (Rust's `TV_NULL_BLOCK`): not carried.
+        if inner is TyReference && el_types::type_var(e, inner) >= 0 {
+          return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(should), "tvnull");
+        }
         if el_types::is_collection(inner) || inner is TyReference && el_types::type_var(e, inner) < 0 || struct_enum(inner) {
           d = el::def_nr(e, "OpNullRefSentinel");
           return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
@@ -1580,6 +1602,22 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     _ => {}
   }
   if src is TyNull {
+    // `@FR-D-Json`: a `null` stored into a dense `JsonValue` place holds `JNull`.
+    if !(should is TyOptional) {
+      match el_types::base(should) {
+        TyEnum { n: jen, is_ref: jref } => if jref && jen >= 0 && el::def(e, jen).name == "JsonValue" {
+          jvd = el::variant_of(e, jen, "JNull");
+          if jvd >= 0 {
+            if e.first_pass || el::def(e, jvd).known_type == 65535 {
+              return ir::NdEnum { ord: 1, tp: 65535 };
+            }
+            jw = el_vars::work_ref(vars, ir::TyEnum { n: jen, is_ref: true, dep: [] });
+            return el_ir::v_block([el_ir::v_set(jw, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: jw }, ir::NdInt { n: el::def(e, jvd).known_type }]), el::cl(e, "OpSetEnum", [ir::NdVar { n: jw }, ir::NdInt { n: 0 }, ir::NdEnum { ord: 1, tp: 65535 }]), ir::NdVar { n: jw }], ir::TyEnum { n: jen, is_ref: true, dep: [jw] }, "EnumUnitLit");
+          }
+        },
+        _ => {}
+      }
+    }
     narrow_int = match should { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0, _ => false };
     if !quiet {
       _ = nstore_null_report(e, should, nstore_place_what(e), e.at);
@@ -1636,6 +1674,20 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         if as_is {
           return code;
         }
+        match el_ir::unspan(code) {
+          NdTuple { items } => if len(items) == len(want) {
+            conv_items: vector<ir::Node> = [];
+            for w in want {
+              cm = convert_store(e, vars, items[w#index]!, have[w#index]!, w, quiet: quiet);
+              if cm == null {
+                return null;
+              }
+              conv_items += [cm!];
+            }
+            return ir::NdTuple { items: conv_items };
+          },
+          _ => {}
+        }
       }
     },
     _ => {}
@@ -1644,9 +1696,12 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
   // program) and stored as its base.
   match src {
     TyOptional { inner } => {
+      vm_s = tuple_members(e, inner);
+      tm_s = tuple_members(e, should);
+      sanctioned_tuple = len(vm_s) > 0 && len(vm_s) == len(tm_s) && len([for tm_i in tm_s if !(tm_i is TyOptional) { 1 }]) == 0;
       what_c = nstore_place_what(e);
-      cure_c = if quiet || e.first_pass { "" } else { null_cure(e, vars, code, what_c, source_type_name(e, inner), should is TyRefVar) };
-      if !quiet && nstore_unwrap_report(e, inner, should, what_c, e.at, cure_for: cure_c) {
+      cure_c = if quiet || sanctioned_tuple || e.first_pass { "" } else { null_cure(e, vars, code, what_c, source_type_name(e, inner), should is TyRefVar) };
+      if !quiet && !sanctioned_tuple && nstore_unwrap_report(e, inner, should, what_c, e.at, cure_for: cure_c) {
         return null;
       }
       return convert_store(e, vars, code, inner, should, quiet: true);

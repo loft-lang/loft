@@ -2,7 +2,6 @@ uncarried	0
 port	lib/loft_vm/src/state.loft
 registered	@C170	The `D!:` control channel links a run to the Rust host's debugger; the port runner has none.
 registered	@C171	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
-registered	@C177	the port owes it: the loft-in-loft holdout loft-suite/rules/formatting/F-Mode/display-uses-a-types-own-text-at-every-depth-data-never.loft shows it
 registered	@C182	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
 registered	@C71	The port runs a library from its loft source in its own runner and loads no compiled library.
 registered	@C80	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.

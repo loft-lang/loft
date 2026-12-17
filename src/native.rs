@@ -771,6 +771,7 @@ fn n_panic(stores: &mut Stores, stack: &mut DbRef) {
 /// `exit(code)`: halt the dispatch loop through the runtime-error path with an `Exit`
 /// kind, which `main.rs` turns into the process status in silence.  Not through
 /// `logged_in_production`: ending the program is what was asked for, in every mode.
+/// No program code runs after the halt, a release hook included (`@FR-F-Exit`, @C208).
 fn n_exit(stores: &mut Stores, stack: &mut DbRef) {
     let v_code = stores.get::<i64>(stack);
     stores.raise_runtime_error(Box::new(crate::runtime_error::RuntimeError::exit(v_code)));

@@ -208,6 +208,7 @@ pub(super) fn run_scan_phase(
         pre_lifts: HashMap::default(),
         ncc_lifts: Vec::new(),
         ncc_home: HashMap::default(),
+        read_blocks: Vec::new(),
         ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
         cond_in_scope: false,

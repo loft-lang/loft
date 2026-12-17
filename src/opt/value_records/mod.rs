@@ -1526,6 +1526,10 @@ pub fn value_locals_in(
 /// (@PLN164 B2) writes it there, exactly as [`retbuf_uses_ok`] accounts for a phantom that
 /// is no local.  Any other use — an argument, an append, a copy INTO it, a whole-value
 /// read anywhere else — needs the record, so the local keeps its buffer.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per use a local's buffer may have; every other use falls to the keep"
+)]
 pub(crate) fn local_uses_ok(
     body: &Value,
     v: u16,
@@ -1567,8 +1571,15 @@ pub(crate) fn local_uses_ok(
     });
     let mut mentions = 0u32;
     let mut accounted = 0u32;
+    // The calls that name the local and were not accounted, so a decline says which use
+    // refused it, not only that one did: to `LOFT_TRACE_VALUEREC` and the decline census
+    // (REWRITE_REASONS.md § What a refusal logs).
+    let trace_on = std::env::var("LOFT_TRACE_VALUEREC").is_ok();
+    let tracing = trace_on || crate::rewrite_census::declines_wanted();
+    let mut short: Vec<String> = Vec::new();
     body.any_node(&mut |n| {
         let inside = in_object.contains(&(std::ptr::from_ref(n) as usize));
+        let before = accounted;
         match n {
             Value::Var(w) if *w == v => {
                 mentions += 1;
@@ -1677,10 +1688,45 @@ pub(crate) fn local_uses_ok(
             }
             _ => {}
         }
+        let call = match n {
+            Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
+                Some((data.def(*d).name().to_string(), args))
+            }
+            Value::CallRef(f, args) => Some((format!("the function value in var {f}"), args)),
+            _ => None,
+        };
+        if tracing
+            && !inside
+            && let Some((name, args)) = call
+        {
+            let at: Vec<usize> = (0..args.len())
+                .filter(|&i| matches!(args[i].unspan(), Value::Var(w) if *w == v))
+                .collect();
+            if ((accounted - before) as usize) < at.len() {
+                short.push(format!("{name} (argument {at:?})"));
+            }
+        }
         false
     });
-    if std::env::var("LOFT_TRACE_VALUEREC").is_ok() {
+    if trace_on {
         crate::loft_eprintln!("[valuerec]     {mentions} mentions, {accounted} accounted");
+        for s in &short {
+            crate::loft_eprintln!("[valuerec]       not accounted: {s}");
+        }
+    }
+    if mentions != accounted {
+        let def = data.def(c.def_nr);
+        let site = format!(
+            "{} ({})",
+            def.variables().name(v),
+            short.first().map_or("a use outside a call", String::as_str)
+        );
+        crate::rewrite_census::declined_in(
+            "R-ValueLocal",
+            def.name(),
+            &site,
+            "a use the tuple cannot serve",
+        );
     }
     mentions == accounted
 }

@@ -217,6 +217,10 @@ impl Parser {
     }
 
     pub(super) fn lib_path(&mut self, id: &str) -> String {
+        // @PLN249 B10d — a per-file build's library process names its one file directly.
+        if let Some(f) = crate::per_file::unit_use(id) {
+            return f;
+        }
         // Under the `wasm` feature, VIRT_FS wins over filesystem lookups.
         #[cfg(feature = "wasm")]
         if self.lexer.page_file(&format!("{id}.loft")).is_some() {

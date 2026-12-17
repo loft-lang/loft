@@ -862,6 +862,16 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
     let mut forwards: HashMap<(u32, u16), Vec<(u32, u16)>> = HashMap::default();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        // @PLN249 B10 — a function placed from its header removes what its header says,
+        // already closed over what it hands on.
+        if let Some(removed) = super::placed_params(data, d_nr, super::FACT_REMOVES) {
+            for k in removed {
+                if out.entry(d_nr).or_default().insert(k) {
+                    work.push((d_nr, k));
+                }
+            }
+            continue;
+        }
         if !def.is_loft_defined() {
             continue;
         }
@@ -875,7 +885,7 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
         }
         def.code.walk(&mut |v| {
             let Value::Call(callee, args) = v else { return };
-            if !data.def(*callee).is_loft_defined() {
+            if !data.loft_defined(*callee) {
                 return;
             }
             for (i, arg) in args.iter().enumerate() {
@@ -1024,6 +1034,11 @@ pub struct ParamDisturbance {
     /// the reshape (the cause with a remedy at the container), and still adds to it — the
     /// one fact a walk over it needs (`@FR-F-Ends`).
     pub grows: bool,
+    /// The place is CLEARED — `p.clear()`, or a whole new value `p = [..]`, which lowers to a
+    /// clear and appends: every element it held is released, so no position the caller kept
+    /// names anything of its after the call, and the refusal's cure is not the index
+    /// (`@FR-B-Disturb`).
+    pub cleared: bool,
 }
 
 impl ParamDisturbance {
@@ -1035,6 +1050,7 @@ impl ParamDisturbance {
             span,
             opaque: false,
             grows: cause == ViewCause::Grown,
+            cleared: false,
         }
     }
 
@@ -1054,6 +1070,7 @@ impl ParamDisturbance {
         };
         self.opaque |= other.opaque;
         self.grows |= other.grows;
+        self.cleared |= other.cleared;
         *self != before
     }
 }
@@ -1124,6 +1141,7 @@ fn disturbed_param_places(
                     span: None,
                     opaque: false,
                     grows: false,
+                    cleared: true,
                 },
             );
         }
@@ -1158,6 +1176,7 @@ fn disturbed_param_places(
                     span: None,
                     opaque: false,
                     grows: true,
+                    cleared: false,
                 },
             );
         }
@@ -1176,6 +1195,7 @@ fn disturbed_param_places(
                     span: None,
                     opaque: false,
                     grows: false,
+                    cleared: false,
                 },
             );
         }
@@ -1317,6 +1337,7 @@ fn closure_capture_places(
                     span: None,
                     opaque: false,
                     grows: false,
+                    cleared: true,
                 },
             );
         }
@@ -1333,7 +1354,7 @@ fn closure_capture_places(
     let mut fwd = Vec::new();
     code.walk(&mut |v| {
         let Value::Call(callee, args) = v else { return };
-        if !data.def(*callee).is_loft_defined() {
+        if !data.loft_defined(*callee) {
             return;
         }
         for (i, arg) in args.iter().enumerate() {
@@ -1393,7 +1414,7 @@ fn through_fn_values(
         let target = targets
             .get(fv)
             .copied()
-            .filter(|&t| t != u32::MAX && data.def(t).is_loft_defined());
+            .filter(|&t| t != u32::MAX && data.loft_defined(t));
         // A function-value PARAMETER holds what the program's calls hand it: where each is a
         // named function (`fn_param_targets`), the call answers with their facts, as a local
         // holding one function does.  `LOFT_NO_FN_PARAM_TARGETS=1` reads it as one that may
@@ -1458,6 +1479,7 @@ fn through_fn_values(
                     span: None,
                     opaque: true,
                     grows: false,
+                    cleared: false,
                 };
                 opaque.push((place, d));
             }
@@ -1466,32 +1488,42 @@ fn through_fn_values(
     opaque
 }
 
+/// `LOFT_TRACE_DISTURB`: one line for a parameter found disturbed, and the callee it was
+/// disturbed through.
+fn trace_disturbance(
+    data: &Data,
+    d_nr: u32,
+    (slot, off): ParamPlace,
+    d: ParamDisturbance,
+    via: Option<u32>,
+) {
+    let def = data.def(d_nr);
+    let field = if off == ANY_FIELD {
+        "whole".to_string()
+    } else {
+        format!("+{off}")
+    };
+    let via = via.map_or(String::new(), |c| format!(", via {}", data.def(c).name()));
+    let pname = if slot & CAPTURE_SLOT_BIT != 0 {
+        format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
+    } else {
+        def.variables.name(slot).to_string()
+    };
+    eprintln!(
+        "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
+        def.name(),
+        d.cause,
+        d.at.depth
+    );
+}
+
 pub fn disturbed_params_map(
     data: &Data,
     database: Option<&crate::database::Stores>,
 ) -> DisturbedParams {
     let mut out = DisturbedParams::default();
     let trace = crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some());
-    let say = |d_nr: u32, (slot, off): ParamPlace, d: ParamDisturbance, via: Option<u32>| {
-        let def = data.def(d_nr);
-        let field = if off == ANY_FIELD {
-            "whole".to_string()
-        } else {
-            format!("+{off}")
-        };
-        let via = via.map_or(String::new(), |c| format!(", via {}", data.def(c).name()));
-        let pname = if slot & CAPTURE_SLOT_BIT != 0 {
-            format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
-        } else {
-            def.variables.name(slot).to_string()
-        };
-        eprintln!(
-            "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
-            def.name(),
-            d.cause,
-            d.at.depth
-        );
-    };
+    let say = |d_nr, place, d, via| trace_disturbance(data, d_nr, place, d, via);
     let mut work: Vec<(u32, ParamPlace)> = Vec::new();
     // (callee, its param slot) -> every (caller, the caller's own place, where it sits) that
     // feeds it.
@@ -1500,6 +1532,16 @@ pub fn disturbed_params_map(
     let mut param_targets = super::fn_param_targets::FnParamTargets::new(data);
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        // @PLN249 B10 — a function placed from its header disturbs what its header says,
+        // already closed over what it hands on; its callers forward it as any callee's.
+        if let Some(fact) = super::placed_fact(data, d_nr, super::FACT_DISTURBS) {
+            for (place, d) in fact.map(decode_disturbs).unwrap_or_default() {
+                if record_param(out.entry(d_nr).or_default(), place, d) {
+                    work.push((d_nr, place));
+                }
+            }
+            continue;
+        }
         if !def.is_loft_defined() {
             continue;
         }
@@ -1522,7 +1564,7 @@ pub fn disturbed_params_map(
         let function = &def.variables;
         def.code.walk(&mut |v| {
             let Value::Call(callee, args) = v else { return };
-            if !data.def(*callee).is_loft_defined() {
+            if !data.loft_defined(*callee) {
                 return;
             }
             for (i, arg) in args.iter().enumerate() {
@@ -1565,6 +1607,7 @@ pub fn disturbed_params_map(
                 span: d.span,
                 opaque: d.opaque,
                 grows: d.grows,
+                cleared: d.cleared,
             };
             if record_param(out.entry(caller).or_default(), place, up) {
                 if trace {
@@ -1575,6 +1618,115 @@ pub fn disturbed_params_map(
         }
     }
     out
+}
+
+/// [`removed_params_map`] as a header carries it: per function, the `&` parameters it removes
+/// from, closed over calls.
+pub(super) fn removes_facts(data: &Data) -> std::collections::HashMap<u32, String> {
+    removed_params_map(data)
+        .into_iter()
+        .filter(|(d, ps)| !ps.is_empty() && data.has_loft_body(*d))
+        .map(|(d, ps)| {
+            let mut ps: Vec<u16> = ps.into_iter().collect();
+            ps.sort_unstable();
+            let text: Vec<String> = ps.iter().map(u16::to_string).collect();
+            (d, text.join(" "))
+        })
+        .collect()
+}
+
+const CAUSES: [ViewCause; 7] = [
+    ViewCause::Reshaped,
+    ViewCause::Grown,
+    ViewCause::Reassigned,
+    ViewCause::Released,
+    ViewCause::Overwritten,
+    ViewCause::Written,
+    ViewCause::WrittenThrough,
+];
+
+/// [`disturbed_params_map`] as a header carries it, per function: one entry per place,
+/// `slot,offset,cause,depth,deepest,index,span,opaque,grows,cleared`, a `-` for an absent index or
+/// span, entries apart by a space.
+pub(super) fn disturbs_facts(
+    data: &Data,
+    stores: &crate::database::Stores,
+) -> std::collections::HashMap<u32, String> {
+    let opt = |v: Option<String>| v.unwrap_or_else(|| "-".to_string());
+    disturbed_params_map(data, Some(stores))
+        .into_iter()
+        .filter(|(d, m)| !m.is_empty() && data.has_loft_body(*d))
+        .map(|(d, m)| {
+            let mut es: Vec<(ParamPlace, ParamDisturbance)> = m.into_iter().collect();
+            es.sort_unstable_by_key(|(p, _)| *p);
+            let text: Vec<String> = es
+                .iter()
+                .map(|((slot, off), x)| {
+                    let cause = CAUSES.iter().position(|c| *c == x.cause).unwrap_or(0);
+                    format!(
+                        "{slot},{off},{cause},{},{},{},{},{},{},{}",
+                        x.at.depth,
+                        x.at.deepest,
+                        opt(x.at.index.map(|(a, b)| format!("{a}:{b}"))),
+                        opt(x.span.map(|s| s.to_string())),
+                        u8::from(x.opaque),
+                        u8::from(x.grows),
+                        u8::from(x.cleared)
+                    )
+                })
+                .collect();
+            (d, text.join(" "))
+        })
+        .collect()
+}
+
+fn decode_disturbs(text: &str) -> Vec<(ParamPlace, ParamDisturbance)> {
+    text.split(' ')
+        .filter_map(|e| {
+            let f: Vec<&str> = e.split(',').collect();
+            let [
+                slot,
+                off,
+                cause,
+                depth,
+                deepest,
+                index,
+                span,
+                opaque,
+                grows,
+                cleared,
+            ] = f[..]
+            else {
+                return None;
+            };
+            let index = match index {
+                "-" => None,
+                i => {
+                    let (a, b) = i.split_once(':')?;
+                    Some((a.parse().ok()?, b.parse().ok()?))
+                }
+            };
+            Some((
+                (slot.parse().ok()?, off.parse().ok()?),
+                ParamDisturbance {
+                    cause: *CAUSES.get(cause.parse::<usize>().ok()?)?,
+                    at: ContainerAt {
+                        depth: depth.parse().ok()?,
+                        index,
+                        deepest: deepest.parse().ok()?,
+                    },
+                    span: if span == "-" {
+                        None
+                    } else {
+                        Some(span.parse().ok()?)
+                    },
+                    opaque: opaque == "1",
+                    grows: grows == "1",
+                    cleared: cleared == "1",
+                },
+            ))
+        })
+        .collect()
 }
 
 /// `@FR-F-Ends` (@C199) — a `for` over a collection ends of its own unless its body ADDS to it:

@@ -683,8 +683,10 @@ impl Parser {
                 // type is.
                 let named = if qualified {
                     let source = self.data.get_source(&first_ident);
+                    let at = *self.lexer.pos();
+                    self.note_qualifier(&first_ident, source, &at);
                     if source == u16::MAX && !self.first_pass {
-                        diagnostic!(self.lexer, Level::Error, "Unknown library '{first_ident}'");
+                        self.unknown_library(&first_ident);
                     }
                     if source != u16::MAX
                         && source != self.data.source

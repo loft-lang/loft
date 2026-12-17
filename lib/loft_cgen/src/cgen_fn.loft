@@ -83,6 +83,9 @@ use opt_append_twin;
 use cgen_rotate;
 use opt_hand_over;
 use opt_apart;
+use cgen_parse;
+use opt_apart_records;
+use opt_apart_vector;
 
 // Is `code` one identifier: letters, digits and underscores only?
 fn identifier(code: text) -> boolean {
@@ -2025,10 +2028,12 @@ fn work_twin(x: Cx, d: integer) -> text {
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
-  // A body that holds texts for a halt gives them back on its way out (`hold_bracket`).
+  // A body that holds texts for a halt gives them back on its way out (`hold_bracket`),
+  // and one that registers a walk raises `walk_depth` (`@FR-I-Position`).
   holds = written.inner.find("LOFT_HOLD(") != null;
-  mark = if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" };
-  back = if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" };
+  walks = written.inner.find("loft_walk_begin(") != null;
+  mark = (if holds { "    LOFT_HOLD_MARK(hm);\n" } else { "" }) + (if walks { "    uint32_t wm = ++cx->walk_depth;\n" } else { "" });
+  back = (if walks { "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n" } else { "" }) + (if holds { "    LOFT_HOLD_BACK(hm);\n" } else { "" });
   x.gen_decls += "{inner_sig};\n{sig};\n";
   x.gen_bodies += "\n{inner_sig} {{\n{written.inner}}}\n\n{sig} {{\n{push}{mark}{enter}    {inner}({calls.join(", ")});\n{leave}{back}    loft_frame_pop(cx);\n}}\n";
   name
@@ -2037,7 +2042,7 @@ fn work_twin(x: Cx, d: integer) -> text {
 // `crate::c::frame_push`: pushes the frame every form of a call of `d` keeps (`@FR-F-Rec`).
 pub fn frame_push(x: Cx, d: integer) -> text {
   def = x.b.data.definitions[d]!;
-  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else if def.name.starts_with("t_") { ir::reader_name_of_key(def.name) } else { def.name };
   "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n"
 }
 
@@ -2137,6 +2142,15 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
     shapes += [shape];
     links += [link];
   }
+  // `@FR-I-Break` — each parameter the type writes `#break` takes the caller's flag, a
+  // `&boolean` the IR appends right after the visible arguments.
+  bshape = cgen_types::ctype(ir::TyBoolean) ?? "";
+  for p in params {
+    if (match cgen_types::base(opt_names::peel_link(p)) { TyIterator { step: _, inner: _, keeps } => (keeps & 4) != 0, _ => false }) {
+      shapes += [bshape];
+      links += [true];
+    }
+  }
   if len(args) < len(shapes) {
     refuse(w, "a call through a function value with arguments left out");
     return none();
@@ -2146,10 +2160,11 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
   mode_nums: vector<integer> = [];
   // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) — the last
   // reaches each function through its place twin (`twin_name`).
+  flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
   for s in shapes {
     i = s#index;
     if links[i]! {
-      pa = place_arg(x, w, args[i]!, params[i]!, ind);
+      pa = place_arg(x, w, args[i]!, if i < len(params) { params[i]! } else { flag_tp }, ind);
       if w.why != "" {
         return none();
       }
@@ -2722,6 +2737,32 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
+// Does `v` yield no value: an operator declared with none (`OpClearVector`, the release a
+// vector local's scope end ends with), or a guarded run of such statements and binds
+// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value block's
+// value is never one, so the releases after it may be any of these.  A user call is answered
+// by its declared result too; anything else is taken as a value.
+fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid,
+    NdIf { cond: _, t, f } => loop_shape::unspan(f) is NdNull && (yields_nothing(b, t) || loop_shape::unspan(t) is NdSet),
+    NdInsert { items } => {
+      for i in items {
+        plain = match loop_shape::unspan(i) {
+          NdSet { var: _, inner: _ } => true,
+          NdLine { n: _ } => true,
+          _ => yields_nothing(b, i),
+        };
+        if !plain {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
 // `target = null` for a value of `shape` (`null_into`).
 fn null_into(w: W, target: text, shape: text, ind: integer) {
   if is_tuple(shape) {
@@ -2934,7 +2975,8 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
 }
 
 // A value block (`assign_seq`): the value is the last operator that is neither a line marker,
-// an assignment nor a free; what follows it runs once it is taken.
+// an assignment, a free nor a statement that yields nothing; what follows it runs once it is
+// taken.
 fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind: integer) {
   if tail_capture(x.b, w, ops) >= 0 {
     ops_stmt(x, w, ops, ind);
@@ -2945,7 +2987,7 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
     value = match loop_shape::unspan(o) {
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
-      _ => !is_free(x.b, o),
+      _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {
       at = o#index;
@@ -4231,7 +4273,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     // @PLN219 — a `&S` whose `S` is held out of line points at a slot cell, which may name a
     // field: read through the test.
     pointed = v.argument && by_ptr.contains(ordinal);
-    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own}, 65535)" } else if link || pointed { "(*{own})" } else { own }];
+    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own})" } else if link || pointed { "(*{own})" } else { own }];
     links += [link];
     is_param += [v.argument];
     if v.argument {

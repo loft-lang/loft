@@ -1,0 +1,13 @@
+diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
+index 87be0db727..8c46ce3835 100644
+--- a/src/parser/bounds.rs
++++ b/src/parser/bounds.rs
+@@ -545,7 +545,7 @@ impl Parser {
+                 }
+             }
+             if misfit.is_none() && found != u32::MAX {
+-                misfit = self.const_misfit(child_nr, found, &method_suffix);
++                misfit = self.const_misfit(child_nr, found, &method_suffix).filter(|_| false);
+             }
+             if self.builtin_bound_satisfied(
+                 (child_nr, &method_suffix, want, raw_found, concrete_nr),

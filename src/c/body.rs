@@ -892,7 +892,7 @@ fn apart_calls(
                         && apart(args)
                     {
                         let def = data.def(*g);
-                        if *def.code() != Value::Null && !def.name().starts_with("Op") {
+                        if !data.is_native_callee(*g) && !def.name().starts_with("Op") {
                             *n = Value::Insert(std::mem::take(args));
                         } else if matches!(def.name(), "OpFreeRef" | "OpFreeRefIfDistinct") {
                             // A release in a store apart from `r`'s frees nothing `r` names.
@@ -1166,7 +1166,8 @@ impl<'a> FnWriter<'a> {
             arm_fns: Vec::new(),
             param_decls: std::collections::HashMap::new(),
         };
-        cx.facts.borrow_mut().enter_fn();
+        cx.facts.borrow_mut().enter_fn(cx.data, d);
+        crate::opt::range::enter_home(cx.data, d);
         w
     }
 }
@@ -1198,6 +1199,7 @@ fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16>
 impl Drop for FnWriter<'_> {
     fn drop(&mut self) {
         self.cx.facts.borrow_mut().leave_fn();
+        crate::opt::range::leave_home(self.cx.data);
     }
 }
 
@@ -1725,8 +1727,7 @@ impl FnWriter<'_> {
         // @PLN219 — a `&S` parameter whose `S` is held out of line points at a slot cell, which
         // may name a field: read through the test.  Written only by `link_rebind`.
         if self.links[v as usize] && self.cx.data.slot_link_def(self.vars.tp(v)).is_some() {
-            let pp = crate::data::Data::NO_SLOT_TAG_ROWS.1;
-            format!("loft_slot_read(cx, *{name}, {pp})")
+            format!("loft_slot_read(cx, *{name})")
         } else if self.links[v as usize] || self.vr_ptr[v as usize] {
             format!("(*{name})")
         } else {
@@ -3603,6 +3604,32 @@ impl FnWriter<'_> {
     /// A scope-exit free, or the store lock the cleanup window may hold.
     fn is_free(&self, v: &Value) -> bool {
         crate::op_sets::is_release_statement(self.cx.data, v)
+    }
+
+    /// Does `v` yield no value — an operator declared with none (`OpClearVector`, the release
+    /// a vector local's scope end ends with), or a guarded run of such statements and binds
+    /// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value
+    /// block's value is never one, so the releases after it may be any of these.  A user
+    /// call is answered by its declared result too; anything else is taken as a value, which
+    /// is the shape every block had before.
+    fn yields_nothing(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => {
+                (*d as usize) < self.cx.data.definitions.len()
+                    && matches!(
+                        self.cx.data.def(*d).returned.base(),
+                        crate::data::Type::Void
+                    )
+            }
+            Value::If(_, t, e) => {
+                matches!(e.unspan(), Value::Null)
+                    && (self.yields_nothing(t) || matches!(t.unspan(), Value::Set(..)))
+            }
+            Value::Insert(items) => items.iter().all(|i| {
+                matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)
+            }),
+            _ => false,
+        }
     }
 
     /// `ops` for their effect, returning the value a `tail_capture` names.
@@ -7029,13 +7056,12 @@ impl FnWriter<'_> {
             && let Some(src) = self.cx.data.slot_self_step(x, var)
         {
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let e = self.expr(&src, ind)?;
             let name = var_name(self.vars.name(var), var);
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_move(cx, loft_types, {tp_c}, {wkt}, {pp}, {name}, {});",
+                    "loft_slot_move(cx, loft_types, {tp_c}, {name}, {});",
                     as_ref(e)?,
                     tp_c = self.cx.type_number(tp),
                 ),
@@ -7046,13 +7072,12 @@ impl FnWriter<'_> {
         if let Some(d) = self.cx.data.slot_link_def(self.vars.tp(var)) {
             let raw = format!("(*{})", var_name(self.vars.name(var), var));
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {raw};"));
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_write(cx, loft_types, {tp_c}, {wkt}, {pp}, &{raw}, {r}, {});",
+                    "loft_slot_write(cx, loft_types, {tp_c}, &{raw}, {r}, {});",
                     u8::from(owned),
                     tp_c = self.cx.type_number(tp),
                 ),
@@ -8511,7 +8536,9 @@ impl FnWriter<'_> {
         let at = ops
             .iter()
             .rposition(|o| {
-                !matches!(o.unspan(), Value::Line(_) | Value::Set(..)) && !self.is_free(o)
+                !matches!(o.unspan(), Value::Line(_) | Value::Set(..))
+                    && !self.is_free(o)
+                    && !self.yields_nothing(o)
             })
             .ok_or("a value block with no value")?;
         // The statements before the value are a statement list like any other, walked by the
@@ -12043,7 +12070,7 @@ impl FnWriter<'_> {
                 Ok(E::new(
                     format!(
                         "{neg}loft_eq_content(cx, {}, {}, {})",
-                        super::Cx::eq_fn(tp),
+                        self.cx.eq_fn(tp),
                         as_ref(a)?,
                         as_ref(b)?
                     ),

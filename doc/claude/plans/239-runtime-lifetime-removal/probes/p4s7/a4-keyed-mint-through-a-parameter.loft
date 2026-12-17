@@ -1,0 +1,14 @@
+// a4: a keyed answer a lambda MINTS, called through a `fn(…)` parameter, under `LOFT_STORE_LIMIT=200`; each answer 2 + 1 written over 300 calls, the capture's answer the same; want `900 900 2 1`.  main @ c8527ba0e5, interpreter: the store table runs out (the answer is never freed: `protectable_ref_args` cannot name the callee); native right.
+struct K { k: integer, v: integer }
+struct Bag { m: hash<K[k]>, n: integer }
+fn mk() -> hash<K[k]> { [K { k: 1, v: 1 }, K { k: 2, v: 2 }] }
+fn run(f: fn(Bag) -> hash<K[k]>, bag: Bag) -> integer {
+  s = 0;
+  for i in 0..300 { t = f(bag); t += [K { k: 100 + i, v: i }]; s += len(t); }
+  s
+}
+fn main() {
+  bag = Bag { m: [K { k: 3, v: 71 }], n: 0 };
+  cap: hash<K[k]> = [K { k: 1, v: 1 }, K { k: 2, v: 2 }];
+  println("{run(fn(q: Bag) -> hash<K[k]> { mk() }, bag)} {run(fn(q: Bag) -> hash<K[k]> { cap }, bag)} {len(cap)} {len(bag.m)}");
+}

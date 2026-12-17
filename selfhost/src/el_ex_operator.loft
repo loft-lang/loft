@@ -39,6 +39,7 @@ use el_ex_iter_attr;
 use el_ex_proof;
 use el_ex_link;
 use el_ex_null;
+use el_ex_tuple;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -93,6 +94,17 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   // chosen among as `a.compare(b)` would choose (`@FR-Disp-Select`); none applying, or no set,
   // leaves the receiver's own key.  Two applying is no operator.
   lrec = match el_types::base(el_types::unlink(lt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+  // `@FR-Op-Home` (@C206), `@FR-Op-Left` — a built-in on the left reaches the one definition the
+  // source of the right operand's type wrote for the pair; nothing is commuted.
+  if !lrec && form != "" && !el_types::is_unknown(lt) {
+    rrec = match el_types::base(el_types::unlink(rt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+    if rrec {
+      pd = el_dispatch::builtin_left_operator(e, form, el_types::unlink(lt), el_types::unlink(rt));
+      if pd >= 0 {
+        return pd;
+      }
+    }
+  }
   opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unlink(lt)) };
   set = if key >= 0 { el::def_nr(e, opk) } else { -1 };
@@ -110,7 +122,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
 
 // port: data.rs find_op_method
 // An operator member of the receiver by its key alone: `t_<LEN><spelling>_<form>` under the
-// receiver's own nullability spelling, then its dense one.  The form is keyed behind a `#`
+// receiver's own nullability spelling, then the other (`@FR-F-Recv`).  The form is keyed behind a `#`
 // (`el::op_key`, `@FR-Op-Name`), so a plain method of the form's name is not found here.  The
 // key name is `key_type_name`'s — a bound holder's is `<name>#g`, under which no member is keyed (its stubs carry their arity),
 // so a type variable reaches no operator member and its order forms take the bound's `<`.
@@ -125,10 +137,11 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
   base = if td.instance_of >= 0 { el::def(e, td.instance_of).name } else if holder { "{td.name}#g" } else { td.name };
   sig = if tp is TyOptional { "{base}?" } else { base };
   d = el::def_nr(e, "t_{len(sig)}{sig}_{opk}");
-  if d >= 0 || sig == base {
+  if d >= 0 {
     return d;
   }
-  el::def_nr(e, "t_{len(base)}{base}_{opk}")
+  other = if sig == base { "{base}?" } else { base };
+  el::def_nr(e, "t_{len(other)}{other}_{opk}")
 }
 
 pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> integer {
@@ -185,19 +198,20 @@ pub fn content_enum(e: el::El, t: ir::TypeT) -> integer {
 // in DECLARATION order, each field through its own `==` (a nested value struct recurses here),
 // folded `if acc cmp else false` — the first field alone, no field at all `true`; `!=` is one
 // `OpNot` around the fold.  An operand that runs a call is held once in a `___veq_N` (the fold
-// and the holds in a `value_eq` block); any other is read in place per field.  Null where a
+// and the holds in a `value_eq` block), with its operand's deps, so a view borrows; any other is
+// read in place per field.  Null where a
 // field's `==` does not resolve.
 pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a: Ex, b: Ex) -> Ex? {
   pre: vector<ir::Node> = [];
   ac = a.code;
   bc = b.code;
   if el_ex_into::any_user_call(e, [a.code]) {
-    ha = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: [] });
+    ha = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: el_types::deps(a.tp) });
     pre += [el_ir::v_set(ha, a.code)];
     ac = ir::NdVar { n: ha };
   }
   if el_ex_into::any_user_call(e, [b.code]) {
-    hb = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: [] });
+    hb = el_vars::create_unique(vars, "__veq", ir::TyReference { n: ad, dep: el_types::deps(b.tp) });
     pre += [el_ir::v_set(hb, b.code)];
     bc = ir::NdVar { n: hb };
   }
@@ -230,7 +244,7 @@ pub fn value_struct_eq(e: el::El, vars: el_vars::Vars, op: text, ad: integer, a:
 
 // `coalesce_not_null`'s tuple arm (`operators.rs:4063`, `@FR-T-Absent`): a stack tuple in `tv` is
 // present when ANY member is non-null, folded from the last member back (`if m_0 true else …`).
-fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir::TypeT>) -> ir::Node? {
+pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir::TypeT>) -> ir::Node? {
   pre: vector<ir::Node> = [];
   acc: ir::Node? = null;
   for k in rev(0..len(elems)) {
@@ -241,6 +255,9 @@ fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir:
       TyTuple { elems: sub } => {
         inner = el_vars::create_unique(vars, "ncc_inner", et);
         el_vars::set_defined(vars, inner);
+        if !e.first_pass {
+          el_vars::set_var_type(vars, inner, et);
+        }
         pre += [el_ir::v_set(inner, get)];
         m = tuple_not_null(e, vars, inner, sub);
       },
@@ -270,8 +287,9 @@ fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector<ir:
   if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc tuple members") }
 }
 
-fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
+pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
   attrs = el::def(e, td).attributes;
+  pre: vector<ir::Node> = [];
   acc: ir::Node? = null;
   for k in rev(0..len(attrs)) {
     et = el_types::base(attrs[k]!.typedef[0] ?? ir::TyVoid);
@@ -279,31 +297,52 @@ fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: intege
     if get == null {
       return null;
     }
-    m: ir::Node? = if el_types::is_collection(et) {
-      el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [get!])])
-    } else if et is TyReference {
-      el::cl(e, "OpConvBoolFromRef", [get!])
-    } else if el_types::struct_enum_def(et) >= 0 {
-      ent = el_ex_null::enum_null_test(e, vars, get!, et);
-      if ent == null { null } else { el::cl(e, "OpNot", [ent!]) }
-    } else if et is TyBoolean {
-      el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
-    } else if et is TyText {
-      el::cl(e, "OpConvBoolFromText", [get!])
-    } else {
-      el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
-    };
+    m: ir::Node? = null;
+    match et {
+      TyTuple { elems: sub } => {
+        inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
+        el_vars::set_defined(vars, inner);
+        if !e.first_pass {
+          el_vars::set_var_type(vars, inner, et);
+        }
+        pre += [el_ir::v_set(inner, get!)];
+        m = tuple_not_null(e, vars, inner, sub);
+      },
+      _ => {
+        m = if el_types::is_collection(et) {
+          el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [get!])])
+        } else if et is TyReference {
+          el::cl(e, "OpConvBoolFromRef", [get!])
+        } else if el_types::struct_enum_def(et) >= 0 {
+          ent = el_ex_null::enum_null_test(e, vars, get!, et);
+          if ent == null { null } else { el::cl(e, "OpNot", [ent!]) }
+        } else if et is TyBoolean {
+          el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
+        } else if et is TyText {
+          el::cl(e, "OpConvBoolFromText", [get!])
+        } else {
+          el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
+        };
+      }
+    }
     if m == null {
       return null;
     }
     acc = if acc == null { m! } else { el_ir::v_if(m!, ir::NdBoolean { b: true }, acc!) };
   }
-  el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false })
+  cond = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: tv }]), acc ?? ir::NdBoolean { b: true }, ir::NdBoolean { b: false });
+  if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc record tuple members") }
 }
 
 // `spelled`: the operator as written, which a refusal names (`+=` for a compound step, `>` for
 // the swapped `b < a` it resolves as, loft#1151).
 #long "inherited"
+// `Parser::inline_nullable_slot`: `t` is the tagged `__nullable<S>` an inline `S?` slot is
+// stored as.
+fn inline_slot(e: el::El, t: ir::TypeT) -> boolean {
+  match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false }
+}
+
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`, `@FR-Op-Result`).  The
@@ -313,6 +352,17 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
   if m >= 0 {
     r = el_ex_call::call_args(e, vars, m, [a.code, b.code], [a.tp, b.tp]);
     return r ?? ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  // `@FR-E-Eq`, `@FR-L-Null-Tag` (`call_op_as`): an inline `S?` slot is compared as the `S?` it
+  // spells — its payload, or null when absent — by content; `null` on the other side keeps
+  // the slot's own presence test.
+  if (op == "==" || op == "!=") && !(a.tp is TyNull) && !(b.tp is TyNull) && (inline_slot(e, a.tp) || inline_slot(e, b.tp)) {
+    ra = if inline_slot(e, a.tp) { el_ex_into::read_through_tag(e, vars, a) } else { a };
+    rb = if inline_slot(e, b.tp) { el_ex_into::read_through_tag(e, vars, b) } else { b };
+    if ra == null || rb == null {
+      return ex(ir::NdNull, ir::TyBoolean);
+    }
+    return builtin_op(e, vars, op, ra!, rb!, spelled);
   }
   // A float compared with `null` is its null test (`null_test`): its truth, `!` of it for `==`.
   if (op == "==" || op == "!=") && (a.tp is TyNull || b.tp is TyNull) {
@@ -329,20 +379,40 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     // (`coalesce_not_null`, negated).
     if tuple_shape(e, v.tp) {
       if v.tp is TyOptional {
-        if e.first_pass {
-          return ex(if op == "==" { el::cl(e, "OpNot", [v.code]) } else { v.code }, ir::TyBoolean);
-        }
         te = match vb { TyTuple { elems } => elems, _ => [] };
         rtd = match vb { TyReference { n: rtn } => if starts_with(el::def(e, rtn).name, "__tuple<") { rtn } else { -1 }, _ => -1 };
+        vc = v.code;
+        vtp = vb;
+        vec_elem = calls(e, el_ir::unspan(vc), "OpGetVector") || calls(e, el_ir::unspan(vc), "OpGetVectorNullable") || calls(e, el_ir::unspan(vc), "OpVectorRef") || calls(e, el_ir::unspan(vc), "OpVectorRefNullable");
+        if rtd < 0 && len(te) > 0 && vec_elem {
+          utd = el_types::tuple_def_of(e, [for tm_u in te { el_types::without_deps(tm_u) }]);
+          if utd >= 0 {
+            ub = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(vc), utd, te, force_p1: true);
+            if ub != null {
+              vc = el_ir::respan(vc, ub!.code);
+              vtp = ub!.tp;
+            }
+          }
+        }
+        if e.first_pass {
+          th_p1 = if !(el_ir::unspan(vc) is NdVar) && (len(te) > 0 || rtd >= 0) {
+            el_vars::create_unique(vars, "nulltest_t", vtp)
+          } else {
+            match el_ir::unspan(vc) { NdVar { n } => n, _ => 0 }
+          };
+          _ = if rtd >= 0 { record_tuple_not_null(e, vars, th_p1, rtd) } else if len(te) > 0 { tuple_not_null(e, vars, th_p1, te) } else { null };
+          return ex(if op == "==" { el::cl(e, "OpNot", [vc]) } else { vc }, ir::TyBoolean);
+        }
         if len(te) > 0 || rtd >= 0 {
-          tv = match el_ir::unspan(v.code) { NdVar { n } => n, _ => -1 };
-          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", el_types::without_deps(vb)) };
+          tv = match el_ir::unspan(vc) { NdVar { n } => n, _ => -1 };
+          holder = if tv >= 0 { tv } else { el_vars::create_unique(vars, "nulltest_t", vtp) };
           if tv < 0 {
             el_vars::set_defined(vars, holder);
+            el_vars::set_var_type(vars, holder, vtp);
           }
           nn = if rtd >= 0 { record_tuple_not_null(e, vars, holder, rtd) } else { tuple_not_null(e, vars, holder, te) };
           if nn != null {
-            not_null = if tv >= 0 { nn! } else { el_ir::v_block([el_ir::v_set(holder, v.code), nn!], ir::TyBoolean, "tuple null-test bind") };
+            not_null = if tv >= 0 { nn! } else { el_ir::v_block([el_ir::v_set(holder, vc), nn!], ir::TyBoolean, "tuple null-test bind") };
             is_null = el::cl(e, "OpNot", [not_null]);
             return ex(if op == "==" { is_null } else { el::cl(e, "OpNot", [is_null]) }, ir::TyBoolean);
           }
@@ -412,25 +482,39 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
   // `content_eq_type`: two references of one struct compare by content (`OpEqContent`),
   // through every field — where the struct has no `OpEq` / `OpNe` method of its own.
   if op == "==" || op == "!=" {
-    ad = struct_ref(e, el_types::base(a.tp));
+    lhs = a;
+    rhs = b;
+    if is_nullable_wrapper(e, lhs.tp) {
+      ra = el_ex_into::read_through_tag(e, vars, lhs);
+      if ra != null {
+        lhs = ra!;
+      }
+    }
+    if is_nullable_wrapper(e, rhs.tp) {
+      rb = el_ex_into::read_through_tag(e, vars, rhs);
+      if rb != null {
+        rhs = rb!;
+      }
+    }
+    ad = struct_ref(e, el_types::base(lhs.tp));
     // (Two values of a `value struct` compare field by field in Rust's image — each field's
     // own test, a literal operand held in a `___veq_N` — not through `OpEqContent`: not
     // carried, refused by name.)
-    if ad >= 0 && ad == struct_ref(e, el_types::base(b.tp)) && e.value_structs.contains(ad) && !e.first_pass {
-      vse = value_struct_eq(e, vars, op, ad, a, b);
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) && !e.first_pass {
+      vse = value_struct_eq(e, vars, op, ad, lhs, rhs);
       if vse == null {
         el::refuse(e, "a comparison of two value structs (field by field)");
         return ex(ir::NdNull, ir::TyBoolean);
       }
       return vse!;
     }
-    if ad >= 0 && ad == struct_ref(e, el_types::base(b.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) {
-      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: el::def(e, ad).known_type }]), ir::TyBoolean);
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) {
+      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: el::def(e, ad).known_type }]), ir::TyBoolean);
     }
     // Two vectors of one element layout compare by content too, with the vector's own row
     // (`vector_of`); two layouts are compared pair by pair (`mixed_vector_eq`).
-    av = match a.tp { TyRefVar { inner } => inner, _ => a.tp };
-    bv = match b.tp { TyRefVar { inner } => inner, _ => b.tp };
+    av = match lhs.tp { TyRefVar { inner } => inner, _ => lhs.tp };
+    bv = match rhs.tp { TyRefVar { inner } => inner, _ => rhs.tp };
     // `content_eq_type`'s keyed arm: two keyed collections of one type by their records, at
     // the collection's own store type.
     if keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {
@@ -439,7 +523,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       }
       kt = el_schema::keyed_type(e, av);
       if kt >= 0 && kt != el::NO_TYPE {
-        return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: kt }]), ir::TyBoolean);
+        return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: kt }]), ir::TyBoolean);
       }
     }
     // Its struct-enum arm: two values of one struct enum (a variant counts as its enum) by
@@ -449,7 +533,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       return ex(ir::NdNull, ir::TyBoolean);
     }
     if ea >= 0 && ea == content_enum(e, bv) && el::def(e, ea).known_type != el::NO_TYPE {
-      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: el::def(e, ea).known_type }]), ir::TyBoolean);
+      return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: el::def(e, ea).known_type }]), ir::TyBoolean);
     }
     match av {
       TyVector { inner: ea } => match bv {
@@ -463,7 +547,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
             if e.first_pass {
               return ex(ir::NdNull, ir::TyBoolean);
             }
-            mv = mixed_vector_eq(e, vars, op, a, b, ea, eb);
+            mv = mixed_vector_eq(e, vars, op, lhs, rhs, ea, eb);
             if mv == null {
               // (Null only for a pair that needs an `as`: the program's error.)
               el::diag_error(e, -1, "`{op}` compares the elements of a vector<{el_convert::source_type_name(e, ea)}> with those of a vector<{el_convert::source_type_name(e, eb)}>, which convert only with an explicit `as` — convert one side first");
@@ -479,7 +563,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
             el::refuse(e, "a comparison of vectors of this element type: {type_kind(ea)}");
             return ex(ir::NdNull, ir::TyBoolean);
           }
-          return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [a.code, b.code, ir::NdInt { n: row }]), ir::TyBoolean);
+          return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: row }]), ir::TyBoolean);
         },
         _ => {}
       },

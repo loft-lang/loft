@@ -270,6 +270,9 @@ impl Parser {
         arg_val: Option<&mut Value>,
         arg_tp: Option<&Type>,
     ) {
+        if let Some(v) = arg_val.as_deref() {
+            self.record_worker_carrier(worker_name, param_name, v);
+        }
         if matches!(tp.base(), Type::RefVar(_)) {
             diagnostic!(
                 self.lexer,
@@ -557,8 +560,7 @@ impl Parser {
                         else {
                             return false;
                         };
-                        let inner: Vec<String> = elems.iter().map(|e| e.name(data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
-                        data.def(*d).name() == format!("__tuple<{}>", inner.join(","))
+                        data.def(*d).name() == data.tuple_key(elems)
                     };
                     // Either side may carry the boxed spelling: the ELEMENT does when the source
                     // is a `vector<(integer, integer)>` (the collection stores the synthetic

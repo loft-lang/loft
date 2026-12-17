@@ -19,8 +19,9 @@ compile in a way that sends you looking in the wrong place.
 
 1. **A whole-value bind COPIES** — `w = r.v; w[0] = 99` leaves `r.v` unchanged.  Bind
    `w = &r.v` to write through (§ Copy or view).
-2. **A struct-element bind is a VIEW** — `t = v[j]` names slot j, so swapping struct elements
-   via a temp duplicates one record.  Swap field by field, or build a new vector.
+2. **A loop variable WRITES THROUGH** — `for e in v { e.hp -= 1; }` changes the elements, where
+   `e = v[i]; e.hp -= 1` changes a copy: a loop variable, a capture and a parameter are not
+   binds (§ Copy or view).
 3. **`len(t)` counts characters, `t[a..b]` counts bytes** — cut by a character count with
    `t.char_slice(a, b)` (§ Text pitfalls).
 4. **`v[-1]` is the last element; only `i >= len(v)` answers null** — a `-1` sentinel reads a
@@ -295,7 +296,7 @@ reads the BASE, and the base must be an `Item` and present (discharge an `Item?`
 or `..(b ?? …)`).  A variant updates the same way when the base's type IS that variant (`..b`
 with `b: Bin`, or `..(n as Bin)` inside `if n is Bin`); a variant literal over a base typed as the
 enum is refused.  Naming the ENUM copies whichever variant the base holds: `saved = Ty { ..st.e }`
-is the copy to take before a call that may change `st.e` (a plain `saved = st.e` is a view).
+keeps every field of the base as it was (a plain `saved = st.e` copies too, @C181).
 
 Field names may overlap across structs — lookups are type-scoped.  Named struct, generic-struct,
 variant, and `..base` literals also accept bare-identifier field-init shorthand: `Item { name,

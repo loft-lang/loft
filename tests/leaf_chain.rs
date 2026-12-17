@@ -223,7 +223,8 @@ fn runaway_recursion_through_a_method_hits_the_depth_cap() {
          fn main() { println(\"{P { x: 7 }.show(2)}\"); }\n",
     )
     .expect("write the probe");
-    let expected = "frame main\nframe t_1P_show\nframe t_1P_show\nframe t_1P_show\n9\n";
+    // A frame names a method by its type (`@FR-Op-Name`).
+    let expected = "frame main\nframe P.show\nframe P.show\nframe P.show\n9\n";
     for mode in ["--interpret", "--native"] {
         let res = loft(&[mode, &prog.to_string_lossy()], &[]);
         assert_eq!(

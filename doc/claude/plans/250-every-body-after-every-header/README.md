@@ -96,6 +96,9 @@ whole-program parse; @PLN249 writes its output as a header.  So:
 - **not subsumed:** `B6` — what a header holds for a default, a constant or a generic body.
   This plan only moves where a default is read.
 
+- **blocking:** @PLN249's lil gate — a file of a `use` cycle built alone equals its cut
+  only after P1 (@PLN249 design § B15, `probes/use_cycle/run.sh` there).
+
 The guard both plans share: after the header sweep of a file, `headers::declaration` of its
 definitions equals what a placed header of that file declares, field for field except the
 facts bodies give (@PLN249 `B5`).

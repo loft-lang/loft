@@ -16,6 +16,8 @@ use syntax::*;
 use el;
 use el_vars;
 use el_types;
+use el_ir;
+use ir;
 
 pub const TRUSTED = 1;
 pub const UNTRUSTED = 0;
@@ -335,4 +337,55 @@ pub fn children(e: el::El, i: integer) -> vector<integer> {
 
 fn opt(x: integer?) -> vector<integer> {
   if x == null { [] } else { [x!] }
+}
+
+// `@F97` (loft#749) — whether `c`, a text index or slice bound as
+// elaborated, counts a text's CHARACTERS: a `len` of a text (either spelling), a sum or
+// difference with one as a term, or a local holding one (`char_count_locals`).  A bound is a
+// BYTE offset, so such a bound lands short on any text with a multi-byte character; `size` is
+// right on every text.  `len` of a `character` is its byte length; a count reached through any
+// other operator or call is not recognised (a miss, never a false warning).
+pub fn counts_text_chars(e: el::El, vars: el_vars::Vars, c: ir::Node) -> boolean {
+  match el_ir::unspan(c) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "t_4text_len" || nm == "OpLengthText" {
+        return true;
+      }
+      if nm == "OpAddInt" || nm == "OpMinInt" {
+        for a in args {
+          if counts_text_chars(e, vars, a) {
+            return true;
+          }
+        }
+      }
+      false
+    },
+    NdVar { n } => len([for cv in vars.char_count_locals if cv == n { 1 }]) > 0,
+    _ => false
+  }
+}
+
+// `@F97` — warn where a text bound counts characters; `what` names the bound.
+pub fn warn_char_count_bound(e: el::El, vars: el_vars::Vars, at: integer, c: ir::Node, what: text) {
+  if e.first_pass || !counts_text_chars(e, vars, c) {
+    return;
+  }
+  el::diag_warn(e, "text-slice-char-bound", at, "{what} counts characters with `len(text)`, but text positions are byte offsets — it lands short on multi-byte text");
+}
+
+// `char_count_locals` — a local given a character
+// count (`n = len(p)`, `i += len(pat)`) is one; another plain assignment ends that.
+pub fn track_char_count(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node, op: text) {
+  if e.first_pass {
+    return;
+  }
+  held = len([for cv in vars.char_count_locals if cv == v { 1 }]) > 0;
+  if counts_text_chars(e, vars, value) && (op == "=" || op == "+=" || op == "-=") {
+    if !held {
+      vars.char_count_locals += [v];
+    }
+  } else if op == "=" && held {
+    vars.char_count_locals = [for cv in vars.char_count_locals if cv != v { cv }];
+  }
 }

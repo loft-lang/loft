@@ -40,6 +40,8 @@ use el_ex_into;
 use el_ex_deliver;
 use el_ex_match;
 use el_ex_member;
+use el_diag;
+use el_walk_replace;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit
 // store converts it (`convert` in its explicit-cast mode: a narrowing that a constant provably
@@ -188,18 +190,20 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   }
   // `@PLN99` Arc C / `@FR-Op-Conv` (@PLN182) — a user conversion `operator to_<t>(self: S) -> T` is
   // `convert`'s candidate for `S as T` before any built-in cast; `x as text` calls `operator
-  // to_text` with `""` when the type declares the spec-taking form.  The cast is the call, typed
+  // to_text` with `""` (and width `0`) when the type declares the spec-taking form.  The cast is the call, typed
   // as the call answers (`@FR-Op-Result`): a struct the conversion built is not a view of `x`.
-  uc = user_conversion(e, x.tp, to);
+  as_text_cast = el_types::base(to) is TyText && !(el_types::base(el_types::peel_link(x.tp)) is TyText) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyNever) && !(el_types::base(x.tp) is TyNull);
+  uc = if as_text_cast { -1 } else { user_conversion(e, x.tp, to) };
   if uc >= 0 {
     uc_vis = len([for uca in el::def(e, uc).attributes if !uca.hidden { 1 }]);
-    uc_args = if uc_vis == 2 { [x.code, ir::NdText { s: "" }] } else { [x.code] };
-    uc_tps = if uc_vis == 2 { [x.tp, ir::TyText { dep: [] }] } else { [x.tp] };
+    // (`@FR-F-Spec`: `x as text` has no hole — the spec `""`, the width `0`.)
+    uc_args = if uc_vis == 3 { [x.code, ir::NdText { s: "" }, ir::NdInt { n: 0 }] } else if uc_vis == 2 { [x.code, ir::NdText { s: "" }] } else { [x.code] };
+    uc_tps = if uc_vis == 3 { [x.tp, ir::TyText { dep: [] }, ir::TyInteger { spec: el_ex_base::wide_spec() }] } else if uc_vis == 2 { [x.tp, ir::TyText { dep: [] }] } else { [x.tp] };
     ucr = el_ex_call::call_args(e, vars, uc, uc_args, uc_tps);
     if ucr != null {
       return ucr!;
     }
-  } else if (!el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to)) && !(el_types::base(el_types::peel_link(x.tp)) is TyText && el_types::base(to) is TyText) {
+  } else if !as_text_cast && (!el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to)) && !(el_types::base(el_types::peel_link(x.tp)) is TyText && el_types::base(to) is TyText) {
     cname_op = el_op_def::conversion_name(e, el_types::base(to));
     if cname_op != "" {
       plain_fn = el_ex_member::find_fn(e, "to_{cname_op}", el_types::base(el_types::peel_link(x.tp)));
@@ -451,7 +455,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if coalesced && !e.first_pass && el_convert::plain_scalar(xb) && checked_narrowing(xb, to) && !el_convert::value_fits(e, vars, x.code, to) {
     return dn4_cast(e, vars, ex(x.code, xb), to);
   }
-  cast_expr_to(e, vars, x, to)
+  cast_expr_to(e, vars, x, to, cast_at: cast_at)
 }
 
 // `@C131`, `Parser::cast`'s struct-enum arm: a value of a struct enum cast to one of its own
@@ -606,16 +610,17 @@ pub fn format_as_text(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   utp = el_types::peel_link(ux.tp);
   w = el_vars::work_text(vars);
   wt = ir::TyText { dep: [w] };
+  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
+  el_ex_format::append_data(e, vars, ops, w, ux.code, utp);
   if e.first_pass {
     return ex(ir::NdNull, wt);
   }
-  ops: vector<ir::Node> = [el_ir::v_set(w, ir::NdText { s: "" })];
-  el_ex_format::append_data(e, vars, ops, w, ux.code, utp);
   ops += [ir::NdVar { n: w }];
   ex(el_ir::v_block(ops, wt, "Formatted string"), wt)
 }
 
-pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
+pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_at: integer = -1) -> Ex {
+  at_pos = if cast_at >= 0 { cast_at } else { e.at };
   if el_types::base(to) is TyText {
     fb = el_types::base(el_types::peel_link(x.tp));
     if fb is TyText && !(x.tp is TyOptional && !(to is TyOptional)) {
@@ -628,7 +633,7 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
       return if to is TyOptional { ex(fx.code, ir::TyOptional { inner: fx.tp }) } else { fx };
     }
   }
-  if el_types::is_unknown(x.tp) {
+  if el_types::is_unknown(x.tp) || el_types::is_unknown(to) || el_types::type_has_unresolved(to) {
     if !e.first_pass {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -643,8 +648,10 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
     return ex(ir::NdNull, to);
   }
   if !el_convert::plain_scalar(x.tp) || !el_convert::plain_scalar(to) {
-    el::refuse(e, "a cast between these types: {type_kind(x.tp)} to {type_kind(to)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    if !e.first_pass && !(x.tp is TyNever) && !(to is TyNever) {
+      el::diag_error(e, at_pos, "Unknown cast from {el_dispatch::source_type_name(e, x.tp)} to {el_dispatch::source_type_name(e, to)}");
+    }
+    return ex(ir::NdNull, to);
   }
   if e.first_pass {
     return ex(ir::NdNull, to);
@@ -664,8 +671,10 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex 
     c = el_convert::cast(e, x.code, x.tp, to);
   }
   if c == null {
-    el::refuse(e, "a cast between these types: {type_kind(x.tp)} to {type_kind(to)}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    if !(x.tp is TyNever) && !(to is TyNever) {
+      el::diag_error(e, at_pos, "Unknown cast from {el_dispatch::source_type_name(e, x.tp)} to {el_dispatch::source_type_name(e, to)}");
+    }
+    return ex(ir::NdNull, to);
   }
   ex(c!, to)
 }
@@ -1059,6 +1068,10 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
           if (want_keeps & 16) != 0 {
             made_tp = with_cursor_keep_tp(made_tp, 16);
           }
+          match el_ir::unspan(cr!.code) {
+            NdCall { def_nr: s_cdnr } => el_walk_replace::record_cursor(e, vars, sx.code, sx.tp, s_cdnr),
+            _ => {}
+          }
           ccode = el_convert::convert_cursor_keeps(e, cr!.code, made_tp, to_adj);
           return ex(ccode, to_adj);
         }
@@ -1164,6 +1177,7 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
       }
       kmade = ir::TyIterator { step: kitem, inner: ir::TyNull, keeps: if can_krem { 8 } else { 0 } };
       kto = if can_krem { with_cursor_keep_tp(to0, 8) } else { to0 };
+      el_walk_replace::record_cursor(e, vars, x.code, x.tp, kcd);
       kcode = el_convert::convert_cursor_keeps(e, ir::NdCall { def_nr: kcd, args: [x.code] }, kmade, kto);
       return ex(kcode, kto);
     }
@@ -1243,6 +1257,12 @@ fn cursor_cast_expr(e: el::El, vars: el_vars::Vars, ae0: integer, to0: ir::TypeT
   }
   if (helper == "__cursor_vector" || helper == "__cursor_vector_rev" || helper == "__cursor_text") && (want_keeps & 16) != 0 {
     vmade = with_cursor_keep_tp(vmade, 16);
+  }
+  if helper == "__cursor_vector" || helper == "__cursor_vector_rev" {
+    match el_ir::unspan(vcr!.code) {
+      NdCall { def_nr: v_cdnr } => el_walk_replace::record_cursor(e, vars, x.code, x.tp, v_cdnr),
+      _ => {}
+    }
   }
   vcode = el_convert::convert_cursor_keeps(e, vcr!.code, vmade, vto);
   ex(vcode, vto)

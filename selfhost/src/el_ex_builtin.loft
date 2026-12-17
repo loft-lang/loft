@@ -19,6 +19,7 @@ use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
 use el_ex_object::(CLEAR_KEYED_VIEW);
+use el_ex_frame_release;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -158,7 +159,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     } else {
       el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: e.b.types[et]!.size }, ir::NdVar { n: rm_at }])
     };
-    frel = el_ex_base::element_frame_release(e, vars, inner, elem_node);
+    frel = el_ex_frame_release::element_frame_release(e, vars, inner, elem_node);
     if frel == null {
       el::refuse(e, "a `remove` of an element holding a generator");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });

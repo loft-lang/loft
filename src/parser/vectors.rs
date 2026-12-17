@@ -2048,7 +2048,11 @@ or build a local and use that."
         let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
+        // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
+        // reaches its names, which are numbered apart.
+        let outer_facts = self.take_facts();
         let tp = self.parse_lambda_body(code);
+        self.restore_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2149,6 +2153,11 @@ or build a local and use that."
                 }
             }
         }
+        // `@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar` — a lambda's by-value
+        // parameters are its own, as a function's are.  The enclosing body's tuple seeds wait
+        // for its preamble, built after this lambda: they are put back once its body is read.
+        let outer_seeds = std::mem::take(&mut self.tuple_param_seeds);
+        self.shadow_by_value_params();
         // @PLN115 tail — record each `fn(e: T)` lambda parameter's DECLARATION (pass 2,
         // recording on), consuming the positions `parse_arguments` captured, now that
         // the lambda's def_nr is known.  Same arg-index == var_nr as a plain fn param.
@@ -2195,6 +2204,7 @@ or build a local and use that."
 
         self.seed_abstract_params();
         self.parse_code();
+        self.tuple_param_seeds = outer_seeds;
         self.closure_param = outer_closure_param;
         self.data.op_code(d_nr);
         if !self.first_pass {
@@ -2399,7 +2409,11 @@ or build a local and use that."
         let outer_assign_target = std::mem::replace(&mut self.assign_target, u16::MAX);
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
+        // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
+        // reaches its names, which are numbered apart.
+        let outer_facts = self.take_facts();
         let tp = self.parse_lambda_short_body(code, expect_close);
+        self.restore_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2634,6 +2648,10 @@ or build a local and use that."
             }
         }
 
+        // `@FR-F-ParamValue`, `@FR-F-ParamTuple`, `@FR-F-ParamScalar` — by-value parameters
+        // are the lambda's own, as in the `fn(…)` form (`parse_lambda_body`).
+        let outer_seeds = std::mem::take(&mut self.tuple_param_seeds);
+        self.shadow_by_value_params();
         // loft#2614 — the declared parameters are the user's (`parse_lambda_body` above).
         self.vars.mark_declared_parameters(&self.data, d_nr);
         // Mirror `parse_lambda` (the `fn(){}` form): on the second pass, add the
@@ -2673,6 +2691,7 @@ or build a local and use that."
         }
         self.seed_abstract_params();
         self.parse_code();
+        self.tuple_param_seeds = outer_seeds;
         if infer_ret {
             self.infer_ret_defs.remove(&d_nr);
         }
@@ -5839,7 +5858,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 || (is_var
                     && (self.is_amp_vector_local(vec)
                         || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
-                    && res.iter().any(|p| self.value_may_read_vector_place(vec, p))))
+                    && res.iter().any(|p| self.value_may_read_vector_place(vec, p)))
+                || self.literal_part_may_write_destination(
+                    vec,
+                    val,
+                    is_field,
+                    &res.iter().collect::<Vec<_>>(),
+                ))
         {
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
@@ -6858,6 +6883,65 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// Whether a part of a literal built for `dest` may WRITE `dest`: the destination — the
+    /// variable or a vector-linked partner of it, or the field's place, or a prefix of that
+    /// place — is an argument of a call that is not a primitive or `#pure`, at a parameter
+    /// that is not `const` (`value_const`, C124), or of a call through a function value.  A
+    /// read anywhere else is no write.  `false` for a field whose place cannot be named: the
+    /// callers then keep the snapshot, which is what they did for it before.
+    fn literal_part_may_write_destination(
+        &self,
+        vec: u16,
+        dest: &Value,
+        is_field: bool,
+        parts: &[&Value],
+    ) -> bool {
+        let field_place = match dest.unspan() {
+            Value::Var(_) => None,
+            _ if is_field => match self.field_place(dest) {
+                Some(p) => Some(p),
+                None => return false,
+            },
+            _ => self.field_place(dest),
+        };
+        let mut names = vec![vec];
+        names.extend(self.vector_link_partner_vars(vec));
+        let names_dest = |n: &Value| match &field_place {
+            Some(place) => {
+                self.field_place(n).is_some_and(|p| p == *place)
+                    || match n {
+                        Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
+                            args.iter().any(|a| {
+                                self.field_place(a).is_some_and(|p| {
+                                    p.0 == place.0
+                                        && p.1.len() < place.1.len()
+                                        && place.1.starts_with(&p.1)
+                                })
+                            })
+                        }
+                        _ => false,
+                    }
+            }
+            None => names.iter().any(|v| Self::mentions_var(n, *v)),
+        };
+        parts.iter().any(|part| {
+            part.any_node(&mut |n| match n {
+                Value::Call(d, args) => {
+                    let def = self.data.def(*d);
+                    let params = def.attributes();
+                    let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
+                    !(primitive || def.purity == crate::data::Purity::Pure)
+                        && args.iter().enumerate().any(|(i, a)| {
+                            params.get(i).is_none_or(|p| !p.value_const)
+                                && a.any_node(&mut |m| names_dest(m))
+                        })
+                }
+                Value::CallRef(_, args) => args.iter().any(|a| a.any_node(&mut |m| names_dest(m))),
+                _ => false,
+            })
+        })
+    }
+
     /// The snapshot a collection build takes of a destination it READS, so its reads resolve
     /// through what the destination held when the statement began.
     ///
@@ -6992,28 +7076,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 None => names.iter().any(|v| Self::mentions_var(n, *v)),
             };
             let user_call = |p: &Value| matches!(p.unspan(), Value::Call(_, _));
-            // The destination is an ARGUMENT of a call that is not a primitive or `#pure`, at
-            // a parameter that is not `const` (`value_const`, C124) — a place the callee may
-            // write through.  A read
-            // anywhere else keeps the snapshot.
-            let writes = parts.iter().any(|part| {
-                part.any_node(&mut |n| match n {
-                    Value::Call(d, args) => {
-                        let def = self.data.def(*d);
-                        let params = def.attributes();
-                        let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
-                        !(primitive || def.purity == crate::data::Purity::Pure)
-                            && args.iter().enumerate().any(|(i, a)| {
-                                params.get(i).is_none_or(|p| !p.value_const)
-                                    && a.any_node(&mut |m| names_dest(self, m))
-                            })
-                    }
-                    Value::CallRef(_, args) => args
-                        .iter()
-                        .any(|a| a.any_node(&mut |m| names_dest(self, m))),
-                    _ => false,
-                })
-            });
+            let writes = {
+                let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
+                self.literal_part_may_write_destination(vec, dest, is_field, &ro)
+            };
             // Every record or vector part that names the destination must be a call for the
             // staging to carry it; any other shape keeps the snapshot.
             let vector_elem = matches!(in_t.base(), Type::Vector(_, _));
@@ -12806,7 +12872,7 @@ impl Parser {
             return None;
         };
         let def = self.data.def(*fn_nr);
-        if !def.name().starts_with("n_") || *def.code() == Value::Null {
+        if !def.name().starts_with("n_") || self.data.is_native_callee(*fn_nr) {
             return None;
         }
         // `@FR-N-Shape` — a nullable return keeps the copy, said so rather than left to a

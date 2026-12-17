@@ -749,6 +749,8 @@ impl Parser {
             self.source_loaded_from(f)
         };
         if let Some(lib_source) = existing {
+            // `@FR-F-Reach` — any spelling of a `use` reaches the module.
+            self.data.note_reach_edge(self.data.source, lib_source);
             if bare_use {
                 self.data
                     .record_bare_use(self.data.source, module, lib_source);
@@ -787,6 +789,7 @@ impl Parser {
         let into = self.data.source;
         self.todo_files.push((cur, into));
         self.use_add_file(&key, f);
+        self.data.note_reach_edge(into, self.data.source);
         if bare_use {
             self.data.record_bare_use(into, module, self.data.source);
         }
@@ -993,6 +996,12 @@ impl Parser {
             .flat_map(|(h, _, _)| h.uses.iter())
             .filter_map(|(_, uf)| Some((uf.clone(), self.source_loaded_from(uf)?)))
             .collect();
+        // Each member's `use`s, recorded below as its parse would have recorded them: what a
+        // file reaches through a placed library is that library's own `use`s (`@FR-F-Reach`, @C209).
+        let member_uses: Vec<(String, Vec<(String, String)>)> = members
+            .iter()
+            .map(|(h, f, _)| ((*f).to_string(), h.uses.clone()))
+            .collect();
         let placement = crate::headers::place_group(
             &mut self.data,
             &self.database,
@@ -1024,6 +1033,16 @@ impl Parser {
                         String::new()
                     }
                 );
+            }
+        }
+        for (file, uses) in member_uses {
+            let Some(into) = self.source_loaded_from(&file) else {
+                continue;
+            };
+            for (label, used_file) in uses {
+                if let Some(lib) = self.source_loaded_from(&used_file) {
+                    self.data.record_bare_use(into, &label, lib);
+                }
             }
         }
         Ok(())

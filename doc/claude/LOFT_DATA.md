@@ -483,31 +483,35 @@ q = p.points[0];   // q is a COPY of element 0
 q.x = 99;          // p.points[0].x is still 1 — no aliasing
 ```
 
-- **Copy, not alias.** A plain `struct` binding is a *view* (a later `p.points[0].x = 9`
-  is seen through it); a `value struct` binding is a snapshot.  This is the whole difference —
-  everything else (operators via `OpXxx` methods, `{v}` / `{v:spec}` formatting, `as`
-  conversions) works exactly as for a reference `struct`.
+- **Copy, not alias — as every bind.**  A bind holds the source's value at the bind for a
+  plain `struct` too (@C181: a later `p.points[0].x = 9` is not seen through it; `&` is the
+  link).  What a `value struct` changes is where it lives and how it is passed (the two
+  bullets below) — everything else (operators through `operator` definitions, `{v}` /
+  `{v:spec}` formatting, `as` conversions) works exactly as for a reference `struct`.
 - **Zero-cost inside records and vectors.**  Fields and elements are stored inline (no per-field
   or per-element allocation), and a read-only use (e.g. `for pt in p.points { s = s + pt.x }`)
   is left as a zero-cost view — a `vector<value struct>` allocates the same as the raw scalar
   layout, flat in the element count.  A standalone local may own its own store (negligible; a
   loop reuses the slot).
-- **Non-null.**  A value struct is inline bytes with no null sentinel: `value struct?` is a
-  compile error, and every value struct must be initialised (there is no null value struct).
+- **Nullable as `Point?`.**  A value struct is inline bytes with no null sentinel, so `Point`
+  is never null and must be initialised; `Point?` is a tagged slot that holds a point or null
+  (formal/types.md (N-Opt), layout.md (L-Null-Tag)).
 - **A parameter is a value too.**  A plain value-struct parameter, `self` included, holds the
   argument's value: a write to it stays in the callee, and `&Point` is how a function changes
   the caller's point.  A callee that only reads its parameter gets it with no copy.
 
 Use a `value struct` for small wrapper types that must be as cheap as the raw field they wrap
 (e.g. `DateTime { ms: integer }`, `Point`, `Color`) — where the copy semantics of a scalar are
-what you want.  Use a reference `struct` when you want shared/aliased mutation or nullability.
+what you want.  Use a reference `struct` when a plain parameter should share the caller's
+record, so the callee's field writes reach it.
 
 ### First-grade custom types — operators, formatting, `as` (@PLN99)
 
 A user `struct` (or `value struct`) can behave exactly like a built-in across three surfaces —
 this is what makes a wrapper type (`DateTime`, `Money`, `Colour`, a `Decimal`, a URL) ergonomic
 rather than a bag of functions.  Each is an `operator` method — written with the keyword
-`operator` where a function has `fn` — and callable by its name as well.  Mark the type and
+`operator` where a function has `fn` — and reached only through its form: `a.plus(b)` is
+refused, naming `a + b` (formal/operators.md (Op-Name)).  Mark the type and
 these methods `pub` to use them across a `use` boundary.  The full rules:
 [formal/operators.md](formal/operators.md).
 
@@ -548,7 +552,11 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   vocabulary (the Python `__format__` model; core learns no date/money tokens) — except `:j`,
   which is the data form below and never reaches it, and a field-shaping front (a fill,
   `<` `>` `^`, a width), which pads the result: `"{x:>12date}"` is `to_text(x, "date")` padded
-  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).
+  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).  A type that lays itself out to a
+  width — a table — takes a third parameter, `operator to_text(self: T, spec: text, width:
+  integer) -> text`: it receives the hole's width (`"{t:80}"`, or `"{t:cols}"` with `cols` an
+  integer variable), `0` when the hole names none, and the result is still padded to it.  A type
+  has one `operator to_text`; its shape decides what each hole hands it.
 
   ⚠ **Display text and data text are two different things** (@C177, `formal/formatting.md`
   `(F-Mode)`).  Text for a PERSON — `"{x}"`, `println(x)`, `x as text` — uses your

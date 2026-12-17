@@ -36,6 +36,14 @@ fn pass3_always() -> bool {
 }
 
 impl Parser {
+    /// A parse begins its first pass.  Its own scope pass has not run yet, so a callee placed
+    /// from its header answers as its body did when parsed (`Data::scoped`) — the standard
+    /// library's files, parsed and scope-checked before it, do not count.
+    fn start_first_pass(&mut self) {
+        self.first_pass = true;
+        self.data.scoped = false;
+    }
+
     /// # Panics
     /// With filesystem problems.
     pub fn parse(&mut self, filename: &str, default: bool) -> bool {
@@ -161,7 +169,7 @@ impl Parser {
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -942,6 +950,67 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Order`, `@FR-F-ParamValue` (@C198) — a VALUE-STRUCT parameter naming a struct
+    /// declared below its function gets the shadow it gets with the struct declared above.
+    ///
+    /// `parse_function` gives a plain value-struct parameter its own `__tp_<name>` local on
+    /// pass 1, so the body writes the callee's copy and never the caller's value; it cannot
+    /// tell a value struct while the type is a stub, and pass 2 adds no shadow of its own.
+    /// Every struct is declared by now, so the shadow pass 1 would have made is made here,
+    /// with the flags it would have carried; pass 2 then binds the name to it and seeds it
+    /// with the copy, as for any shadow (`promoted_text_args`).
+    pub(super) fn promote_forward_value_params(&mut self) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some()) {
+            return;
+        }
+        for d in 0..self.data.definitions.len() {
+            if !matches!(self.data.definitions[d].def_type, DefType::Function) {
+                continue;
+            }
+            // The DECLARED parameters only, as pass 1 had them: a local the return rewrite
+            // has since made the hidden result buffer is an argument too, and keeps its name.
+            // Only the parameters that want a shadow are collected, by number: this runs over
+            // every definition, the stdlib's included, and nearly none qualifies.
+            let def = &self.data.definitions[d];
+            let vars = &def.variables;
+            let count = vars.count();
+            let wanting: Vec<u16> = def
+                .attributes
+                .iter()
+                .filter(|a| !a.hidden)
+                .filter_map(|a| {
+                    let v = vars.var(crate::variables::VarName::new(&a.name, a.name_kind()));
+                    (v != u16::MAX
+                        && vars.is_argument(v)
+                        && !vars.label(v).starts_with("__")
+                        && !matches!(vars.tp(v).base(), Type::RefVar(_))
+                        && self.is_value_param(vars.tp(v))
+                        // `@FR-Op-Hook`: the `self` of a hook is the value it acts on, never a
+                        // copy.
+                        && !(a.name == "self" && crate::data::Data::is_hook_key(&def.name))
+                        && !(0..count).any(|s| vars.promoted_from(s) == v))
+                    .then_some(v)
+                })
+                .collect();
+            for v in wanting {
+                let vars = &self.data.definitions[d].variables;
+                let (name, tp) = (vars.name(v).to_string(), vars.tp(v).clone());
+                let (value_const, const_binding) =
+                    (vars.is_value_const(v), vars.is_const_binding(v));
+                let vars = &mut self.data.definitions[d].variables;
+                let shadow = vars.add_temp_var(&format!("__tp_{name}"), &tp);
+                vars.set_promoted_from(shadow, v);
+                if value_const {
+                    vars.set_value_const(shadow);
+                }
+                if const_binding {
+                    vars.set_const_binding(shadow);
+                }
+                vars.defined(shadow);
+            }
+        }
+    }
+
     /// What pass 2 owes the program, in one place — the signature work that can only be
     /// judged on the lowered IR, and so grows a definition's attribute list AFTER every
     /// call to it was lowered:
@@ -965,6 +1034,8 @@ impl Parser {
     /// to the promoted defs and never drained, and promoting a def twice would give it two
     /// buffers.
     pub(crate) fn after_pass2(&mut self) {
+        // `@FR-F-Reach` — the `use` graph is whole now.
+        self.check_qualifier_reach();
         // `@FR-F-Ends` — first: the recorded bodies are pass 2's, so a call's arguments and
         // its callee's parameters are read before any promotion renumbers them.
         crate::timeout::checkpoint_phase("parse/loop-walks");
@@ -1099,6 +1170,9 @@ impl Parser {
 
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
+        // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
+        // operands are `const` in its signature before any call to it is checked.
+        self.data.mark_const_operands();
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
@@ -1137,6 +1211,7 @@ impl Parser {
         self.declare_tagged_place_returns();
         self.promote_forward_tuple_returns(&adopted);
         self.promote_forward_ref_tuple_params(&adopted);
+        self.promote_forward_value_params();
         self.record_forward_ref_tuple_links();
         // @PLN125 — the same class, one step earlier in the chain: a bound-method stub's
         // hidden parameters are decided from the INTERFACE method's return type, which on
@@ -1675,12 +1750,16 @@ impl Parser {
                     || label.starts_with("__par_nullable_w_")
                     || label.starts_with("__par_linked_w_")
                     || label.starts_with("__par_narrow_w_"));
-            // The ninth: a function VALUE's twin of an out-of-line place return
-            // (`Parser::fn_value_def`, `__pv_<fn>`) — pass-2-only by design: whether the callee
-            // hands back a child's slot is decided where its body is parsed, which pass 1 may
-            // not have reached at the value's site.  Name-keyed, idempotent, at the end.
+            // The ninth: a function VALUE's twin (`Parser::fn_value_def`) — of an out-of-line
+            // place return (`__pv_<fn>`), or the value body of a borrowing return (`__vb_<fn>`).
+            // Pass-2-only by design: whether the callee hands back a child's slot, or borrows a
+            // parameter, is decided where its body is parsed, which pass 1 may not have reached
+            // at the value's site.  Name-keyed, idempotent, at the end.
             let lazy_place_value_twin = matches!(dt, DefType::Function)
-                && self.data.def(d as u32).synthetic() == Some("place_value_twin");
+                && matches!(
+                    self.data.def(d as u32).synthetic(),
+                    Some("place_value_twin" | "value_body")
+                );
             // The tenth: the tagged `__nullable<τ>` of a struct INSTANCE (and its variants) —
             // minted where the instance's `τ?` fields are laid out (`@C182`: a recursive
             // instance links one), which is pass 2 for an instance that is itself lazy.
@@ -2210,7 +2289,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2273,7 +2352,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2700,7 +2779,7 @@ impl Parser {
         // prior parse's errors into this one (poisoning REPL re-entrancy: a typo
         // would make every later input mis-parse).  A new lexer is fully clean.
         self.lexer = Lexer::default();
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.default = false;
         self.vars.logging = logging;
@@ -2791,7 +2870,7 @@ impl Parser {
     /// happens here: every `use` the program needs already ran at install.
     pub fn parse_snippet(&mut self, text: &str, filename: &str, source: u16) {
         self.lexer = Lexer::default();
-        self.first_pass = true;
+        self.start_first_pass();
         crate::diagnostics::set_first_pass(true);
         self.default = false;
         self.vars.logging = false;
@@ -3222,8 +3301,12 @@ impl MemberWalk<'_> {
                 let attrs = def.attributes();
                 let first = super::op_writes_first_arg(def.name());
                 let second = matches!(def.name(), "OpCopyRecord" | "OpRemove");
-                let user = *def.code() != Value::Null;
-                let finished = self.done.contains(fn_nr) || (self.stdlib_done && def.is_stdlib());
+                // @PLN249 — a function placed from its header is a user function whose writes
+                // are known (its header's), as a finished one's are.
+                let placed = self.data.bodied_elsewhere.contains(fn_nr);
+                let user = *def.code() != Value::Null || placed;
+                let finished =
+                    self.done.contains(fn_nr) || placed || (self.stdlib_done && def.is_stdlib());
                 let callee_writes = if user && finished {
                     super::callee_param_writes(*fn_nr, self.data, cache)
                 } else if user {

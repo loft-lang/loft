@@ -1,0 +1,1255 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker: a link re-aimed across a reshape
+//
+// @PLN91 — `@C191` (`@FR-B-Ref-Reshape`, `@FR-B-Disturb`),
+// a `&` link to an element follows its element across an append or in-block removal in its own
+// frame (@PLN236 C13 steps 1, 2, 5; C14).
+
+use ir;
+use scope_fn;
+use scope_args;
+use binds;
+
+pub const BLOCK_STRIDE = 100000;
+
+pub struct IdTree {
+  pub id: integer,
+  pub kids: vector<IdTree> = []
+}
+
+pub struct BindEntry {
+  pub link: integer,
+  pub rhs: ir::Node,
+  pub at: integer,
+  pub saved: vector<integer> = []
+}
+
+pub struct PendingEntry {
+  pub link: integer,
+  pub stmts: vector<integer> = []
+}
+
+pub struct EndedItem {
+  pub stmt: integer,
+  pub bind: BindEntry
+}
+
+pub struct EndedEntry {
+  pub link: integer,
+  pub items: vector<EndedItem> = []
+}
+
+pub struct Rebind {
+  pub after: integer,
+  pub link: integer,
+  pub bind: BindEntry
+}
+
+pub struct RemovalFollow {
+  pub stmt: integer,
+  pub link: integer,
+  pub bind: BindEntry
+}
+
+pub struct LitPair {
+  pub pos: integer,
+  pub val: ir::Node
+}
+
+pub struct KeyedAdd {
+  pub claim_id: integer,
+  pub finish_id: integer,
+  pub lits: vector<LitPair> = [],
+  pub reads: vector<integer> = []
+}
+
+pub struct Reaim {
+  pub on: boolean = false,
+  pub binds: vector<BindEntry> = [],
+  pub pending: vector<PendingEntry> = [],
+  pub ended: vector<EndedEntry> = [],
+  pub confirmed: vector<Rebind> = [],
+  pub removals: vector<RemovalFollow> = [],
+  pub keyed_adds: vector<KeyedAdd> = []
+}
+
+pub struct SeenCallee {
+  pub d: integer,
+  pub ok: boolean
+}
+
+pub struct FollowTarget {
+  pub link: integer,
+  pub after: integer
+}
+
+struct AfterEdit {
+  stmt: integer,
+  link: integer,
+  rhs: ir::Node
+}
+
+struct BeforeEdit {
+  stmt: integer,
+  copy_var: integer,
+  src_var: integer
+}
+
+struct ReplaceEdit {
+  stmt: integer,
+  block: ir::Node
+}
+
+struct Plan {
+  after: vector<AfterEdit> = [],
+  before: vector<BeforeEdit> = [],
+  replace: vector<ReplaceEdit> = []
+}
+
+struct CopyKey {
+  at: integer,
+  x: integer,
+  c: integer
+}
+
+struct Removal {
+  container: ir::Node,
+  kt: integer,
+  rm: integer,
+  removed: integer
+}
+
+pub fn empty_reaim() -> Reaim {
+  Reaim { on: false }
+}
+
+pub fn empty_id_tree() -> IdTree {
+  IdTree { id: -1, kids: [] }
+}
+
+pub fn enabled() -> boolean {
+  env_variable("LOFT_NO_LINK_REAIM") == null
+}
+
+pub fn is_placeable(stmt_id: integer) -> boolean {
+  stmt_id >= 0
+}
+
+pub fn same_block(bind_at: integer, stmt_id: integer) -> boolean {
+  bind_at >= 0 && stmt_id >= 0 && (bind_at / BLOCK_STRIDE) == (stmt_id / BLOCK_STRIDE)
+}
+
+struct BlkSeq {
+  next: integer
+}
+
+pub fn number_root(code: ir::Node) -> IdTree {
+  seq = BlkSeq { next: 0 };
+  number_node(code, -1, seq)
+}
+
+fn number_node(n: ir::Node, own_id: integer, seq: BlkSeq) -> IdTree {
+  match n {
+    NdSpan { inner } => IdTree { id: own_id, kids: [number_node(inner, own_id, seq)] },
+    NdBlock { block } => {
+      blk = seq.next;
+      seq.next += 1;
+      ops = block[0]!.operators;
+      kids: vector<IdTree> = [];
+      for op in ops {
+        kids += [number_node(op, blk * BLOCK_STRIDE + op#index, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdLoop { block } => {
+      blk = seq.next;
+      seq.next += 1;
+      ops = block[0]!.operators;
+      kids: vector<IdTree> = [];
+      for op in ops {
+        kids += [number_node(op, blk * BLOCK_STRIDE + op#index, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdInsert { items } => {
+      kids: vector<IdTree> = [];
+      for it in items {
+        kids += [number_node(it, -1, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdIf { cond, t, f } => {
+      kc = number_node(cond, -1, seq);
+      kt = number_node(t, -1, seq);
+      kf = number_node(f, -1, seq);
+      IdTree { id: own_id, kids: [kc, kt, kf] }
+    },
+    NdSet { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
+    NdReturn { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
+    NdDrop { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
+    NdYield { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
+    NdTuplePut { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
+    NdCall { args } => {
+      kids: vector<IdTree> = [];
+      for a in args {
+        kids += [number_node(a, -1, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdCallRef { args } => {
+      kids: vector<IdTree> = [];
+      for a in args {
+        kids += [number_node(a, -1, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdTuple { items } => {
+      kids: vector<IdTree> = [];
+      for it in items {
+        kids += [number_node(it, -1, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdParallel { arms } => {
+      kids: vector<IdTree> = [];
+      for a in arms {
+        kids += [number_node(a, -1, seq)];
+      }
+      IdTree { id: own_id, kids: kids }
+    },
+    NdIter { create, next, init } => {
+      k0 = number_node(create, -1, seq);
+      k1 = number_node(next, -1, seq);
+      k2 = number_node(init, -1, seq);
+      IdTree { id: own_id, kids: [k0, k1, k2] }
+    },
+    _ => IdTree { id: own_id, kids: [] }
+  }
+}
+
+pub fn unwrap_id(n: ir::Node, idt: IdTree) -> IdTree {
+  cur_n = n;
+  cur_id = idt;
+  for _ in 0..32 {
+    match cur_n {
+      NdSpan { inner } => {
+        if len(cur_id.kids) == 0 {
+          return IdTree { id: cur_id.id, kids: [] };
+        }
+        cur_n = inner;
+        cur_id = cur_id.kids[0]!;
+      },
+      _ => return cur_id
+    }
+  }
+  cur_id
+}
+
+pub fn of(b: ir::Bundle, code: ir::Node, idt: IdTree) -> Reaim {
+  r = Reaim { on: true };
+  collect_keyed_adds_tree(b, code, idt, r.keyed_adds);
+  r
+}
+
+fn is_lit_key_val(v: ir::Node) -> boolean {
+  u = scope_fn::unspan(v);
+  (u is NdText) || (u is NdInt) || (u is NdLong)
+}
+
+fn put_lit_pair(lits: &vector<LitPair>, pos: integer, val: ir::Node) {
+  for p in lits {
+    if p.pos == pos {
+      lits[p#index].val = val;
+      return;
+    }
+  }
+  lits += [LitPair { pos: pos, val: val }];
+}
+
+fn collect_keyed_adds_ops(b: ir::Bundle, ops: vector<ir::Node>, kids: vector<IdTree>, out: &vector<KeyedAdd>) {
+  for claim in ops {
+    k = claim#index;
+    claim_id = if k < len(kids) { kids[k]!.id } else { -1 };
+    if claim_id < 0 {
+      continue;
+    }
+    elm = -1;
+    c_node = ir::NdNull;
+    is_new_rec = false;
+    match scope_fn::unspan(claim) {
+      NdSet { var: sv, inner: rhs } => match scope_fn::unspan(rhs) {
+        NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpNewRecord" && len(args) > 0 {
+          elm = sv;
+          c_node = args[0]!;
+          is_new_rec = true;
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+    if !is_new_rec {
+      continue;
+    }
+    lits: vector<LitPair> = [];
+    reads: vector<integer> = [];
+    for m in (k + 1)..len(ops) {
+      o = ops[m]!;
+      finish_id = if m < len(kids) { kids[m]!.id } else { -1 };
+      matched_call = false;
+      mname = "";
+      ma: vector<ir::Node> = [];
+      match scope_fn::unspan(o) {
+        NdCall { def_nr: md, args: margs } => {
+          matched_call = true;
+          mname = scope_args::def_name(b, md);
+          ma = margs;
+        },
+        _ => {}
+      }
+      if !matched_call {
+        break;
+      }
+      if mname == "OpFinishRecord" {
+        if finish_id >= 0 && len(ma) >= 2 && ma[0]! == c_node && (scope_fn::unspan(ma[1]!) == ir::NdVar { n: elm }) {
+          out += [KeyedAdd { claim_id: claim_id, finish_id: finish_id, lits: lits, reads: reads }];
+        }
+        break;
+      }
+      if !starts_with(mname, "OpSet") || len(ma) == 0 || (scope_fn::unspan(ma[0]!) != ir::NdVar { n: elm }) {
+        break;
+      }
+      if len(ma) >= 3 && is_lit_key_val(ma[2]!) {
+        match scope_fn::unspan(ma[1]!) {
+          NdInt { n: pos } => if pos >= 0 {
+            put_lit_pair(lits, pos, scope_fn::unspan(ma[2]!));
+          },
+          _ => {}
+        }
+      }
+      for x in locals_of(o) {
+        if x != elm && !reads.contains(x) {
+          reads += [x];
+        }
+      }
+    }
+  }
+}
+
+fn collect_keyed_adds_tree(b: ir::Bundle, n: ir::Node, idt: IdTree, out: &vector<KeyedAdd>) {
+  u = scope_fn::unspan(n);
+  uid = unwrap_id(n, idt);
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      collect_keyed_adds_ops(b, ops, uid.kids, out);
+      for op in ops {
+        if op#index < len(uid.kids) {
+          collect_keyed_adds_tree(b, op, uid.kids[op#index]!, out);
+        }
+      }
+    },
+    NdLoop { block } => {
+      ops = block[0]!.operators;
+      collect_keyed_adds_ops(b, ops, uid.kids, out);
+      for op in ops {
+        if op#index < len(uid.kids) {
+          collect_keyed_adds_tree(b, op, uid.kids[op#index]!, out);
+        }
+      }
+    },
+    _ => {
+      ch = scope_fn::children(u);
+      for c in ch {
+        if c#index < len(uid.kids) {
+          collect_keyed_adds_tree(b, c, uid.kids[c#index]!, out);
+        }
+      }
+    }
+  }
+}
+
+pub fn locals_of(v: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_locals(v, out);
+  out
+}
+
+fn collect_locals(v: ir::Node, out: &vector<integer>) {
+  match v {
+    NdVar { n: x } => { out += [x]; },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    collect_locals(c, out);
+  }
+}
+
+pub fn mentions(v: ir::Node, target: integer) -> boolean {
+  match v {
+    NdVar { n: x } => if x == target { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    if mentions(c, target) {
+      return true;
+    }
+  }
+  false
+}
+
+// literal_key_read
+pub fn literal_key_type(b: ir::Bundle, rhs: ir::Node) -> integer {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr: d, args } => {
+      if scope_args::def_name(b, d) != "OpGetRecord" || len(args) < 4 {
+        return -1;
+      }
+      tp = match scope_fn::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+      if tp < 0 || tp >= len(b.types) {
+        return -1;
+      }
+      for k in args[3..] {
+        if !is_lit_key_val(k) {
+          return -1;
+        }
+      }
+      tp
+    },
+    _ => -1
+  }
+}
+
+pub fn literal_key_vals(b: ir::Bundle, rhs: ir::Node) -> vector<ir::Node> {
+  if literal_key_type(b, rhs) < 0 {
+    return [];
+  }
+  match scope_fn::unspan(rhs) {
+    NdCall { args } => [for k in args[3..] { scope_fn::unspan(k) }],
+    _ => []
+  }
+}
+
+// keyed_follow (`@FR-B-Ref-Reshape`, @C191)
+pub fn keyed_follow(r: Reaim, stmt_id: integer, link: integer, bind: BindEntry, b: ir::Bundle) -> integer {
+  tp = literal_key_type(b, bind.rhs);
+  if tp < 0 {
+    return -1;
+  }
+  keys = literal_key_vals(b, bind.rhs);
+  for add in r.keyed_adds {
+    if add.claim_id == stmt_id {
+      if add.reads.contains(link) {
+        return -1;
+      }
+      spec = b.types[tp]!.keys;
+      n = if len(spec) < len(keys) { len(spec) } else { len(keys) };
+      for i in 0..n {
+        kpos = spec[i]!.position;
+        for lp in add.lits {
+          if lp.pos == kpos && lp.val != keys[i]! {
+            return add.finish_id;
+          }
+        }
+      }
+      return -1;
+    }
+  }
+  -1
+}
+
+fn pure_proj_step(b: ir::Bundle, v: ir::Node, elems: &integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar => true,
+    NdInt => true,
+    NdLong => true,
+    NdCall { def_nr: d, args } => {
+      nm = scope_args::def_name(b, d);
+      if nm == "OpGetVector" || nm == "OpVectorRef" {
+        elems += 1;
+      } else if nm != "OpGetField" {
+        return false;
+      }
+      for a in args {
+        if !pure_proj_step(b, a, elems) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// pure_element_projection
+pub fn pure_element_projection(b: ir::Bundle, rhs: ir::Node) -> boolean {
+  if literal_key_type(b, rhs) >= 0 {
+    match scope_fn::unspan(rhs) {
+      NdCall { args } => {
+        elems = 0;
+        return len(args) > 0 && pure_proj_step(b, args[0]!, elems);
+      },
+      _ => return false
+    }
+  }
+  elems = 0;
+  pure_proj_step(b, rhs, elems) && elems > 0
+}
+
+fn collect_written_vars(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdSet { var: v } => {
+      if !out.contains(v) {
+        out += [v];
+      }
+    },
+    NdCall { args } => {
+      for a in args {
+        match scope_fn::unspan(a) {
+          NdCall { def_nr: d, args: inner } => {
+            nm = scope_args::def_name(b, d);
+            if (nm == "OpCreateStack" || nm == "OpVarRef") && len(inner) > 0 {
+              match scope_fn::unspan(inner[0]!) {
+                NdVar { n: x } => if !out.contains(x) { out += [x]; },
+                _ => {}
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect_written_vars(b, c, out);
+  }
+}
+
+pub fn written_vars(b: ir::Bundle, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  collect_written_vars(b, n, out);
+  out
+}
+
+fn find_bind_idx(binds: vector<BindEntry>, link: integer) -> integer {
+  for be in binds {
+    if be.link == link {
+      return be#index;
+    }
+  }
+  -1
+}
+
+fn put_bind(binds: &vector<BindEntry>, entry: BindEntry) {
+  idx = find_bind_idx(binds, entry.link);
+  if idx >= 0 {
+    binds[idx] = entry;
+  } else {
+    binds += [entry];
+  }
+}
+
+pub fn push_pending(r: Reaim, link: integer, after: integer) {
+  for p in r.pending {
+    if p.link == link {
+      r.pending[p#index].stmts += [after];
+      return;
+    }
+  }
+  r.pending += [PendingEntry { link: link, stmts: [after] }];
+}
+
+fn take_pending(r: Reaim, link: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  kept: vector<PendingEntry> = [];
+  for p in r.pending {
+    if p.link == link {
+      out = [for s in p.stmts { s }];
+    } else {
+      kept += [PendingEntry { link: p.link, stmts: [for s in p.stmts { s }] }];
+    }
+  }
+  r.pending = kept;
+  out
+}
+
+fn drop_pending(r: Reaim, link: integer) {
+  r.pending = [for p in r.pending if p.link != link { PendingEntry { link: p.link, stmts: [for s in p.stmts { s }] } }];
+}
+
+fn push_ended(r: Reaim, link: integer, stmts: vector<integer>, bind: BindEntry) {
+  if len(stmts) == 0 {
+    return;
+  }
+  new_items = [for s in stmts { EndedItem { stmt: s, bind: bind } }];
+  for e in r.ended {
+    if e.link == link {
+      r.ended[e#index].items += new_items;
+      return;
+    }
+  }
+  r.ended += [EndedEntry { link: link, items: new_items }];
+}
+
+fn drop_ended(r: Reaim, link: integer) {
+  r.ended = [for e in r.ended if e.link != link { e }];
+}
+
+fn confirm(r: Reaim, after: integer, link: integer, bind: BindEntry) {
+  for c in r.confirmed {
+    if c.after == after && c.link == link {
+      return;
+    }
+  }
+  r.confirmed += [Rebind { after: after, link: link, bind: bind }];
+}
+
+// Reaim::at_statement
+pub fn at_statement(r: Reaim, stmt: ir::Node) {
+  if !r.on || (len(r.pending) == 0 && len(r.ended) == 0) {
+    return;
+  }
+  rebound = match scope_fn::unspan(stmt) {
+    NdSet { var: v, inner: rhs } => if !mentions(rhs, v) { v } else { -1 },
+    _ => -1
+  };
+  if rebound >= 0 {
+    drop_ended(r, rebound);
+  }
+  kept_ended: vector<EndedEntry> = [];
+  for ee in r.ended {
+    if ee.link != rebound && mentions(stmt, ee.link) {
+      for it in ee.items {
+        confirm(r, it.stmt, ee.link, it.bind);
+      }
+    } else {
+      kept_ended += [ee];
+    }
+  }
+  r.ended = kept_ended;
+
+  kept_pending: vector<PendingEntry> = [];
+  for pe in r.pending {
+    if pe.link == rebound {
+      continue;
+    }
+    bidx = find_bind_idx(r.binds, pe.link);
+    if mentions(stmt, pe.link) && bidx >= 0 {
+      bentry = r.binds[bidx]!;
+      for s in pe.stmts {
+        confirm(r, s, pe.link, bentry);
+      }
+    } else {
+      kept_pending += [pe];
+    }
+  }
+  r.pending = kept_pending;
+}
+
+// Reaim::end_written
+fn end_written(r: Reaim, written: vector<integer>, f: ir::Function) {
+  if len(written) == 0 {
+    return;
+  }
+  kept_binds: vector<BindEntry> = [];
+  dropped: vector<BindEntry> = [];
+  for bind in r.binds {
+    if written.contains(bind.link) {
+      continue;
+    }
+    keep = true;
+    saved = bind.saved;
+    for x in locals_of(bind.rhs) {
+      if !written.contains(x) || saved.contains(x) {
+        continue;
+      }
+      is_int = scope_fn::base(scope_fn::tp(f, x)) is TyInteger;
+      is_amp = x >= 0 && x < scope_fn::count(f) && f.variables[x]!.amp_link;
+      if !is_placeable(bind.at) || !is_int || is_amp {
+        dropped += [bind];
+        keep = false;
+        break;
+      }
+      saved += [x];
+    }
+    if keep {
+      nb = bind;
+      nb.saved = saved;
+      kept_binds += [nb];
+    }
+  }
+  r.binds = kept_binds;
+  for db in dropped {
+    at_stmts = take_pending(r, db.link);
+    push_ended(r, db.link, at_stmts, db);
+  }
+  r.pending = [for pe in r.pending if find_bind_idx(r.binds, pe.link) >= 0 { pe }];
+}
+
+// Reaim::after_statement
+pub fn after_statement(r: Reaim, b: ir::Bundle, f: ir::Function, stmt: ir::Node, stmt_id: integer, open_views: vector<integer>) {
+  if !r.on {
+    return;
+  }
+  written = written_vars(b, stmt);
+  end_written(r, written, f);
+  match scope_fn::unspan(stmt) {
+    NdSet { var: e, inner: rhs } => {
+      is_amp = e >= 0 && e < scope_fn::count(f) && f.variables[e]!.amp_link && !(scope_fn::base(scope_fn::tp(f, e)) is TyRefVar);
+      if is_amp && pure_element_projection(b, rhs) && !mentions(rhs, e) {
+        any_open = false;
+        for lv in locals_of(rhs) {
+          if open_views.contains(lv) {
+            any_open = true;
+            break;
+          }
+        }
+        if !any_open {
+          put_bind(r.binds, BindEntry { link: e, rhs: rhs, at: stmt_id, saved: [] });
+          drop_pending(r, e);
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+pub fn clone_binds(bs: vector<BindEntry>) -> vector<BindEntry> {
+  [for b in bs { BindEntry { link: b.link, rhs: b.rhs, at: b.at, saved: [for x in b.saved { x }] } }]
+}
+
+pub fn enter_loop(r: Reaim, b: ir::Bundle, f: ir::Function, stmt: ir::Node) -> vector<BindEntry> {
+  if !r.on {
+    return [];
+  }
+  written = written_vars(b, stmt);
+  end_written(r, written, f);
+  clone_binds(r.binds)
+}
+
+pub fn start_pass(r: Reaim, entry: vector<BindEntry>) {
+  if r.on {
+    r.binds = clone_binds(entry);
+  }
+}
+
+pub fn leave_loop(r: Reaim, entry: vector<BindEntry>) {
+  if r.on {
+    r.binds = clone_binds(entry);
+    r.pending = [for pe in r.pending if find_bind_idx(r.binds, pe.link) >= 0 { pe }];
+  }
+}
+
+pub fn merge_arms(r: Reaim, t_binds: vector<BindEntry>, e_binds: vector<BindEntry>, kept: integer) {
+  if !r.on {
+    return;
+  }
+  if kept == 0 {
+    r.binds = clone_binds(t_binds);
+  } else if kept == 1 {
+    r.binds = clone_binds(e_binds);
+  } else {
+    merged: vector<BindEntry> = [];
+    for tb in t_binds {
+      eidx = find_bind_idx(e_binds, tb.link);
+      if eidx >= 0 {
+        eb = e_binds[eidx]!;
+        if eb.at == tb.at && eb.rhs == tb.rhs {
+          sv = [for x in tb.saved { x }];
+          for y in eb.saved {
+            if !sv.contains(y) {
+              sv += [y];
+            }
+          }
+          merged += [BindEntry { link: tb.link, rhs: tb.rhs, at: tb.at, saved: sv }];
+        }
+      }
+    }
+    r.binds = merged;
+  }
+  r.pending = [for pe in r.pending if find_bind_idx(r.binds, pe.link) >= 0 { pe }];
+}
+
+pub fn follow_removal(r: Reaim, stmt_id: integer, link: integer) {
+  if !r.on {
+    return;
+  }
+  idx = find_bind_idx(r.binds, link);
+  if idx >= 0 {
+    bind = r.binds[idx]!;
+    r.binds = [for b in r.binds if b.link != link { b }];
+    drop_pending(r, link);
+    for rf in r.removals {
+      if rf.stmt == stmt_id && rf.link == link {
+        return;
+      }
+    }
+    r.removals += [RemovalFollow { stmt: stmt_id, link: link, bind: bind }];
+  }
+}
+
+// appends_only
+pub fn appends_only(b: ir::Bundle, stmt: ir::Node) -> boolean {
+  match stmt {
+    NdCall { def_nr: d } => {
+      nm = scope_args::def_name(b, d);
+      if nm == "OpInsertVector" || nm == "OpFillKeyed" || nm == "OpHashAdd" || nm == "OpSetKeyed" {
+        return false;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(stmt) {
+    if !appends_only(b, c) {
+      return false;
+    }
+  }
+  true
+}
+
+fn is_reshape_op(nm: text) -> boolean {
+  nm == "OpInsertVector"
+    || nm == "OpFillKeyed"
+    || nm == "OpHashAdd"
+    || nm == "OpSetKeyed"
+    || nm == "OpReplaceKeyed"
+    || nm == "OpRemove"
+    || nm == "OpRemoveVector"
+    || nm == "OpHashRemove"
+    || nm == "OpClear"
+    || nm == "OpClearVector"
+    || nm == "OpClearKeyed"
+    || nm == "OpCursorRemove"
+    || nm == "OpCursorStageKeyedRemove"
+    || nm == "OpCursorStageVecRemove"
+    || nm == "OpSortVector"
+    || nm == "OpReverseVector"
+}
+
+fn collect_calls_in(n: ir::Node, calls: &vector<integer>, unseen: &boolean) {
+  match n {
+    NdCall { def_nr: c } => { calls += [c]; },
+    NdCallRef => { unseen = true; },
+    _ => {}
+  }
+  for ch in scope_fn::children(n) {
+    collect_calls_in(ch, calls, unseen);
+  }
+}
+
+fn put_seen(seen: &vector<SeenCallee>, d: integer, ok: boolean) {
+  for s in seen {
+    if s.d == d {
+      seen[s#index].ok = ok;
+      return;
+    }
+  }
+  seen += [SeenCallee { d: d, ok: ok }];
+}
+
+// callee_appends_only (@C193, @PLN236 C13 step 2)
+pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  for s in seen {
+    if s.d == d {
+      return s.ok;
+    }
+  }
+  def = b.data.definitions[d]!;
+  if is_reshape_op(def.name) {
+    return false;
+  }
+  code = def.code[0] ?? ir::NdNull;
+  if code is NdNull {
+    return true;
+  }
+  put_seen(seen, d, true);
+  calls: vector<integer> = [];
+  unseen = false;
+  collect_calls_in(code, calls, unseen);
+  ok = !unseen;
+  if ok {
+    for c in calls {
+      if !callee_appends_only(b, c, seen) {
+        ok = false;
+        break;
+      }
+    }
+  }
+  put_seen(seen, d, ok);
+  ok
+}
+
+// removal_container
+pub fn removal_container(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
+  match scope_fn::unspan(stmt) {
+    NdDrop { inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpRemoveVector" && len(args) > 0 {
+        args[0]!
+      } else {
+        null
+      },
+      _ => null
+    },
+    _ => null
+  }
+}
+
+pub fn element_container(b: ir::Bundle, rhs: ir::Node) -> ir::Node? {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr: d, args } => {
+      nm = scope_args::def_name(b, d);
+      if (nm == "OpGetVector" && len(args) == 3) || (nm == "OpVectorRef" && len(args) == 2) {
+        args[0]!
+      } else {
+        null
+      }
+    },
+    _ => null
+  }
+}
+
+fn i32_type() -> ir::TypeT {
+  ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } }
+}
+
+fn v_block(ops: vector<ir::Node>, res: ir::TypeT, nm: text) -> ir::Node {
+  ir::NdBlock { block: [ir::Block { name: nm, operators: ops, result: [res], scope: 0, var_size: 0 }] }
+}
+
+fn v_if(c: ir::Node, t: ir::Node, f: ir::Node) -> ir::Node {
+  ir::NdIf { cond: c, t: t, f: f }
+}
+
+fn find_stmt_by_id(n: ir::Node, idt: IdTree, target_id: integer) -> ir::Node? {
+  if idt.id == target_id {
+    return n;
+  }
+  u = scope_fn::unspan(n);
+  uid = unwrap_id(n, idt);
+  if uid.id == target_id {
+    return u;
+  }
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        if op#index < len(uid.kids) {
+          got = find_stmt_by_id(op, uid.kids[op#index]!, target_id);
+          if got != null {
+            return got;
+          }
+        }
+      }
+      null
+    },
+    NdLoop { block } => {
+      ops = block[0]!.operators;
+      for op in ops {
+        if op#index < len(uid.kids) {
+          got = find_stmt_by_id(op, uid.kids[op#index]!, target_id);
+          if got != null {
+            return got;
+          }
+        }
+      }
+      null
+    },
+    _ => {
+      ch = scope_fn::children(u);
+      for c in ch {
+        if c#index < len(uid.kids) {
+          got = find_stmt_by_id(c, uid.kids[c#index]!, target_id);
+          if got != null {
+            return got;
+          }
+        }
+      }
+      null
+    }
+  }
+}
+
+fn link_fixup(b: ir::Bundle, fn_vars: ir::Function, r: RemovalFollow, at: Removal, plan: Plan, keeps: &vector<integer>) -> vector<ir::Node> {
+  has_size = false;
+  sz_node = ir::NdNull;
+  k_node = ir::NdNull;
+  ok_read = false;
+  match scope_fn::unspan(r.bind.rhs) {
+    NdCall { def_nr: rd, args: rargs } => {
+      rnm = scope_args::def_name(b, rd);
+      if rnm == "OpGetVector" && len(rargs) == 3 {
+        has_size = true;
+        sz_node = rargs[1]!;
+        k_node = rargs[2]!;
+        ok_read = true;
+      } else if rnm == "OpVectorRef" && len(rargs) == 2 {
+        has_size = false;
+        k_node = rargs[1]!;
+        ok_read = true;
+      }
+    },
+    _ => {}
+  }
+  if !ok_read {
+    return [];
+  }
+  link_tp = scope_fn::tp(fn_vars, r.link);
+  elem_d = match scope_fn::base(link_tp) { TyReference { n } => n, _ => -1 };
+  if elem_d < 0 {
+    return [];
+  }
+  n0 = scope_fn::count(fn_vars);
+  ix = scope_fn::add_temp_var(fn_vars, "__link_ix_{n0}", i32_type());
+  own_v = scope_fn::add_temp_var(fn_vars, "__link_own_{n0}", ir::TyBoolean);
+  keep_v = scope_fn::add_temp_var(fn_vars, "__link_keep_{n0}", ir::TyReference { n: elem_d, dep: [] });
+  plan.after += [AfterEdit { stmt: r.bind.at, link: ix, rhs: k_node }];
+  kt_node = ir::NdInt { n: at.kt };
+  element = if has_size {
+    scope_fn::op(b, "OpGetVector", [at.container, sz_node, ir::NdVar { n: ix }])
+  } else {
+    scope_fn::op(b, "OpVectorRef", [at.container, ir::NdVar { n: ix }])
+  };
+  copy_ops = [
+    scope_fn::op(b, "OpFreeRef", [ir::NdVar { n: keep_v }]),
+    scope_fn::op(b, "OpDatabase", [ir::NdVar { n: keep_v }, kt_node]),
+    scope_fn::op(b, "OpCopyRecord", [element, ir::NdVar { n: keep_v }, kt_node])
+  ];
+  before_ops = [
+    scope_fn::v_set(own_v, scope_fn::op(b, "OpEqInt", [ir::NdVar { n: at.rm }, ir::NdVar { n: ix }])),
+    v_if(ir::NdVar { n: own_v }, v_block(copy_ops, ir::TyVoid, "link follow keep"), ir::NdNull)
+  ];
+  shift = scope_fn::v_set(ix, scope_fn::op(b, "OpMinInt", [ir::NdVar { n: ix }, ir::NdInt { n: 1 }]));
+  lies_before = scope_fn::op(b, "OpLtInt", [ir::NdVar { n: at.rm }, ir::NdVar { n: ix }]);
+  kept_expr = scope_fn::op(b, "OpGetField", [ir::NdVar { n: keep_v }, ir::NdInt { n: 0 }, kt_node]);
+  after_ops = [
+    v_if(ir::NdVar { n: at.removed }, v_if(ir::NdVar { n: own_v }, ir::NdNull, v_if(lies_before, shift, ir::NdNull)), ir::NdNull),
+    scope_fn::v_set(r.link, v_if(ir::NdVar { n: own_v }, v_block([kept_expr], link_tp, "link follow kept"), v_block([element], link_tp, "link follow element")))
+  ];
+  keeps += [keep_v];
+  [ir::NdInsert { items: before_ops }, ir::NdInsert { items: after_ops }]
+}
+
+// removal_fixups (@PLN236 C13 step 5, C14)
+fn removal_fixups(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdTree, removals: vector<RemovalFollow>, plan: Plan) -> vector<integer> {
+  stmt_ids: vector<integer> = [];
+  for r in removals {
+    if !stmt_ids.contains(r.stmt) {
+      stmt_ids += [r.stmt];
+    }
+  }
+  keeps: vector<integer> = [];
+  for sid in stmt_ids {
+    found_stmt = find_stmt_by_id(code, idt, sid);
+    if found_stmt == null {
+      continue;
+    }
+    has_args = false;
+    container = ir::NdNull;
+    tp_node = ir::NdNull;
+    j_node = ir::NdNull;
+    match scope_fn::unspan(found_stmt!) {
+      NdDrop { inner } => match scope_fn::unspan(inner) {
+        NdCall { args } => if len(args) >= 3 {
+          container = args[0]!;
+          tp_node = args[1]!;
+          j_node = args[2]!;
+          has_args = true;
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+    if !has_args {
+      continue;
+    }
+    kt = match scope_fn::unspan(tp_node) { NdInt { n } => n, _ => -1 };
+    if kt < 0 {
+      continue;
+    }
+    n0 = scope_fn::count(fn_vars);
+    rm_v = scope_fn::add_temp_var(fn_vars, "__link_rm_{n0}", i32_type());
+    removed_v = scope_fn::add_temp_var(fn_vars, "__link_removed_{n0}", ir::TyBoolean);
+    at = Removal { container: container, kt: kt, rm: rm_v, removed: removed_v };
+    vlen = scope_fn::op(b, "OpLengthVector", [container]);
+    ops: vector<ir::Node> = [
+      scope_fn::v_set(rm_v, j_node),
+      v_if(scope_fn::op(b, "OpLtInt", [ir::NdVar { n: rm_v }, ir::NdInt { n: 0 }]), scope_fn::v_set(rm_v, scope_fn::op(b, "OpAddInt", [ir::NdVar { n: rm_v }, vlen])), ir::NdNull)
+    ];
+    after_all: vector<ir::Node> = [];
+    for r in removals {
+      if r.stmt == sid {
+        pair = link_fixup(b, fn_vars, r, at, plan, keeps);
+        if len(pair) == 2 {
+          match pair[0]! { NdInsert { items: bops } => { ops += bops; }, _ => {} }
+          match pair[1]! { NdInsert { items: aops } => { after_all += aops; }, _ => {} }
+        }
+      }
+    }
+    rem_call = scope_fn::op(b, "OpRemoveVector", [container, tp_node, ir::NdVar { n: rm_v }]);
+    ops += [scope_fn::v_set(removed_v, rem_call)] + after_all;
+    plan.replace += [ReplaceEdit { stmt: sid, block: v_block(ops, ir::TyVoid, "link follow remove") }];
+  }
+  keeps
+}
+
+fn renamed(n: ir::Node, from_vars: vector<integer>, to_vars: vector<integer>) -> ir::Node {
+  if len(from_vars) == 0 {
+    return n;
+  }
+  match n {
+    NdVar { n: x } => {
+      for fv in from_vars {
+        if fv == x {
+          return ir::NdVar { n: to_vars[fv#index]! };
+        }
+      }
+      n
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: renamed(inner, from_vars, to_vars) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { renamed(a, from_vars, to_vars) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { renamed(a, from_vars, to_vars) }] },
+    NdBlock { block } => {
+      b0 = block[0]!;
+      b0.operators = [for op in b0.operators { renamed(op, from_vars, to_vars) }];
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0]!;
+      b0.operators = [for op in b0.operators { renamed(op, from_vars, to_vars) }];
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { renamed(x, from_vars, to_vars) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: renamed(cond, from_vars, to_vars), t: renamed(t, from_vars, to_vars), f: renamed(f, from_vars, to_vars) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: renamed(inner, from_vars, to_vars) },
+    NdReturn { inner } => ir::NdReturn { inner: renamed(inner, from_vars, to_vars) },
+    NdDrop { inner } => ir::NdDrop { inner: renamed(inner, from_vars, to_vars) },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { renamed(x, from_vars, to_vars) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: renamed(inner, from_vars, to_vars) },
+    _ => n
+  }
+}
+
+fn replace_unspan(n: ir::Node, replacement: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos } => ir::NdSpan { pos: pos, inner: replacement },
+    _ => replacement
+  }
+}
+
+fn rewrite_ops(ops: vector<ir::Node>, kids: vector<IdTree>, plan: Plan) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for o in ops {
+    k = o#index;
+    kid = if k < len(kids) { kids[k]! } else { empty_id_tree() };
+    cur = insert_rebinds(o, kid, plan);
+    sid = kid.id;
+    if sid >= 0 {
+      for be in plan.before {
+        if be.stmt == sid {
+          out += [scope_fn::v_set(be.copy_var, ir::NdVar { n: be.src_var })];
+        }
+      }
+      for re in plan.replace {
+        if re.stmt == sid {
+          cur = replace_unspan(cur, re.block);
+        }
+      }
+    }
+    out += [cur];
+    if sid >= 0 {
+      for ae in plan.after {
+        if ae.stmt == sid {
+          out += [scope_fn::v_set(ae.link, ae.rhs)];
+        }
+      }
+    }
+  }
+  out
+}
+
+fn insert_rebinds(code: ir::Node, idt: IdTree, plan: Plan) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => {
+      kid = if len(idt.kids) > 0 { idt.kids[0]! } else { empty_id_tree() };
+      ir::NdSpan { pos: pos, inner: insert_rebinds(inner, kid, plan) }
+    },
+    NdBlock { block } => {
+      b0 = block[0]!;
+      b0.operators = rewrite_ops(b0.operators, idt.kids, plan);
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0]!;
+      b0.operators = rewrite_ops(b0.operators, idt.kids, plan);
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { insert_rebinds(x, if x#index < len(idt.kids) { idt.kids[x#index]! } else { empty_id_tree() }, plan) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: insert_rebinds(cond, if len(idt.kids) > 0 { idt.kids[0]! } else { empty_id_tree() }, plan),
+      t: insert_rebinds(t, if len(idt.kids) > 1 { idt.kids[1]! } else { empty_id_tree() }, plan),
+      f: insert_rebinds(f, if len(idt.kids) > 2 { idt.kids[2]! } else { empty_id_tree() }, plan)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: insert_rebinds(inner, if len(idt.kids) > 0 { idt.kids[0]! } else { empty_id_tree() }, plan) },
+    NdReturn { inner } => ir::NdReturn { inner: insert_rebinds(inner, if len(idt.kids) > 0 { idt.kids[0]! } else { empty_id_tree() }, plan) },
+    NdDrop { inner } => ir::NdDrop { inner: insert_rebinds(inner, if len(idt.kids) > 0 { idt.kids[0]! } else { empty_id_tree() }, plan) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { insert_rebinds(a, if a#index < len(idt.kids) { idt.kids[a#index]! } else { empty_id_tree() }, plan) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { insert_rebinds(a, if a#index < len(idt.kids) { idt.kids[a#index]! } else { empty_id_tree() }, plan) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { insert_rebinds(x, if x#index < len(idt.kids) { idt.kids[x#index]! } else { empty_id_tree() }, plan) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: insert_rebinds(inner, if len(idt.kids) > 0 { idt.kids[0]! } else { empty_id_tree() }, plan) },
+    _ => code
+  }
+}
+
+fn prepend_entry_nulls(code: ir::Node, keeps: vector<integer>) -> ir::Node {
+  if len(keeps) == 0 {
+    return code;
+  }
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: prepend_entry_nulls(inner, keeps) },
+    NdBlock { block } => {
+      b0 = block[0]!;
+      inits = [for kv in keeps { scope_fn::v_set(kv, ir::NdNull) }];
+      b0.operators = inits + b0.operators;
+      ir::NdBlock { block: [b0] }
+    },
+    _ => code
+  }
+}
+
+pub fn apply_plan(b: ir::Bundle, d: integer, code: ir::Node, idt: IdTree, found: vector<Rebind>, removals: vector<RemovalFollow>) {
+  fn_vars = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  plan = Plan {};
+  keeps = removal_fixups(b, fn_vars, code, idt, removals, plan);
+  copies: vector<CopyKey> = [];
+  for r in found {
+    from_vars: vector<integer> = [];
+    to_vars: vector<integer> = [];
+    for x in r.bind.saved {
+      c_var = -1;
+      for ck in copies {
+        if ck.at == r.bind.at && ck.x == x {
+          c_var = ck.c;
+          break;
+        }
+      }
+      if c_var < 0 {
+        tp = scope_fn::tp(fn_vars, x);
+        n0 = scope_fn::count(fn_vars);
+        c_var = scope_fn::add_temp_var(fn_vars, "__link_at_{x}_{n0}", tp);
+        plan.before += [BeforeEdit { stmt: r.bind.at, copy_var: c_var, src_var: x }];
+        copies += [CopyKey { at: r.bind.at, x: x, c: c_var }];
+      }
+      from_vars += [x];
+      to_vars += [c_var];
+    }
+    rhs = renamed(r.bind.rhs, from_vars, to_vars);
+    plan.after += [AfterEdit { stmt: r.after, link: r.link, rhs: rhs }];
+  }
+  rewritten = insert_rebinds(code, idt, plan);
+  b.data.definitions[d].variables = fn_vars;
+  b.data.definitions[d].code = [prepend_entry_nulls(rewritten, keeps)];
+}

@@ -38,7 +38,7 @@ pub fn effect_free(b: ir::Bundle) -> vector<boolean> {
 pub fn comparison(nm: text) -> boolean {
   for p in ["OpEq", "OpNe", "OpLt", "OpLe"] {
     if nm.starts_with(p) {
-      k = nm[len(p)..];
+      k = nm[size(p)..];
       if k == "Bool" || k == "Content" || k == "Float" || k == "Int" || k == "Ref" || k == "Single" || k == "Text" {
         return true;
       }

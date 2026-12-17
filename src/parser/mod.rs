@@ -83,6 +83,18 @@ pub(crate) enum Sign {
     Unknown,
 }
 
+/// Where a struct field's own variable table stands (`Parser::parse_field`): a field's
+/// default, `init`, computed value and check number their variables in a table of the
+/// field's own, built only once the field reads one of them.
+pub(crate) enum FieldTable {
+    /// Not inside a field.
+    Idle,
+    /// Inside a field that has read no expression yet, so it has no table.
+    Pending,
+    /// Inside a field whose table is installed; this holds the table it replaced.
+    Built(Box<Function>),
+}
+
 /// `@FR-F-Ends` — a `for` over a collection whose body hands the collection to a call, kept
 /// until every body exists so the callee's growth can be read (`Parser::decide_loop_walks`).
 struct LoopWalk {
@@ -547,6 +559,11 @@ pub struct Parser {
     /// assignment to the local DROPS its entry, so an unclear binding yields a miss
     /// rather than a false warning.  Cleared per function.
     pub(crate) len_bound_locals: HashMap<u16, crate::parser::operators::VecKey>,
+    /// The locals that hold a count of a text's characters: assigned from a
+    /// `len(text)` or a sum with one (`n = len(p)`, `i += len(pat)`).  A text bound read
+    /// from one lands short on multi-byte text (`counts_text_chars`).  Another plain
+    /// assignment drops the local.  Cleared per function.
+    pub(crate) char_count_locals: HashSet<u16>,
     /// @PLN86 L4 — the functions a sandboxed def references as a fn-ref VALUE
     /// (`apply(read_file)`, `let h = read_file`, `[read_file]`, a returned
     /// fn-ref), mapped `def_nr -> {referenced fn def_nrs}`.  Recorded at the
@@ -680,6 +697,9 @@ pub struct Parser {
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
     pub(crate) closure_arguments: Vec<closure_flow::ClosureArgument>,
+    /// P17-D6 — every value pass 2 handed to a `par` worker or a call that may carry a
+    /// closure in a field, judged once every body is final (`check_worker_carriers`).
+    pub(crate) carrier_arguments: Vec<closure_flow::CarrierArgument>,
     /// @PLN187 — the receiver fact of the method step being parsed (`parse_part` sets it).
     pub(crate) method_receiver: crate::data::AliasFact,
     /// @PLN187 — the positional and named argument facts of the method call being parsed.
@@ -856,6 +876,10 @@ pub struct Parser {
     /// Where the right operand of the `==` / `!=` being parsed begins, so a `&` that opens it
     /// is recognised as an identity operand (see [`Parser::amp_identity`]).
     pub(crate) eq_rhs_at: Option<(u32, u32)>,
+    /// `@FR-Op-Order` — where the right operand of the `<=>` being parsed starts: a bare variant
+    /// there is that comparison's operand, read as its own enum's, whatever `Ordering` the
+    /// expression around it expects.
+    pub(crate) cmp_rhs_at: Option<(u32, u32)>,
     /// The left operand of the `==` / `!=` about to be handled was a whole `&<place>` — set by
     /// the operator loop, read once by `handle_operator`.
     pub(crate) eq_amp_left: Option<AmpIdentity>,
@@ -1668,6 +1692,9 @@ pub struct Parser {
     /// yet.  Checked again once every file has registered (`resolve_deferred_unknowns`):
     /// `(lib_source, into_source, name, bind, public, where the use was applied)`.
     deferred_import_misses: Vec<(u16, u16, String, String, bool, Position)>,
+    /// `@FR-F-Reach` — each qualifier the second pass resolved to a library: the file it is
+    /// written in, the qualifier, the library and where (`qualifier_reach.rs`).
+    qualifier_reach: Vec<(u16, String, u16, Position)>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -1959,6 +1986,10 @@ pub struct Parser {
     /// complete — to diagnose a mutated scalar captured by more than
     /// one closure (GOALS.md § "Stability trumps features").
     pub(crate) fn_lambdas: std::collections::HashMap<u32, Vec<u32>>,
+    /// The field being parsed, while it has no table of its own yet: `Pending` from the
+    /// field's start until its first expression (`Parser::enter_field_table`), then `Built`
+    /// holding the table the field's own replaced.  `Idle` outside a field.
+    pub(crate) field_table: FieldTable,
     /// #91: when > 0, record $.<field> accesses for circular-init detection.
     /// Decremented after each init(expr) is parsed.
     pub(crate) init_field_tracking: bool,
@@ -2006,11 +2037,6 @@ pub struct Parser {
     pub(crate) assign_target_discounted: u16,
     /// Whether the route lowering that `=` already took its target's mention back from `uses`.
     pub(crate) assign_target_taken: bool,
-    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
-    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
-    /// met before its callee's body still knows them.  A variant-typed place handed to such a
-    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).
-    pub(crate) compound_place_params: std::collections::HashMap<(u32, usize), String>,
     /// The value of the last `=` parsed was spelled with a `&` (`rhs_link` in
     /// `parse_assign_op_inner`).  At a `&` record link, no `&` means the write goes THROUGH
     /// the link (`@FR-B-Ref-Write`), so the lints count it as a read of the binding.
@@ -2170,6 +2196,15 @@ pub struct Parser {
     /// Pushed on entry to the proven branch, truncated to the saved length on exit; a
     /// reassignment of `v` inside the branch removes it (the proof no longer holds).
     pub(crate) narrowed_non_null: Vec<u16>,
+    /// `@FR-N-Guard` — the names written by code that runs before code written ahead of it, by
+    /// `(function, line, column)` of the construct: a loop's body, which runs again before its
+    /// head (`loop_writes_begin`), and an update's `..base`, which runs before its field values
+    /// (`parse_as_at`).  Filled on pass 1, applied where the construct starts on pass 2.
+    pub(crate) writes_ahead: std::collections::HashMap<(u32, u32, u32), Vec<u16>>,
+    /// The loops open on pass 1, with the names written in each so far.
+    pub(crate) loop_writes_open: Vec<((u32, u32, u32), Vec<u16>)>,
+    /// The names written while code is parsed out of its running order (`parse_as_at`).
+    pub(crate) proof_write_log: Option<Vec<u16>>,
     /// loft#2025 — a match arm's root capture (`w: Circle { r } => …`) and the variant its
     /// pattern fixed, so a field access through the capture is the checked one the arm is.
     pub(crate) capture_variant: std::collections::HashMap<u16, u32>,
@@ -2184,6 +2219,9 @@ pub struct Parser {
     /// `-> const T` producer's value (`bind_foreign_value`): the author wrote no `const`, so a
     /// refused write names the copy as its cure instead.
     pub(crate) foreign_bound: std::collections::HashSet<(u32, u16)>,
+    /// `@FR-Op-Const` — the operands an `operator` holds read-only, by `(definition, variable)`:
+    /// the refusal of a write names the rule rather than a `const` the author never wrote.
+    pub(crate) const_operands: std::collections::HashSet<(u32, u16)>,
     /// The same proof for a PROJECTION rather than a name — `if !db.map[k] { … } else { … }`
     /// proves `db.map[k]` non-null in the else arm, and nothing named it before.
     ///
@@ -2419,8 +2457,10 @@ mod bounds;
 mod call_args;
 mod calls;
 mod closure_flow;
+pub(crate) use closure_flow::closure_keeps_fact;
 mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
+pub(crate) use closures::callee_param_whole_writes;
 mod binder_assign;
 mod compare;
 mod compound_place;
@@ -2450,6 +2490,8 @@ mod parallel;
 mod passes;
 mod place_values;
 mod places;
+mod qualifier_reach;
+mod read_values;
 mod sandbox;
 mod ship_assertions;
 mod state_trace;
@@ -2465,6 +2507,7 @@ mod walk_follow;
 mod walk_holder;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
+pub(crate) mod walk_replace_args;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2472,6 +2515,14 @@ impl Default for Parser {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// `LOFT_NO_VECTOR_VALUE_BODY=1` — a function value answering a vector its parameter may hold
+/// keeps its body (no `variants::vector_forwarder`), and a call through a fn-typed parameter
+/// answering a vector reads as borrowing its arguments again (`@FR-O-Opaque`, loft#2922): the
+/// two go together, since the owned reading is right only while every value answers its buffer.
+pub(crate) fn vector_value_body_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VECTOR_VALUE_BODY").is_some())
 }
 
 pub(crate) fn is_op(name: &str) -> bool {
@@ -2567,6 +2618,7 @@ impl Parser {
             speculative_type_refs: std::collections::HashSet::new(),
             qualified_stubs: std::collections::HashMap::new(),
             deferred_import_misses: Vec::new(),
+            qualifier_reach: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
             data,
@@ -2606,6 +2658,7 @@ impl Parser {
             param_locks: HashMap::new(),
             sandbox_param_overrides: HashMap::new(),
             len_bound_locals: HashMap::new(),
+            char_count_locals: HashSet::new(),
             pending_param_locks: Vec::new(),
             pending_param_facts: Vec::new(),
             type_fact: crate::data::AliasFact::Plain,
@@ -2627,6 +2680,7 @@ impl Parser {
             match_subject_root: u16::MAX,
             guard_checks: Vec::new(),
             closure_arguments: Vec::new(),
+            carrier_arguments: Vec::new(),
             pending_key_facts: Vec::new(),
             comprehension_fact: None,
             method_receiver: crate::data::AliasFact::Plain,
@@ -2663,6 +2717,7 @@ impl Parser {
             amp_head: AmpHead::default(),
             amp_identity: None,
             eq_rhs_at: None,
+            cmp_rhs_at: None,
             eq_amp_left: None,
             assign_target: u16::MAX,
             fn_field_displaces: false,
@@ -2912,6 +2967,7 @@ impl Parser {
             referenced_assigned: crate::fxhash::FxHashSet::default(),
             mid_return_renames: HashMap::new(),
             mixed_mid_return_locals: HashSet::new(),
+            field_table: FieldTable::Idle,
             init_field_tracking: false,
             init_field_deps: Vec::new(),
             default_paths: Vec::new(),
@@ -2925,7 +2981,6 @@ impl Parser {
             assign_target_discounted: u16::MAX,
             assign_rhs_link: false,
             assign_target_taken: false,
-            compound_place_params: std::collections::HashMap::new(),
             is_capture_bindings: Vec::new(),
             is_neg_captures: Vec::new(),
             is_neg_capture_bindings: Vec::new(),
@@ -2959,9 +3014,13 @@ impl Parser {
             field_read_counts: std::collections::HashMap::new(),
             defended_field_reads: std::collections::HashSet::new(),
             narrowed_non_null: Vec::new(),
+            writes_ahead: std::collections::HashMap::new(),
+            loop_writes_open: Vec::new(),
+            proof_write_log: None,
             capture_variant: std::collections::HashMap::new(),
             const_views: std::collections::HashMap::new(),
             foreign_bound: std::collections::HashSet::new(),
+            const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),
             divisor_nonzero: Vec::new(),
             variant_proven: Vec::new(),
@@ -3672,6 +3731,8 @@ impl Parser {
                     }
                     if self.data.use_exists(&id) {
                         let lib_source = self.data.get_source(&id);
+                        // `@FR-F-Reach` — any spelling of a `use` reaches the library.
+                        self.data.note_reach_edge(self.data.source, lib_source);
                         if bare_use {
                             self.data.record_bare_use(self.data.source, &id, lib_source);
                         }
@@ -3883,7 +3944,14 @@ impl Parser {
             // Tier-0: `lib::x` — the library is named directly.
             let mut to_load: Vec<String> = Vec::new();
             for name in refs {
-                if self.data.use_exists(&name) || self.data.def_nr(&name) != u32::MAX {
+                if self.data.use_exists(&name) {
+                    // `@FR-F-Reach` — loaded for this file's qualifier (on the first pass, or
+                    // by another file first): this file reaches it.
+                    let lib = self.data.get_source(&name);
+                    self.data.note_reach_edge(self.data.source, lib);
+                    continue;
+                }
+                if self.data.def_nr(&name) != u32::MAX {
                     continue;
                 }
                 if !to_load.contains(&name) {
@@ -4490,7 +4558,7 @@ pub(crate) fn find_written_vars(
             // wrapped sources (field access, `OpCreateStack(Var(_))` from
             // the hoisted-preamble path) still propagate the mutation to
             // their root var.
-            if *def.code() != Value::Null {
+            if !data.is_native_callee(*fn_nr) {
                 let callee_writes = callee_param_writes(*fn_nr, data, callee_cache);
                 for (i, arg) in args.iter().enumerate() {
                     if i < callee_writes.len() && callee_writes[i] {
@@ -4581,6 +4649,9 @@ pub(crate) fn callee_param_reassigns(
     }
     let def = data.def(fn_nr);
     let n = def.attributes().len();
+    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_REASSIGNS, n) {
+        return v;
+    }
     cache.insert(fn_nr, vec![false; n]);
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
@@ -4620,6 +4691,9 @@ pub(crate) fn callee_param_rebinds_owned(
     }
     let def = data.def(fn_nr);
     let n = def.attributes().len();
+    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_REBINDS_OWNED, n) {
+        return v;
+    }
     cache.insert(fn_nr, vec![false; n]);
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];

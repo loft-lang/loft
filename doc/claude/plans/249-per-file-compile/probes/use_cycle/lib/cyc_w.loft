@@ -1,0 +1,10 @@
+use cyc_s;
+
+pub struct Writes {
+  pub wstate: vector<integer>,
+  pub n: integer
+}
+
+pub fn make() -> Writes {
+  Writes { wstate: [], n: cyc_s::count() }
+}

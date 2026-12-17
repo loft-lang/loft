@@ -2487,6 +2487,13 @@ impl<'a> Ownership<'a> {
             span_put_return_class(self.data, d_nr, c);
             return c;
         }
+        // @PLN249 B10 — a function placed from its header answers what its body answered
+        // where it was compiled: a caller's lowering is the whole build's.
+        if let Some(&(kind, base)) = self.data.returns_elsewhere.get(&d_nr) {
+            let c = own_of_code(kind, base);
+            self.ret_memo.insert(d_nr, (c, usize::MAX));
+            return c;
+        }
         let tail = fn_body_tail(&def.code);
         // No loft body (native op / `#rust` stdlib): no intraprocedural join to
         // recover — the flattened canonical fact is exact. Its base is the first
@@ -3171,9 +3178,8 @@ impl<'a> Ownership<'a> {
         visited: &mut Vec<u16>,
     ) -> Option<u16> {
         match node.unspan() {
-            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the payload
-            // of a linked tagged child (`OpGetField(OpRefFromChildRec(…), payload)`, C18 step
-            // 5b) views the host as the child itself does.
+            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the child a
+            // link word names (a recursive `τ?` slot, `@C182`) views the host it lies in.
             Value::Call(d, args)
                 if self.projections.contains(d)
                     || (args.len() == 1 && self.data.def(*d).name() == "OpRefFromChildRec") =>
@@ -3364,6 +3370,29 @@ pub(crate) fn structural_arg_base<'a>(
     }
 }
 
+/// `own` as a header carries it (`headers::Header::returns`): a kind and a base, a parameter
+/// number of the function itself, the same in every program.
+#[must_use]
+pub fn own_code(own: Own) -> (u8, u16) {
+    match own {
+        Own::Owned => (0, 0),
+        Own::Borrowed { base } => (1, base),
+        Own::Join { base } => (2, base),
+        Own::Unknown => (3, 0),
+    }
+}
+
+/// The [`Own`] [`own_code`] encoded.
+#[must_use]
+pub fn own_of_code(kind: u8, base: u16) -> Own {
+    match kind {
+        0 => Own::Owned,
+        1 => Own::Borrowed { base },
+        2 => Own::Join { base },
+        _ => Own::Unknown,
+    }
+}
+
 /// Public, test-facing entry: the ownership class of function `d_nr`'s return.
 #[must_use]
 pub fn return_ownership(data: &Data, d_nr: u32) -> Own {
@@ -3439,19 +3468,29 @@ pub fn protectable_ref_args(data: &Data, d_nr: u32, call: &Value) -> (Vec<u16>, 
     let (Value::Call(_, args) | Value::CallRef(_, args)) = call.unspan() else {
         return (Vec::new(), false);
     };
-    let Some(fn_nr) = callee_of(data, d_nr, call) else {
-        return (Vec::new(), false);
+    let (params, returned): (Vec<Type>, Type) = match callee_of(data, d_nr, call) {
+        Some(fn_nr) => (
+            data.def(fn_nr)
+                .attributes()
+                .iter()
+                .map(|a| a.typedef.clone())
+                .collect(),
+            data.def(fn_nr).returned().clone(),
+        ),
+        None => match value_call_signature(data, d_nr, call) {
+            Some(sig) => sig,
+            None => return (Vec::new(), false),
+        },
     };
-    let attrs = data.def(fn_nr).attributes();
     // A record answer of a known type: a generic's `T` is a placeholder that may be a tuple.
-    let returns_record = match data.def(fn_nr).returned().base() {
+    let returns_record = match returned.base() {
         Type::Reference(r, _) | Type::Enum(r, true, _) => !data.is_type_var_placeholder(*r),
         _ => false,
     };
     let mut protectable = Vec::new();
     let mut covers_all = true;
     for (i, arg) in args.iter().enumerate() {
-        let Some(tp) = attrs.get(i).map(|a| &a.typedef) else {
+        let Some(tp) = params.get(i) else {
             continue;
         };
         // Can the callee's return borrow THIS argument's store?  `heap_dep` is the
@@ -4318,7 +4357,6 @@ fn projection_walk_depth(
 /// its borrowed parameter and substituting `args[param_idx]`.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "carries and composes projection_walk's 5-tuple accumulator"
 )]
 fn place_return_walk(
@@ -4338,11 +4376,7 @@ fn place_return_walk(
         return None;
     }
     let def = data.def(fn_nr);
-    let p = if def.returned_ref_param == u16::MAX {
-        def.returned().depend().first().copied().unwrap_or(0)
-    } else {
-        def.returned_ref_param
-    };
+    let p = returned_param(def);
     let mut arg = args.get(p as usize)?.unspan();
     if let Value::Call(cs, cargs) = arg
         && data.def(*cs).name() == "OpCreateStack"
@@ -4353,8 +4387,7 @@ fn place_return_walk(
     // Collect the callee's return projections rooted at parameter `p`.  Inside a `-> &T` body, a
     // `!`-discharged index read (`self.rows[r]!`) lowers to an `ncr` block over
     // `OpGetVectorNullable`, which is guaranteed non-null on the returning path.
-    let mut callee_places: Vec<(u32, u8, Option<(u32, i32)>, u32)> = Vec::new();
-    collect_callee_param_projections(data, def.code(), p, true, depth, &mut callee_places);
+    let callee_places = callee_return_places(data, fn_nr, true, depth);
     let (cal_field, cal_elems, cal_idx, cal_nearest) = if callee_places.is_empty() {
         // Whole parameter returned (`fn id(e: &Enemy) -> &Enemy { e }`), or body not yet parsed.
         (ANY_FIELD, 0u8, None, ANY_FIELD)
@@ -4443,6 +4476,87 @@ fn place_return_walk(
         })
     };
     Some((base_c, final_field, final_elems, final_idx, final_nearest))
+}
+
+/// The parameter a place-returning function's answer lies in.
+pub(crate) fn returned_param(def: &crate::data::Definition) -> u16 {
+    if def.returned_ref_param == u16::MAX {
+        def.returned().depend().first().copied().unwrap_or(0)
+    } else {
+        def.returned_ref_param
+    }
+}
+
+/// [`collect_callee_param_projections`] for place-returning function `d`'s own answer, read from
+/// its header where `d` is placed from one (@PLN249 B10).
+pub(crate) fn callee_return_places(
+    data: &Data,
+    d: u32,
+    nullable_reads: bool,
+    depth: u8,
+) -> Vec<(u32, u8, Option<(u32, i32)>, u32)> {
+    if let Some(fact) = crate::scopes::placed_fact(data, d, crate::scopes::FACT_RETURN_PLACES) {
+        return decode_return_places(fact.unwrap_or("/"), nullable_reads);
+    }
+    let def = data.def(d);
+    let mut out = Vec::new();
+    collect_callee_param_projections(
+        data,
+        def.code(),
+        returned_param(def),
+        nullable_reads,
+        depth,
+        &mut out,
+    );
+    out
+}
+
+/// @PLN249 B10 — [`collect_callee_param_projections`]'s answer for place-returning loft function
+/// `d`, which a caller composes with its own projection (`first(s).hp`): the leaves without and
+/// with the nullable reads, `/`-separated, each `field,elems,idx,nearest`.  Taken at call depth
+/// 1, the depth a caller's own projection asks at; the depth only caps a chain of nine.
+pub(crate) fn return_places_fact(data: &Data, d: u32) -> Option<String> {
+    let def = data.def(d);
+    if !def.returned_ref || !data.has_loft_body(d) {
+        return None;
+    }
+    let p = returned_param(def);
+    let side = |nullable: bool| {
+        let mut v = Vec::new();
+        collect_callee_param_projections(data, def.code(), p, nullable, 1, &mut v);
+        v.iter()
+            .map(|(f, e, i, n)| {
+                let i = i.map_or_else(|| "-".to_string(), |(a, b)| format!("{a}:{b}"));
+                format!("{f},{e},{i},{n}")
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    Some(format!("{}/{}", side(false), side(true)))
+}
+
+/// [`return_places_fact`] read back: the leaves for `nullable_reads`.
+fn decode_return_places(
+    fact: &str,
+    nullable_reads: bool,
+) -> Vec<(u32, u8, Option<(u32, i32)>, u32)> {
+    let (dense, nullable) = fact.split_once('/').unwrap_or((fact, ""));
+    let side = if nullable_reads { nullable } else { dense };
+    side.split(' ')
+        .filter_map(|e| {
+            let mut it = e.split(',');
+            let f = it.next()?.parse().ok()?;
+            let el = it.next()?.parse().ok()?;
+            let i = it.next()?;
+            let i = if i == "-" {
+                None
+            } else {
+                let (a, b) = i.split_once(':')?;
+                Some((a.parse().ok()?, b.parse().ok()?))
+            };
+            Some((f, el, i, it.next()?.parse().ok()?))
+        })
+        .collect()
 }
 
 /// `@FR-B-RefType-Return` — collect `(field, elems, root_idx, nearest)` for every non-null return
@@ -4781,6 +4895,11 @@ pub fn call_return_frees_source(data: &Data, d_nr: u32, call: &Value) -> bool {
 pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     if crate::keys::static_source_free_off() {
         return false;
+    }
+    // @PLN249 B10 — a function placed from its header answers what its body answered where it
+    // was compiled; its exits are not here to read.
+    if data.bodied_elsewhere.contains(&fn_nr) {
+        return data.never_mints_elsewhere.contains(&fn_nr);
     }
     let Own::Borrowed { base } = return_ownership(data, fn_nr) else {
         return false;
@@ -5981,6 +6100,48 @@ pub fn callee_of(data: &Data, d_nr: u32, value: &Value) -> Option<u32> {
         }),
         _ => None,
     }
+}
+
+/// The parameters and return a call through a function value declares, when no definition
+/// behind the value is known (a `fn(…)` parameter) and the answer is a keyed collection.
+///
+/// A function value reaches a store only through its arguments, its captures and what it
+/// mints.  A keyed lambda's answered capture is copied (`Parser::capture_read_root`), so the
+/// arguments are every store its answer can share, and the witness set they make is complete:
+/// the keyed bind frees a minted answer and spares an argument's.  Without it the set read
+/// incomplete and a minted answer was never freed, one store per call (@PLN239 P4 S7, probe
+/// `a4-keyed-mint-through-a-parameter`).  `LOFT_NO_VALUE_CALL_WITNESS=1` answers none.
+pub(crate) fn value_call_signature(
+    data: &Data,
+    d_nr: u32,
+    call: &Value,
+) -> Option<(Vec<Type>, Type)> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_WITNESS").is_some()) {
+        return None;
+    }
+    keyed_value_call(data, d_nr, call)
+}
+
+/// The declared parameters and answer of a call through a function value whose answer is a
+/// keyed collection; `None` for any other call.  The store records read it whatever the
+/// lowering switches say, since they judge what the lowering did.
+pub(crate) fn keyed_value_call(data: &Data, d_nr: u32, call: &Value) -> Option<(Vec<Type>, Type)> {
+    let Value::CallRef(v, _) = call.unspan() else {
+        return None;
+    };
+    let Type::Function(params, ret, _, _) = data.def(d_nr).variables.tp(*v).base() else {
+        return None;
+    };
+    crate::parser::vectors::is_keyed(ret.base()).then(|| (params.clone(), (**ret).clone()))
+}
+
+/// The witnesses a keyed answer of an unresolved value call is guarded by — the slots of its
+/// arguments, every store it can share ([`value_call_signature`]) — or `None` where the call
+/// is no such call or an argument names no slot.  Every keyed lift of such a call reads this.
+pub(crate) fn value_call_witnesses(data: &Data, d_nr: u32, call: &Value) -> Option<Vec<u16>> {
+    value_call_signature(data, d_nr, call)?;
+    let (bases, complete) = protectable_ref_args(data, d_nr, call);
+    complete.then_some(bases)
 }
 
 /// Does this lambda's return borrow its CLOSURE — a captured store no caller variable
@@ -8858,7 +9019,7 @@ fn report_writes_dead_after(
     def.code.walk(&mut |n| match n {
         Value::Set(to, rhs) if *to == v => match rhs.unspan() {
             Value::Null => {}
-            // The absent arm of a linked tagged child's read (`@C182`).
+            // The absent arm of a nullable read (a link word's `null`, `@C182`).
             Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => {}
             r if place_root(r, data) == Some(v) && !matches!(r, Value::Var(_)) => {}
             r if steps_into(r, v, data) => {}
@@ -8961,7 +9122,7 @@ fn answers_apart(data: &Data, rhs: &Value, group: &HashSet<u16>) -> bool {
     let def = data.def(*fn_nr);
     if def.returned_ref
         || def.name().starts_with("Op")
-        || *def.code() == Value::Null
+        || data.is_native_callee(*fn_nr)
         || !matches!(def.def_type, DefType::Function)
     {
         return false;
@@ -9046,7 +9207,7 @@ fn spread_taint(
                     if let Some(t) = crate::pure_reuse::write_target(name) {
                         reached.extend(args.get(t).map(|a| arg_roots(data, a)).unwrap_or_default());
                     } else if name.starts_with("Op") && crate::pure_reuse::reads_only(name) {
-                    } else if name.starts_with("Op") || *data.def(*c).code() == Value::Null {
+                    } else if name.starts_with("Op") || data.is_native_callee(*c) {
                         for a in args {
                             reached.extend(arg_roots(data, a));
                         }
@@ -9480,7 +9641,7 @@ impl PathLive<'_> {
         node.walk(&mut |n| {
             if let Value::Call(callee, args) = n
                 && !data.def(*callee).name().starts_with("Op")
-                && *data.def(*callee).code() != Value::Null
+                && !data.is_native_callee(*callee)
             {
                 let written = callee_written_params(data, *callee, params, &mut Vec::new());
                 for (i, arg) in args.iter().enumerate() {
@@ -11252,7 +11413,8 @@ fn copied_place_callee(data: &Data, func: &Function, arg: &Value) -> Option<u32>
     }
     // A function or a METHOD (`s.first()` is `t_5State_first`): a builtin has no body, so the
     // `code` test is what leaves those out.
-    if !(def.name().starts_with("n_") || def.name().starts_with("t_")) || *def.code() == Value::Null
+    if !(def.name().starts_with("n_") || def.name().starts_with("t_"))
+        || data.is_native_callee(*fn_nr)
     {
         return None;
     }
@@ -13153,6 +13315,18 @@ fn written_params_of(data: &Data) -> WrittenParams {
     let mut onward: HashMap<u32, Vec<(u32, usize, u16)>> = HashMap::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
+        // @PLN249 — a function placed from its header writes what the header says; it has no
+        // body here to hand anything on from.
+        if data.bodied_elsewhere.contains(&d) {
+            base.insert(
+                d,
+                data.written_elsewhere
+                    .get(&d)
+                    .map(|w| w.iter().copied().collect())
+                    .unwrap_or_default(),
+            );
+            continue;
+        }
         if *def.code() == Value::Null {
             continue;
         }

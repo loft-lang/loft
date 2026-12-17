@@ -688,7 +688,7 @@ const TEXT_SET_OPS: [&str; 2] = ["OpSetText", "OpSetTextReplace"];
 
 /// Can a value of type `t` hold — as itself, a field, an inline sub-record or a collection's
 /// element, transitively — a record of SCHEMA type `tp`?  The write walk is keyed by schema
-/// number; `hoist::type_reaches` asks the same of a DEFINITION, for the loop hoist, and the
+/// number; `typedef::type_reaches` asks the same of a DEFINITION, for the loop hoist, and the
 /// two answer alike where both can be asked.  A scalar or a text holds none, and a
 /// vector or keyed collection holds what its element holds.  Every shape not named here (a
 /// generic `reference` or `vector`, a tuple, a function, a type with no schema number) answers
@@ -855,6 +855,7 @@ pub(crate) fn tuple_param_candidates(
         if def.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
             continue;
         }
+        fx.set_home(data, d_nr);
         // A function the release machinery calls — a type's `OpDrop` hook or cascade — is
         // handed the record being released, by no call site this pass rewrites: its
         // parameters stay records.  (The `OpCopy` hook, which the copy machinery calls the

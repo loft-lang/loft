@@ -105,13 +105,28 @@ impl<'a> TypeNames<'a> {
     #[must_use]
     pub fn key(&self, tp: u16) -> String {
         let mut out = String::new();
-        self.write_key(&mut out, tp, &mut Vec::new());
+        self.write(&mut out, tp, &mut Vec::new(), false);
+        out
+    }
+
+    /// A name for type `tp` that no other type of the program shares, for a C identifier
+    /// (@PLN249 B10b): its [`TypeNames::key`], which names a type by its layout, and what two
+    /// types of one layout still differ by — a wrapper's nullable element (`main_vector<T?>`
+    /// beside `main_vector<T>`) and which stored reference (`dbref_borrow` beside `dbref`).
+    /// A program that holds only one of such a pair names it the same, so a file's unit does
+    /// not depend on which other files minted its twin.  The key itself stays as libraries
+    /// look types up by it ([`HostIds`]), where a twin of the same layout is the same answer.
+    #[must_use]
+    pub fn ident(&self, tp: u16) -> String {
+        let mut out = String::new();
+        self.write(&mut out, tp, &mut Vec::new(), true);
         out
     }
 
     /// `path` holds the types being keyed around this one: a type that contains itself (a
     /// tree's `kids: vector<Tree<…>>`) is named by how far up the path it is (`^2`).
-    fn write_key(&self, out: &mut String, tp: u16, path: &mut Vec<u16>) {
+    /// `ident` adds what [`TypeNames::ident`] adds, at every level.
+    fn write(&self, out: &mut String, tp: u16, path: &mut Vec<u16>, ident: bool) {
         if tp < BASE_TYPES {
             let _ = write!(out, "{tp}");
             return;
@@ -138,7 +153,7 @@ impl<'a> TypeNames<'a> {
         path.push(tp);
         let sub = |out: &mut String, path: &mut Vec<u16>, label: &str, c: u16, keys: &str| {
             let _ = write!(out, "{label}<");
-            self.write_key(out, c, path);
+            self.write(out, c, path, ident);
             let _ = write!(out, ">{keys}");
         };
         match &row.parts {
@@ -159,6 +174,9 @@ impl<'a> TypeNames<'a> {
                 // element names inside its `<…>` are the program's spelling, so the fields
                 // stand for them.
                 let stem = row.name.split('<').next().unwrap_or("");
+                if ident && row.name.ends_with("?>") {
+                    out.push_str("opt_");
+                }
                 if let Parts::EnumValue(v, _) = &row.parts {
                     let _ = write!(out, "{stem}#{v}{{");
                 } else {
@@ -169,7 +187,7 @@ impl<'a> TypeNames<'a> {
                         out.push(',');
                     }
                     let _ = write!(out, "{}:", f.name);
-                    self.write_key(out, f.content, path);
+                    self.write(out, f.content, path, ident);
                 }
                 out.push('}');
             }
@@ -184,10 +202,13 @@ impl<'a> TypeNames<'a> {
                     if *vt == u16::MAX {
                         out.push('-');
                     } else {
-                        self.write_key(out, *vt, path);
+                        self.write(out, *vt, path, ident);
                     }
                 }
                 out.push('}');
+            }
+            Parts::DbRef if ident => {
+                let _ = write!(out, "DbRef_{}", row.name);
             }
             other => {
                 let _ = write!(out, "{other:?}");

@@ -34,10 +34,17 @@ record into the field again where `h = T { …, f: h }` or `o.g = T { …, f: o.
 literal rebinding an enum local or a return buffer on a work reference again, and so also
 turns off `(R-Demote)`'s variant clause: the next bisect step for an enum list or tree.
 
-Three switches turn off how a call's argument is named for the copy-or-adopt of its answer
-(`@FR-H-Free`, `@FR-H-FreeTwice`, scope pass, BOTH backends; the guards are
-`heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built` and
-`heap/H-FreeTwice/2638-…`).  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into
+Five switches turn off how a call's argument is named for the copy-or-adopt of its answer
+(`@FR-H-Free`, `@FR-H-FreeTwice`, `@FR-O-Proxy`, scope pass, BOTH backends; the guards are
+`heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built`,
+`heap/H-FreeTwice/2638-…`, `heap/H-RefHome/2916-…` and `ownership/O-Proxy/2918-…`).
+**`LOFT_NO_ORACLE_BORROW_LIFT=1`** names an argument the bracket cannot name only where the
+callee's return DEPS show a borrow, not where the oracle alone reads one (`Join(base=?)`, a
+recursive join): the argument stays unnamed, the bracket's set reads incomplete, and the record
+the callee made leaks once per call.  **`LOFT_NO_LINK_ARG_LIFT=1`** leaves a
+stored `reference<T>` read (`f(g.b, …)`) unbound: the answer is compared with `g`'s store
+instead of the linked one, so a record of the linked store is adopted and freed twice, and where
+no compare is made the record the callee made leaks.  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into
 the caller's buffer (`first(none())`) unnamed: the copy of the answer loses its source-free and
 the record the callee made leaks.  **`LOFT_NO_JOIN_ARG_LIFT=1`** leaves a `??`
 argument whose default the caller builds in a buffer unbound: an answer that is that default is
@@ -348,11 +355,21 @@ sharing a store they must not.
 backends) gives a returned local whose one bind copies a by-value parameter
 (`r = self; r.tags += [t]; r`) a store of its own again, copied into the return buffer at the
 exit.  By default that local IS the return buffer: the bind keeps the record the caller offers
-(minting one where it offers none) and copies the parameter into it, so a plain call copies
-the record once instead of twice, and at `x = f(x)` the copy is onto itself and the writes land
+(minting one where it offers none) and copies the parameter into it, a null parameter
+leaving it null, so a plain call copies the record once instead of twice, and at `x = f(x)` the copy is onto itself and the writes land
 in `x`'s record (`LOFT_TRACE_REBIND=1` names the admission, or the decline: the parameter or a
 view of it read after the copy, a copy of another parameter than the one receiving `x`).  The
 first bisect step for a wrong field or a leak out of such a callee.  The same switch keeps a
 literal's vector field written as a parameter's same field extended (`S { f: p.f + [e], … }`)
 as the concatenation it was; by default it is written as `p.f` copied in and each part appended,
 the parts of plain values pushed, which a rebind admits as an append in place.
+
+**`LOFT_NO_LINKED_PLACE_COPY=1`** (`@FR-H-RefHome`, `@FR-F-Ret`, default-ON, parse time, BOTH
+backends) copies into the return buffer only a tail that reads a stored reference itself (`g.b`)
+— with it off, a place read through one (`g.b.defs[d]!`, an element or a field of the linked
+record, on any arm of a join) is copied into the buffer too (`Parser::reads_a_stored_reference`),
+so a callee never answers a record whose home is the store a parameter's `reference<T>` field
+names, and the caller's compare of the answer with its arguments' own stores stays sound.  It is
+the first bisect step for a use after free of a store a `reference<T>` field names, after a call
+answering a record read through it, or for a copy too many on that path (guard: the suite cell
+`rules/heap/H-RefHome/2915-a-record-answered-through-a-link-is-the-callers-own.loft`).

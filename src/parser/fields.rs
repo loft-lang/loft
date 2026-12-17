@@ -3525,6 +3525,64 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         (Value::Call(d_nr, args), vec![bind])
     }
 
+    /// `@F97` — whether `v`, a text index or slice bound as written, counts a text's
+    /// CHARACTERS: a `len` of a text (either spelling), a sum or difference with one as a term
+    /// (`i + len(pat)`, `len(s) - 1`), or a local holding one (`char_count_locals`).  A bound
+    /// is a BYTE offset, so such a bound lands short of where it was measured on any text with
+    /// a multi-byte character, and `size` — the byte count — is right on every text.  Nothing
+    /// else is a character count here: `len` of a `character` is its byte length, and a
+    /// count reached through any other operator or call is not recognised (a miss, never a
+    /// false warning).
+    pub(crate) fn counts_text_chars(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, args) => match self.data.def(*d).name() {
+                "t_4text_len" | "OpLengthText" => true,
+                "OpAddInt" | "OpMinInt" => args.iter().any(|a| self.counts_text_chars(a)),
+                _ => false,
+            },
+            Value::Var(n) => self.char_count_locals.contains(n),
+            _ => false,
+        }
+    }
+
+    /// `@F97` — warn when a text index or slice bound counts characters
+    /// (`counts_text_chars`): `s[len(p)..]`, `s[i + len(pat)..]`, `s[0..len(p)]`,
+    /// `n = len(p); s[n]`.  `what` names the bound for the message.
+    fn warn_text_char_count_bound(&mut self, bound: &Value, what: &str) {
+        if self.first_pass
+            || !crate::keys::text_index_units_lint_enabled()
+            || !self.counts_text_chars(bound)
+        {
+            return;
+        }
+        diagnostic!(
+            self.lexer,
+            Level::Warning,
+            code = "text-slice-char-bound",
+            "{what} counts characters with `len(text)`, but text positions are byte offsets — \
+             it lands short on multi-byte text"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "use `size(text)` for the byte length".to_string(),
+            condition: None,
+            edit: None,
+            concept: "len vs size",
+            concept_ref: "@F97",
+        });
+    }
+
+    /// `@F97` — `warn_text_char_count_bound` for a text index or a slice's start, `index` as
+    /// written; a `..` after it names it a start.
+    fn warn_text_index_counts_chars(&mut self, index: &Value) {
+        let what = if self.lexer.peek_token("..") {
+            "a text slice's start"
+        } else {
+            "a text index"
+        };
+        self.warn_text_char_count_bound(index, what);
+    }
+
     /// @PLN110 3a / loft#749 — warn when a text slice ENDS at `len()` of the same text.
     ///
     /// `end` is the range end as written (before `convert` wraps it) and `subject` is the
@@ -3554,6 +3612,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             _ => None,
         };
         if bound.is_none() || bound != crate::parser::operators::vec_key(subject, &self.data) {
+            self.warn_text_char_count_bound(end, "a text slice's end");
             return;
         }
         diagnostic!(
@@ -3651,6 +3710,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 index_t.source_name(&self.data)
             );
         }
+        self.warn_text_index_counts_chars(&raw_index);
         let mut other = Value::Null;
         if self.lexer.has_token("..") {
             let incl = self.lexer.has_token("=");

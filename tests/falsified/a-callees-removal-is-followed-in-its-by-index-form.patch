@@ -1,0 +1,67 @@
+diff --git b/src/scopes/by_index.rs a/src/scopes/by_index.rs
+index 485923b3c1..c874c4263e 100644
+--- b/src/scopes/by_index.rs
++++ a/src/scopes/by_index.rs
+@@ -15,14 +15,13 @@
+ //! compiled body (`@PLN239` P4's variant registry, `p4-variant-registry.md`).
+ //!
+ //! The calls rewritten are exactly the ones the refusal reports as an element of a container
+-//! the callee grows or removes from ([`super::reshape_refusals::GrowthHazard`]), and nothing
+-//! else, so a form is made only where a call is retargeted to it.  A form's own body is a frame
+-//! like any other: where the in-frame walk cannot follow the link across what the callee does
+-//! (a new value of the container, a move in a loop or forwarded to another function, a move
+-//! after a followed removal), the form is withdrawn after the re-aim and the call keeps its
+-//! refusal ([`withdraw_refused`]).  An insert or a removal by position in the form's own block,
+-//! or in an arm under it, is followed there (C13 steps 1 and 5), so the call runs; a removal of
+-//! the element itself leaves the form's link on a kept copy (C14).
++//! the callee grows ([`super::reshape_refusals::GrowthHazard`]), and nothing else, so a form is
++//! made only where a call is retargeted to it.  A form's own body is a frame like any other:
++//! where the in-frame walk cannot follow the link across what the callee does (a removal, a new
++//! value of the container, an insert in a loop or forwarded to another function), the
++//! form is withdrawn after the re-aim and the call keeps its refusal ([`withdraw_refused`]).
++//! An insert by position in the form's own block, or in an arm under it, is followed there
++//! (C13 step 1), so the call runs.
+ 
+ use super::disturbance::{DisturbedParams, RemovedParams};
+ use super::reshape_refusals::{GrowthHazard, arg_target, def_reshape_hazards};
+@@ -350,8 +349,8 @@ fn decide(
+             || data.def(target).closure_record() != u32::MAX)
+     {
+         Err("a function value holding a lambda")
+-    } else if !hs.iter().all(|h| h.grown || h.reshaped) {
+-        Err("the callee does more than grow or remove")
++    } else if !hs.iter().all(|h| h.grown) {
++        Err("the callee does more than grow")
+     } else if hs
+         .iter()
+         .any(|h| h.elem != first.elem || h.container != first.container || h.callee != target)
+diff --git b/src/scopes/reshape_refusals.rs a/src/scopes/reshape_refusals.rs
+index 5c1e38cdbb..b64ccd18c3 100644
+--- b/src/scopes/reshape_refusals.rs
++++ a/src/scopes/reshape_refusals.rs
+@@ -595,7 +595,7 @@ pub(super) fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>)
+ /// @C193, @PLN236 C13 step 2 — a call refused because a callee GROWS the container one argument
+ /// names while another argument names an element of it: the call node, the element
+ /// argument's position and the container's.  `by_index` hands such a call the callee's
+-/// by-index form where the callee grows or removes from the container (`grown`, `reshaped`).
++/// by-index form.
+ pub(super) struct GrowthHazard {
+     pub call: *const Value,
+     /// The definition the call reaches: its own callee, or the one function a function
+@@ -604,8 +604,6 @@ pub(super) struct GrowthHazard {
+     pub elem: usize,
+     pub container: usize,
+     pub grown: bool,
+-    /// @PLN236 C13 step 5 — the callee removes from the container (`ViewCause::Reshaped`).
+-    pub reshaped: bool,
+ }
+ 
+ pub(super) fn def_reshape_refusals(
+@@ -1163,7 +1161,6 @@ pub(super) fn def_reshape_hazards(
+                         elem: j,
+                         container: k,
+                         grown: cause == ViewCause::Grown,
+-                        reshaped: cause == ViewCause::Reshaped,
+                     });
+                 }
+                 // The callee as the call names it, and its parameters as the reason names them.

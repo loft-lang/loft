@@ -373,6 +373,57 @@ pub fn depend_of(t: ir::TypeT) -> vector<integer> {
   out
 }
 
+// `@FR-B-Ref-StoredRef` — can a value of type `from` hold, anywhere inside it, a stored
+// `reference<T>` field: a pointer into a store the value does not own, which no dependency of
+// its variable names?  The field's type carries the share marker in its deps.  An unresolved
+// or opaque type answers true.
+pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
+  seen: vector<integer> = [];
+  work: vector<ir::TypeT> = [from];
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
+  while len(work) > 0 {
+    t = work[-1]!;
+    work = work[..len(work) - 1];
+    match t {
+      TyRefVar { inner } => { work += [inner]; continue; },
+      TyRewritten { inner } => { work += [inner]; continue; },
+      TyOptional { inner } => { work += [inner]; continue; },
+      _ => {}
+    }
+    d = -1;
+    match t {
+      TyReference { n, dep } => {
+        if dep.contains(MAX) {
+          return true;
+        }
+        d = n;
+      },
+      TyVector { inner, dep: _ } => { work += [inner]; },
+      TyTuple { elems } => { work += elems; },
+      TyEnum { n, is_ref, dep: _ } => if is_ref { d = n; },
+      TySorted { n } => { d = n; },
+      TyIndex { n } => { d = n; },
+      TyHash { n } => { d = n; },
+      TyRadix { n } => { d = n; },
+      TyTrie { n } => { d = n; },
+      TyUnknown { n: _ } => return true,
+      TyFunction { args: _ } => return true,
+      TyIterator { step: _ } => return true,
+      _ => {}
+    }
+    if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
+      seen += [d];
+      for a in b.data.definitions[d]!.attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
+      for cd in b.data.definitions {
+        if cd.parent == d && cd.def_type == 4 {
+          for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
+        }
+      }
+    }
+  }
+  false
+}
+
 pub fn tp_depend(f: ir::Function, v: integer) -> vector<integer> {
   x = f.variables[v];
   if x == null {
@@ -690,6 +741,8 @@ fn fnref_targets_visit(_b: ir::Bundle, n: ir::Node, _ops: Ops, defs: Defs, w: Wa
         d = fnref_target_in(inner);
         if d != null {
           fnref_target_set(defs, var, d);
+        } else if !is_null_node(inner) {
+          fnref_target_set(defs, var, UMAX);
         }
       }
     }
@@ -1778,6 +1831,24 @@ fn call_ownership(b: ir::Bundle, st: St, callee_d: integer, caller_args: vector<
   if is_join(callee_own) { Join { base: base } } else { Borrowed { base: base } }
 }
 
+fn is_compiler_generated_var(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  lb = label_of(f.variables[v]!);
+  if !lb.starts_with("_") {
+    return false;
+  }
+  if lb.starts_with("__tp_") && base_is_dbref(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
+    for x in f.variables {
+      if x.argument && x.name == lb[5..] {
+        return false;
+      }
+    }
+  }
+  true
+}
+
 // The caller's base for the callee's borrowed
 // parameter; a call-shaped argument is rooted too, since a missing witness at a `CallRef` is
 // the over-free direction (loft#1318).
@@ -1788,6 +1859,20 @@ pub fn caller_arg_base(b: ir::Bundle, st: St, callee_d: integer, callee_base: in
   }
   def = b.data.definitions[callee_d]!;
   arg = caller_args[visible_index(def, callee_base)]!;
+  match bare(arg) {
+    NdCall { def_nr: cs, args: cargs } => {
+      if len(cargs) > 0 && def_name(b, cs) == "OpCreateStack" {
+        inner = cargs[0]!;
+        roots: vector<integer> = [];
+        if view_root_slots(b, inner, roots) && len(roots) == 1 && !is_compiler_generated_var(func, roots[0]!) {
+          return roots[0]!;
+        }
+        ci = classify(b, st, inner, func, defs);
+        return base_of(ci) ?? MAX;
+      }
+    },
+    _ => {}
+  }
   c = classify(b, st, arg, func, defs);
   base_of(c) ?? MAX
 }
@@ -2264,4 +2349,11 @@ pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<i
     at += 1;
   }
   ops
+}
+
+// `LOFT_NO_VECTOR_VALUE_BODY=1` (`parser::vector_value_body_off`): no vector forwarder, and a call
+// through a fn-typed parameter answering a vector reads as borrowing its arguments again
+// (`@FR-O-Opaque`, loft#2922).
+pub fn vector_value_body_off() -> boolean {
+  env_variable("LOFT_NO_VECTOR_VALUE_BODY") != null
 }

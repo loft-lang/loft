@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: `t = m` with `t: text` is a compile error.  HOLDS.
+fn main() { m = 7; t: text = m; println(t); }
+// EXPECT: error: Variable 't' cannot change type from text to integer

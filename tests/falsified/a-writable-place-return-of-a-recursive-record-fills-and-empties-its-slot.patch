@@ -1,0 +1,51 @@
+diff -ru a/src/c/loft_keyed.h b/src/c/loft_keyed.h
+--- a/src/c/loft_keyed.h	2026-12-16 16:31:43.633437794 +0100
++++ b/src/c/loft_keyed.h	2026-12-16 16:31:43.667437551 +0100
+@@ -1167,7 +1167,7 @@
+     }
+     uint32_t old = loft_u32(cx, loft_store_of(cx, f), f.rec, f.pos);
+     if (!present) {
+-        if (old != 0) {
++        if (0 && old != 0) {
+             loft_set_u32(cx, loft_store_of(cx, f), f.rec, f.pos, 0);
+             loft_ref o = { f.store_nr, old, 8, 0 };
+             loft_remove_claims(cx, T, tp, o);
+@@ -1264,7 +1264,11 @@
+                                         uint32_t n) {
+     if (f.store_nr == 0xFFFF || f.rec == 0) return loft_ref_null(cx);
+     uint32_t old = loft_u32(cx, loft_store_of(cx, f), f.rec, f.pos);
+-    if (old == 0) return loft_new_child_rec(cx, T, tp, f, image, n);
++    if (old == 0) {
++        loft_ref c = loft_new_child_rec(cx, T, tp, f, image, n);
++        loft_set_u32(cx, loft_store_of(cx, f), f.rec, f.pos, 0);
++        return c;
++    }
+     loft_ref o = { f.store_nr, old, 8, 0 };
+     loft_remove_claims(cx, T, tp, o);
+     loft_fill(cx, o, image, n);
+diff -ru a/src/database/mod.rs b/src/database/mod.rs
+--- a/src/database/mod.rs	2026-12-16 16:31:43.618437902 +0100
++++ b/src/database/mod.rs	2026-12-16 16:31:43.665956022 +0100
+@@ -3538,7 +3538,9 @@
+         }
+         let old = self.store(field).get_u32_raw(field.rec, field.pos);
+         if old == 0 {
+-            return self.new_child_rec(field, tp);
++            let c = self.new_child_rec(field, tp);
++            self.store_mut(field).set_u32_raw(field.rec, field.pos, 0);
++            return c;
+         }
+         let o = crate::keys::DbRef {
+             store_nr: field.store_nr,
+diff -ru a/src/database/structures.rs b/src/database/structures.rs
+--- a/src/database/structures.rs	2026-12-16 16:31:43.619204234 +0100
++++ b/src/database/structures.rs	2026-12-16 16:31:43.667037027 +0100
+@@ -1917,7 +1917,7 @@
+         }
+         let old = self.store(field).get_u32_raw(field.rec, field.pos);
+         if !present {
+-            if old != 0 {
++            if false && old != 0 {
+                 self.store_mut(field).set_u32_raw(field.rec, field.pos, 0);
+                 let old_db = DbRef {
+                     store_nr: field.store_nr,

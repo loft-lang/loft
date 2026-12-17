@@ -277,9 +277,10 @@ impl RetainCx<'_> {
     }
 
     fn is_generator(&self, d: u32) -> bool {
+        // @PLN249 — a generator placed from its header is one too.
         let def = self.data.def(d);
-        def.is_loft_defined()
-            && def.code != Value::Null
+        self.data.loft_defined(d)
+            && !self.data.is_native_callee(d)
             && matches!(def.returned.base(), Type::Iterator(..))
     }
 

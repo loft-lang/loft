@@ -40,6 +40,10 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
+`LOFT_LIL_STAGES=<dir>` hands the three stage binaries `--build-tool runner` writes under its
+`stages/` (`lil_elab/lil_elab`, `lil_middle/lil_middle`, `lil_vm/lil_vm`): each program is then
+elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
+override turns the verdict cache off: it keys a record by the tools it built itself.
 """
 import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile
 import scratch  # noqa: E402
@@ -1382,6 +1386,45 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
     )
 
 
+def _package_with_deps(f):
+    """The directory of the `loft.toml` that owns `f` when it declares `[dependencies]`, else None."""
+    d = os.path.dirname(os.path.abspath(f))
+    while True:
+        toml = os.path.join(d, "loft.toml")
+        if os.path.isfile(toml):
+            with open(toml, encoding="utf-8") as fh:
+                section, deps = "", False
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("["):
+                        section = line
+                    elif section == "[dependencies]" and line and not line.startswith("#"):
+                        deps = True
+            return d if deps else None
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def _fetch_package_deps(paths, loft, env, timeout):
+    """Fetch the registry dependencies of every package a target belongs to, before any stage runs.
+
+    The self-hosted elaborator reads a declared dependency from the registry cache and does not
+    fetch it; the Rust `loft` does, on its first run of the package.  The stage path elaborates
+    every program (`_prewarm_batches`, stage 1) before Rust runs it, so on a fresh cache a
+    program whose package uses a registry library failed on the loft side alone.  One
+    `loft --check` per package fetches what its `loft.lock` pins; a refusal is left to the check
+    of the program itself."""
+    first = {}
+    for f in paths:
+        pkg = _package_with_deps(f)
+        if pkg and pkg not in first:
+            first[pkg] = f
+    for f in first.values():
+        _proc([loft, "--check", f], env, timeout, cwd=os.path.dirname(f))
+
+
 def parse_shard(spec):
     k_str, sep, n_str = spec.partition("/")
     if sep != "/":
@@ -1602,12 +1645,19 @@ def main():
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
-        if pre_runner:
+        pre_stages = os.environ.get("LOFT_LIL_STAGES")
+        if pre_runner or pre_stages:
             os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+        given = None
+        if pre_stages and not pre_runner:
+            given = tuple(os.path.join(pre_stages, n, n) for n in ("lil_elab", "lil_middle", "lil_vm"))
+            missing = [g for g in given if not os.access(g, os.X_OK)]
+            if missing:
+                sys.exit(f"LOFT_LIL_STAGES: no executable {missing[0]}")
         with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
-            fs = None if pre_runner else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
+            fs = None if (pre_runner or given) else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
             fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
-            stages = None if pre_runner else fs.result()
+            stages = None if pre_runner else (given or fs.result())
             runner = pre_runner or ""
             cgen = pre_cgen or fc.result()
         std = os.path.join(tmp, "std.store")
@@ -1616,6 +1666,7 @@ def main():
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
+        _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
         oracle_phase = None
         if verdict_cache.keep_stages() and verdict_cache.enabled():
             oracle_phase = _take_oracle_sigs(

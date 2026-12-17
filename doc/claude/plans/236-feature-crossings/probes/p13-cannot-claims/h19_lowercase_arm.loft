@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_CONTROL.md: a bare lowercase name at the arm root is refused as a misspelled variant.  HOLDS.
+enum Color { Red, Green }
+fn main() { c = Color.Red; match c { Red => { println("r"); }, other => { println("o"); }, } }
+// EXPECT: error: 'other' is not a variant of Color

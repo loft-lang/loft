@@ -150,6 +150,15 @@ pub struct State {
   pub lazy_p: vector<integer>,
   pub lazy_n: vector<integer>,
   pub lazy_why: vector<text>,
+  // `@C177`, `@FR-F-Mode` — registered `operator to_text` display overrides (`ov_tps`, `ov_fns`, `ov_plans`)
+  // and pending markers when `format_database` / `format_stack_database` yields to `fill_run`.
+  pub ov_tps: vector<integer>,
+  pub ov_fns: vector<integer>,
+  pub ov_plans: vector<integer>,
+  pub ov_piece: text,
+  pub ov_hits: vector<integer>,
+  pub ov_target_kind: integer,
+  pub ov_target_off: integer,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -208,6 +217,7 @@ pub F_COUNT = 10;
 pub PAR_RETURNED = 1000000;
 pub PAR_BLOCK = 1000001;
 pub PAR_ARM_DONE = 1000002;
+pub DISPLAY_OVERRIDE = 1000003;
 
 // A generator's frame while it lives (`CoroutineFrame`): its stack bytes while it is not
 // running, where it resumes, where its caller's stack and code continue, the copies of its
@@ -349,7 +359,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_bufs: [], fn_calls: [], fn_borrowed: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_bufs: [], fn_calls: [], fn_borrowed: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0 };
   ptab = natives::par_natives(img);
   for i in 0..len(img.natives) {
     name = img.natives[i] ?? "";
@@ -461,7 +471,7 @@ pub fn can_pop(self: State, step: integer) -> boolean {
 
 // Is the frame slot `pos` below the top inside the stack?  (`get_var`'s frame underflow, and
 // a slot above the capacity `fn_call`'s headroom keeps in reach.)
-fn slot_ok(self: State, at: integer) -> boolean {
+pub fn slot_ok(self: State, at: integer) -> boolean {
   if at < 0 || at + 8 > self.stack_cap {
     if self.fault == "" {
       self.stop("a frame slot at {at} is outside the stack ({self.stack_cap} bytes)");
@@ -1971,7 +1981,7 @@ pub fn text_walk_step(self: State) {
 
 // The store value popped, rendered as `"{v}"` shows it (bit 1 of the format pretty, bit 2
 // JSON); null with the run stopped for a type the renderer does not show.
-fn rendered(self: State, tp: integer, fmt: integer) -> text? {
+fn rendered_into(self: State, tp: integer, fmt: integer, hits: &vector<integer>) -> text? {
   why = show::refusal(self.types, tp, []);
   if why != "" {
     self.stop("not carried: {why}");
@@ -1980,7 +1990,7 @@ fn rendered(self: State, tp: integer, fmt: integer) -> text? {
   self.load_table();
   val = self.get_stack_dbref();
   piece = "";
-  show::render(self.types, tp, crt::Pos { s: val.store_nr, r: val.rec, p: val.pos }, fmt, 0, piece);
+  show::render_display(self.types, tp, crt::Pos { s: val.store_nr, r: val.rec, p: val.pos }, fmt, 0, self.ov_tps, hits, piece);
   piece
 }
 
@@ -1990,9 +2000,22 @@ pub fn format_database(self: State) {
   pos = self.code_u16();
   tp = self.code_u16();
   fmt = self.code_u8();
-  piece = self.rendered(tp, fmt);
-  if piece != null && self.slot_ok(self.stack_pos - (pos - 16)) {
-    crt::slot_text_append(self.stk, self.stack_pos - (pos - 16), piece!);
+  hits: vector<integer> = [];
+  piece = self.rendered_into(tp, fmt, hits);
+  if piece == null {
+    return;
+  }
+  off = self.stack_pos - (pos - 16);
+  if len(hits) > 0 {
+    self.ov_piece = piece!;
+    self.ov_hits = hits;
+    self.ov_target_kind = 1;
+    self.ov_target_off = off;
+    self.native = DISPLAY_OVERRIDE;
+    return;
+  }
+  if self.slot_ok(off) {
+    crt::slot_text_append(self.stk, off, piece!);
   }
 }
 
@@ -2002,11 +2025,21 @@ pub fn format_stack_database(self: State) {
   pos = self.code_u16();
   tp = self.code_u16();
   fmt = self.code_u8();
-  piece = self.rendered(tp, fmt);
-  if piece != null {
-    r = self.get_var_dbref(pos - 16);
-    crt::ref_text_append(r.store_nr, r.rec, r.pos, piece!);
+  hits: vector<integer> = [];
+  piece = self.rendered_into(tp, fmt, hits);
+  if piece == null {
+    return;
   }
+  if len(hits) > 0 {
+    self.ov_piece = piece!;
+    self.ov_hits = hits;
+    self.ov_target_kind = 2;
+    self.ov_target_off = pos - 16;
+    self.native = DISPLAY_OVERRIDE;
+    return;
+  }
+  r = self.get_var_dbref(pos - 16);
+  crt::ref_text_append(r.store_nr, r.rec, r.pos, piece!);
 }
 
 // `Stores::remove_claims_keyed` (`OpClearKeyed`): a keyed field emptied; a linked group's
@@ -2732,9 +2765,16 @@ fn co_matches(self: State, r: integer, p: integer) -> boolean {
   r > 0 && r < len(self.cos) && (self.cos[r]?.live ?? false) && (self.cos[r]?.generation ?? -1) == p
 }
 
-// Is the handle exhausted: a null or stale one is; a live frame is when it ended.
+// Is the handle exhausted: a null or stale one is; a live frame is when it ended (and no peeked
+// item remains in its stash).
 fn co_done(self: State, h: DbRef) -> boolean {
-  h.store_nr != NULL_STORE || h.rec == 0 || !self.co_matches(h.rec, h.pos) || (self.cos[h.rec]?.status ?? CO_EXHAUSTED) == CO_EXHAUSTED
+  if h.store_nr != NULL_STORE || h.rec == 0 || !self.co_matches(h.rec, h.pos) {
+    return true;
+  }
+  if self.cos[h.rec]!.stash_state == 1 {
+    return false;
+  }
+  (self.cos[h.rec]?.status ?? CO_EXHAUSTED) == CO_EXHAUSTED
 }
 
 // What an advance of an exhausted, null or stale handle answers (`push_null_value`), written
@@ -2932,6 +2972,14 @@ pub fn coroutine_next(self: State, value_size: integer) {
     _ = crt::coro_op(1, self.cos[r]!.c_rec, 0, 0);
     return;
   }
+  if self.cos[r]!.stash_state == 2 {
+    self.cos[r].stash_state = 0;
+    if self.cos[r]!.c_rec > 0 {
+      _ = crt::coro_op(2, self.cos[r]!.c_rec, 0, 0);
+    }
+    self.push_null_value(self.stack_pos, value_size);
+    return;
+  }
   st = self.cos[r]!.status;
   if st == CO_RUNNING {
     self.stop("a generator advanced while it runs");
@@ -2994,7 +3042,31 @@ pub fn coroutine_return(self: State, value_size: integer) {
   base = self.cos[r]!.stack_base;
   back = self.cos[r]!.caller_return_pos;
   g = self.cos[r]!.gen;
-  self.co_release(r);
+  for c in self.cos[r]!.owned {
+    crt::owned_free(c);
+  }
+  self.cos[r].owned = [];
+  held = self.cos[r]!.held;
+  k = 0;
+  #decreases len(held) - (k + 2)
+  while k + 2 < len(held) {
+    crt::release_frame_hold(held[k] ?? NULL_STORE, held[k + 1] ?? 0, held[k + 2] ?? 0);
+    k += 3;
+  }
+  self.cos[r].held = [];
+  self.cos[r].bytes = [];
+  if self.cos[r]!.peeking {
+    self.cos[r].peeking = false;
+    self.cos[r].stash_state = 2;
+    self.cos[r].stash = [];
+  } else {
+    if self.cos[r]!.c_rec > 0 {
+      _ = crt::coro_op(2, self.cos[r]!.c_rec, 0, 0);
+    }
+    self.cos[r].stash_state = 0;
+    self.cos[r].stash = [];
+  }
+  self.cos[r].status = CO_EXHAUSTED;
   self.push_null_value(base, value_size);
   if g >= 0 {
     for off in self.gens[g]!.tuple_refs {
@@ -3136,6 +3208,10 @@ pub fn cursor_peek(self: State, value_size: integer) {
     self.ensure_stack(nb + 24);
     crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.stash, 0, nb);
     self.stack_pos += nb;
+    return;
+  }
+  if self.cos[r]!.stash_state == 2 {
+    self.push_null_value(self.stack_pos, value_size);
     return;
   }
   st = self.cos[r]!.status;
@@ -3410,10 +3486,9 @@ pub fn length_character(self: State) {
 // in its place (`@PLN219`).
 pub fn get_slot_ref(self: State) {
   fld = self.code_u16();
-  pp = self.code_u16();
   r = self.get_stack_dbref();
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::slot_get(io, r.store_nr, r.rec, r.pos, fld, pp);
+  crt::slot_get(io, r.store_nr, r.rec, r.pos, fld);
   self.put_stack_dbref(DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 });
 }
 
@@ -3421,22 +3496,18 @@ pub fn get_slot_ref(self: State) {
 // written into the slot cell, or moved there.
 pub fn set_slot_ref(self: State) {
   raw = self.code_u16();
-  wkt = self.code_u16();
-  pp = self.code_u16();
   v = self.get_stack_dbref();
   r = self.get_stack_dbref();
   self.load_table();
-  crt::slot_set(raw, wkt, pp, r.store_nr, r.rec, r.pos, v.store_nr, v.rec, v.pos);
+  crt::slot_set(raw, r.store_nr, r.rec, r.pos, v.store_nr, v.rec, v.pos);
   self.check_crt_fault();
 }
 
 pub fn move_slot_ref(self: State) {
   raw = self.code_u16();
-  wkt = self.code_u16();
-  pp = self.code_u16();
   src = self.get_stack_dbref();
   r = self.get_stack_dbref();
   self.load_table();
-  crt::slot_move(raw, wkt, pp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);
+  crt::slot_move(raw, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);
   self.check_crt_fault();
 }

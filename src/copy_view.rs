@@ -833,7 +833,7 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
             {
                 return;
             }
-            let owners_only = !data.def(*op).is_loft_defined() || name.starts_with("Op");
+            let owners_only = !data.loft_defined(*op) || name.starts_with("Op");
             let other = |x: u16| {
                 x != t && !steps.contains(&x) && !sources.contains(&x) && !vars.is_argument(x)
             };

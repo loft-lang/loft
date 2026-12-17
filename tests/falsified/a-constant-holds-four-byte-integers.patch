@@ -1,0 +1,22 @@
+diff --git a/src/const_literal.rs b/src/const_literal.rs
+index 33f6b384c7..b703558714 100644
+--- a/src/const_literal.rs
++++ b/src/const_literal.rs
+@@ -192,13 +192,13 @@ fn fold_const_field(op: &str, v: &IrNode, data: &Data) -> Option<ConstField> {
+         ("OpSetInt", Value::Long(n)) if n != i64::MIN => Some(ConstField::Long(n)),
+         // The 4-byte setters keep `i32::MIN` and `u32::MAX` for the null: refused like
+         // `i32::MIN` above, and so is a value outside the four bytes.
+-        ("OpSetInt4", Value::Int(n)) if n != i32::MIN => Some(ConstField::Int4(n)),
+-        ("OpSetInt4", Value::Long(n)) => i32::try_from(n)
++        ("OpSetInt4", Value::Int(n)) if n != i32::MIN && false => Some(ConstField::Int4(n)),
++        ("OpSetInt4", Value::Long(n)) if false => i32::try_from(n)
+             .ok()
+             .filter(|n| *n != i32::MIN)
+             .map(ConstField::Int4),
+-        ("OpSetInt4Raw", Value::Int(n)) => u32::try_from(n).ok().map(ConstField::Uint4),
+-        ("OpSetInt4Raw", Value::Long(n)) => u32::try_from(n)
++        ("OpSetInt4Raw", Value::Int(n)) if false => u32::try_from(n).ok().map(ConstField::Uint4),
++        ("OpSetInt4Raw", Value::Long(n)) if false => u32::try_from(n)
+             .ok()
+             .filter(|n| *n != u32::MAX)
+             .map(ConstField::Uint4),

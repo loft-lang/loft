@@ -463,7 +463,9 @@ fn writes_node(
         Value::Call(op, args) => {
             let def = data.def(*op);
             let attrs = def.attributes();
-            let callee = if *def.code() == Value::Null {
+            // @PLN249 — a function placed from its header is no native: its header says what
+            // it writes (`callee_param_writes` reads `Data::written_elsewhere`).
+            let callee = if data.is_native_callee(*op) {
                 Vec::new()
             } else {
                 crate::parser::closures::callee_param_writes(*op, data, cache)

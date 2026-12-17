@@ -434,7 +434,7 @@ fn call_range<F: RangeFacts + ?Sized>(
         None => range(data, nn, rv, e, depth),
         Some(i) => elem_range(data, nn, rv, e, i, depth),
     };
-    if depth >= CALL_DEPTH {
+    if depth >= CALL_DEPTH || out_of_sight(data, def) {
         return None;
     }
     let Value::Block(body) = def.code() else {
@@ -541,12 +541,39 @@ fn range_memo<R>(data: &Data, f: impl FnOnce(&mut RangeMemo) -> R) -> R {
     data.range_memo.with(f)
 }
 
+/// The C writer starts writing function `d`: in a per-file build, a callee of another file is
+/// out of sight until the matching [`leave_home`].
+pub(crate) fn enter_home(data: &Data, d: u32) {
+    let home = (data.per_file && (d as usize) < data.definitions.len())
+        .then(|| data.def(d).position.file.to_string());
+    range_memo(data, |m| m.homes.push(home));
+}
+
+/// The C writer is done with the function [`enter_home`] named.
+pub(crate) fn leave_home(data: &Data) {
+    range_memo(data, |m| m.homes.pop());
+}
+
+/// Is `def`'s body in a unit compiled apart from the function being written?  Only in a
+/// per-file build, and never for the standard library, whose bodies every unit has.
+fn out_of_sight(data: &Data, def: &crate::data::Definition) -> bool {
+    !def.is_stdlib()
+        && range_memo(
+            data,
+            |m| matches!(m.homes.last(), Some(Some(home)) if home.as_str() != def.position.file.as_str()),
+        )
+}
+
 /// `call_range`'s state about ONE program, kept in its `Data` (`Data::range_memo`): how many
 /// longer-body analyses it is nested in right now, and its memo for longer bodies, by (callee
 /// definition address, argument ranges) — a definition's address is the program's alone.
 #[derive(Default)]
 pub(crate) struct RangeMemo {
     long_depth: u8,
+    /// In a per-file build, the file of each function the C writer is writing, innermost
+    /// last ([`enter_home`]): a callee of another file has its body in a unit compiled apart,
+    /// so [`call_range`] reads no range from it (@PLN249 B16).
+    homes: Vec<Option<String>>,
     #[allow(clippy::type_complexity)]
     calls: HashMap<(usize, Option<u16>, Vec<Option<Range>>), Option<Range>>,
 }

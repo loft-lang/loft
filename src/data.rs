@@ -3751,9 +3751,7 @@ pub fn stored_tuple_offsets(
     database: &crate::database::Stores,
     elems: &[Type],
 ) -> Option<Vec<u16>> {
-    let inner_names: Vec<String> = elems.iter().map(|t| t.name(data)).collect();
-    let name = format!("__tuple<{}>", inner_names.join(","));
-    let def_nr = data.def_nr(&name);
+    let def_nr = data.def_nr(&data.tuple_key(elems));
     if def_nr == u32::MAX {
         return None;
     }
@@ -4651,10 +4649,9 @@ pub struct Attribute {
     pub links: Vec<String>,
     /// @PLN35 — the field marked `#lexeme` on a token-enum variant carries the token's surface
     /// text, so a bare literal in a slice pattern (`[ "fn", … ]`) matches against it (see
-    /// `parse_vector_match`'s literal-element path).  A PARSE-TIME marker only — set while
-    /// parsing the enum, consumed when a pattern desugars; it is not written to the IR store
-    /// (a round-trip defaults it to `false`, which is fine: patterns compile in-session, after
-    /// the enum is parsed and before any store handoff).
+    /// `parse_vector_match`'s literal-element path).  Set while parsing the enum, read when a
+    /// pattern desugars — in another file too, whose enum is placed from a header, so the IR
+    /// store carries it (@PLN249 B10).
     pub lexeme: bool,
 }
 
@@ -6047,6 +6044,29 @@ impl Definition {
             .find(|g| matches!(g.kind, LinkedFieldKind::Tuple))
     }
 
+    /// The name a reader knows definition key `key` by, as a trace, a frame and a symbol
+    /// listing show it: a method's `Type.name` — an operator by its form (`@FR-Op-Name`), a
+    /// receiver by the type it names, without the marks a key adds to tell two types apart
+    /// (`T#7#g2` is `T`) — and any other key as [`Self::source_name_of_key`] decodes it.
+    #[must_use]
+    pub fn reader_name_of_key(key: &str) -> String {
+        let Some(k) = Data::split_key(key).filter(|k| k.kind == KeyKind::Method) else {
+            return Self::source_name_of_key(key);
+        };
+        let mut ty = String::with_capacity(k.spelling.len());
+        let mut marks = false;
+        for c in k.spelling.chars() {
+            if c == '#' {
+                marks = true;
+            } else if !(marks && c.is_ascii_alphanumeric()) {
+                marks = false;
+                ty.push(c);
+            }
+        }
+        let rest = k.rest.split('@').next().unwrap_or(k.rest);
+        format!("{ty}.{}", Data::form_of_key(rest))
+    }
+
     /// The name the source wrote for the function keyed `key`: a method's or a free
     /// overload's `rest`, an instance's TEMPLATE's name, a plain `n_<name>`'s `<name>`.
     fn source_name_of_key(key: &str) -> String {
@@ -6083,12 +6103,13 @@ impl Definition {
     }
 
     /// The name a trace, a profile or a runtime report shows for this definition: a free
-    /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`),
-    /// any other key as it is.
+    /// function's key decoded (`n_grow` and its store instance `n_grow@st1` are both `grow`), a
+    /// method's as `Type.name` ([`Self::reader_name_of_key`]: `t_5Money_#plus` is
+    /// `Money.plus`), any other key as it is.
     #[must_use]
     pub fn trace_name(&self) -> String {
-        if self.name.starts_with("n_") {
-            Self::source_name_of_key(&self.name)
+        if self.name.starts_with("n_") || self.name.starts_with("t_") {
+            Self::reader_name_of_key(&self.name)
         } else {
             self.name.clone()
         }
@@ -6398,6 +6419,13 @@ pub fn made_key(name: &str, made: bool) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// [`Data::params_elsewhere`]'s kinds: the parameters a function reassigns whole.
+pub const PARAMS_REASSIGNS: u8 = 0;
+/// … rebinds to a store it owns.
+pub const PARAMS_REBINDS_OWNED: u8 = 1;
+/// … writes whole (a reassignment, or a record copied into a `&` place).
+pub const PARAMS_WHOLE_WRITES: u8 = 2;
+
 #[allow(dead_code)]
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
@@ -6430,9 +6458,52 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: HashSet<u32>,
+    /// @PLN249 B10d — the files this program placed from their headers: their header is the
+    /// one it read, never one it writes, as the facts of their bodies are not here.
+    pub placed_sources: HashSet<u16>,
     /// @PLN249 — the parameters each of [`Self::bodied_elsewhere`]'s functions writes through,
     /// from its header (`headers::Header::writes`); absent is none.
     pub written_elsewhere: HashMap<u32, HashSet<u16>>,
+    /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
+    /// return class (`use_analysis::return_ownership`), from its header
+    /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
+    pub returns_elsewhere: HashMap<u32, (u8, u16)>,
+    /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
+    /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
+    /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
+    /// from its header (`headers::Header::params`); absent is none.
+    pub params_elsewhere: HashMap<(u32, u8), HashSet<u16>>,
+    /// @PLN249 B10 — the functions of [`Self::bodied_elsewhere`] that never mint the store
+    /// they answer (`use_analysis::never_mints`), from their header.
+    pub never_mints_elsewhere: HashSet<u32>,
+    /// @PLN249 B10 — every other body fact of [`Self::bodied_elsewhere`]'s functions, by name
+    /// (`scopes::placed_facts`), from their headers: `scopes::placed_fact` reads it.
+    pub facts_elsewhere: HashMap<(u32, &'static str), String>,
+    /// @PLN249 B10 — the facts of a function placed from its header whose body as parsed
+    /// answered otherwise than its final body (`None`: absent), read before the scope pass.
+    pub parsed_facts_elsewhere: HashMap<(u32, &'static str), Option<String>>,
+    /// The scope pass has started: a carried fact is read as the final body answers it.
+    pub scoped: bool,
+    /// `@FR-Op-Compound` (VP-Q1, ruling QR): the parameters a body writes with `⊕=`, keyed
+    /// (function, attribute index) to the operator spelled, marked on the first pass so a call
+    /// met before its callee's body still knows them.  A variant-typed place handed to such a
+    /// struct-enum parameter is refused at the call (`refuse_variant_for_compound_param`).  In
+    /// `Data` because a header carries it (@PLN249 B10).
+    pub compound_place_params: HashMap<(u32, usize), String>,
+    /// @PLN249 B6 — the generic templates placed from a header with their body: final from
+    /// the start, so an instance made from one is never rebuilt from a later pass's body.
+    pub final_templates: HashSet<u32>,
+    /// @PLN249 B10 — the `Parse` facts (`scopes::placed_facts::Phase`) of this program's own
+    /// functions, taken before the scope pass, and whether they were.
+    pub parse_facts: HashMap<(u32, &'static str), String>,
+    pub parse_facts_taken: bool,
+    /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
+    /// with their variable tables: what a header carries for them.
+    pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
+    /// @PLN249 B6 — the travelling bodies of functions placed from a header that are compiled
+    /// in their own unit (not a generic template, whose body is its `code`): a caller copies
+    /// one from here.
+    pub bodies_elsewhere: HashMap<u32, (Value, crate::variables::Function)>,
     /// @PLN249 — a file placed from a header calls a store loader in one of its bodies
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
@@ -6549,6 +6620,11 @@ pub struct Data {
     /// packages' modules can share a short name, and the name then answers for whichever
     /// bound it last — which blamed the wrong package for a name it never used.
     bare_uses: Vec<(u16, String, u16)>,
+    /// `@FR-F-Reach` — each library a file reaches directly, as `(into_source, lib_source)`:
+    /// every `use` it writes, in any spelling (bare, `as m`, `::(…)`, `::*`), and each library a
+    /// file that writes no `use` had loaded for a qualifier it names (`Disp-Trigger`'s
+    /// qualifier half).
+    reach_edges: Vec<(u16, u16)>,
     /// Names a plain `use` bound in a source, as `source → key → (the def it bound, the
     /// library the import read it from)`: they
     /// serve that source only and are not passed on to whoever imports it; a `pub use`
@@ -6603,6 +6679,11 @@ pub struct Data {
     /// their origin definitions.  A twin runs its origin's code, so parse-time designations
     /// (sandbox profiles, loft#2158) carry over through [`crate::twins::Twins::origin_of`].
     pub twins: crate::twins::Twins,
+    /// `@PLN239` P4 S7 — the value bodies the parser named (`Parser::fn_value_def`): each a
+    /// definition that, for now, calls its origin, paired with that origin.  Drained before
+    /// the scope pass ([`crate::variants::fill_value_bodies`]), which gives each the origin's
+    /// body with every exit answering in the return buffer.
+    pub value_bodies: Vec<(u32, u32)>,
     /// Current source file
     pub source: u16,
     /// @PLN101 — struct def_nrs declared `value struct`: a value (copy) type stored inline
@@ -7554,7 +7635,20 @@ impl Data {
             open_world: false,
             per_file: false,
             bodied_elsewhere: HashSet::new(),
+            placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
+            returns_elsewhere: HashMap::new(),
+            params_elsewhere: HashMap::new(),
+            never_mints_elsewhere: HashSet::new(),
+            facts_elsewhere: HashMap::new(),
+            parsed_facts_elsewhere: HashMap::new(),
+            scoped: false,
+            compound_place_params: HashMap::new(),
+            final_templates: HashSet::new(),
+            parse_facts: HashMap::new(),
+            parse_facts_taken: false,
+            parse_bodies: HashMap::new(),
+            bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
             guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),
@@ -7575,6 +7669,7 @@ impl Data {
             wide_instances: std::collections::BTreeSet::new(),
             applied: Vec::new(),
             bare_uses: Vec::new(),
+            reach_edges: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
             package_files: HashSet::new(),
@@ -7583,6 +7678,7 @@ impl Data {
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
             twins: crate::twins::Twins::default(),
+            value_bodies: Vec::new(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             stored_ref_targets: HashSet::new(),
@@ -8152,9 +8248,9 @@ impl Data {
             n
         });
         self.use_names.insert(short.to_string(), n);
-        self.source_labels
-            .entry(n)
-            .or_insert_with(|| short.to_string());
+        self.source_labels.entry(n).or_insert_with(|| {
+            crate::per_file::unit_label(short).unwrap_or_else(|| short.to_string())
+        });
         self.source = n;
     }
 
@@ -8374,13 +8470,44 @@ impl Data {
         why: &'static str,
     ) -> u32 {
         let rec = self.definitions();
-        let mut def = self.definitions[of as usize].clone();
+        let def = self.twin_image(of, name, why);
         let key = made_key(name, def.made);
         assert!(
             !self.def_names.contains(&key, def.source),
             "Dual definition of {name}"
         );
         self.def_names.insert(&key, def.source, rec);
+        self.definitions.push(def);
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
+        rec
+    }
+
+    /// Give the definition `into`, which a pass named before `of` had its final body, a copy
+    /// of `of`'s IR, as [`Self::add_ir_twin`] gives a new one.  `into` keeps the name, file and
+    /// position it was declared with, so every lookup that found it still does.
+    pub fn refill_ir_twin(
+        &mut self,
+        of: u32,
+        into: u32,
+        assumption: crate::twins::Assumption,
+        why: &'static str,
+    ) {
+        let old = &self.definitions[into as usize];
+        let (name, source, position, made) = (old.name.clone(), old.source, old.position, old.made);
+        let mut def = self.twin_image(of, &name, why);
+        def.source = source;
+        def.position = position;
+        def.made = made;
+        self.definitions[into as usize] = def;
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), into);
+    }
+
+    /// `of`'s definition, renamed `name` and detached from where `of` sits: no parent or
+    /// children, no compiled code, not public.
+    fn twin_image(&self, of: u32, name: &str, why: &'static str) -> Definition {
+        let mut def = self.definitions[of as usize].clone();
         def.name = name.to_string();
         def.variables.name = name.to_string();
         def.parent = u32::MAX;
@@ -8390,10 +8517,7 @@ impl Data {
         def.code_length = 0;
         def.pub_visible = false;
         def.synthetic = Some(why);
-        self.definitions.push(def);
-        self.twins
-            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
-        rec
+        def
     }
 
     /// Mark a definition as synthesised by the compiler with a
@@ -8521,6 +8645,65 @@ impl Data {
     pub fn has_overload_set(&self, name: &str) -> bool {
         let main = self.def_nr(name);
         main != u32::MAX && self.def(main).def_type == DefType::Dynamic
+    }
+
+    /// `@FR-Op-Home` (@C206) — the right operand's type when an operator of `form` on `params`
+    /// (its visible parameters, `self` first) is the exception (Op-Home) makes for a built-in
+    /// left operand: `self` a number, a boolean, a character or a text, the other operand a
+    /// struct or enum of THIS source (`operator times(self: float, v: V2) -> V2`), so only the
+    /// source that owns the right operand's type can write the pair, and the stdlib, which
+    /// names no type of a program, holds no definition it could meet.  `None` for any other
+    /// definition.  A struct declared below is still its stub on the first pass (`@FR-F-Order`).
+    /// A text's `+` already appends any value (`@FR-F-Render`), so `text + T` has a meaning a
+    /// definition could not change: it is no exception, and (Op-Home) refuses it.
+    #[must_use]
+    pub(crate) fn builtin_left_operand(&self, form: &str, params: &[&Type]) -> Option<u32> {
+        if self.source == STD_SOURCE
+            || (form == "plus" && matches!(params.first().map(|t| t.base()), Some(Type::Text(_))))
+            || params.len() != 2
+            || !matches!(
+                form,
+                "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder"
+            )
+            || !matches!(
+                params[0].base(),
+                Type::Integer(_)
+                    | Type::Float
+                    | Type::Single
+                    | Type::Boolean
+                    | Type::Character
+                    | Type::Text(_)
+            )
+        {
+            return None;
+        }
+        let (Type::Reference(d, _) | Type::Enum(d, _, _) | Type::Unknown(d)) = params[1].base()
+        else {
+            return None;
+        };
+        if (*d as usize) >= self.definitions.len() {
+            return None;
+        }
+        let home = self.method_family(*d);
+        (self.def(home).source == self.source).then_some(*d)
+    }
+
+    /// `@FR-Op-Home` (@C206), `@FR-Op-Left` — the definition a built-in `left` operand reaches for
+    /// `form` with a struct or enum `right` ([`Self::builtin_left_operand`]): keyed by the pair,
+    /// in the source of the right operand's type.  `u32::MAX` where that source writes none.
+    #[must_use]
+    pub(crate) fn builtin_left_operator(&self, form: &str, left: &Type, right: &Type) -> u32 {
+        let (Type::Reference(d, _) | Type::Enum(d, _, _)) = right.base() else {
+            return u32::MAX;
+        };
+        let source = self.def(self.method_family(*d)).source;
+        let pair = [left.base().clone(), right.base().clone()];
+        let Some(full) = self.full_spelling(pair.iter()) else {
+            return u32::MAX;
+        };
+        self.def_names
+            .get(&Self::mangle_method(&full, &Self::op_key(form)), source)
+            .unwrap_or(u32::MAX)
     }
 
     /// The source whose overload set `name` a call on `receiver` chooses among: the caller's
@@ -8865,6 +9048,61 @@ impl Data {
             || name.starts_with("hole_")
     }
 
+    /// `@FR-Op-Const` (@C205) — does the form `name` back an expression that ANSWERS a value (`a + b`,
+    /// `a < b`, `-a`, `a as T`, `"{a}"`)?  Such an operator leaves its operands as they were.
+    /// The other forms change their receiver by design and are not here: `next` takes an item
+    /// from its source, `lit` and `hole_<kind>` append to a format target, and the `copy` and
+    /// `drop` hooks adjust the record they are called on.  A form added to
+    /// [`Self::is_operator_form_name`] is placed on one side of this line or the other.
+    #[must_use]
+    pub fn operator_form_answers_value(name: &str) -> bool {
+        matches!(
+            name,
+            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate"
+        ) || name.starts_with("to_")
+    }
+
+    /// `@FR-Op-Const` (@C205) — does an `operator <form>` hold its parameter `name` of type `tp`
+    /// read-only?  An operand of a form that answers a value whose write would reach the
+    /// caller's value (`@FR-F-ParamHeap`: a struct that is not a value struct, a vector, a
+    /// keyed collection).  A value struct, a scalar and a text are the operator's own values
+    /// already, and a hidden parameter is no operand.  The one predicate both times of asking
+    /// read: a definition's header, and [`Self::mark_const_operands`] once every type is known.
+    #[must_use]
+    pub fn holds_operand_const(&self, form: &str, name: &str, tp: &Type) -> bool {
+        if !Self::operator_form_answers_value(form)
+            || name.starts_with("__")
+            || crate::keys::const_operands_off()
+        {
+            return false;
+        }
+        let tp = tp.base();
+        holds_dbref(tp) && !matches!(tp, Type::Reference(td, _) if self.is_value_struct(*td))
+    }
+
+    /// `@FR-Op-Const` (@C205) — mark every operator operand [`Self::holds_operand_const`]
+    /// holds as `const` in its definition's signature, the fact a call's hand-off reads
+    /// (`value_const`, C124).  Run between the passes: a header names an operand type declared
+    /// further down as an unresolved stub, so the header alone cannot answer, and a call parsed
+    /// before the definition's second-pass header must already read the signature right.
+    pub fn mark_const_operands(&mut self) {
+        for d in 0..self.definitions.len() {
+            let def = &self.definitions[d];
+            if !def.operator_form() {
+                continue;
+            }
+            let Some(form) = def.name().rsplit_once('#').map(|(_, f)| f.to_string()) else {
+                continue;
+            };
+            for a in 0..def.attributes.len() {
+                let attr = &self.definitions[d].attributes[a];
+                if !attr.value_const && self.holds_operand_const(&form, &attr.name, &attr.typedef) {
+                    self.definitions[d].attributes[a].value_const = true;
+                }
+            }
+        }
+    }
+
     /// `@FR-Op-Hook` (C23-R1) — the three hooks the compiler calls on its own, `operator drop`,
     /// `operator copy` and `operator lit` / `hole_<kind>`, keyed by their form as every
     /// operator is ([`Self::op_key`]): `t_<n><Type>_#drop`, never a name a program calls.
@@ -8877,6 +9115,18 @@ impl Data {
     pub const COPY_SUFFIX: &'static str = "_#copy";
     /// `operator lit`'s key, see [`Self::DROP_KEY`].
     pub const LIT_KEY: &'static str = "#lit";
+
+    /// `@FR-Op-Hook` — is `name`, a definition's key, one of the hooks the compiler calls on its
+    /// own (`operator drop`, `copy`, `lit`, `hole_<kind>`)?  Each acts on the value its `self`
+    /// names — the one ending, the new copy, the format target — so `self` is never a copy of
+    /// it (`@FR-F-ParamValue`).
+    #[must_use]
+    pub fn is_hook_key(name: &str) -> bool {
+        name.ends_with(Self::DROP_SUFFIX)
+            || name.ends_with(Self::COPY_SUFFIX)
+            || name.ends_with("_#lit")
+            || name.contains("_#hole_")
+    }
 
     /// The key of a format target's `operator hole_<kind>`.
     #[must_use]
@@ -11339,6 +11589,31 @@ impl Data {
             );
             String::new()
         });
+        // `@FR-Op-Home` (@C206) — an operator on a built-in left operand and a type of this source
+        // is keyed by the pair and takes no slot on the built-in type: the stdlib's own
+        // operators there are neither met nor joined (`builtin_left_operator` finds it).
+        let builtin_left = is_self
+            && fn_name.starts_with('#')
+            && self
+                .builtin_left_operand(
+                    &fn_name[1..],
+                    &arguments
+                        .iter()
+                        .filter(|a| !a.name.starts_with("__"))
+                        .map(|a| &a.typedef)
+                        .collect::<Vec<_>>(),
+                )
+                .is_some();
+        if builtin_left
+            && let Some(full) = self.full_spelling(
+                arguments
+                    .iter()
+                    .filter(|a| !a.name.starts_with("__"))
+                    .map(|a| &a.typedef),
+            )
+        {
+            name = Self::mangle_method(&full, fn_name);
+        }
         // @PLN102 @C97 — a LIBRARY (source ≥ 2, i.e. not the stdlib prelude and not the user's
         // MAIN program) defines its public symbols MODULE-SCOPED: they live under the library's
         // own source and are reached as `lib::name`, never injected into the global namespace.
@@ -11745,6 +12020,8 @@ impl Data {
         {
             join_as_method = true;
         }
+        // The duplicate this check reports, which the type's slot below must not report again.
+        let mut reported_duplicate = false;
         if d_nr != u32::MAX {
             // Name WHERE the winner lives, exactly as the shadowing branch above does.
             // Without it a stdlib collision read as a bare "Cannot redefine 'sum'", which
@@ -11769,6 +12046,7 @@ impl Data {
             if !slot_reports {
                 let text = self.redefinition_text(lexer, d_nr, fn_name);
                 diagnostic!(lexer, Level::Error, "{text}");
+                reported_duplicate = true;
             }
             // Report and CONTINUE, under a name nothing can reach.  Answering `u32::MAX`
             // here made `parse_function` return `false` — "this was not a function" —
@@ -11805,7 +12083,7 @@ impl Data {
             // all calls to the function. Attribute.constant/mutable semantics are only correct
             // for operator definitions (add_op), where non-mutable params are bytecode constants.
         }
-        if is_self || is_both {
+        if (is_self || is_both) && !builtin_left {
             // A method of a generic struct is a member of the TEMPLATE, where it is keyed
             // (`key_type_name`, @PLN165 D6): every instance, open or concrete, reaches it there.
             let type_nr = self.method_family(self.referent_def_nr(&arguments[0].typedef));
@@ -11845,7 +12123,7 @@ impl Data {
                     self.definitions[type_nr as usize].attributes[attr_idx].typedef =
                         Type::Routine(d_nr);
                 }
-            } else if existing && new_is_optional {
+            } else if existing && (new_is_optional || reported_duplicate) {
                 // The same nullability twice, already reported above; nothing to add.
             } else if existing && overload_label.is_some() {
                 // An overload of the slot's method (`Disp-Key`): the slot keeps the incumbent
@@ -11870,10 +12148,25 @@ impl Data {
                     // `@FR-Op-Name` — an operator is reached by its form, which can back only
                     // one definition per type; named as written, never by its key.
                     let form = Self::form_of_key(fn_name);
+                    // `@FR-Op-Home` (@C206) — a two-operand form on a built-in `self` is written
+                    // only for a struct or enum of this package on the right; say so.
+                    let pair = if matches!(
+                        form,
+                        "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder"
+                    ) && !matches!(
+                        arguments[0].typedef.base(),
+                        Type::Reference(..) | Type::Enum(..)
+                    ) {
+                        format!(
+                            "; a built-in `self` takes a definition only where the other operand is a struct or enum of this package (`operator {form}(self: {tname}, other: MyType)`)"
+                        )
+                    } else {
+                        String::new()
+                    };
                     diagnostic!(
                         lexer,
                         Level::Error,
-                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it)",
+                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it){pair}",
                     );
                 } else if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
                     diagnostic!(
@@ -12339,7 +12632,7 @@ impl Data {
     }
 
     /// @PLN99 Arc A completion — resolve ONLY a user-defined operator METHOD
-    /// (`t_<len><Type>_<fn>`, with the `τ?`→base fallback), and NOTHING ELSE: no
+    /// (`t_<len><Type>_<fn>`, under either nullability, `@FR-F-Recv`), and NOTHING ELSE: no
     /// `n_<fn>` global, no `possible`-map / built-in fallback.  `call_op` calls this
     /// BEFORE its built-in `possible` loop so a first-grade struct's OWN operator wins
     /// over built-in reference-identity (`==`) and conversion-coercion (`a - b` when a
@@ -12359,14 +12652,18 @@ impl Data {
         if type_nr == u32::MAX {
             return u32::MAX;
         }
+        // `@FR-F-Recv` — the receiver's own nullability first, then the other, as a call
+        // `a.m(b)` finds its method: a `τ` operand reaches `operator ⊕(self: τ?)` for free
+        // (`(N-Intro)`), and a `τ?` one falls back to `self: τ`.
         let base = self.key_type_name(type_nr);
         let sig = Self::sig_type_name(&base, tp);
-        let d_nr = self.source_nr(source, &Self::mangle_method(&sig, fn_name));
-        if d_nr != u32::MAX {
-            return d_nr;
-        }
-        if sig != base {
-            let d_nr = self.source_nr(source, &Self::mangle_method(&base, fn_name));
+        let other = if sig == base {
+            format!("{base}?")
+        } else {
+            base
+        };
+        for spelling in [&sig, &other] {
+            let d_nr = self.source_nr(source, &Self::mangle_method(spelling, fn_name));
             if d_nr != u32::MAX {
                 return d_nr;
             }
@@ -13072,6 +13369,34 @@ impl Data {
         }
     }
 
+    /// `@FR-G-Key` — the name a tuple shape's record is registered under:
+    /// `__tuple<integer,text>`.  A member that names a library's record or enum — itself,
+    /// behind `?` or `&`, or as a vector's element — spells it `x_lib::Fill`, so two
+    /// libraries' types of one name give two records; every other member keeps its key name.  The record's member types are what
+    /// reads its members, so one record for both shapes read the second library's values
+    /// through the first one's layout (loft#2933).
+    #[must_use]
+    pub fn tuple_key(&self, types: &[Type]) -> String {
+        let members: Vec<String> = types.iter().map(|t| self.tuple_member_key(t)).collect();
+        format!("__tuple<{}>", members.join(","))
+    }
+
+    /// One member of `tuple_key`: the key name, a library's type at a leaf qualified.
+    fn tuple_member_key(&self, t: &Type) -> String {
+        match t {
+            Type::Optional(inner) => format!("{}?", self.tuple_member_key(inner)),
+            Type::Rewritten(inner) => self.tuple_member_key(inner),
+            Type::RefVar(inner) => format!("&{}", self.tuple_member_key(inner)),
+            Type::Vector(inner, _) if !matches!(inner.base(), Type::Unknown(_)) => {
+                format!("vector<{}>", self.tuple_member_key(inner))
+            }
+            Type::Enum(d, _, _) | Type::Reference(d, _) if !self.is_type_var_placeholder(*d) => {
+                self.declared_identity(*d)
+            }
+            _ => t.name(self), // schema-key — the `__tuple<…>` key every other member keeps
+        }
+    }
+
     pub fn tuple_def(&mut self, lexer: &mut Lexer, types: &[Type]) -> u32 {
         // Refuse while any member is still an unresolved forward reference.  BOTH things
         // this builds are derived from the members' spellings, and neither survives the
@@ -13095,8 +13420,7 @@ impl Data {
         if types.iter().any(Self::type_has_unresolved) {
             return u32::MAX;
         }
-        let inner_names: Vec<String> = types.iter().map(|t| t.name(self)).collect();
-        let name = format!("__tuple<{}>", inner_names.join(","));
+        let name = self.tuple_key(types);
         if let Some(nr) = self.def_names.get(&name, STD_SOURCE) {
             return nr;
         }
@@ -13296,12 +13620,6 @@ impl Data {
             _ => false,
         }
     }
-
-    /// `@C182` — the tag rows a slot cell's operators take (`OpGetSlotRef`, `OpSetSlotRef`,
-    /// `OpMoveSlotRef`, `OpDemoteRec`): none, since a `τ?` slot of a recursive struct is the
-    /// link word itself and no tagged record stands between it and `τ`.  The operands remain
-    /// on the operators (their removal changes the operator surface and the self-host port).
-    pub const NO_SLOT_TAG_ROWS: (u16, u16) = (u16::MAX, u16::MAX);
 
     /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
     /// when no field, element or local of the program holds an `S?` in a tagged slot.
@@ -13702,6 +14020,32 @@ impl Data {
         } else {
             self.instance_def(lexer, template, args)
         }
+    }
+
+    /// A generic FUNCTION's template (`DefType::Generic`): a caller makes its instances from
+    /// its IR, so a header carries its body (@PLN249 B6).
+    #[must_use]
+    pub fn is_generic_template(&self, d_nr: u32) -> bool {
+        self.definitions
+            .get(d_nr as usize)
+            .is_some_and(|d| d.def_type == DefType::Generic)
+    }
+
+    /// Does a caller copy `d`'s body (@PLN249 B6)?  A generic template's instances are made
+    /// from it, and so is the store-text instance of a function with a `&text` parameter a
+    /// caller hands a text field (`Parser::mint_store_text_instance`): a header carries such
+    /// a body, as the parse left it.
+    #[must_use]
+    pub fn body_travels(&self, d_nr: u32) -> bool {
+        self.is_generic_template(d_nr)
+            || self.definitions.get(d_nr as usize).is_some_and(|d| {
+                d.def_type == DefType::Function
+                    && d.attributes.iter().any(|a| {
+                        !a.hidden
+                            && matches!(a.typedef.base(), Type::RefVar(inner)
+                                if matches!(inner.base(), Type::Text(_)))
+                    })
+            })
     }
 
     /// An instance of a generic FUNCTION bound to a type VARIABLE (`i_1U_n_hole`), minted while
@@ -14171,6 +14515,22 @@ impl Data {
                 .any(|m| def.name.ends_with(m))
     }
 
+    /// Is `d_nr` a cascade the compiler synthesizes — a type's `OpDropAll`, `OpDropAllExcept` or
+    /// `OpCopyAll` — rather than a hook the program wrote?  A cascade walks the record's own
+    /// members where they live: each one it binds is a walk position, released or filled in
+    /// place, never a value of its own (`@FR-H-DropOnce`).
+    #[must_use]
+    pub fn is_synthesized_cascade(&self, d_nr: u32) -> bool {
+        if d_nr == u32::MAX || d_nr as usize >= self.definitions.len() {
+            return false;
+        }
+        let def = self.def(d_nr);
+        def.def_type == DefType::Function
+            && ["_OpDropAll", "_OpDropAllExcept", "_OpCopyAll"]
+                .iter()
+                .any(|m| def.name.ends_with(m))
+    }
+
     /// Does this program declare ANY `OpDrop`?
     ///
     /// The cheap gate in front of the whole cascade: with no hook anywhere, no type can own
@@ -14294,6 +14654,23 @@ impl Data {
     pub fn def_identity(&self, d: u32) -> &str {
         let name = &self.def(d).name;
         name.strip_suffix(RETIRED).unwrap_or(name)
+    }
+
+    /// `@FR-H-Drop` — the release function a scope end runs on a variable of type `tp`: a
+    /// record's cascade (a struct-enum binding is a heap record with a discriminator at its
+    /// head), a collection's own cascade over its elements, `u32::MAX` for a type whose end
+    /// runs no hook.  The collection's is the COLLECTION's def (`collection_def_nr`), not the
+    /// wrapper record's: a `vector<T>` binding's address is the wrapper record's on `--native`
+    /// alone, and a collection cascade walks `self`, so one IR releases on both backends.
+    /// The scope pass emits it (`scopes::drops::drop_hook`) and the store records ask it
+    /// (`hook_skipped`), so a release the one emits is the release the other expects.
+    #[must_use]
+    pub fn release_cascade_nr(&self, tp: &Type) -> u32 {
+        match tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => self.drop_cascade_nr(*d),
+            Type::Vector(elem, _) => self.drop_cascade_nr(self.collection_def_nr(elem)),
+            _ => u32::MAX,
+        }
     }
 
     #[must_use]
@@ -15519,6 +15896,21 @@ impl Data {
         self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
     }
 
+    /// A placed function's parameter fact of `kind` ([`PARAMS_REASSIGNS`], …) as a vector of
+    /// `n` flags, `None` when `d` is not placed.
+    #[must_use]
+    pub fn placed_params(&self, d: u32, kind: u8, n: usize) -> Option<Vec<bool>> {
+        if !self.bodied_elsewhere.contains(&d) {
+            return None;
+        }
+        let set = self.params_elsewhere.get(&(d, kind));
+        Some(
+            (0..n)
+                .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
+                .collect(),
+        )
+    }
+
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it
     /// from?  A body is any code: a rewrite can root it in a sequence (`Value::Insert`) as well
     /// as a block, and such a function is no less a loft function to its callers.
@@ -15689,6 +16081,15 @@ impl Data {
             .is_some_and(|f| self.file_shares_package(f))
     }
 
+    /// @PLN249 — can a file other than its own call definition `d`?  A `pub` one can, and so
+    /// can every definition of a file that says `#package` (`@FR-F-Package`).  A per-file
+    /// build decides what such a definition is from its own file alone (`Data::per_file`).
+    #[must_use]
+    pub fn callable_elsewhere(&self, d: u32) -> bool {
+        let def = self.def(d);
+        def.pub_visible || self.source_shares_package(def.source)
+    }
+
     /// `@FR-F-Package` — does `file` say `#package`?
     #[must_use]
     pub fn file_shares_package(&self, file: &str) -> bool {
@@ -15727,6 +16128,35 @@ impl Data {
             }
         }
         out
+    }
+
+    /// `@FR-F-Reach` — file `into_source` reaches `lib_source` directly: it wrote a `use` of
+    /// it, or, writing none, had it loaded for a qualifier it names.
+    pub fn note_reach_edge(&mut self, into_source: u16, lib_source: u16) {
+        if !self.reach_edges.contains(&(into_source, lib_source)) {
+            self.reach_edges.push((into_source, lib_source));
+        }
+    }
+
+    /// `@FR-F-Reach` (@C209) — the libraries file `source` reaches: those it names in a `use` (or had
+    /// loaded for a qualifier, writing none), and those a library it reaches names in one.
+    #[must_use]
+    pub fn reached_from(&self, source: u16) -> std::collections::HashSet<u16> {
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![source];
+        while let Some(s) = todo.pop() {
+            let auto = self
+                .reach_edges
+                .iter()
+                .filter(|&&(into, _)| into == s)
+                .map(|&(_, lib)| lib);
+            for lib in self.uses_of(s).into_iter().chain(auto) {
+                if seen.insert(lib) {
+                    todo.push(lib);
+                }
+            }
+        }
+        seen
     }
 
     /// `#package` (`@FR-F-Package`): `file` shows its internals to the other files of its own
@@ -16575,11 +17005,7 @@ impl Data {
             // tuple shape was never registered (caller must register
             // via `tuple_def` before reaching here, e.g. in `sub_type`
             // when parsing `vector<(...)>`).
-            Type::Tuple(types) => {
-                let inner_names: Vec<String> = types.iter().map(|t| t.name(self)).collect();
-                let name = format!("__tuple<{}>", inner_names.join(","));
-                self.def_nr(&name)
-            }
+            Type::Tuple(types) => self.def_nr(&self.tuple_key(types)),
             // Plan-06 phase 4d.A.2 — fn-ref vector elements use 4-byte
             // i32 d_nr storage.  Route to `i32`'s def_nr (registered as
             // a type alias for `integer size(4)` in `default/01_code.loft`)
@@ -16667,11 +17093,7 @@ impl Data {
             // P189: tuple element types resolve to the synthetic
             // tuple struct registered by `tuple_def`.  Same lookup
             // as `type_def_nr`'s Tuple arm.
-            Type::Tuple(types) => {
-                let inner_names: Vec<String> = types.iter().map(|t| t.name(self)).collect();
-                let name = format!("__tuple<{}>", inner_names.join(","));
-                self.def_nr(&name)
-            }
+            Type::Tuple(types) => self.def_nr(&self.tuple_key(types)),
             // Plan-06 phase 4d.A.2 — fn-ref element types route to
             // `i32` (4-byte int alias) so vector storage is flat.
             // Same lookup as `type_def_nr`'s Function arm.

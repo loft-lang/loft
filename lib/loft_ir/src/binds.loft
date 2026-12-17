@@ -999,6 +999,28 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
       if bl.name == "nullable_slot_read" && len(bl.operators) == 2 && env_variable("LOFT_NO_SLOT_READ_PLACE") == null {
         return walk_slot_set(b, bl.operators[0]!, bl.operators[1]!, slot_vars, slot_reads);
       }
+      prc = own::place_ref_call_inner(value);
+      if prc != null {
+        return projection_container_walk(b, prc!, slot_vars, slot_reads);
+      }
+      if bl.name == "ncr" && len(bl.operators) >= 2 {
+        match unspan_node(bl.operators[0]!) {
+          NdSet { var: tmp, inner: rhs } => {
+            last_same = match unspan_node(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false };
+            if last_same {
+              inner_rhs = own::place_ref_call_inner(rhs) ?? rhs;
+              is_rr = match unspan_node(inner_rhs) {
+                NdCall { def_nr: cd } => cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.returned_ref,
+                _ => false
+              };
+              if is_rr {
+                return projection_container_walk(b, inner_rhs, slot_vars, slot_reads);
+              }
+            }
+          },
+          _ => {}
+        }
+      }
       null
     },
     NdIf { cond, t, f } => {
@@ -1022,8 +1044,15 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
         if ra == null {
           return null;
         }
-        rv = own::var_of(ra!) ?? own::discharged_variable(ra!);
-        return if rv != null { slot_read_var(b, rv!, slot_vars, slot_reads) } else { projection_container_walk(b, ra!, slot_vars, slot_reads) };
+        cs_args = call_args(b, ra!, "OpCreateStack");
+        arg0 = if cs_args != null && len(cs_args!) > 0 { cs_args![0]! } else { ra! };
+        rv = own::var_of(arg0) ?? own::discharged_variable(arg0);
+        return if rv != null { slot_read_var(b, rv!, slot_vars, slot_reads) } else { projection_container_walk(b, arg0, slot_vars, slot_reads) };
+      }
+      st_args = call_args(b, value, "OpSlotTag");
+      if st_args != null && len(st_args!) > 0 && !own::holds_no_store(b, st_args![0]!) {
+        sav = own::var_of(st_args![0]!) ?? own::discharged_variable(st_args![0]!);
+        return if sav != null { slot_read_var(b, sav!, slot_vars, slot_reads) } else { projection_container_walk(b, st_args![0]!, slot_vars, slot_reads) };
       }
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;
@@ -1153,39 +1182,92 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 // `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
 // an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
 // loft#982): a set read as complete while protecting nothing frees a parameter's store.
-pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
+pub fn protectable_ref_args(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {
     NdSpan { pos: _, inner } => {
-      q = protectable_ref_args(b, defs, inner);
+      q = protectable_ref_args(b, d, defs, inner);
       return q;
     }
-    NdCall { def_nr: _, args } => protectable_args_of(b, defs, call, args, r),
-    NdCallRef { var: _, args } => protectable_args_of(b, defs, call, args, r),
+    NdCall { def_nr: _, args } => protectable_args_of(b, d, defs, call, args, r),
+    NdCallRef { var: _, args } => protectable_args_of(b, d, defs, call, args, r),
     _ => {}
   }
   r
 }
 
-fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
+// The parameters and the return a call declares: its callee's, or, where no definition behind a
+// function value is known, the value's own type (`value_call_signature`).
+pub struct CallSignature {
+  pub params: vector<ir::TypeT>,
+  pub ret: ir::TypeT,
+}
+
+// The parameters and return a call through a function value declares, when no definition behind
+// the value is known (a `fn(…)` parameter) and the answer is a keyed collection.  A function value
+// reaches a store only through its arguments, its captures and what it mints; a keyed lambda's
+// answered capture is copied, so the arguments are every store its answer can share and the
+// witness set they make is complete: the keyed bind frees a minted answer and spares an
+// argument's.  `LOFT_NO_VALUE_CALL_WITNESS=1` answers none.
+pub fn value_call_signature(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
+  if env_variable("LOFT_NO_VALUE_CALL_WITNESS") != null {
+    return null;
+  }
+  keyed_value_call(b, d, call)
+}
+
+// The declared parameters and answer of a call through a function value whose answer is a
+// keyed collection; null for any other call.  The store records read it whatever the lowering
+// switches say, since they judge what the lowering did.
+pub fn keyed_value_call(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
+  v = match unspan_node(call) { NdCallRef { var, args: _ } => var, _ => return null };
+  match base(tp(def(b, d).variables, v)) {
+    TyFunction { args, result, dep: _, consts: _ } => if is_keyed(result) { CallSignature { params: args, ret: result } } else { null },
+    _ => null,
+  }
+}
+
+// The witnesses a keyed answer of an unresolved value call is guarded by — the slots of its
+// arguments, every store it can share (`value_call_signature`) — or null where the call is no
+// such call or an argument names no slot.  Every keyed lift of such a call reads this.
+pub fn value_call_witnesses(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> vector<integer>? {
+  if value_call_signature(b, d, call) == null {
+    return null;
+  }
+  r = protectable_ref_args(b, d, defs, call);
+  if r.covers_all { r.slots } else { null }
+}
+
+fn call_signature(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> CallSignature? {
   fn_nr = callee_of(b, defs, call);
   if fn_nr == null {
+    return value_call_signature(b, d, call);
+  }
+  ps: vector<ir::TypeT> = [];
+  for a in def(b, fn_nr!).attributes {
+    ps += [a.typedef[0]!];
+  }
+  CallSignature { params: ps, ret: def(b, fn_nr!).returned[0] ?? ir::TyVoid }
+}
+
+fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
+  sig = call_signature(b, d, defs, call);
+  if sig == null {
     return;
   }
-  attrs = def(b, fn_nr).attributes;
+  params = sig!.params;
   r.covers_all = true;
   // A call answering a record: a scalar vector it is handed cannot be what it answers.
-  returns_record = match base(def(b, fn_nr).returned[0] ?? ir::TyVoid) {
+  returns_record = match base(sig!.ret) {
     TyReference { n, dep: _ } => !is_type_var_placeholder(b, n),
     TyEnum { n, is_ref, dep: _ } => is_ref && !is_type_var_placeholder(b, n),
     _ => false,
   };
   for arg in args {
-    at = attrs[arg#index];
-    if at == null {
+    if arg#index >= len(params) {
       continue;
     }
-    t = at.typedef[0]!;
+    t = params[arg#index]!;
     // A `&` link carries the store of what it links to; a `τ?` carries τ's.
     carried = match t { TyRefVar { inner } => inner, _ => t };
     link_target: ir::TypeT? = match t { TyRefVar { inner } => inner, _ => null };
@@ -2113,7 +2195,7 @@ pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: 
   if never_mints(b, ops, fn_nr!) {
     return false;
   }
-  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, defs, call).covers_all
+  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, d, defs, call).covers_all
 }
 
 // @PLN239 P4 S6a — `src/use_analysis.rs::bracketed_ref_args`: the reference arguments whose stores
@@ -2129,7 +2211,7 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
       return [];
     }
   }
-  protectable_ref_args(b, defs, call).slots
+  protectable_ref_args(b, d, defs, call).slots
 }
 
 // ── the first bind's adopt (src/use_analysis.rs) ──
@@ -2580,6 +2662,9 @@ pub struct ReBind {
   pub fresh: boolean,
   pub exchange: boolean,
   pub moved_in: boolean,
+  // The stash is taken for nothing but the null a nullable local may hold: the value reads
+  // neither `v` nor a view of it (a lift of `v ?? d` included) and is no new record.
+  pub stash_for_null_only: boolean,
 }
 
 // A call — and, `through_value`, a call through a function value too: a lifted inline call
@@ -3129,7 +3214,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     alias_v: alias_v, entry_w: entry_w, owned_ref: owned_r, new_record: new_record,
     witnessed: witnessed, buffer_kept: buffer_kept, buffer_w: buffer_w, rec: -1, base: -1, src: -1,
     fresh: (witnessed && reads_v) || (moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null) || (free == "stash" && (alias_v || (!reads_v && env_variable("LOFT_NO_STASH_FRESH") == null))),
-    exchange: false, moved_in: moved_in
+    exchange: false, moved_in: moved_in, stash_for_null_only: stash_for_null_only
   };
   if owns_keyed_store(tp) && raw_null_node(value) {
     rb.arm = "B0";

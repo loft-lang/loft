@@ -127,7 +127,7 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       match a.typedef[0] {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
-          if nm != "" && el::def_nr(e, "main_vector<{nm}>") < 0 {
+          if !(inner is TyTuple) && nm != "" && wrapper_def_of(e, inner, nm) < 0 {
             make_vector_def(e, inner, nm, eof, false, store: false);
           }
           // A tuple element (`vector_wrapper_name` of a tuple, `vector_def` with
@@ -181,6 +181,12 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     }
   }
   record_reference_targets(e);
+  for ld in start_def..len(e.b.data.definitions) {
+    lkt = el::def(e, ld).known_type;
+    if lkt != NO_TYPE && element_is_link_word(e, ld) {
+      e.b.types[lkt].linked = true;
+    }
+  }
   finish(e);
 }
 
@@ -372,8 +378,74 @@ fn keyed_content_known(e: el::El, t: ir::TypeT) -> boolean {
 // the standard library) has none, `main_vector<T>` where no source has one — it is global.  A
 // program's first `vector<lib::Pair>` makes its own `vector<Pair>` beside the library's and finds
 // the library's wrapper.
-pub fn wants_vector_def(e: el::El, nm: text) -> boolean {
-  el::def_nr(e, "vector<{nm}>") < 0 || el::def_nr(e, "main_vector<{nm}>") < 0
+fn collect_wrapper_disambig(e: el::El, t0: ir::TypeT, seen: &vector<integer>, out: &text) {
+  cur = t0;
+  #ends "cur steps into one inner type former per round"
+  while true {
+    b = el_types::base(cur);
+    d = match b {
+      TyReference { n } => n,
+      TyEnum { n } => n,
+      _ => -1
+    };
+    if d >= 0 && d < len(e.b.data.definitions) && !seen.contains(d) && !el_types::is_type_var_placeholder(e, d) {
+      dnm = el::def(e, d).name;
+      earlier = false;
+      for fd in 0..d {
+        fdef = el::def(e, fd);
+        ft = fdef.def_type;
+        if fdef.name == dnm && !el_types::is_type_var_placeholder(e, fd) && (ft == el::DT_STRUCT || ft == el::DT_ENUM || ft == el::DT_ENUM_VALUE || ft == el::DT_TYPE || ft == el::DT_TYPE_TEMPLATE) {
+          earlier = true;
+          break;
+        }
+      }
+      if earlier {
+        seen += [d];
+        out += "#{d}";
+      }
+      return;
+    }
+    match b {
+      TyVector { inner } => { cur = inner; },
+      TyRefVar { inner } => { cur = inner; },
+      TyRewritten { inner } => { cur = inner; },
+      TyTuple { elems } => {
+        for m in elems {
+          collect_wrapper_disambig(e, m, seen, out);
+        }
+        return;
+      },
+      _ => { return; }
+    }
+  }
+}
+
+pub fn wrapper_name(e: el::El, t: ir::TypeT, nm: text) -> text {
+  out = "main_vector<{nm}>";
+  seen: vector<integer> = [];
+  collect_wrapper_disambig(e, t, seen, out);
+  out
+}
+
+pub fn wrapper_def_of(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  if nm == "" { -1 } else { el::def_nr(e, wrapper_name(e, t, nm)) }
+}
+
+pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
+  match t {
+    TyReference { n } => if n >= 0 && el_types::type_var(e, t) < 0 && el::def(e, n).known_type != NO_TYPE {
+      return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+    },
+    TyEnum { n, is_ref } => if is_ref && n >= 0 && el::def(e, n).known_type != NO_TYPE {
+      return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
+    },
+    _ => {}
+  }
+  schema_type(e, "vector<{nm}>")
+}
+
+pub fn wants_vector_def(e: el::El, nm: text, t: ir::TypeT = ir::TyVoid) -> boolean {
+  el::def_nr(e, "vector<{nm}>") < 0 || wrapper_def_of(e, t, nm) < 0
 }
 
 pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, typed: boolean, narrow_early: boolean = true, store: boolean = true) {
@@ -397,8 +469,9 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
       _ => el::source_nr(e, 0, nm)
     };
   }
+  wnm = wrapper_name(e, t, nm);
   // (The global wrapper another source made is this one's too: its rows were made with it.)
-  if el::def_nr(e, "main_vector<{nm}>") >= 0 {
+  if el::def_nr(e, wnm) >= 0 {
     return;
   }
   // A narrow integer's element and `vector<…>` store types are made with the definitions, ahead
@@ -423,7 +496,7 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   if store && !typed && !starts_with(nm, "__nullable<") && el_types::struct_enum_def(t) < 0 {
     vector_store_type(e, t, nm);
   }
-  md = el::add_def(e, "main_vector<{nm}>", pos, el::DT_STRUCT);
+  md = el::add_def(e, wnm, pos, el::DT_STRUCT);
   // (Global, as Rust's `vector_def` makes it: source 0 and bound there, so a program's
   // `vector<lib::Pair>` finds the wrapper its library made.)
   el::make_global(e, md);
@@ -458,6 +531,7 @@ pub fn pushed_vector_row(e: el::El, t: ir::TypeT) {
 pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
   kt = match t {
     TyReference { n } => el::def(e, n).known_type,
+    TyIterator { step: _ } => el::def(e, el::source_nr(e, 0, "iterator")).known_type,
     _ => known(e, nm)
   };
   if kt >= 0 && kt != NO_TYPE {
@@ -469,8 +543,18 @@ pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
 // order — a method's dispatcher on the same attribute list is no value (loft#2100).
 fn register_enum(e: el::El, d: integer) {
   num = len(e.b.types);
+  // `register_enum`: a second definition of an enum's name (two libraries' `Sh`) takes its
+  // qualified name, as a second structure does — the layout dump names a type by its row's
+  // name, and two rows of one name are one identity there.  `LOFT_NO_ENUM_QUALIFY=1` keeps it.
+  name = el::def(e, d).name;
+  if !starts_with(name, "__nullable<") && schema_type(e, name) >= 0 && env_variable("LOFT_NO_ENUM_QUALIFY") == null {
+    q = qualified_type_name(e, d);
+    if schema_type(e, q) < 0 {
+      name = q;
+    }
+  }
   e.b.types += [ir::DbType {
-    name: el::def(e, d).name,
+    name: name,
     parts: [ir::PtEnum { values: [] }],
     keys: [],
     complex: false,
@@ -558,7 +642,7 @@ fn synth_nullable_struct_fields(e: el::El) {
         continue;
       }
       // `@FR-L-OutOfLine`, @C182: a `S?` whose `S` holds the host (or lies on a size cycle itself) is out of line, record 0 its null.
-      if holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
+      if layout_blocked(e, sd, []) || holds_record(e, sd, host#index, []) || on_size_cycle(e, sd) {
         continue;
       }
       syn = nullable_enum_for(e, sd);
@@ -690,13 +774,88 @@ pub fn lay_out_late(e: el::El, d: integer) {
   }
   // (Blocked by an unknown field only — not by `is_unknown`'s placeholder `Reference(0)`, which
   // a shared `vector<boolean>` capture is stored as: loft#2496.)
-  if len([for ba in el::def(e, d).attributes if (ba.typedef[0] ?? ir::TyVoid) is TyUnknown { 1 }]) > 0 {
+  if layout_blocked(e, d, []) || len([for ba in el::def(e, d).attributes if (ba.typedef[0] ?? ir::TyVoid) is TyUnknown { 1 }]) > 0 {
     return;
   }
+  before = len(e.b.types);
+  if el::def(e, d).synthetic == "" {
+    for na in el::def(e, d).attributes {
+      if !na.constant {
+        nsd = nullable_record_of(e, na.typedef[0] ?? ir::TyVoid);
+        if nsd >= 0 && !layout_blocked(e, nsd, []) && !holds_record(e, nsd, d, []) && !on_size_cycle(e, nsd) {
+          nsyn = nullable_enum_for(e, nsd);
+          if el::def(e, nsyn).known_type == NO_TYPE {
+            register_enum(e, nsyn);
+          }
+          for nvn in ["Null", "Some"] {
+            nv = el::variant_of(e, nsyn, nvn);
+            if nv >= 0 && len(el::def(e, nv).attributes) > 0 && el::def(e, nv).known_type == NO_TYPE {
+              fill_database(e, nv);
+            }
+          }
+          e.b.data.definitions[d].attributes[na#index].typedef = [ir::TyEnum { n: nsyn, is_ref: true, dep: [] }];
+        }
+      }
+    }
+  }
   fill_database(e, d);
-  kt = el::def(e, d).known_type;
-  if kt != NO_TYPE {
-    finish_type(e, kt);
+  for fk in before..len(e.b.types) {
+    finish_type(e, fk);
+  }
+}
+
+pub fn lay_out_open_instance(e: el::El, d: integer) {
+  if d < 0 || el::def(e, d).known_type != NO_TYPE || !el_types::is_open_instance(e, d) {
+    return;
+  }
+  if el::def(e, d).def_type == el::DT_ENUM {
+    lay_out_late_enum(e, d);
+    return;
+  }
+  if el::def(e, d).def_type == el::DT_STRUCT {
+    before = len(e.b.types);
+    fill_database(e, d);
+    for fk in before..len(e.b.types) {
+      finish_type(e, fk);
+    }
+  }
+}
+
+pub fn lay_out_late_enum(e: el::El, d: integer) {
+  if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_ENUM {
+    return;
+  }
+  if !el_types::is_open_instance(e, d) {
+    for cv in 0..len(e.b.data.definitions) {
+      if el::def(e, cv).def_type == el::DT_ENUM_VALUE && el::def(e, cv).parent == d && len(el::def(e, cv).attributes) > 0 && layout_blocked(e, cv, []) {
+        return;
+      }
+    }
+  }
+  before = len(e.b.types);
+  register_enum(e, d);
+  is_ref_en = el::def(e, d).returned[0] == ir::TyEnum { n: d, is_ref: true, dep: [] };
+  for v in 0..len(e.b.data.definitions) {
+    vdef = el::def(e, v);
+    if vdef.def_type == el::DT_ENUM_VALUE && vdef.parent == d {
+      if is_ref_en && len(vdef.attributes) == 0 {
+        ord = 0;
+        for ea in el::def(e, d).attributes {
+          if ea.name == vdef.name {
+            ord = ea#index + 1;
+          }
+        }
+        disc = el::attribute("enum", ir::TyEnum { n: el::def_nr(e, "enumerate"), is_ref: false, dep: [] });
+        disc.value = [ir::NdEnum { ord: ord, tp: 65535 }];
+        e.b.data.definitions[v].attributes += [disc];
+      }
+      if len(el::def(e, v).attributes) > 0 && el::def(e, v).known_type == NO_TYPE {
+        fill_database(e, v);
+      }
+    }
+  }
+  for fk in before..len(e.b.types) {
+    finish_type(e, fk);
   }
 }
 
@@ -1204,7 +1363,8 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       if len(dep) > 0 {
         return dbref(e);
       }
-      if el::def(e, n).def_type != el::DT_STRUCT {
+      d_tp = el::def(e, n).def_type;
+      if d_tp != el::DT_STRUCT && !(d_tp == el::DT_ENUM_VALUE && len(el::def(e, n).attributes) > 0) {
         return -1;
       }
       if el::def(e, n).known_type == NO_TYPE && !layout_blocked(e, n, []) {
@@ -1540,7 +1700,7 @@ fn named_keys(e: el::El, c: integer, name: text) -> vector<ir::KeyField> {
   if open == null {
     return r;
   }
-  inner = name[open! + 1..len(name) - 2];
+  inner = name[open! + 1..size(name) - 2];
   for k in inner.split(',') {
     asc = !starts_with(k, "-");
     f = field_nr(e, key_owner(e, c), if asc { k } else { k[1..] });
@@ -2085,7 +2245,7 @@ fn finish(e: el::El) {
           if linked.contains(content) {
             e.b.types[content].linked = true;
             e.b.types[f.content].parts = [ir::PtOrdered { content: content, keys: if len(keys) > 0 { keys } else { named_keys(e, content, e.b.types[f.content]!.name) } }];
-            e.b.types[f.content].name = "ordered{e.b.types[f.content]!.name[len("sorted")..]}";
+            e.b.types[f.content].name = "ordered{e.b.types[f.content]!.name[size("sorted")..]}";
           }
         },
         _ => {}

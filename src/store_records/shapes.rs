@@ -2815,6 +2815,7 @@ impl Run<'_> {
                 let f = self.data.def(*d).name();
                 f.strip_prefix("n_").unwrap_or(f).to_string()
             }
+            Some(super::Origin::ValueCall(g)) => self.var_name(*g),
             Some(super::Origin::Copy) => "copy".into(),
             Some(super::Origin::Place) => "placed".into(),
             _ => "new".into(),

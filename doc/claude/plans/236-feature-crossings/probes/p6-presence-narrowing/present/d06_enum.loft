@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// `!` reaches a bare enum.
+// EXPECT: Green
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+enum Color { Red, Green }
+fn gc(b: boolean) -> Color? { if b { Green } else { null } }
+fn k(c: Color) -> text { "{c}" }
+fn main() { println(k(gc(true)!)); }

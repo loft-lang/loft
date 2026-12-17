@@ -1835,6 +1835,13 @@ fn kept_deps(t: ir::TypeT, mask: integer) -> ir::TypeT {
 // exit answering one of them answers a copy of it in the return buffer.
 fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> integer {
   v = add_twin(b, g, "{def_name(b, g)}@cp{mask}", "a parameter answered by a copy (@PLN239 P4 S5)");
+  copy_body(b, v, mask);
+  v
+}
+
+// `v`'s body rewritten so each exit answering a parameter in `mask` as itself answers a copy of
+// it in the return buffer, and its return names those parameters no more.
+fn copy_body(b: ir::Bundle, v: integer, mask: integer) {
   w = retbuf_var(b, v);
   masked = masked_params(b, v, mask);
   vars = b.data.definitions[v]!.variables;
@@ -1891,7 +1898,190 @@ fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> inte
   }
   b.data.definitions[v].code = [code];
   b.data.definitions[v].returned = [new_returned];
-  v
+}
+
+// ---- S7: the value bodies ------------------------------------------------------------------
+
+const VALUE_BODY = "value_body";
+const VALUE_BODY_PREFIX = "__vb_";
+
+// `@PLN239` P4 S7 — each value body the parser named (`__vb_<origin>`, synthetic `value_body`)
+// is given its origin's body, every exit that answered a parameter answering a copy of it in
+// the return buffer.  A body whose exits cannot all be copied keeps its origin's body.  The
+// image carries no list of them, so the name is what finds the origin.
+// `LOFT_VALUE_BODY=report` prints the line Rust prints per body.
+pub fn fill_value_bodies(b: ir::Bundle, from: integer) {
+  ops = own::ops_of(b);
+  rep = (env_variable("LOFT_VALUE_BODY") ?? "") == "report";
+  for t in from..len(b.data.definitions) {
+    name = b.data.definitions[t]!.name;
+    if b.data.definitions[t]!.synthetic != VALUE_BODY || !name.starts_with(VALUE_BODY_PREFIX) {
+      continue;
+    }
+    of = scope_fn::def_nr(b, name[size(VALUE_BODY_PREFIX)..]);
+    if answers_a_vector(b, of) && !own::vector_value_body_off() {
+      refill_twin(b, of, t, VALUE_BODY);
+      vector_forwarder(b, t, of);
+      if rep {
+        eprintln("value body {def_name(b, of)}: forwards a vector");
+      }
+      continue;
+    }
+    if of < from {
+      continue;
+    }
+    refill_twin(b, of, t, "a function value answers in its return buffer (@PLN239 P4 S7)");
+    why = value_mask_why(b, ops, t);
+    if why == "" {
+      copy_body(b, t, value_mask(b, t));
+    }
+    if rep {
+      answer = if why == "" { "copies @cp{value_mask(b, t)}" } else { "kept, {why}" };
+      eprintln("value body {def_name(b, of)}: {answer}");
+    }
+  }
+  // A lambda is only ever called through a value, so its own body is its value body.
+  if env_variable("LOFT_NO_VALUE_BODY") != null {
+    return;
+  }
+  for d in from..len(b.data.definitions) {
+    if b.data.definitions[d]!.def_type != 1 || !b.data.definitions[d]!.name.starts_with("n___lambda") {
+      continue;
+    }
+    if answers_a_vector(b, d) && returns_a_parameter(b, d) && !own::vector_value_body_off() {
+      origin = add_twin(b, d, "{def_name(b, d)}@vo", "a lambda answering a vector its parameter may hold (@PLN239 P4 S7)");
+      vector_forwarder(b, d, origin);
+      if rep {
+        eprintln("value body {def_name(b, d)}: forwards a vector");
+      }
+      continue;
+    }
+    why = value_mask_why(b, ops, d);
+    if why == "" {
+      copy_body(b, d, value_mask(b, d));
+    }
+    if rep && why != "the return names no parameter" && why != "no return buffer" {
+      answer = if why == "" { "copies @cp{value_mask(b, d)}" } else { "kept, {why}" };
+      eprintln("value body {def_name(b, d)}: {answer}");
+    }
+  }
+}
+
+// Does `f` answer a vector in a return buffer of its own?
+fn answers_a_vector(b: ir::Bundle, f: integer) -> boolean {
+  scope_fn::base(b.data.definitions[f]!.returned[0] ?? ir::TyVoid) is TyVector && retbuf_var(b, f) >= 0
+}
+
+// Does `f`'s return name a parameter its caller hands it (not a hidden buffer)?
+fn returns_a_parameter(b: ir::Bundle, f: integer) -> boolean {
+  attrs = b.data.definitions[f]!.attributes;
+  for d in depend(b.data.definitions[f]!.returned[0] ?? ir::TyVoid) {
+    if d != NONE && d < len(attrs) && !attrs[d]!.hidden {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-O-Opaque`, `@PLN239` P4 S7 — the body of a function value whose VECTOR answer may be a
+// parameter's store: it calls `callee` with a buffer of its own, copies the answer into its
+// return buffer and answers that, so a call through the value always answers the buffer its
+// caller made.  `callee` never sees the return buffer, so the copy never reads the store it
+// writes; the own buffer is a local the scope pass frees whichever store the answer was.
+fn vector_forwarder(b: ir::Bundle, f: integer, callee: integer) {
+  w = retbuf_var(b, f);
+  buf = ir_vr_shape::hidden_return_buffer_attr(b.data.definitions[f]!);
+  if w < 0 || buf < 0 {
+    return;
+  }
+  scope = NONE;
+  match body_of(b, f) {
+    NdBlock { block } => { scope = block[0]!.scope; },
+    _ => {}
+  }
+  vt = ir_pass_tree::without_deps(tp(b.data.definitions[f]!.variables, w));
+  own_v = ir_pass_tree::add_unique(b.data.definitions[f].variables, "vown", vt, scope);
+  args: vector<ir::Node> = [];
+  for a in b.data.definitions[f]!.attributes {
+    if a#index == buf {
+      args += [ir::NdVar { n: own_v }];
+    } else {
+      args += [ir::NdVar { n: scope_fn::var(b.data.definitions[f]!.variables, a.name) }];
+    }
+  }
+  returned = ir_pass_tree::with_deps(b.data.definitions[f]!.returned[0] ?? ir::TyVoid, [buf]);
+  ops = [
+    scope_fn::v_set(own_v, ir::NdNull),
+    call(scope_fn::def_nr(b, "OpClearVector"), [ir::NdVar { n: w }]),
+    call(scope_fn::def_nr(b, "OpAppendVector"), [ir::NdVar { n: w }, call(callee, args), ir::NdInt { n: 0 }]),
+    ir::NdReturn { inner: ir::NdVar { n: w } }
+  ];
+  // (The body's result names the buffer by its VARIABLE; the return, by its attribute.)
+  bl = ir_pass_tree::block("vector_value_body", ops, ir_pass_tree::with_deps(returned, [w]), scope);
+  b.data.definitions[f].code = [ir::NdBlock { block: [bl] }];
+  b.data.definitions[f].returned = [returned];
+}
+
+// Give definition `t` a copy of `g`'s, as `add_twin` makes a new one; `t` keeps its name, file
+// and position.  The position is rebuilt from its fields: a record field read into a local is
+// a view of it, which the copy below would overwrite.
+fn refill_twin(b: ir::Bundle, g: integer, t: integer, why: text) {
+  name = b.data.definitions[t]!.name;
+  source = b.data.definitions[t]!.source;
+  at = b.data.definitions[t]!.position;
+  position = ir::Position { file: at.file, line: at.line, pos: at.pos };
+  b.data.definitions[t] = b.data.definitions[g]!;
+  b.data.definitions[t].name = name;
+  b.data.definitions[t].variables.name = name;
+  b.data.definitions[t].source = source;
+  b.data.definitions[t].position = position;
+  b.data.definitions[t].parent = 4294967295;
+  b.data.definitions[t].pub_visible = false;
+  b.data.definitions[t].synthetic = why;
+}
+
+// The visible parameters `g`'s return names, as a mask.
+fn value_mask(b: ir::Bundle, g: integer) -> integer {
+  attrs = b.data.definitions[g]!.attributes;
+  mask = 0;
+  for d in depend(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    if d != NONE && d < len(attrs) && !attrs[d]!.hidden && d <= MAX_BIT {
+      mask = mask | bit(d);
+    }
+  }
+  mask
+}
+
+// Why `g` cannot be given a copy body over the parameters its return names; "" when it can.
+fn value_mask_why(b: ir::Bundle, ops: own::Ops, g: integer) -> text {
+  if copy_variant_off() {
+    return "LOFT_NO_COPY_VARIANT";
+  }
+  if retbuf_var(b, g) < 0 {
+    return "no return buffer";
+  }
+  attrs = b.data.definitions[g]!.attributes;
+  for d in depend(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
+    if d == NONE || d >= len(attrs) || attrs[d]!.hidden {
+      continue;
+    }
+    if d > MAX_BIT || copied_record(attrs[d]!.typedef[0] ?? ir::TyVoid) < 0 {
+      return "the answered parameter is not a record";
+    }
+  }
+  mask = value_mask(b, g);
+  if mask == 0 {
+    return "the return names no parameter";
+  }
+  for a in attrs {
+    if has_bit(mask, a#index) {
+      why = answers_params_whole(b, ops, g, a#index, mask, true);
+      if why != "" {
+        return why;
+      }
+    }
+  }
+  ""
 }
 
 // ---- S4: the moved variant -----------------------------------------------------------------

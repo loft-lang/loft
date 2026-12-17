@@ -1,0 +1,393 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent): a fresh value only read dies with its expression
+//
+// port: `Parser::release_read_values` — `@FR-H-Drop`'s read clause: a FRESH value that the program only
+// reads and never holds — a call's result passed on as an argument (`len(mk())`), projected
+// (`mk()[1].n`), walked (`for h in mk()`) or tested (`if len(mk()) > 1`) — dies when the
+// expression that made it is finished.  Each such value is given a holder of its own, the hidden
+// local a reader would write by hand: `x = len(mk());` becomes `x = { _read_N = mk(); len(_read_N)
+// };`, so the holder's own release runs at the end of the expression, through every hook the
+// value owns.
+//
+// Only a value whose type owns a droppable is given one: a store's free has no observable moment.
+// A value handed on is left alone — bound, stored, appended or returned — because its new holder
+// releases it once (`@FR-H-Move`).  So is a bind whose value can still borrow from the fresh one
+// (`e = mk()[1]`), and the operand of a call whose kept answer can hold it (a place, a closure).
+// `LOFT_NO_READ_SCOPE=1` leaves every read value as it was.
+
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_convert;
+use el_ex_null;
+use own;
+
+// The hoists one full expression collects: each `Set(holder, value)` in evaluation order.
+// `called`: a call that is not an operator ran earlier in this expression, so a fresh value found
+// after one is left in place (hoisting it would run it before that call).  `coalesce`: the
+// expression reads an inline `??` whose temp holds a record that owns a droppable; the `read`
+// block around the expression is where it dies (`scope_scan::ncc_statement_scope` homes it).
+pub struct Reads {
+  hoists: vector<ir::Node>,
+  called: boolean,
+  coalesce: boolean
+}
+
+// A value of this type holds no store, so nothing that yields it can keep a borrow.
+fn is_scalar_like(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  b is TyVoid || b is TyNever || b is TyText || el_convert::plain_scalar(b) || match b { TyEnum { is_ref } => !is_ref, _ => false }
+}
+
+// Blocks whose operators are statements of their own: each is a full expression.
+fn is_statement_list(name: text) -> boolean {
+  name == "block" || name == "For block" || name == "break" || name == "read" || name == "discard"
+}
+
+fn rebuilt(bl: ir::Block, ops: vector<ir::Node>) -> ir::Block {
+  ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }
+}
+
+fn result_of(bl: ir::Block) -> ir::TypeT {
+  bl.result[0] ?? ir::TyVoid
+}
+
+// port: Parser::release_read_values — runs once the body is final (the second pass).
+pub fn release_read_values(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
+  if e.first_pass || e.default || len(env_variable("LOFT_NO_READ_SCOPE") ?? "") > 0 {
+    return body;
+  }
+  rv_node(e, vars, body, ir::TyVoid)
+}
+
+// A statement list: each operator is a full expression; a last operator that yields the block's
+// value is left whole (its value flows out to whoever holds the block).
+fn rv_list(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, result: ir::TypeT) -> vector<ir::Node> {
+  n = len(ops);
+  b = el_types::base(result);
+  yields = !(b is TyVoid) && !(b is TyNever);
+  [for op in ops { if op#index + 1 == n && yields { rv_value_tail(e, vars, op) } else { rv_node(e, vars, op, ir::TyVoid) } }]
+}
+
+// The value a block yields: a nested statement list or an `if` is walked for the statements
+// inside it; the value itself is not wrapped.
+fn rv_value_tail(e: el::El, vars: el_vars::Vars, op: ir::Node) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rv_value_tail(e, vars, inner) },
+    NdBlock { block } => {
+      bl = block[0];
+      if is_statement_list(bl.name) && bl.name != "For block" {
+        ir::NdBlock { block: [rebuilt(bl, rv_list(e, vars, bl.operators, result_of(bl)))] }
+      } else {
+        op
+      }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: rv_wrap(e, vars, cond, ir::TyBoolean, false), t: rv_arm(e, vars, t), f: rv_arm(e, vars, f) },
+    _ => op
+  }
+}
+
+// One full expression `op` of type `tp`.
+fn rv_node(e: el::El, vars: el_vars::Vars, op: ir::Node, tp: ir::TypeT) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rv_node(e, vars, inner, tp) },
+    NdBlock { block } => {
+      bl = block[0];
+      if bl.name == "For block" {
+        rv_for_iterable(e, vars, op)
+      } else if is_statement_list(bl.name) {
+        ir::NdBlock { block: [rebuilt(bl, rv_list(e, vars, bl.operators, result_of(bl)))] }
+      } else {
+        rv_wrap(e, vars, op, tp, !is_scalar_like(tp))
+      }
+    },
+    NdLoop { block } => ir::NdLoop { block: [rebuilt(block[0], rv_list(e, vars, block[0].operators, result_of(block[0])))] },
+    // A test is its own full expression; the arms are statement lists of their own.
+    NdIf { cond, t, f } => ir::NdIf { cond: rv_wrap(e, vars, cond, ir::TyBoolean, false), t: rv_arm(e, vars, t), f: rv_arm(e, vars, f) },
+    // The bound value itself is handed on; what it reads is not.
+    NdSet { var, inner } => {
+      x_tp = el_vars::tp(vars, var);
+      ir::NdSet { var: var, inner: rv_wrap(e, vars, inner, x_tp, !is_scalar_like(x_tp)) }
+    },
+    _ => rv_wrap(e, vars, op, tp, !is_scalar_like(tp))
+  }
+}
+
+// An `if` arm: a block is a statement list; a bare value is left as it is.
+fn rv_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node) -> ir::Node {
+  match arm {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rv_arm(e, vars, inner) },
+    NdBlock { block } => if is_statement_list(block[0].name) { ir::NdBlock { block: [rebuilt(block[0], rv_list(e, vars, block[0].operators, result_of(block[0])))] } } else { arm },
+    _ => arm
+  }
+}
+
+// Hoist the fresh values `x` reads into holders declared in a block around `x`.  `held`: what
+// `x` yields is kept by its destination, so a fresh value it projects from is held with it.
+fn rv_wrap(e: el::El, vars: el_vars::Vars, x: ir::Node, tp: ir::TypeT, held: boolean) -> ir::Node {
+  reads = Reads { hoists: [], called: false, coalesce: false };
+  nx = rv_expr(e, vars, x, reads, held);
+  if len(reads.hoists) == 0 && !reads.coalesce {
+    return nx;
+  }
+  el_ir::v_block(reads.hoists + [nx], tp, "read")
+}
+
+// Walk `x` in evaluation order, hoisting each fresh value an operand position reads.
+#long "one arm per node kind, as `rv_expr` in read_values.rs"
+fn rv_expr(e: el::El, vars: el_vars::Vars, x: ir::Node, reads: Reads, held: boolean) -> ir::Node {
+  match x {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rv_expr(e, vars, inner, reads, held) },
+    NdCall { def_nr, args } => {
+      projection = own::is_projection_op(e.b, def_nr);
+      reader = rv_reads_operands(e, def_nr);
+      holds = !projection && reader && rv_answer_holds_operands(e, def_nr);
+      out: vector<ir::Node> = [];
+      for a in args {
+        a_held = if projection || holds { held && (holds || a#index == 0) } else { !reader };
+        if !a_held && reader && !reads.called {
+          h = rv_hoist(e, vars, a, reads);
+          if h != null {
+            out += [h!];
+            continue;
+          }
+        }
+        out += [rv_expr(e, vars, a, reads, a_held)];
+      }
+      if !starts_with(el::def(e, def_nr).name, "Op") {
+        reads.called = true;
+      }
+      ir::NdCall { def_nr: def_nr, args: out }
+    },
+    NdCallRef { var, args } => {
+      // A function value answering a function may answer a closure over an operand, which
+      // lives as long as that answer is held.
+      answers_fn = match el_types::base(el_vars::tp(vars, var)) { TyFunction { result } => el_types::base(result) is TyFunction, _ => false };
+      out: vector<ir::Node> = [];
+      for a in args {
+        if !reads.called && !(answers_fn && held) {
+          h = rv_hoist(e, vars, a, reads);
+          if h != null {
+            out += [h!];
+            continue;
+          }
+        }
+        out += [rv_expr(e, vars, a, reads, false)];
+      }
+      reads.called = true;
+      ir::NdCallRef { var: var, args: out }
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if is_statement_list(bl.name) {
+        reads.called = true;
+        return ir::NdBlock { block: [rebuilt(bl, rv_list(e, vars, bl.operators, result_of(bl)))] };
+      }
+      // A `??` whose subject's temp holds a record that owns a droppable and whose value nothing
+      // holds: the record dies with the expression.
+      if bl.name == "ncc" && !held && len(bl.operators) > 0 {
+        match el_ir::unspan(bl.operators[0]!) {
+          NdSet { var: t } => if el_types::type_owns(e, el_vars::tp(vars, t), []) { reads.coalesce = true; },
+          _ => {}
+        }
+      }
+      n = len(bl.operators);
+      ir::NdBlock { block: [rebuilt(bl, [for op in bl.operators { rv_expr(e, vars, op, reads, held && op#index + 1 == n) }])] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for op in items { rv_expr(e, vars, op, reads, held) }] },
+    NdTuple { items } => ir::NdTuple { items: [for op in items { rv_expr(e, vars, op, reads, true) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rv_expr(e, vars, inner, reads, true) },
+    NdReturn { inner } => ir::NdReturn { inner: rv_expr(e, vars, inner, reads, true) },
+    NdYield { inner } => ir::NdYield { inner: rv_expr(e, vars, inner, reads, true) },
+    NdDrop { inner } => ir::NdDrop { inner: rv_expr(e, vars, inner, reads, false) },
+    // Only the test runs every time; the arms run on their own paths.
+    NdIf { cond, t, f } => {
+      c = rv_expr(e, vars, cond, reads, false);
+      r = ir::NdIf { cond: c, t: rv_arm(e, vars, t), f: rv_arm(e, vars, f) };
+      reads.called = true;
+      r
+    },
+    NdLoop { block } => {
+      reads.called = true;
+      ir::NdLoop { block: [rebuilt(block[0], rv_list(e, vars, block[0].operators, result_of(block[0])))] }
+    },
+    _ => x
+  }
+}
+
+// `is_length_op_name`.
+fn is_length_op_name(nm: text) -> boolean {
+  (starts_with(nm, "t_") && ends_with(nm, "_len")) || nm == "OpLengthVector" || nm == "OpLengthHash" || nm == "OpLengthIndex" || nm == "OpLengthSorted" || nm == "OpLengthSpatial" || nm == "OpLengthTrie"
+}
+
+// `value_reader_ops`, by name.
+fn is_value_reader(nm: text) -> boolean {
+  nm == "OpGetInt" || nm == "OpGetByte" || nm == "OpGetEnum" || nm == "OpGetSingle" || nm == "OpGetCharacter" || nm == "OpLengthVector" || nm == "t_6vector_len"
+    || nm == "OpWalkBegin" || nm == "OpWalkStep" || nm == "OpWalkIsLast" || nm == "OpWalkReordered" || nm == "OpCursorStageVecRemove" || nm == "OpCursorStageKeyedRemove"
+}
+
+// Does `d` only READ the operands it is handed?  A loft function does (a parameter is a view);
+// so does a projection, a length or value reader and a format operator.  Every other operator
+// may take its operand over, and a native may keep what it is handed.
+fn rv_reads_operands(e: el::El, d: integer) -> boolean {
+  nm = el::def(e, d).name;
+  if starts_with(nm, "Op") {
+    return own::is_projection_op(e.b, d) || is_length_op_name(nm) || is_value_reader(nm) || starts_with(nm, "OpFormat");
+  }
+  el_ex_null::loft_defined(el::def(e, d)) || is_length_op_name(nm)
+}
+
+// Can the answer of `d` hold one of its operands — a place return, a closure, an answer typed
+// as depending on a parameter the caller passes?  Its operands are then held where the answer is
+// (a closure that captured one took its store over, `@FR-L-CapOwn`).  `LOFT_NO_READ_KEEPER=1`
+// answers no.
+fn rv_answer_holds_operands(e: el::El, d: integer) -> boolean {
+  if len(env_variable("LOFT_NO_READ_KEEPER") ?? "") > 0 {
+    return false;
+  }
+  def = el::def(e, d);
+  ret = def.returned[0] ?? ir::TyVoid;
+  if def.returned_ref || el_types::base(ret) is TyFunction {
+    return true;
+  }
+  for p in el_types::deps(ret) {
+    if p >= 0 && p < len(def.attributes) && !def.attributes[p]!.hidden {
+      return true;
+    }
+  }
+  false
+}
+
+// `collect_hidden_ref_args`: the variables a call hands to its callee's hidden heap
+// parameters (a record, a vector or a struct enum), through a block's or an insert's last operator.
+fn hidden_buffers(e: el::El, n: ir::Node) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      r: vector<integer> = [];
+      for a in el::def(e, def_nr).attributes {
+        t = el_types::base(a.typedef[0] ?? ir::TyVoid);
+        heap = t is TyReference || t is TyVector || match t { TyEnum { is_ref } => is_ref, _ => false };
+        if a.hidden && heap {
+          match el_ir::unspan(args[a#index] ?? ir::NdNull) {
+            NdVar { n: hv } => { r += [hv]; },
+            _ => {}
+          }
+        }
+      }
+      r
+    },
+    NdBlock { block } => if len(block[0].operators) > 0 { hidden_buffers(e, block[0].operators[-1]!) } else { [] },
+    NdInsert { items } => if len(items) > 0 { hidden_buffers(e, items[-1]!) } else { [] },
+    _ => []
+  }
+}
+
+// The holder type of a fresh value: a struct literal's record, or a call to a function (not an
+// operator, not a projection) answering a type that owns a droppable, delivered into a return
+// buffer.  Null for anything else.
+fn rv_fresh_type(e: el::El, vars: el_vars::Vars, v: ir::Node) -> ir::TypeT? {
+  match el_ir::unspan(v) {
+    NdBlock { block } => {
+      bl = block[0];
+      r = result_of(bl);
+      if bl.name == "Object" && el_types::type_owns(e, r, []) { el_types::without_deps(r) } else { null }
+    },
+    NdCall { def_nr } => {
+      def = el::def(e, def_nr);
+      ret = def.returned[0] ?? ir::TyVoid;
+      if def.def_type != el::DT_FUNCTION || starts_with(def.name, "Op") || own::is_projection_op(e.b, def_nr) || !el_types::type_owns(e, ret, []) {
+        return null;
+      }
+      bufs = hidden_buffers(e, v);
+      if len(bufs) == 0 {
+        return null;
+      }
+      // Typed as a bind of the call is: a result declared as a view of its buffer views the
+      // caller's buffer; one declared free of deps is the holder's own.
+      if len(el_types::deps(ret)) == 0 { ret } else { el_types::with_deps(el_vars::tp(vars, bufs[0]!), [bufs[0]!]) }
+    },
+    _ => null
+  }
+}
+
+// When `a` is a fresh value a read position holds, bind it to a new hidden local, record the
+// bind and answer the read of the local that takes its place; null when it is none.
+fn rv_hoist(e: el::El, vars: el_vars::Vars, a: ir::Node, reads: Reads) -> ir::Node? {
+  ua = el_ir::unspan(a);
+  // A member read through a record a call answers holds the record in a work ref that lives to
+  // the function's end: the projection reads the hidden local instead.
+  if ua is NdBlock {
+    bl = match ua { NdBlock { block } => block[0], _ => return null };
+    if bl.name == "inline ref view" && len(bl.operators) == 2 {
+      match el_ir::unspan(bl.operators[0]!) {
+        NdSet { var: h, inner: value } => match el_ir::unspan(bl.operators[1]!) {
+          NdCall { def_nr: pd, args: pargs } => {
+            first_is_h = len(pargs) > 0 && match el_ir::unspan(pargs[0]!) { NdVar { n: r } => r == h, _ => false };
+            tp = if first_is_h { rv_fresh_type(e, vars, value) } else { null };
+            if tp != null {
+              call = rv_expr(e, vars, value, reads, false);
+              held = el_vars::create_unique(vars, "read", tp!);
+              el_vars::mark_user_named(vars, held, "read");
+              reads.hoists += [el_ir::v_set(held, call)];
+              return ir::NdCall { def_nr: pd, args: [ir::NdVar { n: held }] + pargs[1..] };
+            }
+          },
+          _ => {}
+        },
+        _ => {}
+      }
+    }
+  }
+  value = match ua {
+    NdBlock { block } => if block[0].name == "inline_container" && len(block[0].operators) == 2 {
+      match el_ir::unspan(block[0].operators[0]!) {
+        NdSet { var: h, inner } => match el_ir::unspan(block[0].operators[1]!) { NdVar { n: r } => if r == h { el_ir::unspan(inner) } else { ua }, _ => ua },
+        _ => ua
+      }
+    } else { ua },
+    _ => ua
+  };
+  tp = rv_fresh_type(e, vars, value);
+  if tp == null {
+    return null;
+  }
+  // Its own operands run before it, so their reads are hoisted first.
+  call = rv_expr(e, vars, value, reads, false);
+  held = el_vars::create_unique(vars, "read", tp!);
+  el_vars::mark_user_named(vars, held, "read");
+  reads.hoists += [el_ir::v_set(held, call)];
+  ir::NdVar { n: held }
+}
+
+// `for h in mk() { … }`: the walk's collection is a fresh value its `_vector_N` holder never
+// releases.  It gets a hidden local around the whole `for`, which the holder then views, so it
+// dies once the walk is done.
+fn rv_for_iterable(e: el::El, vars: el_vars::Vars, op: ir::Node) -> ir::Node {
+  bl = match el_ir::unspan(op) { NdBlock { block } => block[0], _ => return op };
+  ops = bl.operators;
+  hoisted: ir::Node? = null;
+  if len(ops) > 0 {
+    match el_ir::unspan(ops[0]!) {
+      NdSet { var: holder, inner: value } => {
+        tp = if starts_with(el_vars::label(vars, holder), "_vector") { rv_fresh_type(e, vars, value) } else { null };
+        if tp != null {
+          held = el_vars::create_unique(vars, "read", tp!);
+          el_vars::mark_user_named(vars, held, "read");
+          el_vars::set_var_type(vars, holder, el_types::with_deps(el_vars::tp(vars, holder), [held]));
+          hoisted = el_ir::v_set(held, value);
+          ops = [el_ir::v_set(holder, ir::NdVar { n: held })] + ops[1..];
+        }
+      },
+      _ => {}
+    }
+  }
+  from = if len(ops) > 0 { 1 } else { 0 };
+  walked = ir::NdBlock { block: [rebuilt(bl, ops[..from] + rv_list(e, vars, ops[from..], result_of(bl)))] };
+  if hoisted == null {
+    return walked;
+  }
+  el_ir::v_block([hoisted!, walked], ir::TyVoid, "read")
+}

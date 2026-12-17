@@ -20,6 +20,7 @@ use el;
 use el_definitions;
 use el_ex_call;
 use el_ex_closure;
+use el_ex_match;
 use el_loop_walk;
 use el_buffers;
 use el_store_text;
@@ -36,6 +37,7 @@ use binds;
 use front_bundle;
 use scope;
 use scope_check;
+use scope_view_walk;
 use store_records;
 use ir_passes;
 use native_table;
@@ -241,8 +243,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
+  el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
@@ -251,11 +252,13 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_loop_walk::decide(e);
   el_ex_call::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
+  el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
+  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);
@@ -541,27 +544,36 @@ pub fn compile_bundle_with_diags(
     cur_bundle: ir::Bundle? = null;
     if !diagnostics::has_errors(e.diags) {
       b = front_bundle::graft(base, e.b);
-      port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
-      sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
-      if len(sr) > 0 {
-        rep.stop_code = 5;
-        rep.stop_reason = "unscoped: {sr[0] ?? ""}";
-        return null;
+      b_lint = front_bundle::lint_snapshot(b);
+      post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
+      if !diagnostics::has_errors(e.diags) {
+        port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+        sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
+        if len(sr) > 0 {
+          rep.stop_code = 5;
+          rep.stop_reason = "unscoped: {sr[0] ?? ""}";
+          return null;
+        }
+        pr = ir_passes::close_program(b);
+        if len(pr) > 0 {
+          rep.stop_code = 6;
+          rep.stop_reason = "unpassed: {pr[0] ?? ""}";
+          return null;
+        }
+        store_records::observe(b, upto);
+        sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+        if sb_res.checked_file {
+          rep.sandbox_checked = true;
+        }
+        sb_errs = sb_res.errors;
+        cur_bundle = b;
+      } else if sb_cfg.active {
+        sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+        if sb_res.checked_file {
+          rep.sandbox_checked = true;
+        }
+        sb_errs = sb_res.errors;
       }
-      pr = ir_passes::close_program(b);
-      if len(pr) > 0 {
-        rep.stop_code = 6;
-        rep.stop_reason = "unpassed: {pr[0] ?? ""}";
-        return null;
-      }
-      post_scope_lints::run_post_scope_lints(e, b, tree ?? 0);
-      store_records::observe(b, upto);
-      sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
-      if sb_res.checked_file {
-        rep.sandbox_checked = true;
-      }
-      sb_errs = sb_res.errors;
-      cur_bundle = b;
     } else if sb_cfg.active {
       b_sb = front_bundle::graft(base, e.b);
       sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
@@ -954,6 +966,7 @@ pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>,
   crt::set_store_limit(slim);
   crt::enter_source_dir(anchor_dir, !b.cwd);
   s = state::new_state(img, 1 << 16);
+  fill_run::install_overrides(b, s);
   log_cfg = debug_log::from_env();
   ok = if log_cfg.active {
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
