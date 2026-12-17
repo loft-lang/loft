@@ -334,6 +334,19 @@ mod tests {
             "fn_call_ref: fn_var=",
             "VP-D9",
         ),
+        // Plan 250's probes of a declaration order the two passes disagree on (README § What
+        // breaks it today): an empty vector grown by an item declared below its function panics
+        // the compiler.  They leave this list when the header sweep lands (@PLN250 P1).
+        (
+            "250-every-body-after-every-header/probes/d2.loft",
+            "Incorrect var",
+            "PLN250",
+        ),
+        (
+            "250-every-body-after-every-header/probes/g1.loft",
+            "Incorrect var",
+            "PLN250",
+        ),
     ];
 
     /// Replay `classify_source` over every `.loft` file in the repo. Each file
