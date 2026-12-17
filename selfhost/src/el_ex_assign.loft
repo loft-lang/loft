@@ -4384,6 +4384,12 @@ fn keyed_link_write(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::TypeT, c
 
 fn assign_amp_record_link(e: el::El, vars: el_vars::Vars, op: text, v: integer, rhs: integer) -> Ex? {
   vt = el_vars::tp(vars, v);
+  // (A `&S?` link whose `S` is held out of line names a link word — a `&S?` parameter,
+  // the `_plink_N` of a `-> &S?` call: `t = S {…}` and `t = null` are the variable's own write,
+  // which lands in the slot it links.  Only a dense `&S` copies into its record.)
+  if binds::slot_link_def(e.b, vt) != null && struct_ref(e, el_types::base(el_types::peel_link(vt))) >= 0 && match el_types::base(vt) { TyRefVar { inner: li } => li is TyOptional, _ => false } {
+    return null;
+  }
   vb = el_types::base(el_types::peel_link(vt));
   if op == "=" && is_nullable_wrapper(e, vb) {
     return assign_nullable_link_var(e, vars, v, vb, rhs);
