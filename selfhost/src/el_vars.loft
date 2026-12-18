@@ -1944,7 +1944,7 @@ fn place_key(t: ir::TypeT) -> text {
 // names, so a write by any of them ends a proof made under another — the locals joined to it
 // by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
 // binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
-// place, since a caller may hand one variable to both (`(F-ParamHeap)`).
+// place, since a caller may hand one variable to both (`@FR-F-ParamHeap`).
 pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   if nr < 0 || nr >= len(v.vars) {

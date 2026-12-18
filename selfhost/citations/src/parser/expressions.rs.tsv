@@ -19,7 +19,6 @@ registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a variable bi
 registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
 registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
-registered	@FR-C-Var	A variant meets its enum's slot in the port's `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Write	The port's sandbox admission walks the syntax tree and judges an append to a caller's collection there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-E-NullArg	A null operand of a text append makes it null in the port's `concat_operand`.	selfhost/src/el_ex_vector.loft

@@ -3961,7 +3961,7 @@ pub fn judge_update_base(e: el::El, td_nr: integer, base_tp0: ir::TypeT, base_at
   null
 }
 
-// `@FR-B-Copy`, `(E-Asgn)` — `parse_object_update`'s self-update: an update of a local from
+// `@FR-B-Copy`, `@FR-E-Asgn` — `parse_object_update`'s self-update: an update of a local from
 // itself whose named fields read it (`u = U { hp: u.hp + 1, ..u }`) is written in place, each
 // value bound first (`_upd_stage_N`, named for its site): the fields not named are the base's
 // already, and every value reads what the base held.  Built apart instead, it paid a copy in and

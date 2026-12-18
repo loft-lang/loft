@@ -111,7 +111,7 @@ fn runs_a_closure(vars: el_vars::Vars, n: ir::Node) -> boolean {
 
 // port: parser/collections.rs refuse_par_body_writing_worker_input — `@FR-C-ParInput`: a `par`
 // body writes nothing its workers read, the source and each context argument, by any name of
-// the place (`same_place_names`).  Every worker runs before the body (`(C-Par)`), so such a
+// the place (`same_place_names`).  Every worker runs before the body (`@FR-C-Par`), so such a
 // write would reach none of them, where the sequential loop it equals gives each round's
 // worker the value the round before wrote.  Refused, never run with the two readings apart.
 fn refuse_body_writing_worker_input(e: el::El, vars: el_vars::Vars, at: integer, body: ir::Node, vec_expr: ir::Node, extras: vector<ir::Node>) {
