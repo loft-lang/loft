@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe implicit_conversions (`@FR-C-Num`, `@FR-C-Int`, steps.md S4): every conversion
+// loft makes without an `as`, each with a value that shows whether anything is lost.  Prints,
+// on both backends:
+//   k|200|201|200          a ranged integer into a wider one: exact
+//   k|0.10000000149011612  single into float: exact
+//   k|2                    a plain enum into integer: its tag
+//   n|9007199254740992     integer into float: 2^53 + 1 loses its last bit
+//   n|16777216|4000000000  integer and u32 into single: 2^24 + 1 and 4000000001 are rounded
+//   a|btrue|ca|c           at an ARGUMENT only: integer 0 into boolean is true, 97 into
+//                          character is `a`, and 55296 (no code point) is an empty character
+// The pairs that take an `as` or a `??` and are refused bare: float into single, float into
+// integer, an integer into a narrower range, character into integer, integer into boolean
+// or character at a declared local, an enum into one of its variants, text into a number.
+enum D { North, East }
+
+fn wide(x: integer) -> integer { x + 1 }
+fn flag(x: boolean) -> text { "b{x}" }
+fn letter(x: character) -> text { "c{x}" }
+
+fn main() {
+  a: u8 = 200;
+  b: integer = a;
+  c: u16 = a;
+  println("k|{b}|{wide(a)}|{c}");
+  s: single = 0.1f;
+  f: float = s;
+  println("k|{f}");
+  t: integer = East;
+  println("k|{t}");
+  big: integer = 9007199254740993;
+  g: float = big;
+  println("n|{g}");
+  mid: integer = 16777217;
+  u: u32 = 4000000001;
+  h: single = mid;
+  i: single = u;
+  println("n|{h}|{i}");
+  zero: integer = 0;
+  code: integer = 97;
+  none: integer = 55296;
+  println("a|{flag(zero)}|{letter(code)}|{letter(none)}");
+}

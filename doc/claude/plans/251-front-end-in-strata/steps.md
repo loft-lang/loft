@@ -317,6 +317,23 @@ lines) and the census joined to it:
 [`probes/variant_fallback.loft`](probes/variant_fallback.loft) holds the three shapes that
 stay; B refuses two of them and C one.
 
+**The sentence's two tiers are the language's own.**  "Written for these types" is the
+conversions that change no value — an integer into a range that holds it `(C-Int)`, a
+variant into its enum `(C-Var)`, a present value into `τ?` `(N-Intro)`; "converts an
+argument" is `(C-Num)`, where the value is rewritten.  The design behind both: what cannot
+lose anything takes no `as`.  [`probes/implicit_conversions.loft`](probes/implicit_conversions.loft)
+runs every conversion made without one, and four do lose something, on both backends:
+
+| Implicit today | What is lost |
+|---|---|
+| `integer` into `float` | above 2^53: `9007199254740993` reads `9007199254740992` |
+| `integer`, `u32` into `single` | above 2^24: `16777217` reads `16777216` |
+| `integer` into `boolean`, at an argument only | `0` is `true`; at a declared local the same pair is refused |
+| `integer` into `character`, at an argument only | a number that is no code point is an empty character; refused at a local |
+
+They are outside this plan — S4 moves none — and are named here because the range limit
+rests on the same design: a ranged integer is an integer, exactly.
+
 Open inside E, each the owner's:
 
 - a call only a conversion and the generic definition take (`t(3)` on `t(float)` /
