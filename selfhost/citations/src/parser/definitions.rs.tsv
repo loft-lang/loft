@@ -14,7 +14,7 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft
 registered	@FR-H-WriteLocked-Static	A struct constant's element handed to a writing parameter is copied at the call, not at the constant's declaration.	selfhost/src/el_ex_call.loft
 registered	@C123	The port refuses a `both` first parameter by name (`parse_function`'s "a method: both"), so it owes no deprecation warning for one.
-registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_call.loft
+registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_binary.loft
 registered	@PLN107	The site is a dead-store debug dump behind a switch the port does not have, and a switch is never carried.
 registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
 registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a field, an element, a tuple member) by name in its syntax diagnostics, not in the type reader.	lib/loft_syntax/src/lex_syntax_diag.loft

@@ -32,7 +32,7 @@ registered	@FR-I-Keep	The port keeps a cursor's declared type in `convert_cursor
 registered	@FR-I-LoopWord	The port refuses a link to a loop word in its diagnostics walk (`loop_word_of`).	selfhost/src/el_diag.loft
 registered	@FR-I-Narrow-Opt	The port's checked narrowing to a nullable narrow type is `checked_narrowing`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_expr`.	selfhost/src/el_ex_iter_attr.loft
-registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_call.loft
+registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_instance.loft
 registered	@FR-L-Tuple	The port lays a tuple out as a record where its bytecode writer sizes it.	lib/loft_bgen/src/bgen_tuple.loft
 registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	selfhost/src/el_convert.loft
 registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
@@ -41,9 +41,9 @@ registered	@FR-N-Reserve	The port bounds a nullable narrow slot by its usable ra
 registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
-registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_call.loft
+registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_binary.loft
 registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft
-registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_call.loft
+registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_instance.loft
 registered	loft#1266	The members a struct literal fills itself are skipped by the port's group re-index in `fields_at`.	selfhost/src/el_ex_into.loft
 registered	loft#1486	A guarded backing (an append's conditional mint) is the port's `release_guarded_backings`, not a borrow.	selfhost/src/el_vars.loft
 registered	loft#2131	The store a call arm delivers into is joined with the other arms in the port's scope pass (`lift_join_arm_tails`).	selfhost/src/scope_args.loft

@@ -28,6 +28,7 @@ use el_keyed_assign;
 use el_ex_proof;
 use el_ex_object;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
@@ -1144,13 +1145,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
-    c = el_ex_call::width32_op(e, op[..-1], pt, x.tp, c);
+    c = el_ex_binary::width32_op(e, op[..-1], pt, x.tp, c);
     if !e.first_pass && !check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
     // `@FR-N-Store` (`compound_null_store`): a step that may answer null, into a field or an
     // element with no null of its own, is asked the store's question.
-    match el_ex_call::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
+    match el_ex_binary::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
       TyOptional { inner: cin } => {
         if !e.first_pass && !compound_slot_holds_null(e, vars, p.code, pt) && !el_convert::nstore_narrow(el_types::base(pt)) {
           _ = el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
@@ -1615,7 +1616,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     if sfirst >= 0 {
       sx_enum = ex(x.code, ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(pt)), el_types::deps(el_types::base(x.tp))) });
-      sxd = el_ex_call::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
+      sxd = el_ex_binary::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
       if e.first_pass || el_types::is_unknown(sxd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -3504,14 +3505,14 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
   // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
-  r = el_ex_call::width32_op(e, bin, sv, x.tp, r);
+  r = el_ex_binary::width32_op(e, bin, sv, x.tp, r);
   // The target's mention is taken back once (loft#1816).
   el_vars::drop_use(vars, v);
   // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`,
   // `@FR-N-Div`) is `τ?`, as
   // `change_var_type`'s nullable arm makes it (`compound_null_store`); a declared slot keeps its
   // declaration (`@FR-N-Decl`) and a link the type of the place it names.
-  r.tp = el_ex_call::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
+  r.tp = el_ex_binary::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
   if !e.first_pass && !check_compound_result(e, bin, vt, x.tp, r.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }

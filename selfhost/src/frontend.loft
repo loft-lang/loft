@@ -14,7 +14,7 @@ use diagnostics;
 use el;
 use el_definitions;
 use el_expressions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_match;
 use el_tret;
 use el_buffers;
@@ -76,7 +76,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
   el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);

@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_closure.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_value_struct.loft
 registered	loft#2884	the fn-field write that empties a refilled capture slot is ported in el_ex_object.loft (detach_refilled_slot, closure_field_write)	selfhost/src/el_ex_object.loft

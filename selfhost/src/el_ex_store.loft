@@ -26,7 +26,7 @@ use own;
 use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
-use el_ex_call;
+use el_ex_instance_rewrite;
 use el_ex_format;
 use el_ex_match;
 use el_ex_link;
@@ -274,7 +274,7 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::N
         k = ir::NdInt { n: el::def(e, record_elem_def(e, ib)).known_type };
         set = el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k]);
       } else {
-        set = el_ex_call::primitive_setter(e, it, at, val);
+        set = el_ex_instance_rewrite::primitive_setter(e, it, at, val);
       }
     }
   }

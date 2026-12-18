@@ -13,9 +13,11 @@ port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_ex_iter_attr.loft
 port	selfhost/src/el_ex_member.loft
 port	selfhost/src/el_ex_null.loft

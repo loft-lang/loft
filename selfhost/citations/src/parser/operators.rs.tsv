@@ -2,9 +2,11 @@ uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_cell.loft
 port	selfhost/src/el_convert.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_ex_null.loft
 port	selfhost/src/el_ex_operator.loft
 port	selfhost/src/el_ex_place.loft
@@ -37,7 +39,7 @@ registered	@PLN131	The port refuses a `??` default of another type (`coalesce_wi
 registered	@PLN166	The port runs no undefended-fault walk, because every fault kind that walk reports is retired, so the walk's early return is not owed here.
 registered	@PLN46	The `#null_safe` entry-guard inference is the port's `el_definitions` pass, and the port runs no undefended-fault walk that the suppression could apply to.	selfhost/src/el_definitions.loft
 registered	loft#1297	The port raises no `redundant-null-check` warning and its diagnostics carry no fix, so the fix's kind is not owed here.
-registered	loft#1791	The port's `??` marks only its own left operand as a coalesced cast (`vars.dn4_coalesce`, set in `el_ex_call::coalesce` and cleared at the head of `cast_expr`), so no narrowing target outlives its cast.
+registered	loft#1791	The port's `??` marks only its own left operand as a coalesced cast (`vars.dn4_coalesce`, set in `el_ex_binary::coalesce` and cleared at the head of `cast_expr`), so no narrowing target outlives its cast.
 registered	loft#1804	The port refuses a bare narrowing cast that no constant answers (`cast_expr_to`'s refusal "a narrowing cast no constant answers"), so it names no cures.
 registered	loft#2209	The port builds a record's default from its definition number (`el_ex_object::object_fresh` in `el_ex_null::postfix`), with no source sub-parse that a module could misname.
 registered	@C183	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field.loft shows it

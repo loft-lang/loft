@@ -14,7 +14,7 @@ use syntax;
 use el;
 use el_definitions;
 use el_expressions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_match;
 use el_loop_walk;
 use report;
@@ -138,7 +138,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
   // `resolve_deferred_unknowns`: the instances made above their template are filled now.
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   // After the second pass, on the settled IR (`Parser::after_pass2`): the text-return
   // promotion, then the work buffers.
   el_ex_match::check_match_post_pass2(e);

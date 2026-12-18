@@ -242,7 +242,7 @@ program, pass, LINE and handler.  Marked at the entry of the port's mirror:
 | `parse_match` | `el_ex_match::match_expr` |
 | `parse_tuple_match`, `parse_cursor_match` | `tuple_match`, `cursor_match` |
 | `parse_vector_match` | `vector_match`, `stream_match` |
-| `try_generic_instantiation` | `el_ex_call::instantiate` |
+| `try_generic_instantiation` | `el_ex_instance::instantiate` |
 
 The gate's routes file now holds both sides and the port's refusals
 (`program, side, pass, line, col, text`, side `rust` / `port` / `refuse`).  Whole corpus, the

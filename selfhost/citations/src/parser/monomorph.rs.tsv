@@ -1,6 +1,8 @@
 uncarried	0
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_tuple.loft
 registered	@FR-F-Recv	The port's `bound_op_member` picks among the receiver's operator members by the stub's parameters at the binding.	selfhost/src/el_ex_base.loft

@@ -18,7 +18,7 @@ use lex;
 use syntax;
 use el;
 use el_definitions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
 use el_loop_walk;
@@ -250,7 +250,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);

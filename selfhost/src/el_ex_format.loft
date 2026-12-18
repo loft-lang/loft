@@ -42,6 +42,7 @@ use opt_length;
 use el_ex_proof;
 use el_walk_replace;
 use el_ex_call;
+use el_ex_instance;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
@@ -1179,7 +1180,7 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     if nvis == 3 {
       ity += [ir::TyInteger { spec: el_ex_base::wide_spec() }];
     }
-    tts = el_ex_call::instance_for(e, tts, ity);
+    tts = el_ex_instance::instance_for(e, tts, ity);
     if tts < 0 {
       return true;
     }
