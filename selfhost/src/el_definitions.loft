@@ -3241,7 +3241,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if infers && !e.first_pass {
     rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
   }
-  if el::declares(e) {
+  // A lambda is declared where it is first read, on any first-pass walk (`parse_lambda` sets
+  // its result on `first_pass`): its body is read only on the body sweep, which declares no
+  // named function (`@FR-F-Order`).
+  if el::declares(e) || (e.first_pass && made && starts_with(name, "__lambda_")) {
     // (Read against no declared result, so the body's own answer shows.)
     el::set_returned(e, e.context, if infers { ir::TyUnknown { n: 0 } } else { rt });
     // `@FR-Const-Foreign` (@C139): `-> const T` hands out value-const data.
