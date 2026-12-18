@@ -1309,8 +1309,10 @@ Switch `LOFT_NO_NULL_SELECT`.  Site: `FnWriter::null_select`, the loop's admissi
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —
 the rest of each enclosing statement list, and for a loop around it the whole loop — writing
-`v` or a variable viewing it (`(N-Index)`'s `length_locals`, the parser's own answer; a call's
-writes are its callee's, a function value's call is a write).  Then `v`'s length at the loop is
+`v` or a variable viewing it (`length_locals::own_length_locals`; a call's writes are its
+callee's, a function value's call is a write).  The fact is this form's own: an optimisation
+may read the bodies a call reaches, as it changes no type and no answer, and `(N-Index)` trusts
+no length local (@PLN251 ruling R2).  Then `v`'s length at the loop is
 `n`, and the clause holds as above.  `v` must be the frame's own vector: a local, or a
 `@FR-R-WorkBuffer` parameter, viewing no declared parameter.  A declared parameter can name the
 same vector as another parameter or as a field of one (`f(a, a)`, `f(s.items, s)`), and a

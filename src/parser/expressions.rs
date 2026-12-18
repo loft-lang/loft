@@ -786,15 +786,6 @@ impl Parser {
         } else {
             self.data.def(self.context).returned().clone()
         };
-        // `(N-Index)` — the length locals, from the body pass 1 left.
-        if !self.first_pass && self.context != u32::MAX {
-            let found = crate::parser::length_locals::length_locals(
-                &self.data.def(self.context).code,
-                &self.data,
-                &self.vars,
-            );
-            self.length_locals = (self.context, found, Vec::new());
-        }
         self.parse_block("return from block", &mut v, &result);
         self.finish_mid_return_prune();
         self.refuse_too_deep_tree(&mut v);
@@ -11726,7 +11717,6 @@ use a separate collection or add after the loop"
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
-        let outer_read = self.length_local_read.replace(false);
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
@@ -11761,32 +11751,6 @@ use a separate collection or add after the loop"
         {
             self.vars.note_bind(*v);
         }
-        if !self.first_pass && self.length_locals.0 == self.context {
-            // `(N-Index)` — a length local's assignment names its vector now it is laid out.
-            if !self.length_locals.1.is_empty()
-                && let Some(settled) =
-                    crate::parser::length_locals::settle(code, &self.data, &self.length_locals.1)
-            {
-                self.length_locals.2.push(settled);
-            }
-            // …and a local bound from a read it made trusted is what pass 2 typed it, not the
-            // `τ?` pass 1 gave it without that fact — when the value IS that element read and
-            // nothing else assigns the local.
-            if self.length_local_read.get()
-                && let Value::Set(e, rhs) = code.unspan()
-                && crate::parser::length_locals::is_element_read(rhs, &self.data)
-                && !self.vars.is_declared(*e)
-                && let Type::Optional(inner) = self.vars.tp(*e).clone()
-                && crate::parser::length_locals::assigned_once(
-                    &self.data.def(self.context).code,
-                    *e,
-                )
-            {
-                self.vars.set_type(*e, *inner);
-            }
-        }
-        self.length_local_read
-            .set(outer_read || self.length_local_read.get());
         // `@FR-H-Drop` — `_ = value` is the discard written out (@C201): a fresh value it takes
         // dies at the end of its statement, as `value;` does, not at the end of the function
         // the `_` slot would otherwise be homed in.  The same block the statement discard

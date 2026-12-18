@@ -234,6 +234,13 @@ repositories, the consumers.  The step's first half runs the switch over those.
 - **Red on its own:** `trust-below` and `trust-above` both print `i|opt-null|0` / `i|null`
   with the warning, before any change of order; `trust_needed` warns twice; a cell with an
   index tested against `len(v)` stays trusted.
+- **Built:** the clause is gone from both front ends (`index_leaf_of`, the port's `fits`);
+  `length_locals` keeps only the loop form's fact.  `trust_cells` and `trust_cells_below`
+  answer `opt` for all six shapes in both orders and now pass `lil_check`; `trust_needed`
+  warns twice.  No warning changes over 669 programs (`tests/scripts`, `tests/docs`, the
+  library tests, `examples`), and the suite passes on both backends (4,906 runs).  The
+  clause's cell became two: `a-length-local-reads-nullable-in-either-order-warns`
+  (falsified at 7d213fce5a) and `a-loop-counter-and-the-spellings-of-a-kept-length-read-non-null`.
 
 ### S3 — no walk reads another body for a type or a target  ·  XS
 

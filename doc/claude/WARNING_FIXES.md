@@ -43,7 +43,7 @@ usually an index it trusts, which states the guarantee in the code itself:
 | the last element | `v[-1]` | a constant; one constant beats `v[len(v) - 1]` on the interpreter too |
 | every element in turn | `for x in v { … x … }` | the loop variable is the element |
 | the element beside another vector's counter | `for x in v { … v[x#index] … }` | the counter of a loop over the SAME vector |
-| an element counted from a length you keep | `n = len(v); … v[n - 1]` | a length local: assigned once, `v` written nowhere that can run after it |
+| an element counted from the end | `v[-1]`, `v[len(v) - 2]` | a constant, or `len` of the same vector minus a constant: a length kept in a local proves nothing |
 | an element after a bounds test | `if i < len(v) { … v[i] … }`, `i < len(v) && v[i] > 0`, `assert(i < len(v), …); v[i]`, `if i < 0 \|\| i >= len(v) { return … }` | a guard (`(N-Guard)`): an `if`, the right side of `&&`/`\|\|`, an `assert`, a guard clause on one test or an `\|\|` of tests |
 | everything but the last, as a new vector | `v[..-1]` | a slice is a fresh value, with no element read to fail |
 

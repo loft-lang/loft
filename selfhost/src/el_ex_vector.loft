@@ -1735,9 +1735,8 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
 // `index_provably_fit` without the `if i < len(v)` proof (`index_arith_trusted`): a constant,
 // a variable of a loop still open, the counter of a `for` over the vector being indexed, `len` of
 // that vector, or the integer arithmetic of those (`arith`: inside it) — a negation of a constant
-// included, which `const_eval` folds.  A local holding the vector's length (`length_locals`) is
-// trusted by the Rust only where pass 1's whole body proves nothing writes the vector after it,
-// which the first pass here does not keep: such an index is refused by name.
+// included, which `const_eval` folds.  A local holding the vector's length is no such leaf
+// (`index_leaf_of`, @PLN251 ruling R2).
 pub fn fits(e: el::El, vars: el_vars::Vars, i: ir::Node, vec: ir::Node, arith: boolean) -> boolean {
   match i {
     NdInt { n: _ } => true,
@@ -1750,21 +1749,6 @@ pub fn fits(e: el::El, vars: el_vars::Vars, i: ir::Node, vec: ir::Node, arith: b
       // `v[i]`'s and does not survive `v[i * 2]`.
       if !arith && el_ex_proof::bounded_by_guard(e, vars, n, vec) {
         return true;
-      }
-      if arith {
-        for l in vars.len_locals {
-          if l.var == n && same_vector(e, l.vec, vec) {
-            v = el_length::verdict(e, vars, vars.body, el_vars::name_of(vars, n), vector_base(l.vec));
-            if v == el_length::TRUSTED {
-              vars.len_read = true;
-              return true;
-            }
-            if v == el_length::UNDECIDED {
-              el::refuse(e, "an index through a length local the syntax cannot prove");
-            }
-            return false;
-          }
-        }
       }
       false
     },

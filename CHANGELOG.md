@@ -16,6 +16,13 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
+`τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
+still equals `len(v)` at the read depended on every function the calls in between reach, so the
+same line compiled with or without a warning depending on the order those functions were
+declared in.  Write `v[-1]` (or `v[len(v) - 2]`), test the index against `len(v)`, or add `!`
+where you know the element is there.
+
 **A file uses the libraries it names.**  A qualifier such as `json::parse(…)` in a library
 file now needs that file's own `use json;`, or a `use` of a library that itself uses `json`.
 Before, it compiled whenever another file of the program happened to load `json` first, so

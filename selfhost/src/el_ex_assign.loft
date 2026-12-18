@@ -3178,8 +3178,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     return ex(ir::NdInsert { items: ops }, ir::TyVoid);
   }
-  outer_read = vars.len_read;
-  vars.len_read = false;
   outer_slice = vars.slice_node;
   vars.slice_node = el_ex_vector::slice_target(e, rhs!);
   // A `+` chain of vectors bound to a plain local is built into it (`parse_append_vector`).
@@ -3416,7 +3414,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     vars.bind_starts = -1;
     return sb;
   }
-  read_through_length = vars.len_read;
   tail_syn = el_ex_deliver::tail_syntax(e, rhs ?? -1);
   is_slice_tail = tail_syn >= 0 && match e.p.nodes[tail_syn] { SIndex { range } => range, _ => false };
   // A generator's handle is bound as it is, the local typed as its iterator.
@@ -3434,7 +3431,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     x = sb!;
   }
-  vars.len_read = outer_read || read_through_length;
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
   if op == "=" && v >= 0 && !el_ex_bind::is_link(e, rhs!) {
@@ -3722,18 +3718,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
   }
   el_ex_bind::first_vector_bind(e, vars, v, bound_tp, at);
-  // `parse_assign`: a local bound from a read a length local made trusted is what this pass
-  // typed it, not the `τ?` the first pass gave it — when nothing else assigns it.
-  if !e.first_pass && read_through_length && el_ex_vector::element_read(e, x.code) && !vars.vars[v].argument {
-    match el_vars::tp(vars, v) {
-      TyOptional { inner } => {
-        if el_length::assignments(e, vars.body, written) == 1 {
-          el_vars::set_var_type(vars, v, inner);
-        }
-      },
-      _ => {}
-    }
-  }
   // `@FR-O-Complete`, `@FR-I-Reduce` (`owned_vec_into_buffered`): a non-argument vector local that
   // already holds a `__vdb_N` or `__ref_N` backing in this function cannot take an owned vector
   // (`deps == []`) by bare `Set`: stage through `__fwd` and refill a fresh backing of `v`.

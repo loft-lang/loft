@@ -27,7 +27,6 @@ registered	@FR-B-Ref-StoredRef	The port admits a `&` as a struct-literal field's
 registered	loft#1382	The port's arm join reports a mismatch only where the `if` is a value, beside the issue.	selfhost/src/el_ex_if.loft
 registered	@PLN219	A field link handed to a callee declared later keeps its field in the port's call by name (`call_expression_inner`), which cites the plan.	selfhost/src/el_ex_member.loft
 registered	tests/frontend_counts.rs	The allocation pin is on the Rust map's owned `String` keys; the port keys a link by one integer and has no such cost to pin.
-registered	@FR-N-Index	The port answers whether a length local still holds `len(v)` off the syntax tree in its length-locals module.	selfhost/src/el_length.loft
 registered	loft#1621	The port refuses a `limit(…)` bound it cannot carry (`type_limit`: "a limit bound outside the range a limit carries"), so no recovered declaration reaches a size check.
 registered	@PLN11	The whole-program startup cache and a library's compile to native are the Rust driver's; the port's front end keeps no list for either.
 registered	loft#1648	The port reads each source once into a syntax tree both passes walk, so no file can change between them.
@@ -40,7 +39,7 @@ registered	loft#756	The port mints a variable for a name in a tuple destructurin
 registered	@FR-T-Destr	The port's tuple destructuring is `destructure_assign`.	selfhost/src/el_ex_object.loft
 registered	@FR-Const-ConstructExempt	The port's syntax diagnostics walk records a const at its own initialising bind, so that bind is no write (`ConstBind`).	selfhost/src/el_diag.loft
 registered	@PLN86	The sandbox policy and its admission walk are ported in the port's sandbox module.	selfhost/src/sandbox.loft
-registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals module.	selfhost/src/el_length.loft
+registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	loft#2188	A plain local's right-hand side bound as an owned copy on the first pass is the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
 registered	@FR-M-Fixed	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/M-Fixed/a-guard-that-can-change-the-subject-is-refused.loft shows it
