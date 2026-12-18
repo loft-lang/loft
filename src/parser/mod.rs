@@ -4159,6 +4159,7 @@ impl Parser {
                 continue;
             }
             let mark_at = *self.lexer.peek_pos();
+            self.walk_item_key(mark_at);
             let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
             self.test_mark = self.read_definition_marks() || marked;

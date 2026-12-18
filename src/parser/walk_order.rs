@@ -39,6 +39,10 @@ pub(crate) struct Walk {
     back: Option<(Position, bool)>,
     /// The function the header sweep just declared, waiting for its item's start.
     last: Option<u32>,
+    /// Each item's place in the order the header sweep read the items, by where it starts.
+    seq: HashMap<(u16, u32, u32), u32>,
+    /// The walk being read, counted from every walk's start and end (O4's diagnostic order).
+    walk_no: u32,
 }
 
 /// The operator forms a symbol calls without naming them, by their name's prefix.
@@ -195,7 +199,37 @@ impl Parser {
 
     /// The header sweep is to start: no function is indexed yet.
     pub(super) fn walk_clear(&mut self) {
+        let walk_no = self.walk.walk_no;
         self.walk = Walk::default();
+        self.walk.walk_no = walk_no;
+    }
+
+    /// A walk starts or ends: what is found from here on comes after what was found before
+    /// (`Diagnostics::order_by_walk`).
+    pub(super) fn walk_boundary(&mut self) {
+        self.walk.walk_no += 1;
+        self.lexer.set_walk_key((self.walk.walk_no, 0));
+    }
+
+    /// The item loop is about to read the item at `at`: what it finds is that item's.  The
+    /// header sweep gives each item its place.
+    pub(super) fn walk_item_key(&mut self, at: Position) {
+        let key = (self.data.source, at.line, at.pos);
+        if self.sweeping_headers() {
+            let next = u32::try_from(self.walk.seq.len()).unwrap_or(u32::MAX) + 1;
+            self.walk.seq.entry(key).or_insert(next);
+        }
+        if let Some(&seq) = self.walk.seq.get(&key) {
+            self.lexer.set_walk_key((self.walk.walk_no, seq));
+        }
+    }
+
+    /// The parse is done: under `LOFT_WALK_ORDER` the diagnostics are put in the order a walk
+    /// in source order finds them (@PLN251 O4).
+    pub(super) fn walk_order_diagnostics(&mut self) {
+        if Self::walks_in_mention_order() {
+            self.lexer.order_diagnostics_by_walk();
+        }
     }
 
     /// The header sweep declared function `d`; its item's start comes with

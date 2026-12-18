@@ -117,7 +117,9 @@ impl Parser {
         self.swept_items.clear();
         self.mentions.clear();
         self.walk_clear();
+        self.walk_boundary();
         self.parse_file();
+        self.walk_boundary();
         self.trace_mentions();
         self.walk_rank();
         #[cfg(test)]
@@ -135,7 +137,9 @@ impl Parser {
             self.applied_imports.clear();
             reload(self);
             let mark = self.lexer.diagnostics().mark();
+            self.walk_boundary();
             self.parse_file();
+            self.walk_boundary();
             // What the body sweep finds again where the header sweep read is one finding.
             self.lexer.drop_repeated_diagnostics(mark);
         }

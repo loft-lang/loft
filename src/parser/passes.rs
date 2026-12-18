@@ -304,6 +304,7 @@ impl Parser {
         self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
+        self.walk_order_diagnostics();
         self.diagnostics.fill(self.lexer.diagnostics());
         self.diagnostics.is_empty()
     }
@@ -315,6 +316,7 @@ impl Parser {
     /// their own callers, so they run once: a parse after them would read a signature already
     /// promoted, and promote it again.
     fn close_pass2(&mut self, pass1_attr_counts: &[usize]) {
+        self.walk_boundary();
         self.check_subrule_wellformedness();
         self.assert_pass2_def_attr_stable(pass1_attr_counts);
         self.after_pass2();
@@ -644,6 +646,7 @@ impl Parser {
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
         self.body_order.clear();
         self.walk_restart();
+        self.walk_boundary();
         // A repeated final walk starts its row record again (@PLN251 R1).
         self.data.rows.walked.retain(|(first, _)| *first);
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left

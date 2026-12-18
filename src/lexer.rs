@@ -1593,6 +1593,16 @@ impl Lexer {
         self.diagnostics.drop_repeats_since(mark);
     }
 
+    /// `@PLN251` O4 — see [`Diagnostics::set_walk_key`].
+    pub fn set_walk_key(&mut self, key: (u32, u32)) {
+        self.diagnostics.set_walk_key(key);
+    }
+
+    /// `@PLN251` O4 — see [`Diagnostics::order_by_walk`].
+    pub fn order_diagnostics_by_walk(&mut self) {
+        self.diagnostics.order_by_walk();
+    }
+
     /// Tell this lexer's diagnostics who the compilation's lints are addressed
     /// to.  See [`Diagnostics::reaches_author`].
     pub fn set_lint_scope_for(&mut self, entry: &str) {
