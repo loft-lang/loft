@@ -36,7 +36,7 @@ pub(crate) struct Walk {
     read: HashSet<u32>,
     /// Where the sweep goes back to after a body it read ahead, and whether the `pub` of the
     /// item there was already read (`Parser::pub_taken`: a file's first definition).
-    back: Option<(Position, bool)>,
+    back: Option<(Position, bool, u32)>,
     /// The function the header sweep just declared, waiting for its item's start.
     last: Option<u32>,
     /// Each item's place in the order the header sweep read the items, by where it starts.
@@ -346,7 +346,9 @@ impl Parser {
                 }
                 // A `pub` read before the loop belongs to the item the sweep is at, not to the
                 // body read ahead.
-                self.walk.back = Some((at, std::mem::take(&mut self.pub_taken)));
+                // So is the last line a marker was written for: the item the sweep goes back
+                // to stands above the body read ahead, and its statements are marked again.
+                self.walk.back = Some((at, std::mem::take(&mut self.pub_taken), self.line));
                 return true;
             }
         }
@@ -357,9 +359,10 @@ impl Parser {
     /// At the end of the body sweep's item loop: back to where the sweep was, after a body
     /// read ahead.
     pub(super) fn walk_back(&mut self) {
-        if let Some((back, pub_taken)) = self.walk.back.take() {
+        if let Some((back, pub_taken, line)) = self.walk.back.take() {
             self.lexer.resume_at(back);
             self.pub_taken = pub_taken;
+            self.line = line;
         }
     }
 }
