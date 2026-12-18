@@ -1206,6 +1206,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
       }
       d = if qual >= 0 { qual } else { el::def_nr(e, name) };
+      // `@FR-F-Surface` (`Parser::importer_type`): on the body sweep, a type this file's importer declares.
+      if d < 0 && qual < 0 && e.header_sweep == 2 {
+        d = el::bind_importer_type(e, name, e.source);
+      }
       // `parse_type_inner`'s forward reference: on the first pass a name no definition holds yet
       // takes a stub of this source (`DefType::Unknown`), which its declaration adopts; until
       // then the type is the stub's `Unknown`, which `copy_unknown_fields` resolves after the file.

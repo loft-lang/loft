@@ -2929,7 +2929,7 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
   def = el::def(e, vd);
   owner_nr = if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 { visibility_def(e, def.parent) } else { vd };
   owner = el::def(e, owner_nr);
-  if owner.source == el::STD_SOURCE || owner.source == e.source || owner.position.file == e.file || owner.name.starts_with("__") || el::shares_internals(e, owner.position.file, e.file) {
+  if owner.source == el::STD_SOURCE || owner.source == e.source || owner.position.file == e.file || owner.name.starts_with("__") || el::shares_internals(e, owner.position.file, e.file) || el::is_importer_type(e, owner_nr, e.source) {
     return false;
   }
   lib = library_of(owner.position.file);

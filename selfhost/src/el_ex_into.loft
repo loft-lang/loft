@@ -228,6 +228,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   into_lat = match e.p.nodes[n] { SStructLit { at: sat0 } => sat0, _ => e.at };
   qual_vis_refused = qual != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, qual, into_lat);
   d = el::qualified_def(e, name, qual);
+  if d < 0 && qual == "" && e.header_sweep == 2 {
+    d = el::bind_importer_type(e, name, e.source);
+  }
   if qual == "" && v >= 0 && el_types::struct_enum_def(el_vars::tp(vars, v)) >= 0 {
     vd_hint = el::variant_of(e, el_types::struct_enum_def(el_vars::tp(vars, v)), name);
     if vd_hint >= 0 {

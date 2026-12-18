@@ -231,6 +231,14 @@ pub struct ImportName {
 // A `use` waiting for its importer's use region to end (`Parser::pending_imports`): a wildcard
 // (`star`) or the names it lists — none for a bare `use lib;`, which still brings the library's
 // operators.
+// `Data::importer_types` (`@FR-F-Surface`): a type a module names from its importer, bound in
+// the module's source by `bind_importer_type`.
+pub struct ImporterType {
+  pub name: text,
+  pub source: integer,
+  pub def: integer
+}
+
 pub struct PendingImport {
   pub for_source: integer,
   pub lib_source: integer,
@@ -613,6 +621,7 @@ pub struct El {
   pub applied_imports: vector<PendingImport>,
   pub deferred_imports: vector<PendingImport>,
   pub qualifier_reach: vector<QualNote>,
+  pub importer_types: vector<ImporterType>,
   pub loading: vector<integer>,
   // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
@@ -814,6 +823,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     applied_imports: [],
     deferred_imports: [],
     qualifier_reach: [],
+    importer_types: [],
     loading: [],
     name_only: [],
     ambiguous: [],
@@ -1362,6 +1372,51 @@ fn as_tested(place: text) -> text {
 
 // `@FR-F-Package` (`Data::shares_internals`): `owner` declares `#package` and `user` sits in
 // `owner`'s directory or in the one directly above it (or in a package `tests/` beside `src/`).
+// `Data::bind_importer_type` (`@FR-F-Surface`, loft#801, @PLN250): the type `name` a file that
+// `use`s `source` declares, bound in `source`: on the single walk a body that named it above its
+// declaration left a stub the declaration adopted; with every header declared first there is
+// nothing to adopt.  -1 when no importer declares such a type.
+pub fn bind_importer_type(el: El, name: text, source: integer) -> integer {
+  importers: vector<integer> = [];
+  for q in el.qualifier_reach {
+    if q.lib == source && q.from != source && !importers.contains(q.from) {
+      importers += [q.from];
+    }
+  }
+  for list in [el.pending, el.applied_imports, el.deferred_imports] {
+    for u in list {
+      if u.lib_source == source && u.for_source != source && !importers.contains(u.for_source) {
+        importers += [u.for_source];
+      }
+    }
+  }
+  for s in importers {
+    d = source_nr(el, s, name);
+    if d < 0 {
+      continue;
+    }
+    t = def(el, d).def_type;
+    if def(el, d).source != s || !(t == DT_STRUCT || t == DT_ENUM || t == DT_TYPE || t == DT_ENUM_VALUE) {
+      continue;
+    }
+    name_in(el, source, name, d);
+    el.importer_types += [ImporterType { name: name, source: source, def: d }];
+    return source_nr(el, source, name);
+  }
+  -1
+}
+
+// `Data::is_importer_type`: `d` was bound in `source` by `bind_importer_type`, so the module
+// reaches its fields as the declaring file does.
+pub fn is_importer_type(el: El, d: integer, source: integer) -> boolean {
+  for x in el.importer_types {
+    if x.source == source && x.def == d {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn shares_internals(el: El, owner: text, user: text) -> boolean {
   if len(el.package_files) == 0 {
     return false;
