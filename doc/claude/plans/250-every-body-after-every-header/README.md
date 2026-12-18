@@ -17,7 +17,19 @@ What P1 met on the way, each fixed with a guard:
   single walk had adopted a stub; the selfhost binds it the same way;
 - a session parser (the editor's Save) kept each `use`d file's source across a rolled-back
   compile, so the next compile read the library into a stale source — a defect without the
-  sweep too, which the sweep turned from a stray error into a stopped compile.
+  sweep too, which the sweep turned from a stray error into a stopped compile;
+- a lambda first read on the body sweep kept an unknown result in the selfhost (its result is
+  set on every first-pass walk, as `parse_lambda` sets it);
+- a function below its caller was native to that caller on the body sweep, its body not yet
+  read: a projection of its answer bound no container, and a local viewing it was renamed onto
+  the return buffer and freed twice (`Data::bodied_ahead`, `el::bodied`);
+- a sweep released a witness before the release that reads it (`@FR-H-FreeTwice`): the order
+  is enforced at the end of `get_free_vars`, as the sweep changes registration order.
+
+Owed for P1: the selfhost asks "has a body" in about twenty more elaborator sites
+(`code[0] is NdNull`) than `el::bodied` covers — each moves to it where `lil-diff` finds the
+two front ends apart; a suite cell that double-frees with `LOFT_NO_WITNESS_ORDER=1`, for the
+store records and the checker (STORE_RECORDS.md § Every new defect).
 
 ## Goal
 
