@@ -110,6 +110,34 @@ pub struct UseSource {
 }
 
 // `Parser::swept_fns`'s entry: `key` is the source and the `fn` node, `def` the definition.
+// `Walk::items` (@PLN251 O2, `el_walk`): a function the header sweep declared — its file, its
+// item node, its place among the file's items and, once ranked, its group's number in the walk.
+pub struct WalkFn {
+  pub def: integer,
+  pub source: integer,
+  pub item: integer,
+  pub seq: integer,
+  pub rank: integer
+}
+
+// `Walk::queue`: a file's functions in walk order, and the first that may be unread.
+pub struct WalkQueue {
+  pub source: integer,
+  pub defs: vector<integer>,
+  pub next: integer
+}
+
+// `Walk::read`: a body the body sweep has read.
+pub struct WalkRead {
+  pub def: integer
+}
+
+// The bodies one name reaches, by the name (`el_walk`'s index).
+pub struct WalkName {
+  pub name: text,
+  pub nodes: vector<integer>
+}
+
 pub struct SweptFn {
   pub key: text,
   pub def: integer
@@ -593,6 +621,14 @@ pub struct El {
   // line `LOFT_TRACE_MENTIONS` prints names the function as it is named when the sweep ends
   pub mention_defs: vector<integer>,
   pub mentions: vector<text>,
+  // `Parser::walk` (@PLN251 O2, `el_walk`): `LOFT_WALK_ORDER=mention` is set; each function the
+  // header sweep declared, by definition and in the order it was declared; each file's queue in
+  // walk order; the bodies the body sweep has read
+  pub walk_mention: boolean = false,
+  pub walk_fns: hash<WalkFn[def]>,
+  pub walk_list: vector<integer>,
+  pub walk_queues: vector<WalkQueue>,
+  pub walk_read: hash<WalkRead[def]>,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
   // `LOFT_TRACE_ROWS=all`: `el_rows::trace_read` reports a read of a body that is final only
@@ -829,6 +865,11 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     rows_found: [],
     mention_defs: [],
     mentions: [],
+    walk_mention: (env_variable("LOFT_WALK_ORDER") ?? "") == "mention",
+    walk_fns: [],
+    walk_list: [],
+    walk_queues: [],
+    walk_read: [],
     trace_rows: (env_variable("LOFT_TRACE_ROWS") ?? "") != "",
     trace_rows_all: (env_variable("LOFT_TRACE_ROWS") ?? "") == "all",
     stale: [],

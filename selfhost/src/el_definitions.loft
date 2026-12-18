@@ -19,6 +19,7 @@
 // @F19 — method dispatch via `self`: a function whose first parameter is `self` is a method,
 // keyed by its receiver's type.
 use el_rows;
+use el_walk;
 use ir;
 use el_vp_census;
 use lex::*;
@@ -100,6 +101,10 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     e.bodied_ahead = [];
     e.mention_defs = [];
     e.mentions = [];
+    e.walk_fns = [];
+    e.walk_list = [];
+    e.walk_queues = [];
+    e.walk_read = [];
     elab_file(e, tree);
     if (env_variable("LOFT_TRACE_MENTIONS") ?? "") != "" {
       lines: vector<text> = [];
@@ -110,6 +115,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
         eprintln(line);
       }
     }
+    el_walk::rank(e);
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
@@ -148,11 +154,17 @@ pub fn elab_file(e: el::El, file: integer) {
       claim_declared_type_names(e, items);
       el_def_package::use_region(e, items);
       for it in items {
-        before = len(e.b.data.definitions);
-        top_item(e, it);
-        if item_public(e, it) {
-          publish(e, it, before);
+        // @PLN251 O2 — under `LOFT_WALK_ORDER=mention` the body sweep reads the bodies the
+        // walk puts first before this one, and steps over one it read ahead.
+        for x in el_walk::ahead(e, it) {
+          el_walk::trace(e, x, it);
+          before = len(e.b.data.definitions);
+          top_item(e, x);
+          if item_public(e, x) {
+            publish(e, x, before);
+          }
         }
+        el_walk::note_item(e, it, it#index);
       }
     },
     _ => {}

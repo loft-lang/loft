@@ -1,0 +1,468 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// `src/parser/walk_order.rs` (`@FR-F-Order`, @PLN251 O2): under `LOFT_WALK_ORDER=mention` the
+// body sweep reads, before a function's body, every unread body of the same file the mention
+// order puts before it.  The order is the item index's own: an edge from a body to every
+// function a name of its mention set reaches, the groups of bodies that reach each other walked
+// as one, a group after every group it reaches, the roots and the members of a group in source
+// order.  `LOFT_TRACE_WALK` prints each body read ahead: `walk <f> before <g>`.
+
+use el;
+
+// The bodies a name reaches, by the name; and a type's `operator` members, by the type.
+struct WalkIndex {
+  by_name: hash<el::WalkName[name]>,
+  by_owner: hash<el::WalkName[name]>
+}
+
+// The operator forms a symbol calls without naming them, by their name's prefix.
+fn forms(symbol: text) -> vector<text> {
+  if symbol == "+" || symbol == "+=" {
+    return ["#plus"];
+  }
+  if symbol == "-" {
+    return ["#minus", "#negate"];
+  }
+  if symbol == "-=" {
+    return ["#minus"];
+  }
+  if symbol == "*" || symbol == "*=" {
+    return ["#times"];
+  }
+  if symbol == "/" || symbol == "/=" {
+    return ["#divided_by"];
+  }
+  if symbol == "%" || symbol == "%=" {
+    return ["#remainder"];
+  }
+  if symbol == "as" {
+    return ["#to_"];
+  }
+  if symbol == "for" {
+    return ["#next"];
+  }
+  if symbol == "\"" {
+    return ["#lit", "#hole_"];
+  }
+  if symbol == "<" || symbol == "<=" || symbol == ">" || symbol == ">=" || symbol == "==" || symbol == "!=" || symbol == "<=>" {
+    return ["#compare"];
+  }
+  []
+}
+
+// The digits of the length in `t_<LEN><Type>_f` or `f_<LEN><spelling>_f`, 0 for another name.
+fn length_digits(name: text) -> integer {
+  if !name.starts_with("t_") && !name.starts_with("f_") {
+    return 0;
+  }
+  digits = 0;
+  #decreases len(name) - (digits + 2)
+  while digits + 2 < len(name) && name[digits + 2] >= '0' && name[digits + 2] <= '9' {
+    digits += 1;
+  }
+  digits
+}
+
+// Where the length-prefixed part of `t_<LEN><Type>_f` or `f_<LEN><spelling>_f` ends, or -1.
+fn prefixed_end(name: text) -> integer {
+  digits = length_digits(name);
+  n = if digits == 0 { -1 } else { name[2..2 + digits] as integer ?? -1 };
+  if n < 0 || 2 + digits + n > len(name) { -1 } else { 2 + digits + n }
+}
+
+// The name a definition is mentioned by: `n_f`, `t_4Type_f` and `f_<spelling>_f` are `f`.
+fn short(name: text) -> text {
+  if name.starts_with("n_") {
+    return name[2..];
+  }
+  s = prefixed_end(name);
+  if s < 0 {
+    return name;
+  }
+  #decreases len(name) - s
+  while s < len(name) && name[s] == '_' {
+    s += 1;
+  }
+  name[s..]
+}
+
+// The type a method `t_<LEN><Type>_…` belongs to, or "".
+fn owner(name: text) -> text {
+  end = prefixed_end(name);
+  if end < 0 || !name.starts_with("t_") {
+    return "";
+  }
+  name[2 + length_digits(name)..end]
+}
+
+// Add body `i` under `key`.
+fn index_add(h: WalkIndex, by_owner: boolean, key: text, i: integer) {
+  if by_owner {
+    if h.by_owner[key] == null {
+      h.by_owner += [el::WalkName { name: key, nodes: [i] }];
+    } else {
+      h.by_owner[key]!.nodes += [i];
+    }
+  } else if h.by_name[key] == null {
+    h.by_name += [el::WalkName { name: key, nodes: [i] }];
+  } else {
+    h.by_name[key]!.nodes += [i];
+  }
+}
+
+// `v` sorted, each number once.
+fn sorted_unique(v: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for x in v {
+    at = len(out);
+    seen = false;
+    for o in out {
+      if x == o {
+        seen = true;
+        break;
+      }
+      if x < o {
+        at = o#index;
+        break;
+      }
+    }
+    if !seen {
+      out.insert(at, x);
+    }
+  }
+  out
+}
+
+// Each node's group (by its root) over `edges`: Tarjan's algorithm without recursion.
+fn groups(edges: vector<vector<integer>>) -> vector<integer> {
+  n = len(edges);
+  index: vector<integer> = [];
+  low: vector<integer> = [];
+  on: vector<boolean> = [];
+  comp: vector<integer> = [];
+  for v in 0..n {
+    index += [-1];
+    low += [0];
+    on += [false];
+    comp += [-1];
+  }
+  stack: vector<integer> = [];
+  counter = 0;
+  // Each round takes one edge or ends one node's frame, and each happens once in the run.
+  budget = n;
+  for v in 0..n {
+    budget += len(edges[v]);
+  }
+  steps = 0;
+  for root in 0..n {
+    if index[root] >= 0 {
+      continue;
+    }
+    index[root] = counter;
+    low[root] = counter;
+    counter += 1;
+    stack += [root];
+    on[root] = true;
+    call: vector<integer> = [root];
+    cursor: vector<integer> = [0];
+    #decreases budget - steps
+    while len(call) > 0 {
+      steps += 1;
+      top = len(call) - 1;
+      v = call[top];
+      k = cursor[top];
+      if k < len(edges[v]) {
+        cursor[top] = k + 1;
+        w = edges[v][k];
+        if index[w] < 0 {
+          index[w] = counter;
+          low[w] = counter;
+          counter += 1;
+          stack += [w];
+          on[w] = true;
+          call += [w];
+          cursor += [0];
+        } else if on[w] {
+          low[v] = low[v].min(index[w]);
+        }
+        continue;
+      }
+      call.remove(top);
+      cursor.remove(top);
+      if top > 0 {
+        p = call[top - 1];
+        low[p] = low[p].min(low[v]);
+      }
+      if low[v] == index[v] {
+        #decreases len(stack)
+        while len(stack) > 0 {
+          w = stack[len(stack) - 1];
+          stack.remove(len(stack) - 1);
+          on[w] = false;
+          comp[w] = v;
+          if w == v {
+            break;
+          }
+        }
+      }
+    }
+  }
+  comp
+}
+
+// Each group's place in the walk: a group after every group it reaches, the roots and the groups
+// a member reaches taken in source order.
+fn group_order(edges: vector<vector<integer>>, comp: vector<integer>) -> vector<integer> {
+  n = len(edges);
+  succ: vector<vector<integer>> = [];
+  order: vector<integer> = [];
+  seen: vector<boolean> = [];
+  for v in 0..n {
+    succ += [[]];
+    order += [-1];
+    seen += [false];
+  }
+  for v in 0..n {
+    for w in edges[v] {
+      if comp[w] != comp[v] {
+        succ[comp[v]] += [comp[w]];
+      }
+    }
+  }
+  next = 0;
+  // Each round takes one edge or ends one group's frame, and each happens once in the run.
+  budget = n;
+  for g in 0..n {
+    budget += len(succ[g]);
+  }
+  steps = 0;
+  for v in 0..n {
+    g0 = comp[v];
+    if seen[g0] {
+      continue;
+    }
+    seen[g0] = true;
+    call: vector<integer> = [g0];
+    cursor: vector<integer> = [0];
+    #decreases budget - steps
+    while len(call) > 0 {
+      steps += 1;
+      top = len(call) - 1;
+      g = call[top];
+      k = cursor[top];
+      if k < len(succ[g]) {
+        cursor[top] = k + 1;
+        h = succ[g][k];
+        if !seen[h] {
+          seen[h] = true;
+          call += [h];
+          cursor += [0];
+        }
+        continue;
+      }
+      call.remove(top);
+      cursor.remove(top);
+      order[g] = next;
+      next += 1;
+    }
+  }
+  order
+}
+
+// `Parser::note_walk_item`: the header sweep read item `item`, the `seq`-th of its file; if it is
+// a function the sweep declared, index it.
+pub fn note_item(e: el::El, item: integer, seq: integer) {
+  if !e.walk_mention || e.header_sweep != 1 {
+    return;
+  }
+  match e.p.nodes[item] {
+    SFn { at } => {
+      f = e.swept_fns["{e.source}\t{at}"];
+      if f != null && e.walk_fns[f!.def] == null {
+        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, rank: -1 }];
+        e.walk_list += [f!.def];
+      }
+    },
+    _ => {}
+  }
+}
+
+// `Parser::walk_rank`: between the sweeps, each indexed function's group number, and each file's
+// functions in walk order.
+pub fn rank(e: el::El) {
+  if !e.walk_mention {
+    return;
+  }
+  top = 0;
+  for d in e.walk_list {
+    top = top.max(e.walk_fns[d]!.source);
+  }
+  // The nodes in source order: by file, then by place in the file.
+  nodes: vector<integer> = [];
+  for s in 0..top + 1 {
+    for d in e.walk_list {
+      if e.walk_fns[d]!.source == s {
+        nodes += [d];
+      }
+    }
+  }
+  n = len(nodes);
+  names: vector<text> = [];
+  for d in nodes {
+    names += [el::def(e, d).name];
+  }
+  idx = WalkIndex { by_name: [], by_owner: [] };
+  places = WalkIndex { by_name: [], by_owner: [] };
+  for i in 0..n {
+    index_add(idx, false, short(names[i]), i);
+    o = owner(names[i]);
+    if o != "" && short(names[i]).starts_with("#") {
+      index_add(idx, true, o, i);
+    }
+    index_add(places, false, "{nodes[i]}", i);
+  }
+  all_forms = ["#plus", "#minus", "#negate", "#times", "#divided_by", "#remainder", "#to_", "#next", "#lit", "#hole_", "#compare"];
+  by_form: vector<vector<integer>> = [];
+  for f in all_forms {
+    of: vector<integer> = [];
+    for i in 0..n {
+      if short(names[i]).starts_with(f) {
+        of += [i];
+      }
+    }
+    by_form += [of];
+  }
+  mention: vector<text> = [];
+  for i in 0..n {
+    mention += [""];
+  }
+  for m in 0..len(e.mention_defs) {
+    p = places.by_name["{e.mention_defs[m]}"];
+    if p != null {
+      mention[p!.nodes[0]] = e.mentions[m];
+    }
+  }
+  edges: vector<vector<integer>> = [];
+  for i in 0..n {
+    out: vector<integer> = [];
+    line = mention[i];
+    if len(line) > 1 {
+      for m in line[1..].split(' ') {
+        x = idx.by_name[m];
+        if x != null {
+          for j in x!.nodes {
+            out += [j];
+          }
+        }
+        for f in forms(m) {
+          for k in 0..len(all_forms) {
+            if all_forms[k] == f {
+              for j in by_form[k] {
+                out += [j];
+              }
+            }
+          }
+        }
+        y = idx.by_owner[m];
+        if y != null {
+          for j in y!.nodes {
+            out += [j];
+          }
+        }
+      }
+    }
+    edges += [sorted_unique(out)];
+  }
+  comp = groups(edges);
+  order = group_order(edges, comp);
+  // Each file's queue: by group number, then by place, which a counting pass over the group
+  // numbers keeps.
+  by_rank: vector<vector<integer>> = [];
+  for i in 0..n {
+    by_rank += [[]];
+  }
+  for i in 0..n {
+    r = order[comp[i]];
+    e.walk_fns[nodes[i]]!.rank = r;
+    by_rank[r] += [nodes[i]];
+  }
+  for r in 0..n {
+    for d in by_rank[r] {
+      s = e.walk_fns[d]!.source;
+      q = -1;
+      for w in e.walk_queues {
+        if w.source == s {
+          q = w#index;
+          break;
+        }
+      }
+      if q < 0 {
+        e.walk_queues += [el::WalkQueue { source: s, defs: [], next: 0 }];
+        q = len(e.walk_queues) - 1;
+      }
+      e.walk_queues[q].defs += [d];
+    }
+  }
+}
+
+// The first body of file `source` this sweep has not read, or -1.
+fn first_unread(e: el::El, source: integer) -> integer {
+  for w in e.walk_queues {
+    if w.source == source {
+      k = w.next;
+      #decreases len(w.defs) - k
+      while k < len(w.defs) && e.walk_read[w.defs[k]] != null {
+        k += 1;
+      }
+      e.walk_queues[w#index]!.next = k;
+      return if k < len(w.defs) { w.defs[k] } else { -1 };
+    }
+  }
+  -1
+}
+
+// The function the header sweep declared for item `item` of the file being read, or -1.
+fn item_def(e: el::El, item: integer) -> integer {
+  match e.p.nodes[item] {
+    SFn { at } => {
+      f = e.swept_fns["{e.source}\t{at}"];
+      if f == null { -1 } else { f!.def }
+    },
+    _ => -1
+  }
+}
+
+// `Parser::walk_ahead`: the body sweep is at item `item`; the items to read there, in order.
+// Every unread body the walk puts before it comes first, and then the item itself, unless it is
+// a function this sweep read ahead, which the walk steps over.
+pub fn ahead(e: el::El, item: integer) -> vector<integer> {
+  if !e.walk_mention || e.header_sweep != 2 || len(e.walk_queues) == 0 {
+    return [item];
+  }
+  d = item_def(e, item);
+  if d < 0 || e.walk_fns[d] == null || e.walk_fns[d]!.source != e.source {
+    return [item];
+  }
+  if e.walk_read[d] != null {
+    return [];
+  }
+  out: vector<integer> = [];
+  c = first_unread(e, e.source);
+  #decreases len(e.walk_list) - len(e.walk_read)
+  while c >= 0 && c != d {
+    e.walk_read += [el::WalkRead { def: c }];
+    out += [e.walk_fns[c]!.item];
+    c = first_unread(e, e.source);
+  }
+  e.walk_read += [el::WalkRead { def: d }];
+  out += [item];
+  out
+}
+
+// `LOFT_TRACE_WALK`: the sweep reads `read` at item `at`, ahead of where its file puts it.
+pub fn trace(e: el::El, read: integer, at: integer) {
+  if read != at && (env_variable("LOFT_TRACE_WALK") ?? "") != "" {
+    eprintln("walk {el::def(e, item_def(e, read)).name} before {el::def(e, item_def(e, at)).name}");
+  }
+}
