@@ -3539,6 +3539,17 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         },
         _ => {}
       }
+      // `@FR-L-CapHeap`, @C185 (P17-G6) — a whole write into a nullable place gives it a fresh
+      // record, which would land in the closure's slot and not in the variable outside: the
+      // closure shares the record the variable held at the build, and there was none.
+      if reads_a_capture_whole(e, arg) && el_types::unlink(pt) is TyOptional {
+        if !e.first_pass {
+          cn_c = el_dispatch::original_name(def.name);
+          el::diag_error(e, -1, "a captured variable cannot be passed to the nullable `&` parameter `{a.name}` of `{cn_c}` inside its closure — `{cn_c}` may give it a new record, which the variable outside the closure would not hold; pass it outside the closure, or give it a record before the closure is built");
+        }
+        conv += [arg];
+        continue;
+      }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {
         return null;
