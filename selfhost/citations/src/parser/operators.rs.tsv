@@ -1,5 +1,6 @@
 uncarried	0
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_amp_advice.loft
 port	selfhost/src/el_cell.loft
 port	selfhost/src/el_convert.loft
 port	selfhost/src/el_ex_binary.loft
@@ -55,7 +56,6 @@ registered	loft#2302	the port owes it: the loft-in-loft holdout loft-suite/rules
 registered	loft#2738	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
 registered	loft#2739	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-Own/2738-an-advance-is-an-owned-coalesce-subject.loft shows it
 registered	loft#2754	the port owes it: the loft-in-loft holdout loft-suite/rules/types/N-Coal/2754-a-coalesce-of-a-whole-test-is-warned.loft shows it
-registered	@FR-F-ParamRef	the port owes it: a missing advice (`slow-reference-parameter`, with its forwarder exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1003	the port owes it: a missing warning (`redundant-coalesce`, with its deletion edit); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1593	the port owes it: a missing warning (`redundant-coalesce`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emits since @C127; the port needs no twin

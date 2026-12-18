@@ -1484,7 +1484,7 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
 // pattern capture are never the target of `=` (@C194; `@FR-F-ParamNoAssign`,
 // `@FR-I-LoopNoAssign`, `@FR-P-CapNoAssign`, @PLN236 VP-R1); each message names the cures: a name of its own, for a parameter `&`, for a
 // loop variable over a collection the write that replaces the element.
-// port: parser/binder_assign.rs fills_a_default — this assignment to the parameter fills a
+// Whether this assignment to the parameter fills a
 // default: its value is `name ?? …` (the lexer's `peek_coalesce_of`: the value's first two
 // tokens are the name and `??`), or a test proved the parameter null where it stands.
 fn fills_a_default(e: el::El, vars: el_vars::Vars, rhs: integer?, name: text, v: integer, named: integer) -> boolean {

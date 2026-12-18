@@ -1813,7 +1813,7 @@ pub fn answers_its_buffer(b: ir::Bundle, fn_nr: integer) -> boolean {
   answers_live_buffer(b, fn_nr, [])
 }
 
-// ── The reuse summary (src/live_buffer.rs fn answers_live_buffer, @PLN239 P4 S1) ──
+// ── The reuse summary: does a callee answer the buffer its caller hands it, @PLN239 P4 S1 ──
 
 struct VarAssign {
   v: integer,
@@ -1866,7 +1866,7 @@ fn hidden_retbuf_var(d: ir::Definition) -> integer {
   if v == own::MAX { -1 } else { v }
 }
 
-// src/live_buffer.rs fn buffer_mint_if_absent — the null-guarded mint into `buf`.
+// Is `n` the null-guarded mint into `buf`?
 pub fn buffer_mint_if_absent(n: ir::Node, buf: integer, mint: integer) -> boolean {
   match n {
     NdIf { cond, t, f: other } => {
@@ -1967,7 +1967,7 @@ fn count_witnessed_frees(b: ir::Bundle, n: ir::Node, buf: integer, witness: inte
   c
 }
 
-// src/live_buffer.rs fn witnessed_frees — the frees of `buf` under `if OpDistinctStore(buf,
+// The frees of `buf` under `if OpDistinctStore(buf,
 // w)`, `w = OpRefAlias(buf)` bound once.
 fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<VarAssign>) -> integer {
   witness = -1;
@@ -1987,7 +1987,7 @@ fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<
   count_witnessed_frees(b, code, buf, witness)
 }
 
-// src/live_buffer.rs fn is_null — a null reference in either spelling.
+// A null reference in either spelling.
 fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   match unspan_node(v) {
     NdNull => true,
@@ -1996,7 +1996,7 @@ fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-// src/live_buffer.rs fn exit_answers — the exit walk of `answers_live_buffer`.
+// The exit walk of `answers_live_buffer`: does exit `v` answer `buf`?
 fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
   if is_null_ref(b, v) {
     return false;
@@ -2047,7 +2047,7 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
   }
 }
 
-// src/live_buffer.rs fn remint_keeps_store — does a mint into `buf` without the null guard
+// Does a mint into `buf` without the null guard
 // keep the store a live `buf` names?  It does in place on both backends, unless a live generator
 // frame holds that store (`@FR-G-Arg-Rebind`): so neither `buf` nor a heap local assigned from it
 // is handed to a call (but `buf` as a chain call's last argument), a function value or an iterator.
@@ -2135,7 +2135,7 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
   false
 }
 
-// src/live_buffer.rs fn answers_live_buffer — does every exit of `d` answer the store its
+// Does every exit of `d` answer the store its
 // caller handed it as its hidden buffer, whenever that store is live at the call?
 pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
   if active.contains(d) || d < 0 || d >= len(b.data.definitions) {

@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F21 — References `&T`: the `slow-reference-parameter` advice
 //
-// @PLN91 — `Parser::warn_redundant_amp` (src/parser/operators.rs) and the whole-write questions
-// it asks (`writes_whole`, `whole_var_links`, `writes_whole_through`,
-// `callee_param_whole_writes`, src/parser/closures.rs): a `&` on a heap struct parameter the
-// body never writes WHOLE gains nothing — a field write reaches the caller without it — and a
-// `&`-reference is double-indirect on every access.  A whole write is a reassignment (`p = …`),
-// a record copied into the place (`OpCopyRecord(src, p, kt)`, @C185), a whole write through a
-// local link to it, or a hand-off to a callee that writes it whole; a parameter linked whole or
-// handed on to a `&` parameter keeps its `&` too (`@FR-B-Ref-Source`, `@FR-F-ParamRef`).
+// @PLN91 — `Parser::warn_redundant_amp` and the whole-write questions it asks (`writes_whole`,
+// `whole_var_links`, `writes_whole_through`, `callee_param_whole_writes`): a `&` on a heap
+// struct parameter the body never writes WHOLE gains nothing — a field write reaches the caller
+// without it — and a `&`-reference is double-indirect on every access.  A whole write is a
+// reassignment (`p = …`), a record copied into the place (`OpCopyRecord(src, p, kt)`, @C185), a
+// whole write through a local link to it, or a hand-off to a callee that writes it whole; a
+// parameter linked whole or handed on to a `&` parameter keeps its `&` too (`@FR-B-Ref-Source`,
+// `@FR-F-ParamRef`).
 use ir;
 use el;
 use el_ir;
