@@ -379,9 +379,11 @@ pub fn has_owner_slot(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
 
 // Does a closure record's adoption take
 // over the frame-exit free of local `v`?  Only while `v` still names the store the build adopted
-// (`@FR-O-Latest`); a struct-enum is captured as an inline copy and adopted by no record.
+// (`@FR-O-Latest`).  A struct-enum is shared as a struct is (`closure_attr_type`), so its record
+// adopts the local's store the same way; copied in (`LOFT_NO_ENUM_CAPTURE_SHARE`), no record
+// adopts it and the frame's release stands.
 pub fn capture_adoption_owns_free(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, v: integer) -> boolean {
-  copied = match scope_fn::base(scope_fn::tp(f, v)) {
+  copied = env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") != null && match scope_fn::base(scope_fn::tp(f, v)) {
     TyEnum { is_ref } => is_ref,
     _ => false
   };
