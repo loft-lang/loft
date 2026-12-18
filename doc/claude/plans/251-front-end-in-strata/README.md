@@ -8,8 +8,8 @@ Open — designed and measured, not built.  [design.md](design.md) is the design
 second stratum (§ With @PLN250 and @PLN249).
 
 - **Effort:** VH — both front ends change the order they walk a program in.
-- **Design:** ~ — settled but for Q5, Q6 and Q7, which are the owner's; Q6 is measured
-  (step O0) and has a recommendation.
+- **Design:** settled.  What a program MEANS is the owner's and is ruled (R1 to R6); how the
+  compiler walks a program to keep those rules is this plan's own (Q5 to Q7, decided below).
 - **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
 - **Ruling R2** (owner, 2026-12-18): `(N-Index)` loses its length-local clause, the one place
@@ -143,11 +143,14 @@ syntax, type or operator.
   (`probes/fn_value_deps.loft`).
 - **Q4** — the standard library's files stay units of their own, read before the program;
   `stdlib_ops::verify` pins the operators.
-- **Q5** — *the owner's*: the Rust front end's own syntax tree, as a plan of its own?
-- **Q6** — *the owner's, measured*: mention order, or a callee's walk started at the read that
-  needs it.  Five alternatives run (steps.md O0); recommended: mention order by name, the
-  header among a function's mentions.
-- **Q7** — *the owner's*: is one walk per body a goal after this plan?
+- **Q5** — decided here, no rule of the language in it: the Rust front end gets the item
+  index, not a syntax tree.  A tree is a plan of its own if a later need shows.
+- **Q6** — decided here, by step O0's numbers: bodies are walked callee first over the
+  mention graph by name, the header among a function's mentions.  The rule it serves is
+  the owner's and is written: a program's answer does not follow the order of its
+  functions (`@FR-F-Order`).
+- **Q7** — decided here: one walk per body is not this plan's goal; the two walks of a body
+  stay.
 - **Q8** — answered, rulings R3, R5 and R6: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
   fewer types" pass ruling R1?  Rulings R3 and R5: the definitions are limited, never the
   call.  No two definitions that differ only by `?` or only by an integer's range; one

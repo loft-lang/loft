@@ -360,17 +360,18 @@ Q1–Q4 are the README's.
 - **Q4** — the standard library's files stay units of their own.  Two bodies of 167 in
   `default/`, in one file, mention a function declared below them (by name), so a number can
   move in that file; `stdlib_ops::verify` pins the operators.
-- **Q5** — *the owner's.*  The README gives the Rust front end a syntax tree of its own.  This
+- **Q5** — decided here; no rule of the language is in it.  The README gives the Rust front end a syntax tree of its own.  This
   design needs only the item index.  Is the tree still wanted, as a plan of its own?  For: one
   parse of each body, and both front ends walk the same input.  Against, inside this plan:
   every parse function changes what it reads from, and no step here can go red for lack of it.
-- **Q6** — *the owner's, measured* (steps.md O0): mention order, or the callee's walk started
+- **Q6** — decided here, by measurement (steps.md O0): mention order, or the callee's walk started
   at the read that needs it.  The second has no groups by name; it needs a walk suspended in
   an expression, a header or a `par` check, in both front ends, and its order does not exist
   before the walk.  O0 found no group without recursion that changes a program's answer:
   callee first by name gives every program the twins broke its own answer back and changes
-  none.  Recommended: mention order by name, unnarrowed, the header among a function's
-  mentions (finding 14).
+  none.  Taken: mention order by name, unnarrowed, the header among a function's mentions
+  (finding 14).  The rule this serves is the owner's and is written, `@FR-F-Order`: the
+  order of a program's functions is not part of the program.
 - **Q8** — answered (rulings R3, R5, R6), from ruling R1: do `(Disp-Specific)`'s four ranks
   and `(G-Select)`'s "admits strictly fewer types" pass the rule that a programmer can tell
   which function a call reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
@@ -385,8 +386,8 @@ Q1–Q4 are the README's.
   it; a character into an integer is automatic at every store; an integer into `float` or
   `single` stays automatic, its rounding above 2^53 and 2^24 accepted.  Steps S5–S7; the
   check is one matrix, every pair at every store.
-- **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
-  stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?
+- **Q7** — decided here: this plan removes what crosses BODIES.  The two walks of one body
+  stay, and with them the tests of the pass; one walk per body is not a goal of it.
 
 ## See also
 

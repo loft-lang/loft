@@ -622,7 +622,7 @@ gets the edge, from declarations alone (a local of a type with a hook mentions t
 
 ## Arc O — the order
 
-### O0 — the walk order, measured  ·  S  ·  Q6 is the owner's
+### O0 — the walk order, measured  ·  S  ·  Q6 decided: mention order
 
 [`probes/walk_order.py`](probes/walk_order.py) reads three graphs over the functions of one
 program.  It needs no compiler change but one line of dump
@@ -685,16 +685,19 @@ order it is every call between two members of one group.
   a call answered worse than B answers it.
 - **Real code is one group.**  106 of the syntax library's 201 functions call each other in
   a circle, as a recursive-descent parser does.  No order takes that group apart: on
-  balance B answers 18 calls more from a final row than today does, C 45.  What decides such a file is the
-  group rule (step O3) and how good a lookahead row is (arc R), not Q6.
+  balance B answers 18 calls more from a final row than today does, C 45.  What decides
+  such a file is the group rule (step O3) and how good a lookahead row is (arc R), not Q6.
 - **The last row is the group rule's cost, and it is new here.**  Today a member of a group
   reads a member declared ABOVE it by that member's final row.  The design's group rule has
   every member read every other by its lookahead row, so that the answer does not follow
   the declaration order.  Those calls — 29 in the suite, 7 in `tests/`, 57 in the syntax
   library under C — are answered from a final row today and from a lookahead row after
-  step O3.  Whether a group keeps today's rule instead (a member above is read by its final
-  row: no call answered worse than today, and the order inside a group still shows) is a
-  question step O3 has to put, with these numbers.
+  step O3.  Where a lookahead row is right, both rules give the same answer; where one is
+  wrong it is a defect of that row (`hook_order`), which the drift census counts.  So this is
+  step O3's to settle by its own comparison, not a question of meaning: it takes the
+  design's rule if the drift census reads zero inside groups, and until then keeps today's
+  rule there (a member above is read by its final row), so that no call is answered worse
+  than today.
 
 **Q6 — the alternatives, each run:**
 
@@ -706,8 +709,9 @@ order it is every call between two members of one group.
 | **D** | B, less the parameters and locals | as B; 58 + 14 calls | 3 real calls lose their edge in the suite and the tests |
 | **D2** | B, less the names a body never calls | as B; 57 + 14 calls | a rule about what counts as a call, kept the same in two front ends, for 8 calls in one attic cell |
 
-**Recommended: B, as the design has it, with the header in a function's mentions** (finding
-14).  It repairs every program the twins found and changes none; the exact order buys 8
+**Taken: B, as the design has it, with the header in a function's mentions** (finding 14).
+It is the plan's own choice and no question for the owner: what a program means does not
+turn on it, and the rule it serves, `@FR-F-Order`, is written.  It repairs every program the twins found and changes none; the exact order buys 8
 calls in 4,234 programs and costs the suspended walk, and its order cannot be written down
 before the walk, which is what steps O2 and O3 compare against.  Narrowing is not worth its
 rule: D is unsound on the documentation's own page, D2 gains one attic cell.  A group by
