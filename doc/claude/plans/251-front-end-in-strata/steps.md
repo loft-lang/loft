@@ -88,6 +88,29 @@ programs under `tests/scripts`, 10 are not `same` with every function reversed, 
 functions reversed, on `--interpret`, by output only.  Each row is read before it is counted:
 a harness fault is fixed in the harness, a real one becomes a row with its cause.
 
+The second reading is the language suite
+([`probes/order_twin.suite.tsv`](probes/order_twin.suite.tsv)): of the 1,819 cells that have
+a `main` and two functions, 123 are not `same` with every function reversed (5 print or exit
+differently, 118 stop), and 92 with adjacent functions reversed.  By the first line the twin
+prints, none read further than that:
+
+| Family | Cells | What the first line says |
+|---|---|---|
+| harness | 15 | the twin is written outside the cell's directory, so a library beside the cell is not found: the tool gives the twin its source's library path |
+| parse | 18 | `Expect token )`, `Expect token ;`: the tree's shape is read from a declaration below (`call_of_call_below`) |
+| name | 10 | `Unknown variable`: an enum value written bare, a function used as a value, `f#read` |
+| type | 15 | `cannot change type from integer to E`, `Unknown field`: the first walk gave a local another type |
+| diagnostic | 23 | a warning or a refusal the cell's own order does not give |
+| answer | 15 | the cell's own assertion fails: a hook order, a value |
+| store | 9 | `a store was freed twice`, a free of a store that is not there |
+| panic | 15 | the compiler stops: `Too few parameters on i_4text_n_pick`, 10 cells at one line of `state/codegen.rs` |
+| exit | 5 | a refusal the cell expects is not given, or the compiler panics where it refused |
+
+So 108 cells: 34 in the attic and 74 in 16 chapters, `closures` 16 of them.  The `parse` and
+`name` families are what arc H removes on its own — a declaration below is known before any
+body is read — and the count after H2 is the check of that sentence.  The others are O6's.
+Not measured: the same cells on `--native`, and through the self-hosted front end.
+
 - **Compared against:** the controls.  `hook_order`, `hook_order_first`, `index_trust` and
   `index_trust_first` read `value`; `cycle_order` and `const_arg_below` read `lowering`;
   `local_join`, `late_local_target` and `declared_null` read `same`.
@@ -123,9 +146,12 @@ build.
 
 [`probes/null_overloads.py`](probes/null_overloads.py) over every tree a release reaches.
 Measured here: no pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`;
-one in `tests/scripts` (`2701-…`: `bump_tree(&Tree)` beside `bump_tree(&Tree?)`).  Still to
-run: `loft-suite` (the `F-Recv` cells declare such pairs on purpose), the other `loft-libs-*`
-repositories, and the consumers' trees on a copy.
+one in `tests/scripts` (`2701-…`: `bump_tree(&Tree)` beside `bump_tree(&Tree?)`).  In
+`loft-suite` (at the pinned `0b2d29e`): 25 pairs in 11 cells under `rules/` — `F-Recv` 2
+cells, `Disp-Specific` 3, `Disp-Applicable` 2, `Disp-Key`, `Disp-Dynamic`, `C-Var`, `T-Syn`,
+`B-OutOfLine` and `T-Destr` one each — and 2 in the attic.  Each is rewritten with S1: the
+cells of `F-Recv` and `Disp-Key` become the refusal's cells, the others drop the twin.  Still
+to run: the other `loft-libs-*` repositories, and the consumers' trees on a copy.
 
 - **Compared against:** the compiler's own answer — a debug print where an overload set takes
   a member (`parser/dispatch.rs`), run over the same trees, lists the same pairs.
@@ -193,6 +219,10 @@ against `len(v)`, or `!`, which is what the warning already says.  The C backend
 (`formal/rewrites.md` § The length-local form) keeps `length_locals` as its own fact: an
 optimisation may read bodies, because it changes no type and no answer (`GOALS.md` § No gun).
 
+Over `loft-suite` (3,608 cells at the pinned `0b2d29e`, `--check`) exactly one cell changes:
+`rules/types/N-Index/a-length-local-and-a-loop-counter-read-non-null.loft`, the clause's own.
+Its length-local half becomes the cell that the read is `τ?`.
+
 Not measured: `selfhost/bench/lil_elab.loft` (the debug build's `--check` aborts on it, with
 or without the switch), library sources no test of theirs reaches, the other `loft-libs-*`
 repositories, the consumers.  The step's first half runs the switch over those.
@@ -258,15 +288,32 @@ written at the call (`q(b as integer)`), and a refusal can be lifted later witho
 program, where a rank once shipped cannot be taken back.  Nothing in the measured code pays
 for it.  It also retires the clause nearest to C++'s partial ordering.
 
-Not measured: `loft-suite`, whose `Disp-*` and `G-Select` cells exist to exercise the ranks
-and will each need reading; `lil_elab` (the debug build's `--check` aborts on it); the other
-`loft-libs-*` repositories; the consumers.  The operators and the names with one definition
-per receiver type are not sets and are not touched: a call there is chosen by its first
+**What the language suite holds** (3,608 cells at the pinned `0b2d29e`;
+[`probes/disp_suite.tsv`](probes/disp_suite.tsv) per rule).  991 calls go through a set; at
+315 several definitions take the call: 205 exact, 84 decided by a rank, 26 refused today.
+
+| | Calls that move or are refused | Cells | Where |
+|---|---|---|---|
+| **B** | 77 by a rank (and 38 that are S1's close pairs) | 23 (and 11) | the `dispatch` chapter 13 cells, `G-Select` and `G-Iface` 3, `C-Var` 1, `Op-Left` 1, the attic 5 |
+| **C** | 60 | 18 | the same, less the cells where an exact position decides |
+| **D** | 35 | 8 | `D-Rank` 2, `G-Select` 1, `G-Iface` 2, the attic 3 |
+
+Every one of those cells is written to state a ranking rule: its header names
+`Disp-Specific`, `D-Rank`, `G-Select` or the rule's crossing.  No cell written for anything
+else has a call a rank decides.  So the ranks are tested and not used, in the suite as in the
+libraries.  `Op-Left` is the one reach outside named functions: a user's `operator` members
+on one left type are chosen by the right operand as a call is, so `a + b` with a `u8` on the
+right and members for `integer` and `float` is `q(b)`'s case.
+
+Not measured: `lil_elab` (the debug build's `--check` aborts on it); the other `loft-libs-*`
+repositories; the consumers.  The built-in operators and the names with one definition per
+receiver type are not sets and are not touched: a call there is chosen by its first
 argument's type (`Data::select`).
 
 - **Compared against:** the probe's line for every call of every tree a release reaches:
   each call several definitions take is `B=same`, or is a row here with the spelling it
-  changes to.
+  changes to.  The 23 suite cells are each rewritten as what B says of their calls — the
+  exact ones stay, the ranked ones become refusals with the cure — never deleted.
 - **Red on its own:** `overload_ranks` as three cells: the exact calls answer as today, and
   `m(1, 2)`, `q(b)` and `p([1])` are each refused naming both definitions and the cure.
 

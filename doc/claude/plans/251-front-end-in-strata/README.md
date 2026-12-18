@@ -77,6 +77,7 @@ in pass 2 against those records:
 | Premise | Probe | Measured |
 |---|---|---|
 | loft's grammar parses without types | `lib/loft_syntax` | the self-hosted front end parses the whole language with it |
+| …and the Rust parser takes the tree's shape from the text alone | `call_of_call_below`, `call_of_call_first` | **false today**: `mk(3)()` parses only with `mk` declared above; below, it is `Expect token ;` on both backends |
 | a function's type is never read from its body | `return_declared` (`@FR-F-Drop`) | `fn f(x: integer) { x + 1 }` returns nothing: `Cannot format type void` at its use |
 | a call's target is chosen on declared types | `overload_shape`, `overload_shape_below` (`@FR-Disp-Applicable`) | holds for a RETURN type: `mk() -> S?`, whose body never answers null, takes `h(x: S?)` over `h(x: S)` in both orders, on both backends |
 | …and never on another body | `index_trust`, `index_trust_first` (`@FR-N-Index`) | **false today**: an element read `w[j - 1]` is `integer` or `integer?` by whether a callee's BODY writes `w`, so `h(x: integer)` is handed null when the callee is declared below.  Ruling R1 makes it true (steps S1, S2) |
@@ -135,8 +136,8 @@ syntax, type or operator.
 - **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
 - **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
-  fewer types" pass ruling R1?  Four alternatives run; no call of the corpus is decided by a
-  rank; recommended: the exact definition, else the only one, else refused (steps.md S4).
+  fewer types" pass ruling R1?  Four alternatives run; outside the suite cells that state the
+  ranking rules, no call is decided by a rank; recommended: the exact definition, else the only one, else refused (steps.md S4).
 - **Q9** — answered, ruling R2: the clause goes (steps.md S2).
 
 ## With @PLN250 and @PLN249

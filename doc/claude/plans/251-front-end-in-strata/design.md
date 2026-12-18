@@ -60,15 +60,17 @@ What it changes here, measured:
 - **So the pair is refused.**  Two definitions of a name that differ only by `?` are one
   definition, an error where the second is declared, and nullability ranks nothing in a set
   that differs elsewhere (step S1).  [`probes/null_overloads.py`](probes/null_overloads.py)
-  finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, and
-  one in `tests/scripts`.
+  finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, one
+  in `tests/scripts`, and 27 in 13 cells of the language suite, each written to state the
+  pair.
 - **And `(N-Index)`'s length-local clause goes** (step S2; ruling R2, the owner's, on the
   alternatives of steps.md S2):
   the trust in `n = len(v)` "while nothing after it writes `v`" is the one place a body
   reaches a type in another body.  Four alternatives were run with a switch at the one site
   that decides it.  Reading the callee's declaration (`const`) is still wrong with the callee
   declared below; removing the clause is right in both orders and changes no diagnostic in
-  670 programs and no output in 477 scripts (steps.md S2 has the table and what was not
+  670 programs, no output in 477 scripts, and one cell of the suite's 3,608 — the clause's
+  own (steps.md S2 has the table and what was not
   measured).
 
 After S1 and S2 the README's premise holds as a rule: **a call's target and every type are
@@ -118,7 +120,8 @@ Each row is a probe pair or a reading of the code, and what it does to the READM
 | 9 | **Layout reads the bodies.**  A struct's fn-field layout depends on which lambdas any body assigns to it (`passes.rs:1128`, `typedef.rs:1566`); a `par` call site boxes its worker's tuple return (`passes.rs:1305`); a written capture turns a local into a cell (`definitions.rs:4173`). | read | Layout is settled after every lookahead walk and before any final walk, as today. |
 | 10 | **The type of a local that holds a function carries the result's dependencies of the function assigned to it.**  A declared `fn(…)` type carries none, and a call through it gives an owner. | `fn_value_deps` | Q3 of the README is answered by what the compiler does: taking a function as a value reads its facts; a declared fn type gives the safe answer. |
 | 11 | **Real code calls downward; the test corpus does not.**  By name, inside one file: 37 of 740 files under `tests/scripts`, `tests/docs` and `examples` have a body that mentions a function declared below it (1% of bodies); 121 of 169 under `lib/` (18% of bodies) and 176 of 206 under `selfhost/src` (21%).  Groups by name reach 114 functions (`lib/loft_syntax/src/syntax.loft`). | [`probes/mention_census.py`](probes/mention_census.py) | The order a program is read in is tested where it matters least.  Step T2 measures every corpus program against its reordered twin. |
-| 12 | **One in forty test programs does not survive its functions being reversed.**  Of 400 programs under `tests/scripts`, 10 print something else, stop with an error or panic the compiler (`Unknown definition`); 6 of 394 when only adjacent functions swap.  Read by output on `--interpret`; the rows are not read yet. | [`probes/order_twin.py`](probes/order_twin.py), [`order_twin.scripts.tsv`](probes/order_twin.scripts.tsv) | The order twin is an instrument that goes red today (step T2). |
+| 12 | **One in forty test programs does not survive its functions being reversed.**  Of 400 programs under `tests/scripts`, 10 print something else, stop with an error or panic the compiler (`Unknown definition`); 6 of 394 when only adjacent functions swap.  In the language suite it is one in seventeen: 108 of 1,819 runnable cells, among them 15 compiler panics, 9 wrong releases of a store and 15 cells whose own assertion fails.  Read by output on `--interpret`; the rows are sorted by their first line and not read further. | [`probes/order_twin.py`](probes/order_twin.py), [`order_twin.scripts.tsv`](probes/order_twin.scripts.tsv), [`order_twin.suite.tsv`](probes/order_twin.suite.tsv) | The order twin is an instrument that goes red today (step T2). |
+| 13 | **The shape of the tree is read from a declaration.**  `mk(3)()` is a call on a call's result only when the parser holds `mk`'s return type: with `mk` declared below, the second `(` is `Expect token ;` and the program is refused on both backends; with `mk` above it prints `c|4|5`.  18 suite cells stop this way with their functions reversed (`f(x)()`, `g(3)#next`, a lambda's `return`). | `call_of_call_below`, `call_of_call_first` | A refusal by order, so no rule of the language: arc H gives every body all declarations, and the twin's `parse` family going to zero is its check. |
 
 The premises the README probed hold, with one correction each:
 
@@ -338,9 +341,9 @@ Q1–Q4 are the README's.
   recursion that change a program's answer.
 - **Q8** — *the owner's*, from ruling R1: do `(Disp-Specific)`'s four ranks and `(G-Select)`'s
   "admits strictly fewer types" pass the rule that a programmer can tell which function a call
-  reaches?  Four alternatives were run (steps.md S4).  No call of the measured corpus is
-  decided by a rank: ten calls go through an overload set at all, none in a library or in
-  the self-hosted compiler.  Recommended: among several definitions the exact one, else the
+  reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
+  libraries or the self-hosted compiler is decided by a rank; in the language suite 84 are,
+  all in the 23 cells written to state the ranking rules.  Recommended: among several definitions the exact one, else the
   only one that takes the call, else refused.
 - **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
 - **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
