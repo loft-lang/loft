@@ -452,7 +452,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         // (A record the lambda writes whole is shared as a read one is: the write builds into the
         // record the capture points at — `plain_capture_write`.)
-        if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && (record_type(e, ct) || el_convert::struct_enum(el_types::base(ct)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null) && !(ct is TyOptional) {
+        if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && (record_type(e, ct) && !(ct is TyOptional) || el_convert::struct_enum(el_types::base(ct)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null) {
           caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
           continue;
         }
@@ -1215,11 +1215,12 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
       found = true;
     }
   }
-  if !found || cap_tp is TyOptional {
+  if !found {
     return null;
   }
+  // (A nullable struct-enum is shared as its dense twin is, and written the same way.)
   shared_enum = el_convert::struct_enum(el_types::base(cap_tp)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null;
-  if !shared_enum && !record_type(e, cap_tp) {
+  if !shared_enum && (!record_type(e, cap_tp) || cap_tp is TyOptional) {
     return null;
   }
   cslot = capture_slot(e, e.context, e.closure_rec, name);
