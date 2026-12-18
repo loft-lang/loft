@@ -130,3 +130,6 @@ facts bodies give (@PLN249 `B5`).
 
 - `formal/calls.md` (F-Order), `formal/calls-history.md` D-call-34.
 - [249-per-file-compile](../249-per-file-compile/README.md): the header, `place_file`, B1–B12.
+- [251-front-end-in-strata](../251-front-end-in-strata/README.md): this plan's sweep as the
+  declarations stratum of a front end read in strata; the body-order case the sweep does not
+  reach.
