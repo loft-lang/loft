@@ -550,6 +550,9 @@ pub struct Lexer {
     pub call_forms: u32,
     /// Was the last consumed token a name, a `)` or a `]` — a place a `(` makes a call?
     after_name: bool,
+    /// `@PLN251` H2: while the header sweep reads a function's header, the names and operator
+    /// tokens consumed (`Lexer::mention_of`) — the header's half of the function's mention set.
+    pub(crate) mentions: Option<std::collections::BTreeSet<String>>,
     /// Where [`to`](Self::to) moved the reporting position away FROM, until the next
     /// token is scanned.
     ///
@@ -702,6 +705,14 @@ static KEYWORDS: &[&str] = &[
     "interface",
     "is",
     "operator",
+];
+
+/// The tokens that reach an `operator` form without naming it (`Data::is_operator_form_name`):
+/// the arithmetic and comparison symbols and their assignments, `as` for a conversion and `for`
+/// for an iterator's `next`.
+const MENTION_TOKENS: &[&str] = &[
+    "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "%=", "<", "<=", ">", ">=", "==", "!=",
+    "<=>", "as", "for",
 ];
 
 /// True when `word` is one of loft's reserved keywords (the `KEYWORDS` table above).
@@ -871,6 +882,7 @@ impl Default for Lexer {
             parse_snapshot: std::collections::HashMap::new(),
             call_forms: 0,
             after_name: false,
+            mentions: None,
             prev_end: Position {
                 file: crate::lexer::no_file(),
                 line: 0,
@@ -952,6 +964,7 @@ impl Lexer {
             parse_snapshot: std::collections::HashMap::new(),
             call_forms: 0,
             after_name: false,
+            mentions: None,
             prev_end: Position {
                 file: intern_file(filename),
                 line: 0,
@@ -3230,6 +3243,20 @@ impl Lexer {
     }
 
     /// Continue the lexer to the next step.
+    /// `@PLN251` H2 (design.md § Mention order): what a token adds to the mention set of the
+    /// body or header it stands in — a name; an operator symbol, `as` or `for`, which reach an
+    /// `operator` form without naming it; `"` for a string literal, which reaches a format
+    /// target's `lit` and `hole_<kind>`.
+    #[must_use]
+    pub fn mention_of(item: &LexItem) -> Option<String> {
+        match item {
+            LexItem::Identifier(name) => Some(name.clone()),
+            LexItem::Token(t) if MENTION_TOKENS.contains(t) => Some((*t).to_string()),
+            LexItem::CString(_) => Some("\"".to_string()),
+            _ => None,
+        }
+    }
+
     pub fn cont(&mut self) {
         // Are we at the live edge (scanning fresh) rather than replaying the memory
         // buffer?  Capture it BEFORE the scan, because the scan bumps `self.link` when
@@ -3239,6 +3266,11 @@ impl Lexer {
         // duplicate, so two look-aheads that start at the same position desynced the
         // real parse (guard `link_revert_repeatable_same_region`).
         let at_edge = self.link == self.memory.len();
+        if let Some(mentions) = self.mentions.as_mut()
+            && let Some(name) = Self::mention_of(&self.peek.has)
+        {
+            mentions.insert(name);
+        }
         match &self.peek.has {
             LexItem::Token(t) => {
                 if (*t == "(" && self.after_name) || *t == "{" {

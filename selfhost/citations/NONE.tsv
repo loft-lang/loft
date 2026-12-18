@@ -265,3 +265,4 @@ src/wasm_threads.rs	host
 src/web_browser.rs	host
 src/web_bytes.rs	host
 src/ws_handshake.rs	host
+src/parser/header_sweep_tests.rs	host

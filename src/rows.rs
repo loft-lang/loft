@@ -46,6 +46,12 @@ impl Data {
     /// May the walk of `context` (in the first pass or not; reading the standard library or a
     /// program) read the facts body `d` fills?
     pub(crate) fn row(&self, d: u32, context: u32, first_pass: bool, default: bool) -> Row {
+        self.row_after(d, context, first_pass, default, true)
+    }
+
+    /// [`Data::row`], with the walks that have ended counted (`walked`) or not: without them a
+    /// body is `Final` only for a reason the walk order cannot change.
+    fn row_after(&self, d: u32, context: u32, first_pass: bool, default: bool, walked: bool) -> Row {
         if (d as usize) >= self.definitions.len() {
             Row::Late
         } else if d < self.rows.unit_first_def
@@ -54,7 +60,7 @@ impl Data {
             // counts a body still ahead of this walk as one).
             || Data::is_bound_stub_name(self.def(d).name())
             || self.is_native_callee(d)
-            || self.rows.walked.contains(&(first_pass, d))
+            || (walked && self.rows.walked.contains(&(first_pass, d)))
             || (!default && self.def(d).is_stdlib())
         {
             Row::Final
@@ -67,17 +73,22 @@ impl Data {
 
     /// `LOFT_TRACE_ROWS=1`: report that `site` reads `column` of body `d`, when a walk is open
     /// and `d`'s row is not final for it.  A read of the walked body's own row is no finding.
+    /// `LOFT_TRACE_ROWS=all` reports the reads of a body that is final only because its walk
+    /// ended before this one too: the reads another walk order could make late.
     pub(crate) fn trace_row_read(&self, d: u32, column: &str, site: &str) {
-        if !crate::env_once!(std::env::var_os("LOFT_TRACE_ROWS").is_some()) {
+        let Some(all) = crate::env_once!(@value Option<bool>,
+            std::env::var("LOFT_TRACE_ROWS").ok().map(|v| v == "all"))
+        else {
             return;
-        }
+        };
         let Some((reader, first_pass, default)) = self.rows.reading else {
             return;
         };
-        if d == reader || (d as usize) >= self.definitions.len() {
+        // `all` asks about the program: the standard library's own walk is no part of it.
+        if d == reader || (d as usize) >= self.definitions.len() || (*all && default) {
             return;
         }
-        if self.row(d, reader, first_pass, default) != Row::Final {
+        if self.row_after(d, reader, first_pass, default, !all) != Row::Final {
             let line = format!(
                 "rows {} {} reads {} {} at {}",
                 if first_pass { "first" } else { "final" },

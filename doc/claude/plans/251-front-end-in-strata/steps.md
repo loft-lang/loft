@@ -561,11 +561,11 @@ and the names it mentions.  The self-hosted side reads both from its tree.
 - **Red on its own:** @PLN250's P0 cells turn green; a body whose recorded start is wrong
   fails O1's token comparison.  `param_default_below` and `field_default_below`, refused
   before the step, print what their `_first` controls print.
-- **Built:** the mention sets.  `skip_body` records each body's identifiers, a string
-  hole's code in and its format spec out, and `LOFT_TRACE_MENTIONS=1` prints them; the
-  self-hosted side reads the same set from its tree.  Equal per body by name on 55
-  programs (`lil_diff --channels LOFT_TRACE_MENTIONS`).  Open: the header's names (a
-  parameter default, finding 14) and the body's start, for O1.
+- **Built:** the mention sets, header and body.  The lexer collects what the header parse
+  reads past the function's name, `skip_body` what the body holds (a string hole's code in,
+  its format spec out); `LOFT_TRACE_MENTIONS=1` prints them, and the self-hosted side reads
+  the same set from its tree.  Equal per body by name on 55 programs (`lil_diff --channels
+  LOFT_TRACE_MENTIONS`).  Open: the body's start, for O1.
 
 ### H3 — layout after every lookahead  ·  S
 
@@ -611,6 +611,10 @@ read of the body's OWN row.
 - **Red on its own:** the count over the corpus is a ratchet that ends at zero; the accessor
   of those columns takes a token only `row_of` and a body's own walk can make, so a new
   direct read does not compile.
+- **Open, the self-hosted twin:** `use_analysis::return_ownership`'s read of a fresh
+  instance's code has no hook in the port (`25-generics`: Rust 9 lines, the port 0), and the
+  port reads an interface default's instance before it counts as walked where Rust does not
+  (`lil_diff --channels 'LOFT_TRACE_ROWS'`).
 
 ### R3 — the implicit calls have mention edges  ·  S
 
@@ -622,6 +626,18 @@ gets the edge, from declarations alone (a local of a type with a hook mentions t
   in the body's mention set.
 - **Red on its own:** `row_of`'s `Late` count (design.md) over the corpus is zero, and a cell
   per kind — `hook_order` is the hook's — has a `Late` read with its edge removed.
+- **Built:** the edges.  A mention set holds, besides names, every operator symbol, `as`,
+  `for` and `"` for a string literal (`Lexer::mention_of`); the graph takes a symbol to the
+  `operator` forms it calls and a type's name to the type's `operator` members, the hooks
+  among them.  [`scripts/late_reads.py`](../../../../scripts/late_reads.py) walks each
+  program's graph in mention order and classes every cross-body read
+  (`LOFT_TRACE_ROWS=all`): `late` 0 and `no-node` 0 over `tests/` (646 programs) and the
+  language suite (2,780 cells).  Removing both the operator and the type edges makes 18 reads
+  `late` (`25-generics`, `30-formatting`, `the-reference-bounds-…`); either kind alone covers
+  them.  No traced site reads a hook's row, so `hook_order`'s hook has no read to lose.  Three
+  kinds need no edge: an instance is walked after its template, an interface's default body
+  with its declaration, and a dispatcher built at a call is ready once what it routes to is
+  walked.
 
 ---
 

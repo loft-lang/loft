@@ -1120,7 +1120,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // `end_swept_header`); its return buffer is a fact of the signature, there before any body.
   if e.header_sweep == 1 && body != null && !made {
     e.bodied_ahead += [e.context];
-    note_mentions(e, body!);
+    note_mentions(e, at, body!);
     if takes_buffer {
       a = el::attribute("__retbuf", el_types::without_deps(rp));
       a.hidden = true;
@@ -2491,21 +2491,29 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
   }
 }
 
-// `Parser::skip_body`'s item index (@PLN251 H2): the identifiers the body of the function the
-// header sweep declares holds, each once, as the line `LOFT_TRACE_MENTIONS` prints.  As
-// `skip_tokens` reads a string: a segment that opens a hole (`StrHole`) starts the hole's code
-// at depth 0, a `}` at depth 0 resumes the text, and a `:` at depth 0 starts the hole's format
-// spec (`{v:j}`), which names nothing and ends the hole at the next segment of the literal.
-fn note_mentions(e: el::El, body: integer) {
+// `Parser::skip_body`'s item index (@PLN251 H2): what the header and the body of the function
+// the header sweep declares mention, each once (`Lexer::mention_of`): a name; an operator symbol,
+// `as` or `for`, which reach an `operator` form unnamed; `"` for a string literal, which reaches a
+// format target's `lit` and `hole_<kind>`.  The header is read from past the function's name, as
+// `parse_function` turns the lexer's collection on after `parse_fn_name`.  As `skip_tokens` reads
+// a string: a segment that opens a hole (`StrHole`) starts the hole's code at depth 0, a `}` at
+// depth 0 resumes the text, and a `:` at depth 0 starts the hole's format spec (`{v:j}`), which
+// names nothing and ends the hole at the next segment of the literal.
+fn note_mentions(e: el::El, at: integer, body: integer) {
   match e.p.nodes[body] {
-    SBlock { at, end } => {
+    SBlock { at: body_at, end } => {
       names: vector<text> = [];
       depth = 0;
       holes: vector<integer> = [];
       spec = false;
-      for k in at..end + 1 {
+      from = at;
+      while from < body_at && !(e.p.src[from] is KwFn) && !(e.p.src[from] is KwOperator) {
+        from += 1;
+      }
+      for k in from + 2..end + 1 {
         if k < len(e.p.src) {
-          match e.p.src[k] {
+          tk = e.p.src[k];
+          match tk {
             StrHole { s: _ } => {
               if spec {
                 depth = holes[-1] ?? 0;
@@ -2514,6 +2522,7 @@ fn note_mentions(e: el::El, body: integer) {
               }
               holes += [depth];
               depth = 0;
+              names = note_name(names, "\"");
             },
             Str { s: _ } => {
               if spec {
@@ -2521,6 +2530,7 @@ fn note_mentions(e: el::El, body: integer) {
                 holes.remove(len(holes) - 1);
                 spec = false;
               }
+              names = note_name(names, "\"");
             },
             LBrace => { depth += 1; },
             LParen => { depth += 1; },
@@ -2541,21 +2551,32 @@ fn note_mentions(e: el::El, body: integer) {
               }
             },
             Ident { name } => {
-              if !spec && !names.contains(name) {
-                names += [name];
+              if !spec {
+                names = note_name(names, name);
               }
             },
-            _ => {}
+            _ => {
+              if !spec && MENTION_TOKENS.contains(lex::spell(tk)) {
+                names = note_name(names, lex::spell(tk));
+              }
+            }
           }
         }
       }
-      line = "";
-      for n in el_rows::sorted_texts(names) {
-        line += " {n}";
-      }
+      line = "\t{el_rows::sorted_texts(names).join(" ")}";
       e.mention_defs += [e.context];
       e.mentions += [line];
     },
     _ => {}
   }
+}
+
+// `MENTION_TOKENS`: the tokens that reach an `operator` form without naming it.
+MENTION_TOKENS = ["+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "%=", "<", "<=", ">", ">=", "==", "!=", "<=>", "as", "for"];
+
+fn note_name(names: vector<text>, name: text) -> vector<text> {
+  if !names.contains(name) {
+    names += [name];
+  }
+  names
 }

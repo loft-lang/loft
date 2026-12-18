@@ -595,6 +595,9 @@ pub struct El {
   pub mentions: vector<text>,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
+  // `LOFT_TRACE_ROWS=all`: `el_rows::trace_read` reports a read of a body that is final only
+  // because its walk ended first, too
+  pub trace_rows_all: boolean = false,
   pub stale: vector<StaleInstance>,
   // `Parser::loop_walks`: the collection walks whose body hands the collection to a call
   pub loop_walks: vector<LoopWalk> = [],
@@ -827,6 +830,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     mention_defs: [],
     mentions: [],
     trace_rows: (env_variable("LOFT_TRACE_ROWS") ?? "") != "",
+    trace_rows_all: (env_variable("LOFT_TRACE_ROWS") ?? "") == "all",
     stale: [],
     refused_instances: [],
     captures: [],

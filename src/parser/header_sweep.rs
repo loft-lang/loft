@@ -143,6 +143,7 @@ impl Parser {
     /// body (`#rust`, `#native`) is read, and its variables are left for the body sweep, which
     /// makes them again as it reads the body.
     pub(super) fn end_swept_header(&mut self) -> bool {
+        self.lexer.mentions = None;
         self.lexer.has_token(";");
         self.parse_rust();
         self.data.op_code(self.context);
@@ -179,7 +180,7 @@ impl Parser {
     /// Step over a function body: the group the next token opens.  The identifiers it holds
     /// are the body's mention set in the item index (@PLN251 H2).
     pub(super) fn skip_body(&mut self) {
-        let mut names = std::collections::BTreeSet::new();
+        let mut names = self.lexer.mentions.take().unwrap_or_default();
         self.skip_tokens(None, Some(&mut names));
         if self.context != u32::MAX {
             self.mentions.insert(self.context, names);
@@ -187,7 +188,8 @@ impl Parser {
     }
 
     /// `LOFT_TRACE_MENTIONS=1`: each swept function's mention set, by its name, once the header
-    /// sweep has declared every item.
+    /// sweep has declared every item: `mentions <fn>` and a tab, as a key may hold a space
+    /// (`integer(0, 255)`), then the names.
     fn trace_mentions(&self) {
         if !crate::env_once!(std::env::var_os("LOFT_TRACE_MENTIONS").is_some()) {
             return;
@@ -198,7 +200,7 @@ impl Parser {
             .filter(|(d, _)| (**d as usize) < self.data.definitions.len())
             .map(|(d, names)| {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                format!("mentions {} {}", self.data.def(*d).name(), names.join(" "))
+                format!("mentions {}\t{}", self.data.def(*d).name(), names.join(" "))
             })
             .collect();
         lines.sort();
@@ -229,6 +231,9 @@ impl Parser {
             match self.lexer.peek().has {
                 LexItem::None => return,
                 LexItem::CString(_) => {
+                    if let Some(names) = names.as_deref_mut() {
+                        names.insert("\"".to_string());
+                    }
                     self.lexer.cont();
                     // A resumed rest opens another hole when the lexer is left formatting, as
                     // `parse_string`'s loop asks; `nested_hole_open` is the question of a new
@@ -243,9 +248,11 @@ impl Parser {
                     }
                     continue;
                 }
-                LexItem::Identifier(ref name) => {
-                    if let Some(names) = names.as_deref_mut() {
-                        names.insert(name.clone());
+                LexItem::Identifier(_) | LexItem::Token(_) => {
+                    if let Some(names) = names.as_deref_mut()
+                        && let Some(name) = crate::lexer::Lexer::mention_of(&self.lexer.peek().has)
+                    {
+                        names.insert(name);
                     }
                 }
                 _ => {}

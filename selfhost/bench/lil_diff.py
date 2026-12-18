@@ -54,6 +54,7 @@ VALUES = {
     "LOFT_TRACE_BYTECODE": ["{out}"],
     "LOFT_TRACE_BYTECODE_RAW": ["{out}"],
     "LOFT_TRACE_ASSERTS": ["{out}"],
+    "LOFT_TRACE_ROWS": ["1", "all"],
 }
 
 # Switches that are not about compiling and running a program, so have no place in a comparison.

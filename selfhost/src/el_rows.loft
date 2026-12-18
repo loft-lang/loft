@@ -28,6 +28,12 @@ fn key(first: boolean, d: integer) -> integer {
 
 // `Parser::row_of`: may the walk of `e.context` read the facts body `d` fills?
 pub fn row_of(e: el::El, d: integer) -> integer {
+  row_after(e, d, true)
+}
+
+// `Data::row_after`: `row_of`, with the walks that have ended counted (`walked`) or not: without
+// them a body is `FINAL` only for a reason the walk order cannot change.
+fn row_after(e: el::El, d: integer, walked: boolean) -> integer {
   // A body's own row is final once its walk has ended, and `GROUP` while it is walked.
   if d < 0 || d >= len(e.b.data.definitions) {
     return LATE;
@@ -37,7 +43,7 @@ pub fn row_of(e: el::El, d: integer) -> integer {
   stub = starts_with(el::def(e, d).name, "t_") && el::def(e, d).name.contains("#g");
   // (An operator or a `#rust` function never gets a loft body, so it has no row to fill:
   // `Data::is_native_callee`, which counts a body still ahead of this walk as one.)
-  if d < e.unit_first_def || stub || !el::bodied(e, d) || e.walked.contains(key(e.first_pass, d)) || (!e.default && el::def(e, d).source == el::STD_SOURCE) {
+  if d < e.unit_first_def || stub || !el::bodied(e, d) || (walked && e.walked.contains(key(e.first_pass, d))) || (!e.default && el::def(e, d).source == el::STD_SOURCE) {
     return FINAL;
   }
   if d == e.context { GROUP } else { LATE }
@@ -78,10 +84,10 @@ pub fn open(e: el::El) -> integer {
 // `d`, when a walk is open and `d`'s row is not final for it.  The walked body's own row is no
 // finding.
 pub fn trace_read(e: el::El, d: integer, column: text, site: text) {
-  if !e.trace_rows || e.reading < 0 || d == e.reading || d < 0 || d >= len(e.b.data.definitions) {
+  if !e.trace_rows || e.reading < 0 || d == e.reading || d < 0 || d >= len(e.b.data.definitions) || (e.trace_rows_all && e.default) {
     return;
   }
-  if row_of(e, d) != FINAL {
+  if row_after(e, d, !e.trace_rows_all) != FINAL {
     pass = if e.first_pass { "first" } else { "final" };
     line = "rows {pass} {el::def(e, e.reading).name} reads {el::def(e, d).name} {column} at {site}";
     if !e.rows_found.contains(line) {
