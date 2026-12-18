@@ -67,7 +67,8 @@ fn parsed(file: &str, libs: &[String]) -> Parser {
         .iter()
         .map(|l| crate::file_access::plain_canonical_str(l))
         .collect();
-    p.parse_dir("default", true, false).expect("the standard library");
+    p.parse_dir("default", true, false)
+        .expect("the standard library");
     p.parse(file, false);
     p
 }
@@ -107,7 +108,9 @@ fn declares_alike(swept: &Definition, finished: &Definition) -> bool {
         def.attributes
             .iter()
             .filter(|a| !a.hidden && !(def.def_type == DefType::EnumValue && a.name == "enum"))
-            .filter(|a| a.name != "__closure" && !matches!(a.typedef, crate::data::Type::Routine(_)))
+            .filter(|a| {
+                a.name != "__closure" && !matches!(a.typedef, crate::data::Type::Routine(_))
+            })
             .map(|a| (a.name.clone(), a.typedef.clone(), a.constant))
             .collect()
     };
@@ -116,7 +119,10 @@ fn declares_alike(swept: &Definition, finished: &Definition) -> bool {
         && swept.def_type == finished.def_type
         && type_agrees(swept.returned(), finished.returned())
         && was.len() == is.len()
-        && was.iter().zip(&is).all(|(w, i)| w.0 == i.0 && w.2 == i.2 && type_agrees(&w.1, &i.1))
+        && was
+            .iter()
+            .zip(&is)
+            .all(|(w, i)| w.0 == i.0 && w.2 == i.2 && type_agrees(&w.1, &i.1))
 }
 
 /// A type the sweep declared agrees with the finished one: the same shape, where a stub
@@ -128,11 +134,19 @@ fn type_agrees(was: &crate::data::Type, is: &crate::data::Type) -> bool {
     match (was, is) {
         (Type::Unknown(_), _) => true,
         (Type::Rewritten(w), _) => type_agrees(w, is),
-        (Type::Optional(w), Type::Enum(_, true, _)) if matches!(**w, Type::Reference(..) | Type::Unknown(_)) => true,
+        (Type::Optional(w), Type::Enum(_, true, _))
+            if matches!(**w, Type::Reference(..) | Type::Unknown(_)) =>
+        {
+            true
+        }
         (Type::Tuple(_), Type::Reference(..)) => true,
-        (Type::Optional(w), Type::Optional(i)) | (Type::RefVar(w), Type::RefVar(i)) => type_agrees(w, i),
+        (Type::Optional(w), Type::Optional(i)) | (Type::RefVar(w), Type::RefVar(i)) => {
+            type_agrees(w, i)
+        }
         (Type::Vector(w, _), Type::Vector(i, _)) => type_agrees(w, i),
-        (Type::Tuple(w), Type::Tuple(i)) => w.len() == i.len() && w.iter().zip(i).all(|(w, i)| type_agrees(w, i)),
+        (Type::Tuple(w), Type::Tuple(i)) => {
+            w.len() == i.len() && w.iter().zip(i).all(|(w, i)| type_agrees(w, i))
+        }
         _ => was.without_deps() == is.without_deps(),
     }
 }
@@ -172,7 +186,10 @@ fn main() {
 /// The `--lib` directories a corpus program names in its `@ARGS`, relative to `root`.
 fn args_libs(text: &str, root: &std::path::Path) -> Vec<String> {
     let mut libs = Vec::new();
-    for line in text.lines().filter_map(|l| l.trim().strip_prefix("// @ARGS:")) {
+    for line in text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("// @ARGS:"))
+    {
         let words: Vec<&str> = line.split_whitespace().collect();
         for w in words.windows(2).filter(|w| w[0] == "--lib") {
             libs.push(root.join(w[1]).to_string_lossy().to_string());
@@ -185,12 +202,17 @@ fn args_libs(text: &str, root: &std::path::Path) -> Vec<String> {
 /// checkout is there (`LOFT_SUITE_DIR`, else `../loft-suite`), each with its `--lib` dirs.
 fn corpus() -> Vec<(String, Vec<String>)> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixtures = repo.join("tests/fixtures/libs").to_string_lossy().to_string();
+    let fixtures = repo
+        .join("tests/fixtures/libs")
+        .to_string_lossy()
+        .to_string();
     let mut out = Vec::new();
     let mut walk = |dir: &std::path::Path, root: &std::path::Path, extra: &[String]| {
         let mut todo = vec![dir.to_path_buf()];
         while let Some(d) = todo.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else { continue };
+            let Ok(entries) = std::fs::read_dir(&d) else {
+                continue;
+            };
             for e in entries.flatten() {
                 let path = e.path();
                 if path.is_dir() {
@@ -210,7 +232,8 @@ fn corpus() -> Vec<(String, Vec<String>)> {
         }
     };
     walk(&repo.join("tests/scripts"), repo, &[fixtures]);
-    let suite = std::env::var("LOFT_SUITE_DIR").map_or_else(|_| repo.join("../loft-suite"), Into::into);
+    let suite =
+        std::env::var("LOFT_SUITE_DIR").map_or_else(|_| repo.join("../loft-suite"), Into::into);
     if suite.join("rules").is_dir() {
         walk(&suite.join("rules"), &suite, &[]);
     }
@@ -225,7 +248,9 @@ fn corpus() -> Vec<(String, Vec<String>)> {
 #[test]
 fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     let programs = corpus();
-    let jobs = std::thread::available_parallelism().map_or(1, usize::from).min(4);
+    let jobs = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new(Vec::new());
     let parsed_count = std::sync::atomic::AtomicUsize::new(0);
@@ -236,7 +261,9 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                 .spawn_scoped(s, || {
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((file, libs)) = programs.get(i) else { break };
+                        let Some((file, libs)) = programs.get(i) else {
+                            break;
+                        };
                         let p = parsed(file, libs);
                         if p.lexer.diagnostics().level() >= crate::diagnostics::Level::Error
                             || p.swept_declarations.is_empty()
@@ -246,7 +273,10 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                         parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let diff = swept_differences(&p);
                         if !diff.is_empty() {
-                            found.lock().unwrap().push(format!("{file}:\n{}", diff.join("\n")));
+                            found
+                                .lock()
+                                .unwrap()
+                                .push(format!("{file}:\n{}", diff.join("\n")));
                         }
                     }
                 })
@@ -255,6 +285,15 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     });
     let found = found.into_inner().unwrap();
     let n = parsed_count.into_inner();
-    assert!(n * 2 > programs.len(), "most of the corpus parses: {n} of {}", programs.len());
-    assert!(found.is_empty(), "{} of {n} programs:\n{}", found.len(), found.join("\n"));
+    assert!(
+        n * 2 > programs.len(),
+        "most of the corpus parses: {n} of {}",
+        programs.len()
+    );
+    assert!(
+        found.is_empty(),
+        "{} of {n} programs:\n{}",
+        found.len(),
+        found.join("\n")
+    );
 }

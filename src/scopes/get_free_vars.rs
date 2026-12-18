@@ -2243,7 +2243,9 @@ pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
     // the pass that guards the hooks reads them as a pair, so a move goes before the hook too,
     // and takes the reader's own hook along.
     let unit_start = |ls: &[Value], at: usize| {
-        if at > 0 && hook_of(&ls[at - 1], conv).is_some_and(|x| release_frees(&ls[at], ops).contains(&x)) {
+        if at > 0
+            && hook_of(&ls[at - 1], conv).is_some_and(|x| release_frees(&ls[at], ops).contains(&x))
+        {
             at - 1
         } else {
             at
@@ -2296,7 +2298,9 @@ fn hook_of(op: &Value, conv: u32) -> Option<u16> {
     let Value::If(c, t, e) = op.unspan() else {
         return None;
     };
-    let (Value::Call(cd, cargs), Value::Call(_, hargs), Value::Null) = (c.unspan(), t.unspan(), e.unspan()) else {
+    let (Value::Call(cd, cargs), Value::Call(_, hargs), Value::Null) =
+        (c.unspan(), t.unspan(), e.unspan())
+    else {
         return None;
     };
     match (cargs.as_slice(), hargs.first().map(Value::unspan)) {
@@ -2310,10 +2314,12 @@ fn hook_of(op: &Value, conv: u32) -> Option<u16> {
 fn release_frees(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
     let (free, free_if, _) = ops;
     match op.unspan() {
-        Value::Call(d, args) if *d == free || *d == free_if => match args.first().map(Value::unspan) {
-            Some(Value::Var(x)) => vec![*x],
-            _ => Vec::new(),
-        },
+        Value::Call(d, args) if *d == free || *d == free_if => {
+            match args.first().map(Value::unspan) {
+                Some(Value::Var(x)) => vec![*x],
+                _ => Vec::new(),
+            }
+        }
         Value::If(_, t, e) => {
             let mut out = release_frees(t, ops);
             out.extend(release_frees(e, ops));
@@ -2379,12 +2385,21 @@ mod witness_order_tests {
     }
 
     fn ops() -> Ops {
-        let pos = Position { file: no_file(), line: 0, pos: 0 };
+        let pos = Position {
+            file: no_file(),
+            line: 0,
+            pos: 0,
+        };
         let mut data = Data::new();
         let free = data.add_def("OpFreeRef", &pos, DefType::Function);
         let free_if = data.add_def("OpFreeRefIfDistinct", &pos, DefType::Function);
         let distinct = data.add_def("OpDistinctStore", &pos, DefType::Function);
-        Ops { data, free, free_if, distinct }
+        Ops {
+            data,
+            free,
+            free_if,
+            distinct,
+        }
     }
 
     fn free_if(o: &Ops, v: u16, w: u16) -> Value {
@@ -2402,8 +2417,14 @@ mod witness_order_tests {
         // `__ref_42` (1) released against the return buffer (9), then `__lift_17` (2), which
         // shares its store, released against `__ref_42`: read after the release, the witness
         // is null on `--native` and the shared store is freed twice.
-        let got = ordered(&o, vec![free_if(&o, 1, 9), free_if(&o, 3, 9), free_if(&o, 2, 1)]);
-        assert_eq!(got, vec![free_if(&o, 2, 1), free_if(&o, 1, 9), free_if(&o, 3, 9)]);
+        let got = ordered(
+            &o,
+            vec![free_if(&o, 1, 9), free_if(&o, 3, 9), free_if(&o, 2, 1)],
+        );
+        assert_eq!(
+            got,
+            vec![free_if(&o, 2, 1), free_if(&o, 1, 9), free_if(&o, 3, 9)]
+        );
     }
 
     #[test]
@@ -2435,14 +2456,21 @@ mod witness_order_tests {
             Value::Call(o.free, vec![Value::Var(4)]),
             crate::data::v_set(4, Value::Null),
         ]);
-        let got = ordered(&o, vec![free_if(&o, 1, 9), reset.clone(), free_if(&o, 2, 1)]);
+        let got = ordered(
+            &o,
+            vec![free_if(&o, 1, 9), reset.clone(), free_if(&o, 2, 1)],
+        );
         assert_eq!(got, vec![free_if(&o, 2, 1), free_if(&o, 1, 9), reset]);
     }
 
     #[test]
     fn a_reader_moves_before_the_drop_hook_of_the_release_it_reads() {
         let mut o = ops();
-        let pos = Position { file: no_file(), line: 0, pos: 0 };
+        let pos = Position {
+            file: no_file(),
+            line: 0,
+            pos: 0,
+        };
         let conv = o.data.add_def("OpConvBoolFromRef", &pos, DefType::Function);
         let drop = o.data.add_def("t_3Res_#drop", &pos, DefType::Function);
         let hook = |x: u16| {
@@ -2456,15 +2484,31 @@ mod witness_order_tests {
         // goes before the hook, which stays right before the release it belongs to — between
         // them, the pass that guards the hooks took `4`'s hook for `3`'s and ran it unguarded.
         let free4 = Value::Call(o.free, vec![Value::Var(4)]);
-        let sweep = vec![hook(4), free4.clone(), free_if(&o, 3, 4), hook(6), free_if(&o, 6, 2)];
-        let want = vec![free_if(&o, 3, 4), hook(4), free4, hook(6), free_if(&o, 6, 2)];
+        let sweep = vec![
+            hook(4),
+            free4.clone(),
+            free_if(&o, 3, 4),
+            hook(6),
+            free_if(&o, 6, 2),
+        ];
+        let want = vec![
+            free_if(&o, 3, 4),
+            hook(4),
+            free4,
+            hook(6),
+            free_if(&o, 6, 2),
+        ];
         assert_eq!(ordered(&o, sweep), want);
     }
 
     #[test]
     fn a_reader_does_not_move_across_a_statement_that_is_no_release() {
         let o = ops();
-        let sweep = vec![free_if(&o, 1, 9), crate::data::v_set(5, Value::Null), free_if(&o, 2, 1)];
+        let sweep = vec![
+            free_if(&o, 1, 9),
+            crate::data::v_set(5, Value::Null),
+            free_if(&o, 2, 1),
+        ];
         assert_eq!(ordered(&o, sweep.clone()), sweep);
     }
 }

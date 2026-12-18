@@ -16205,7 +16205,9 @@ impl Data {
     /// its stub, so the module reaches its fields as the declaring file does.
     #[must_use]
     pub fn is_importer_type(&self, d: u32, source: u16) -> bool {
-        self.importer_types.iter().any(|(_, s, x)| *s == source && *x == d)
+        self.importer_types
+            .iter()
+            .any(|(_, s, x)| *s == source && *x == d)
     }
 
     /// `@FR-F-Reach` (@C209) — the libraries file `source` reaches: those it names in a `use` (or had
