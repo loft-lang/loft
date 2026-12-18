@@ -245,7 +245,7 @@ nullability, a type's identity or the choice of a definition panics with the sit
 - **Red on its own:** on a build before S2, `index_trust_first` trips it.  That is its falsified
   receipt, and it is what keeps R1 true after this plan.
 
-### S4 — which definitions one name may have  ·  S  ·  rulings R3 and R5; the crossing is the owner's (Q8)
+### S4 — which definitions one name may have  ·  S  ·  rulings R3, R5 and R6
 
 `(Disp-Specific)` ranks each argument against each parameter — exact, widened, lossy,
 converted — adds a nullability step, compares definitions position by position, and
@@ -343,7 +343,7 @@ A user's `operator` members on one left type are a set by the right operand, and
 hold for them as for a function.  Of the 26 such sets in the measured trees one is outside
 a limit: `times(V, u8)` beside `times(V, integer)`, in the suite cell that states the rank.
 
-**Still open inside E — where a crossing is refused** (the owner's).  Two definitions CROSS
+**Where a crossing is refused — ruling R6.**  Two definitions CROSS
 when each is the closer one at a different position: `two(Fire, Ent)` beside
 `two(Ent, Ice)`, or `m(integer, float)` beside `m(float, integer)`.  A call at their MEET —
 `(Fire, Ice)`, `(integer, integer)` — is taken by both, and neither is closer.  E's limits
@@ -360,7 +360,9 @@ do not reach it.  The alternatives, each run
 No set of `default/`, `lib/`, `selfhost/`, `examples/` or `tests/` crosses; the suite has 12
 that do, 10 over an enum and 2 over numbers.
 
-**Recommended: B.**  The crossing is a property of two definitions, so that is where it is
+**Ruling R6 (the owner, 2026-12-18): B is taken.**  A set whose definitions cross is refused
+where it is declared, until the definition for the meet is written.  The crossing is a
+property of two definitions, so that is where it is
 reported, once, to whoever wrote them — today it surfaces at the first call that holds a
 value at the enum, in code that may not own the definitions, for a pair of values it never
 has.  The sentence is one a definer can check by reading the set: *where two definitions
@@ -398,7 +400,10 @@ argument's type (`Data::select`).
   call gains a diagnostic.  The suite cells that hold a refused set are each rewritten as the
   refusal of that set, naming both definitions — never deleted.
 - **Red on its own:** one cell per limit, refused at the declaration with no call in the
-  program; `variant_fallback` and `q(b)` on `q(integer)` / `q(float)` as cells that print
+  program; one for the crossing, `crossing_open` with its calls removed, refused at the two
+  definitions and naming `two(Fire, Ice)`; `crossing_meet` printing what it prints today;
+  the `C-Var` cell's `hit` given `hit(Fireball, IceWall)` and printing what it printed;
+  `variant_fallback` and `q(b)` on `q(integer)` / `q(float)` as cells that print
   what they print today.  `t(3)` on `t(float)` / `t<T>(T)` prints `float`, where the build before
   the step refuses it.
 
@@ -735,8 +740,9 @@ Beside the README's list, each with the step that changes it:
 - `formal/types.md` (`N-Index`: the length-local clause goes), `formal/rewrites.md` § The
   length-local form (the fact is the C writer's own), LOFT.md on indexing, `WARNING_FIXES.md`,
   CHANGELOG — S2;
-- `formal/dispatch.md` (`Disp-Specific`, `D-Rank`), `formal/interfaces.md` (`G-Select`),
-  INTERFACES.md and LOFT.md on overloads, `DIAGNOSTICS.md` — S4, if taken;
+- `formal/dispatch.md` (`Disp-Specific`, `D-Rank`; `Disp-Ambiguous` becomes the refusal of
+  a crossing at its declaration), `formal/interfaces.md` (`G-Select`), INTERFACES.md and
+  LOFT.md on overloads, `DIAGNOSTICS.md` — S4;
 - `formal/dispatch.md` (`Disp-Applicable`: its list of implicit conversions),
   `LOFT_OPERATORS.md` § Type-conversion rules (the pairs, and that a mode depends on the
   types alone), CHANGELOG — S5;

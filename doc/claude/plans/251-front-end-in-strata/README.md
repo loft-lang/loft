@@ -8,7 +8,7 @@ Open — designed and measured, not built.  [design.md](design.md) is the design
 second stratum (§ With @PLN250 and @PLN249).
 
 - **Effort:** VH — both front ends change the order they walk a program in.
-- **Design:** ~ — settled but for Q5, Q7 and Q8, which are the owner's, and Q6, which step
+- **Design:** ~ — settled but for Q5 and Q7, which are the owner's, and Q6, which step
   O0 decides with numbers.
 - **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
@@ -22,6 +22,9 @@ second stratum (§ With @PLN250 and @PLN249).
 - **Ruling R5** (owner, 2026-12-18): a name's definitions are limited as step S4's alternative
   E has it, and the one generic definition is the fallback, reached only when no written
   definition takes the call.
+- **Ruling R6** (owner, 2026-12-18): two definitions that cross — each the closer one at a
+  different argument — are refused where they are declared, until the definition for both
+  is written (step S4).
 
 ## Goal
 
@@ -143,12 +146,11 @@ syntax, type or operator.
 - **Q5** — *the owner's*: the Rust front end's own syntax tree, as a plan of its own?
 - **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
-- **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
+- **Q8** — answered, rulings R3, R5 and R6: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
   fewer types" pass ruling R1?  Rulings R3 and R5: the definitions are limited, never the
   call.  No two definitions that differ only by `?` or only by an integer's range; one
-  generic definition per name, the fallback.  Open: where two definitions that cross are
-  refused — four alternatives run, recommended: at the declaration, until the definition
-  for both is written (steps.md S4).
+  generic definition per name, the fallback.  Ruling R6: two definitions that cross are
+  refused at the declaration, until the definition for both is written (steps.md S4).
 - **Q9** — answered, ruling R2: the clause goes (steps.md S2).
 - **Q10** — answered, ruling R4: a `boolean` or `character` slot takes no number without an
   `as`; a character into an integer is automatic at every store (steps.md S5–S7).

@@ -78,7 +78,7 @@ read from the declarations and the caller's own body.**  What a walk still reads
 body is what lowering needs — dependencies, ownership, hidden buffers, purity — and step S3
 asserts that no such read reaches a type or a target.
 
-**Held against the same rule, not decided here** (Q8): `(Disp-Specific)` ranks four kinds of
+**Held against the same rule** (Q8, since answered by rulings R3, R5 and R6): `(Disp-Specific)` ranks four kinds of
 conversion per argument, and `(D-Rank)` with `(G-Select)` orders a generic member under a
 concrete one and "the one admitting strictly fewer types" above another generic.  That last
 clause is the nearest thing in the rules to C++'s partial ordering.  Step S4 runs the
@@ -100,6 +100,16 @@ generic definition.  A call reaches the definition written for its types — a v
 also its enum, a ranged integer is an integer — before one that converts an argument, and
 the generic definition only when no written one takes the call.  `(D-Rank)`'s
 "incomparable with a conversion" and `(G-Select)`'s order of two generics go with it.
+
+### Ruling R6 — a crossing is refused where it is declared
+
+The owner, 2026-12-18, from four alternatives run (steps.md S4).  Two definitions cross
+when each is the closer one at a different argument: `two(Fire, Ent)` beside
+`two(Ent, Ice)`.  The set is refused at the two definitions until the one for both —
+`two(Fire, Ice)` — is written.  With every meet written each call has one closest
+definition, so `(Disp-Ambiguous)` has nothing left to refuse at a call, and no call of a
+number set needs an `as` (R3).  The sentence a definer checks by reading the set: *where two
+definitions each fit better at a different argument, the one for both is written.*
 
 ## What is already there
 
@@ -356,14 +366,14 @@ Q1–Q4 are the README's.
   call that needs it.  The second is exact and has no groups by name; it needs a suspended
   walk in both front ends.  The design takes mention order unless O0 counts groups without
   recursion that change a program's answer.
-- **Q8** — *the owner's*, from ruling R1: do `(Disp-Specific)`'s four ranks and `(G-Select)`'s
-  "admits strictly fewer types" pass the rule that a programmer can tell which function a call
-  reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
+- **Q8** — answered (rulings R3, R5, R6), from ruling R1: do `(Disp-Specific)`'s four ranks
+  and `(G-Select)`'s "admits strictly fewer types" pass the rule that a programmer can tell
+  which function a call reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
   libraries or the self-hosted compiler is decided by a rank; in the language suite 84 are,
   all in the 23 cells written to state the ranking rules.  Answered by rulings R3 and R5: the
-  definitions are limited and the call is left alone.  One part is open — where two
-  definitions that cross are refused (steps.md S4: four alternatives run; recommended, at
-  the declaration until the definition for both is written).
+  definitions are limited and the call is left alone.  Ruling R6 closes the last part: two
+  definitions that cross are refused at the declaration until the definition for both is
+  written.
 - **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
 - **Q10** — answered, ruling R4 (the owner, 2026-12-18): a number is not stored into a
   `boolean` or `character` slot without an `as` — `(C-Only)` and `(E-Truthy)` never allowed
