@@ -62,11 +62,13 @@ What it changes here, measured:
   that differs elsewhere (step S1).  [`probes/null_overloads.py`](probes/null_overloads.py)
   finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, and
   one in `tests/scripts`.
-- **And the index trust reads a declaration** (step S2): a call ends `(N-Index)`'s trust in
-  `n = len(v)` unless `v` goes to a `const` parameter.  With a switch at the one site that
-  decides it, no diagnostic changes in 654 programs of the test corpus, the 15 library test
-  files or the self-hosted bytecode writer's check, which holds 146 calls that end a trust
-  under the declaration and not under the body (steps.md S2 says what was not measured).
+- **And `(N-Index)`'s length-local clause goes** (step S2, recommended; Q9 is the owner's):
+  the trust in `n = len(v)` "while nothing after it writes `v`" is the one place a body
+  reaches a type in another body.  Four alternatives were run with a switch at the one site
+  that decides it.  Reading the callee's declaration (`const`) is still wrong with the callee
+  declared below; removing the clause is right in both orders and changes no diagnostic in
+  670 programs and no output in 477 scripts (steps.md S2 has the table and what was not
+  measured).
 
 After S1 and S2 the README's premise holds as a rule: **a call's target and every type are
 read from the declarations and the caller's own body.**  What a walk still reads of another
@@ -103,7 +105,7 @@ Each row is a probe pair or a reading of the code, and what it does to the READM
 
 | # | Finding | Probe | Consequence |
 |---|---|---|---|
-| 1 | **A fact of one body reaches a TYPE and a chosen TARGET in another.**  `(N-Index)` trusts `j = len(w)` as an index while nothing writes `w`; whether the call in between writes `w` is read from the callee's body.  With the callee above, `w[j - 1]` is an `integer?` and `h(x: integer?)` is chosen; with it below, `h(x: integer)` is chosen and is handed null, with no diagnostic. | `index_trust`, `index_trust_first` | Ruling R1: the trust reads the callee's declaration, and the pair `h(integer)` / `h(integer?)` is refused (steps S1, S2).  Until then a body's final types need its callees' facts; after, no type does. |
+| 1 | **A fact of one body reaches a TYPE and a chosen TARGET in another.**  `(N-Index)` trusts `j = len(w)` as an index while nothing writes `w`; whether the call in between writes `w` is read from the callee's body.  With the callee above, `w[j - 1]` is an `integer?` and `h(x: integer?)` is chosen; with it below, the caller's first walk does not know the callee, the call counts as no write, `h(x: integer)` is chosen and is handed null, with no diagnostic. | `index_trust`, `index_trust_first`, `trust_cells`, `trust_cells_below` | Ruling R1: the clause goes, and the pair `h(integer)` / `h(integer?)` is refused (steps S1, S2).  Until then a body's final types need its callees' facts; after, no type does. |
 | 2 | **Body order changes what a program prints, and skips a drop hook.**  `pick` copies into its buffer in both orders; with `pick` below, its caller reads the result by the return `pick` had on pass 1 and never drops the copy.  With `struct P` declared below `pick` as well, the copy is dropped again: three orders, two answers. | `hook_order`, `hook_order_first` | The order cell is a value cell, not a comparison of lowering. |
 | 3 | **A recursion has no fixed point under today's delivery rules, and facts are replaced and pruned, not only grown** (@PLN233: `f(n) { match n { NdSpan { inner } => f(inner), _ => n } }` reads `[0]` and gives `[1]`, reads `[1]` and gives `[0]`; `dep.retain` at `control.rs:15550`; `returned_ref_ool` is set and withdrawn at `place_values.rs:587`). | read | The README's "a fact only grows, so the repetition ends" does not hold.  No repetition: § The group rule. |
 | 4 | **Inside a recursion group the lowering follows declaration order.**  The member declared first takes `__retbuf` as its hidden parameter, the other `__ref_1`; swap them and the roles swap. | `cycle_order`, `cycle_order_swapped` | The group rule must be the same for every member. |
@@ -336,6 +338,9 @@ Q1–Q4 are the README's.
   "admits strictly fewer types" pass the rule that a programmer can tell which function a call
   reaches?  A census first, as S0 is for nullability: the overload sets of the corpus where
   the rank, not an exact match, picks the member.
+- **Q9** — *the owner's*: step S2's alternative.  Recommended D, the clause removed; B keeps
+  `v[n - 1]` without a `!` for a vector handed only to `const` parameters, at the price of a
+  rule that reads a signature and of waiting for the header sweep.
 - **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
   stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?
 

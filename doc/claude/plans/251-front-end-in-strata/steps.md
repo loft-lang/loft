@@ -35,7 +35,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 | Arc | What is true afterwards | Steps | A program can tell |
 |---|---|---|---|
 | **T** | the order a program is declared in is measured, per program | T1–T3 | no |
-| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S3 | **yes** — two refusals and one changed trust |
+| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S3 | **yes** — one refusal, and one clause of `(N-Index)` gone |
 | **H** | every declaration is read before any body (@PLN250) | H1–H4 | only programs @PLN250 lists |
 | **R** | one function reads another body's facts | R1–R3 | no |
 | **O** | every body is walked after the bodies it mentions | O0–O6 | **yes** — the rows of O6 |
@@ -43,7 +43,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 | **F** | the facts found after the parser use the parser's groups | F0–F4 | rows, if F0 finds one |
 
 T, S and H do not wait for each other.  R waits for nothing and is pure moves.  O waits for
-T2, S2, H2 and R.  X waits for O6.  F waits for O3.
+T2, S2, H2 and R.  (S2 as alternative B would wait for H2; as D it waits for nothing.)  X waits for O6.  F waits for O3.
 
 A cloud session can do T1, T2, T3's cells, S0, O0's first half and F0: they measure and write.
 Every other step builds the compiler and is a local checkout's.
@@ -115,7 +115,9 @@ Ruling R1 (design.md): a programmer can tell which function a call reaches.  Tod
 nullability of an argument chooses between `m(τ)` and `m(τ?)`, and nullability is the one part
 of a type the compiler infers from flow — `probes/narrowing_selects.loft` shows seven
 narrowings choosing — and in one case from another function's body (`index_trust`).  This arc
-takes nullability out of the choice, and the other body out of the type.
+takes nullability out of the choice, and the other body out of the type.  Why a close case
+is refused: because a reader of the call cannot tell what runs, never because it is hard to
+build.
 
 ### S0 — the census of close definitions  ·  XS
 
@@ -148,29 +150,60 @@ decision entered in the register as it lands: the refusal is its site, the cell 
   with `f(a: integer?, b: u8)` beside `f(a: integer, b: integer)` reaches the same member for
   a nullable `a` and for `a` under `if a != null`; the falsified receipt is the build before.
 
-### S2 — the index trust reads a callee's declaration  ·  S
+### S2 — `(N-Index)` loses its length-local clause  ·  S  ·  the owner's call (Q9)
 
-`(N-Index)` trusts `n = len(v)` as an index while nothing after it writes `v`.  Whether a call
-writes `v` becomes a question to the callee's DECLARATION: handing `v` to a `const` parameter
-keeps the trust, handing it to any other parameter that can hold it ends the trust.  One site
-decides it, `length_locals::writes_node`, with its self-hosted twin.
+`(N-Index)` reads `v[i]` as non-null for a constant index, a loop's own variable or counter,
+an index tested against `len(v)`, and — the clause in question — arithmetic over a local
+`n = len(v)` "assigned once, with v and every view of it written by no statement that can run
+after it".  Whether a call writes `v` is read from the callee's body.  That clause is the one
+place a body reaches a type in another body.
 
-Measured with a switch at that site (a debug build of this branch, `--check`; the switch is
-not in the tree): of 654 programs under `tests/scripts`, `tests/docs` and `examples`, 13 hold
-a call that ends a trust under the declaration and not under the body; of the 15 library test
-files under `lib/`, 3; `selfhost/bench/bgen_check.loft` holds 146.  **None of them changes a
-diagnostic or its exit code.**  Not measured: `selfhost/bench/lil_elab.loft`, which that
-build's `--check` aborts on with or without the switch; which definition a call reaches, and
-the C backend's loop form — a diagnostic shows neither, and the step compares both.
+**The alternatives, each run.**  One switch at the one site that decides it
+([`probes/trust_switch.patch`](probes/trust_switch.patch), not in the tree), six call shapes
+([`probes/trust_cells.loft`](probes/trust_cells.loft)), the same with every callee below
+`main` ([`trust_cells_below.loft`](probes/trust_cells_below.loft)), and the corpus: 670
+programs through `--check` (`tests/scripts`, `tests/docs`, `examples`, the library tests,
+`selfhost/bench/bgen_check.loft`) and 477 scripts run on `--interpret`.
 
-- **Compared against:** the same switch, on by default at the end: every program of the
-  corpus, `lib/` and `selfhost/` prints and diagnoses as before, or is a row here with the
-  `const` its helper should declare.  The C backend's length-local loop form
-  (`formal/rewrites.md` § The length-local form) reads the same answer, so its row of the
-  perf portal is compared too: a loop that loses the form names the helper to mark `const`.
+| | What ends the trust at a call | The sentence a programmer needs | Callees above: which of the six reads are trusted | Callees below | Corpus |
+|---|---|---|---|---|---|
+| **A** | the callee's body writes the vector, through any call it makes (today) | read every function the call can reach | no call, a reader, a `const` reader, a built-in | **all six**, the two writers too: null into `integer`, silently | — |
+| **B** | the vector goes to a parameter not declared `const` | read the callee's signature | no call, a `const` reader, a built-in | all six, as A | no diagnostic changes |
+| **B′** | B, for the internal operators too | the same | none: the operators declare no `const` | none | not run: nothing is trusted |
+| **C** | the vector goes to any call | none needed | no call only — `len(v)` itself ends it | all six, as A | no diagnostic changes |
+| **D** | there is no such trust: the clause goes | "an index held in a local is not proven" | none | none: **the same in both orders** | no diagnostic and no output changes |
+
+What the runs show:
+
+- **A, B and C are all wrong with the callee below** (A and B run on `--native` too):
+  `main`'s first walk does not know a function declared below it, so the call is not seen
+  as a write at all.
+  B and C become right only after the header sweep (H2); D is right today.
+- **C is not a rule**: the standard library's `len` is a call, so the trust ends at the next
+  `len(v)`.  It needs a list of readers, which is B.
+- **Nothing in the corpus needs the clause for its types.**  With it gone no program gains a
+  warning and no script prints another line.  The control
+  ([`probes/trust_needed.loft`](probes/trust_needed.loft)) gains two warnings, so the run can
+  fail.
+
+**Recommended: D.**  It is the only alternative whose answer a programmer reads off the call
+site, the only one right in both orders before any other step, and it costs no program of
+the corpus anything.  A program that held a length in a local writes `v[-1]`, an index tested
+against `len(v)`, or `!`, which is what the warning already says.  The C backend's loop form
+(`formal/rewrites.md` § The length-local form) keeps `length_locals` as its own fact: an
+optimisation may read bodies, because it changes no type and no answer (`GOALS.md` § No gun).
+
+Not measured: `selfhost/bench/lil_elab.loft` (the debug build's `--check` aborts on it, with
+or without the switch), library sources no test of theirs reaches, the other `loft-libs-*`
+repositories, the consumers.  The step's first half runs the switch over those.
+
+- **Compared against:** the switch, on by default at the end: every program of the corpus,
+  `lib/` and `selfhost/` prints and diagnoses as before, or is a row here with the spelling
+  it changes to.  The C writer's loop form is compared apart: its rows of the perf portal do
+  not move, since it keeps its fact.
 - **Red on its own:** `trust-below` and `trust-above` both print `i|opt-null|0` / `i|null`
-  with the warning, before any change of order: this step alone makes that pair agree.  A
-  third cell hands `w` to a `const` parameter and reads `w[j - 1]` as an `integer`.
+  with the warning, before any change of order; `trust_needed` warns twice; a cell with an
+  index tested against `len(v)` stays trusted.
 
 ### S3 — no walk reads another body for a type or a target  ·  XS
 
@@ -179,7 +212,7 @@ body's row (step R1's reader) are tagged with what they decide, and a read that 
 nullability, a type's identity or the choice of a definition panics with the site.
 
 - **Compared against:** the corpus runs with the assert on and nothing else changed.
-- **Red on its own:** with S2's switch off, `index_trust` trips it.  That is its falsified
+- **Red on its own:** on a build before S2, `index_trust_first` trips it.  That is its falsified
   receipt, and it is what keeps R1 true after this plan.
 
 ---
@@ -390,8 +423,9 @@ Beside the README's list, each with the step that changes it:
 - `formal/dispatch.md` (`Disp-Key`, `Disp-Specific`), `formal/calls.md` (`F-Recv`), LOFT.md
   and the user docs on methods of a nullable receiver, `DIAGNOSTICS.md` (the refusal's code),
   CHANGELOG, the decision register — S1;
-- `formal/types.md` (`N-Index`: "written by no statement" reads a callee's declaration),
-  `formal/rewrites.md` § The length-local form, `WARNING_FIXES.md` — S2;
+- `formal/types.md` (`N-Index`: the length-local clause goes), `formal/rewrites.md` § The
+  length-local form (the fact is the C writer's own), LOFT.md on indexing, `WARNING_FIXES.md`,
+  CHANGELOG — S2;
 - `formal/ownership.md` (`O-Borrow-Final`: "declared below" becomes "in the reader's group"),
   `formal/calls.md` (`F-Order`: the body-order case, held) — O6;
 - `TESTING.md` (the order twin and its ratchet), `DEBUG_TRACE.md` (`LOFT_TRACE_ROWS`,

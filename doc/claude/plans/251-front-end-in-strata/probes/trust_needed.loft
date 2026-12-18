@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 probe — the control for the corpus run of step S2: a program that NEEDS the length-local
+// trust (@FR-N-Index).  Today: `c|4|4|6`, no diagnostic.  With the trust removed
+// (`LOFT_DBG_TRUST=none`): the same line and two warnings, at the store into `x` and at the
+// argument of `take`.
+fn take(x: integer) -> integer { x + 1 }
+fn main() {
+  w = [1, 2, 3];
+  j = len(w);
+  x: integer = w[j - 1] + 1;
+  y = take(w[j - 1]);
+  z = w[j - 1] * 2;
+  println("c|{x}|{y}|{z}");
+}

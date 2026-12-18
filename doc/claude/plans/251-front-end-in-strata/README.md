@@ -8,8 +8,8 @@ Open — designed and measured, not built.  [design.md](design.md) is the design
 second stratum (§ With @PLN250 and @PLN249).
 
 - **Effort:** VH — both front ends change the order they walk a program in.
-- **Design:** ~ — settled but for Q5, Q7 and Q8, which are the owner's, and Q6, which step O0
-  decides with numbers.
+- **Design:** ~ — settled but for Q5, Q7, Q8 and Q9, which are the owner's, and Q6, which
+  step O0 decides with numbers.
 - **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
 
@@ -113,8 +113,8 @@ red if it is done wrong.
 | **X** | the machinery the order made idle is gone |
 | **F** | the facts found after the parser use the parser's groups |
 
-Arc S ships a refusal and changes a trust, so the plan's last phase is the **crossing pass**
-for those two (`STABILITY_METHOD.md` § The feature crossing pass).  The other arcs add no
+Arc S ships a refusal and takes a clause out of `(N-Index)`, so the plan's last phase is the
+**crossing pass** for those two (`STABILITY_METHOD.md` § The feature crossing pass).  The other arcs add no
 syntax, type or operator.
 
 ## Open questions
@@ -134,6 +134,8 @@ syntax, type or operator.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
 - **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
   fewer types" pass ruling R1?
+- **Q9** — *the owner's*: what ends `(N-Index)`'s trust in a held length.  Four alternatives
+  run; recommended: the clause goes (steps.md S2).
 
 ## With @PLN250 and @PLN249
 
