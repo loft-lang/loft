@@ -92,6 +92,15 @@ definitions one name may have — and a call into a sound set is written as it i
 an alternative that refuses a CALL two definitions take is out; one that refuses the SET
 where it is declared is what S4 measures.
 
+### Ruling R5 — three limits, and the generic is the fallback
+
+The owner, 2026-12-18, on S4's alternative E: a name may not have two definitions that
+differ only by `?` (R1), nor two that differ only by an integer's range, nor more than one
+generic definition.  A call reaches the definition written for its types — a variant is
+also its enum, a ranged integer is an integer — before one that converts an argument, and
+the generic definition only when no written one takes the call.  `(D-Rank)`'s
+"incomparable with a conversion" and `(G-Select)`'s order of two generics go with it.
+
 ## What is already there
 
 | Need | What exists | Where |
@@ -351,8 +360,10 @@ Q1–Q4 are the README's.
   "admits strictly fewer types" pass the rule that a programmer can tell which function a call
   reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
   libraries or the self-hosted compiler is decided by a rank; in the language suite 84 are,
-  all in the 23 cells written to state the ranking rules.  By ruling R3 the answer limits the
-  definitions and leaves the call alone; which limits is open (steps.md S4, alternative E).
+  all in the 23 cells written to state the ranking rules.  Answered by rulings R3 and R5: the
+  definitions are limited and the call is left alone.  One part is open — where two
+  definitions that cross are refused (steps.md S4: four alternatives run; recommended, at
+  the declaration until the definition for both is written).
 - **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
 - **Q10** — answered, ruling R4 (the owner, 2026-12-18): a number is not stored into a
   `boolean` or `character` slot without an `as` — `(C-Only)` and `(E-Truthy)` never allowed

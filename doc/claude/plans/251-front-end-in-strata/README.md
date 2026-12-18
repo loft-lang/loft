@@ -19,6 +19,9 @@ second stratum (§ With @PLN250 and @PLN249).
 - **Ruling R4** (owner, 2026-12-18): a number is not stored into a `boolean` or `character`
   slot without an `as`; a character into an integer converts at every store; an integer
   into `float` or `single` stays automatic, its rounding accepted (steps S5–S7).
+- **Ruling R5** (owner, 2026-12-18): a name's definitions are limited as step S4's alternative
+  E has it, and the one generic definition is the fallback, reached only when no written
+  definition takes the call.
 
 ## Goal
 
@@ -141,10 +144,11 @@ syntax, type or operator.
 - **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
 - **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
-  fewer types" pass ruling R1?  Ruling R3: the definitions are limited, never the call — no
-  `as` is asked of a caller.  Open: the limits themselves; measured: no two definitions that
-  differ only by `?`, none that differ only by an integer's range, one generic definition
-  per name (steps.md S4).
+  fewer types" pass ruling R1?  Rulings R3 and R5: the definitions are limited, never the
+  call.  No two definitions that differ only by `?` or only by an integer's range; one
+  generic definition per name, the fallback.  Open: where two definitions that cross are
+  refused — four alternatives run, recommended: at the declaration, until the definition
+  for both is written (steps.md S4).
 - **Q9** — answered, ruling R2: the clause goes (steps.md S2).
 - **Q10** — answered, ruling R4: a `boolean` or `character` slot takes no number without an
   `as`; a character into an integer is automatic at every store (steps.md S5–S7).

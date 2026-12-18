@@ -245,7 +245,7 @@ nullability, a type's identity or the choice of a definition panics with the sit
 - **Red on its own:** on a build before S2, `index_trust_first` trips it.  That is its falsified
   receipt, and it is what keeps R1 true after this plan.
 
-### S4 — which definitions one name may have  ·  S  ·  ruling R3, its limits the owner's (Q8)
+### S4 — which definitions one name may have  ·  S  ·  rulings R3 and R5; the crossing is the owner's (Q8)
 
 `(Disp-Specific)` ranks each argument against each parameter — exact, widened, lossy,
 converted — adds a nullability step, compares definitions position by position, and
@@ -334,16 +334,42 @@ runs every conversion made without one, and four do lose something, on both back
 They are outside this plan — S4 moves none — and are named here because the range limit
 rests on the same design: a ranged integer is an integer, exactly.
 
-Open inside E, each the owner's:
+**Ruling R5 (the owner, 2026-12-18): E is taken, and the generic definition is the
+fallback** — reached only when no written definition takes the call.  So `t(3)` on
+`t(float)` / `t<T>(T)`, `ambiguous-call` today by `(D-Rank)`, reaches `t(float)`: a refusal
+becomes an answer and no program moves.
 
-- a call only a conversion and the generic definition take (`t(3)` on `t(float)` /
-  `t<T>(T)`) is `ambiguous-call` today, by `(D-Rank)`.  The sentence above gives it to
-  `t(float)`; keeping today's refusal keeps one call-side `as`.
-- two definitions that cross (`two(Fire, Ent)` beside `two(Ent, Ice)`) are refused at the
-  call that meets both, `(Fire, Ice)`.  Refusing the set until `two(Fire, Ice)` is written
-  moves that to the declaration too.
-- a user's `operator` members on one left type are a set by the right operand; the range
-  limit applies to them as to a function (`times(V, u8)` beside `times(V, integer)`).
+A user's `operator` members on one left type are a set by the right operand, and the limits
+hold for them as for a function.  Of the 26 such sets in the measured trees one is outside
+a limit: `times(V, u8)` beside `times(V, integer)`, in the suite cell that states the rank.
+
+**Still open inside E — where a crossing is refused** (the owner's).  Two definitions CROSS
+when each is the closer one at a different position: `two(Fire, Ent)` beside
+`two(Ent, Ice)`, or `m(integer, float)` beside `m(float, integer)`.  A call at their MEET —
+`(Fire, Ice)`, `(integer, integer)` — is taken by both, and neither is closer.  E's limits
+do not reach it.  The alternatives, each run
+([`probes/cross_sets.py`](probes/cross_sets.py), `crossing_meet`, `crossing_open`):
+
+| | The rule | What it does to the set without its meet | Sets it changes |
+|---|---|---|---|
+| **A** | today: the call that can reach the meet is refused | every call written at variants away from the meet runs (`fire-any 1`, `any-ice 2`, `any-any`); a call at `(Fire, Ice)` is `ambiguous-call`; and so is `two(Fire { n: 3 }, a)` with `a: Ent` holding a `Crate` — refused "at (Fire, Ice)", a pair the program never makes.  For numbers the cure is an `as` at the call: `m(1, 2 as float)` | none |
+| **B** | the set is refused where it is declared, until the definition for the meet is written | one refusal, at the two definitions, naming `two(Fire, Ice)`.  With it written every call above runs and the meet is reached by variants and by enum-held values alike (`fire-ice 12`) | 8: 7 in cells that expect today's refusal, 1 (`hit`, `C-Var`) that runs today and needs `hit(Fireball, IceWall)` |
+| **C** | no two definitions of a name may cross at all | the meet cannot be written either: a name is closer at one position only | 12: the 8, and the 4 sets that run today on their meet (`dy`, `mq`, `sel`, `les`) |
+| **D** | the leftmost position decides | no refusal: `(Fire, Ice)` reaches `two(Fire, Ent)`.  Not run — no build has it; read off the definitions | none refused; the 7 expected refusals become answers |
+
+No set of `default/`, `lib/`, `selfhost/`, `examples/` or `tests/` crosses; the suite has 12
+that do, 10 over an enum and 2 over numbers.
+
+**Recommended: B.**  The crossing is a property of two definitions, so that is where it is
+reported, once, to whoever wrote them — today it surfaces at the first call that holds a
+value at the enum, in code that may not own the definitions, for a pair of values it never
+has.  The sentence is one a definer can check by reading the set: *where two definitions
+each fit better at a different argument, the one for both is written*.  With every meet
+written, each call has one closest definition, so `(Disp-Ambiguous)` has nothing left to
+refuse at a call — and for numbers no call needs an `as`, which is R3.  C gives up the
+two-position fallback four suite sets are written for; D is a rank the caller has to know,
+and it makes the answer depend on the order the parameters were written in.  What B costs:
+one definition added to one suite cell.
 
 **What the language suite holds** (3,608 cells at the pinned `0b2d29e`;
 [`probes/disp_suite.tsv`](probes/disp_suite.tsv) per rule).  991 calls go through a set; at
@@ -373,7 +399,8 @@ argument's type (`Data::select`).
   refusal of that set, naming both definitions — never deleted.
 - **Red on its own:** one cell per limit, refused at the declaration with no call in the
   program; `variant_fallback` and `q(b)` on `q(integer)` / `q(float)` as cells that print
-  what they print today.
+  what they print today.  `t(3)` on `t(float)` / `t<T>(T)` prints `float`, where the build before
+  the step refuses it.
 
 ### S5 — a boolean or a character slot takes no number  ·  S  ·  ruling R4
 
