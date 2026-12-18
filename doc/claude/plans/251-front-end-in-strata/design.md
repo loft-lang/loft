@@ -62,7 +62,8 @@ What it changes here, measured:
   that differs elsewhere (step S1).  [`probes/null_overloads.py`](probes/null_overloads.py)
   finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, and
   one in `tests/scripts`.
-- **And `(N-Index)`'s length-local clause goes** (step S2, recommended; Q9 is the owner's):
+- **And `(N-Index)`'s length-local clause goes** (step S2; ruling R2, the owner's, on the
+  alternatives of steps.md S2):
   the trust in `n = len(v)` "while nothing after it writes `v`" is the one place a body
   reaches a type in another body.  Four alternatives were run with a switch at the one site
   that decides it.  Reading the callee's declaration (`const`) is still wrong with the callee
@@ -78,7 +79,8 @@ asserts that no such read reaches a type or a target.
 **Held against the same rule, not decided here** (Q8): `(Disp-Specific)` ranks four kinds of
 conversion per argument, and `(D-Rank)` with `(G-Select)` orders a generic member under a
 concrete one and "the one admitting strictly fewer types" above another generic.  That last
-clause is the nearest thing in the rules to C++'s partial ordering.
+clause is the nearest thing in the rules to C++'s partial ordering.  Step S4 runs the
+alternatives.
 
 ## What is already there
 
@@ -336,11 +338,11 @@ Q1–Q4 are the README's.
   recursion that change a program's answer.
 - **Q8** — *the owner's*, from ruling R1: do `(Disp-Specific)`'s four ranks and `(G-Select)`'s
   "admits strictly fewer types" pass the rule that a programmer can tell which function a call
-  reaches?  A census first, as S0 is for nullability: the overload sets of the corpus where
-  the rank, not an exact match, picks the member.
-- **Q9** — *the owner's*: step S2's alternative.  Recommended D, the clause removed; B keeps
-  `v[n - 1]` without a `!` for a vector handed only to `const` parameters, at the price of a
-  rule that reads a signature and of waiting for the header sweep.
+  reaches?  Four alternatives were run (steps.md S4).  No call of the measured corpus is
+  decided by a rank: ten calls go through an overload set at all, none in a library or in
+  the self-hosted compiler.  Recommended: among several definitions the exact one, else the
+  only one that takes the call, else refused.
+- **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
 - **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
   stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?
 

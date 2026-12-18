@@ -8,10 +8,12 @@ Open — designed and measured, not built.  [design.md](design.md) is the design
 second stratum (§ With @PLN250 and @PLN249).
 
 - **Effort:** VH — both front ends change the order they walk a program in.
-- **Design:** ~ — settled but for Q5, Q7, Q8 and Q9, which are the owner's, and Q6, which
-  step O0 decides with numbers.
+- **Design:** ~ — settled but for Q5, Q7 and Q8, which are the owner's, and Q6, which step
+  O0 decides with numbers.
 - **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
+- **Ruling R2** (owner, 2026-12-18): `(N-Index)` loses its length-local clause, the one place
+  a body reached a type in another body; chosen from four alternatives, each run (step S2).
 
 ## Goal
 
@@ -133,9 +135,9 @@ syntax, type or operator.
 - **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
 - **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
-  fewer types" pass ruling R1?
-- **Q9** — *the owner's*: what ends `(N-Index)`'s trust in a held length.  Four alternatives
-  run; recommended: the clause goes (steps.md S2).
+  fewer types" pass ruling R1?  Four alternatives run; no call of the corpus is decided by a
+  rank; recommended: the exact definition, else the only one, else refused (steps.md S4).
+- **Q9** — answered, ruling R2: the clause goes (steps.md S2).
 
 ## With @PLN250 and @PLN249
 

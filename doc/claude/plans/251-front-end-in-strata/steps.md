@@ -35,7 +35,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 | Arc | What is true afterwards | Steps | A program can tell |
 |---|---|---|---|
 | **T** | the order a program is declared in is measured, per program | T1–T3 | no |
-| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S3 | **yes** — one refusal, and one clause of `(N-Index)` gone |
+| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S4 | **yes** — one refusal, one clause of `(N-Index)` gone, and S4 if the owner takes it |
 | **H** | every declaration is read before any body (@PLN250) | H1–H4 | only programs @PLN250 lists |
 | **R** | one function reads another body's facts | R1–R3 | no |
 | **O** | every body is walked after the bodies it mentions | O0–O6 | **yes** — the rows of O6 |
@@ -43,7 +43,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 | **F** | the facts found after the parser use the parser's groups | F0–F4 | rows, if F0 finds one |
 
 T, S and H do not wait for each other.  R waits for nothing and is pure moves.  O waits for
-T2, S2, H2 and R.  (S2 as alternative B would wait for H2; as D it waits for nothing.)  X waits for O6.  F waits for O3.
+T2, S2, H2 and R.  (S2 waits for nothing: alternative D is right in both orders as it stands.)  X waits for O6.  F waits for O3.
 
 A cloud session can do T1, T2, T3's cells, S0, O0's first half and F0: they measure and write.
 Every other step builds the compiler and is a local checkout's.
@@ -150,7 +150,7 @@ decision entered in the register as it lands: the refusal is its site, the cell 
   with `f(a: integer?, b: u8)` beside `f(a: integer, b: integer)` reaches the same member for
   a nullable `a` and for `a` under `if a != null`; the falsified receipt is the build before.
 
-### S2 — `(N-Index)` loses its length-local clause  ·  S  ·  the owner's call (Q9)
+### S2 — `(N-Index)` loses its length-local clause  ·  S  ·  ruling R2
 
 `(N-Index)` reads `v[i]` as non-null for a constant index, a loop's own variable or counter,
 an index tested against `len(v)`, and — the clause in question — arithmetic over a local
@@ -186,7 +186,7 @@ What the runs show:
   ([`probes/trust_needed.loft`](probes/trust_needed.loft)) gains two warnings, so the run can
   fail.
 
-**Recommended: D.**  It is the only alternative whose answer a programmer reads off the call
+**Taken: D** (the owner, 2026-12-18; ruling R2).  It is the only alternative whose answer a programmer reads off the call
 site, the only one right in both orders before any other step, and it costs no program of
 the corpus anything.  A program that held a length in a local writes `v[-1]`, an index tested
 against `len(v)`, or `!`, which is what the warning already says.  The C backend's loop form
@@ -214,6 +214,61 @@ nullability, a type's identity or the choice of a definition panics with the sit
 - **Compared against:** the corpus runs with the assert on and nothing else changed.
 - **Red on its own:** on a build before S2, `index_trust_first` trips it.  That is its falsified
   receipt, and it is what keeps R1 true after this plan.
+
+### S4 — among several definitions, the exact one  ·  S  ·  the owner's call (Q8)
+
+`(Disp-Specific)` ranks each argument against each parameter — exact, widened, lossy,
+converted — adds a nullability step, compares definitions position by position, and
+`(D-Rank)` with `(G-Select)` orders a generic member under a concrete one and one generic
+under another by "admits strictly fewer types".  The question is whether a programmer can
+tell from a call which definition that reaches.
+
+**The alternatives, each run.**  One probe where a set is selected
+([`probes/disp_census.patch`](probes/disp_census.patch), not in the tree) asks every
+alternative at every call; the control is
+[`probes/overload_ranks.loft`](probes/overload_ranks.loft), its answers computed by hand
+before the run.
+
+| | The rule | The sentence a programmer needs | `m(1, 2)` on `m(integer, float)` / `m(float, float)` | `q(b: u8)` on `q(integer)` / `q(float)` | `p([1])` on `p<T>(T)` / `p<T>(vector<T>)` |
+|---|---|---|---|---|---|
+| **A** | today: four ranks, a nullability step, generics ordered by what they admit | the chapter | `m(integer, float)` | `q(integer)` | `p<T>(vector<T>)` |
+| **B** | the one definition whose parameter types ARE the argument types; else the only one that takes the call; else refused | "the one written for exactly these types, or the only one that fits" | refused | refused | refused |
+| **C** | position by position, exact beats anything else, and nothing else is ranked | "the one that matches more of my arguments exactly" | `m(integer, float)` | refused | refused |
+| **D** | today, but two generic members are never ordered against each other | A's, less `(G-Select)` | `m(integer, float)` | `q(integer)` | refused |
+
+Every alternative reaches the same definition for an exact match (`f(5)` on `f(integer)` /
+`f(float)`, `w(b: u8)` on `w(integer)` / `w(u8)`) and for a concrete definition beside a
+generic one (`s(5)` on `s<T>(T)` / `s(integer)`).
+
+**What the corpus uses.**  Over 654 programs of `tests/scripts`, `tests/docs` and `examples`,
+the 15 library test files and four entries of the self-hosted compiler
+(`bgen_check`, `lil_middle`, `lil_vm`, `run_front`), through `--check`:
+
+- 10 calls go through an overload set at all, in 3 files; the libraries and the self-hosted
+  compiler make none;
+- at 6 of them one definition takes the call, at 4 two do, and all 4 are an exact match
+  beside a generic member (`show`, `summary`, `touch`);
+- **no call is decided by a rank**, so B, C and D each leave every call of the corpus where
+  it is.
+
+**Recommended: B.**  It is the only one a programmer applies by reading the signatures: no
+rank to remember, and it covers S1 (two definitions equal but for `?` are both exact, so they
+are one).  It refuses `q(b)`, which A answers the way most readers would guess; the cure is
+written at the call (`q(b as integer)`), and a refusal can be lifted later without moving a
+program, where a rank once shipped cannot be taken back.  Nothing in the measured code pays
+for it.  It also retires the clause nearest to C++'s partial ordering.
+
+Not measured: `loft-suite`, whose `Disp-*` and `G-Select` cells exist to exercise the ranks
+and will each need reading; `lil_elab` (the debug build's `--check` aborts on it); the other
+`loft-libs-*` repositories; the consumers.  The operators and the names with one definition
+per receiver type are not sets and are not touched: a call there is chosen by its first
+argument's type (`Data::select`).
+
+- **Compared against:** the probe's line for every call of every tree a release reaches:
+  each call several definitions take is `B=same`, or is a row here with the spelling it
+  changes to.
+- **Red on its own:** `overload_ranks` as three cells: the exact calls answer as today, and
+  `m(1, 2)`, `q(b)` and `p([1])` are each refused naming both definitions and the cure.
 
 ---
 
@@ -426,6 +481,8 @@ Beside the README's list, each with the step that changes it:
 - `formal/types.md` (`N-Index`: the length-local clause goes), `formal/rewrites.md` § The
   length-local form (the fact is the C writer's own), LOFT.md on indexing, `WARNING_FIXES.md`,
   CHANGELOG — S2;
+- `formal/dispatch.md` (`Disp-Specific`, `D-Rank`), `formal/interfaces.md` (`G-Select`),
+  INTERFACES.md and LOFT.md on overloads, `DIAGNOSTICS.md` — S4, if taken;
 - `formal/ownership.md` (`O-Borrow-Final`: "declared below" becomes "in the reader's group"),
   `formal/calls.md` (`F-Order`: the body-order case, held) — O6;
 - `TESTING.md` (the order twin and its ratchet), `DEBUG_TRACE.md` (`LOFT_TRACE_ROWS`,
