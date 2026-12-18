@@ -2,9 +2,22 @@
 
 ## Status
 
-Open — measured, not built.  The probes in [probes/](probes/) show the defects this plan
-removes, each beside its declared-first twin.  The design is agreed with the @PLN249 stream,
-whose header this plan's sweep produces (§ With @PLN249).
+Open — P0 and P1 built on `firewall02-pln250` (2026-12-18), not merged.  Every probe in
+[probes/](probes/) answers the same in both orders on both backends, the `use`-cycle pair
+from either entry; each is a suite cell under `rules/calls/F-Order/` (P0, below).  Left for
+P1: the full `lil_check` gate and the introspect corpus re-baseline.  The design is agreed
+with the @PLN249 stream, whose header this plan's sweep produces (§ With @PLN249).
+
+What P1 met on the way, each fixed with a guard:
+
+- a diagnostic the header sweep gave was given again by the body sweep (dropped there);
+- a string literal nested two deep inside a hole was not stepped over whole;
+- a module naming its importer's type, declared below the importer's `use` (loft#801,
+  `@FR-F-Surface`): the declaration is bound in the module on the body sweep, where the
+  single walk had adopted a stub; the selfhost binds it the same way;
+- a session parser (the editor's Save) kept each `use`d file's source across a rolled-back
+  compile, so the next compile read the library into a stale source — a defect without the
+  sweep too, which the sweep turned from a stray error into a stopped compile.
 
 ## Goal
 
@@ -105,10 +118,13 @@ facts bodies give (@PLN249 `B5`).
 
 ## Phases
 
-- **P0 — the probes and their cells.**  Each row above as a suite cell under
+- **P0 — the probes and their cells** (built: the `an-empty-local-…` pairs and the
+  `two-files-that-use-each-other-…` cells with their two `f_order_cycle_*_lib` fixtures).  Each row above as a suite cell under
   `rules/calls/F-Order/`, both orders, with the expected values computed by hand; the cycle
   cell as a two-file cell.  The declared-below cells carry `@EXPECT_FAIL` until P1.
-- **P1 — the header sweep** in Rust and in the self-hosted front end, on by default,
+- **P1 — the header sweep** (built; the guard over the corpus is
+  `the_header_sweep_declares_what_every_corpus_program_ends_with`) in Rust and in the
+  self-hosted front end, on by default,
   `LOFT_NO_HEADER_SWEEP=1` to switch it off for bisecting.  Guards: the P0 cells pass in both
   orders on both backends; the sweep's declarations equal `headers::declaration` for every file
   of the suite and of `lil_elab`; `lil_check` agrees.  Re-baselines the introspect corpus.
