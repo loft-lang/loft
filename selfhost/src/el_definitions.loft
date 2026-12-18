@@ -3332,7 +3332,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
     // `flip_scalars_to_box_types`: a local a closure writes takes its cell's type before the body.
     seeds: vector<ir::Node> = [];
-    if !e.first_pass && !(made && starts_with(name, "__lambda_")) {
+    // (A lambda's body is a closure parent as a function's is, `@FR-L-CapWrite` (P17-D12): a
+    // local of it a nested closure writes is a cell — `LOFT_NO_LAMBDA_CLOSURE_PARENT` keeps the
+    // lambda half off.)
+    if !e.first_pass && (!(made && starts_with(name, "__lambda_")) || env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") == null) {
       seeds = el_cell::flip(e, vars);
     }
     vars.start_ret_deps = el_types::deps(el::def(e, e.context).returned[0] ?? ir::TyVoid);
@@ -3775,12 +3778,31 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
     capturing: vector<integer> = [];
     for rec_nm in vars.lambda_recs {
       rec = el::made_nr(e, rec_nm);
-      if rec >= 0 && len([for a in el::def(e, rec).attributes if a.name == sb.name { 1 }]) > 0 {
-        capturing += [el::made_nr(e, "n___lambda_{rec_nm[10..]}")];
+      clam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
+      // (Only the closures this body builds: a nested one is its lambda's — P17-D11.)
+      cfr = if clam >= 0 { el::lambda_frame(e, clam) } else { -1 };
+      if rec >= 0 && (cfr < 0 || cfr == parent) && len([for a in el::def(e, rec).attributes if a.name == sb.name { 1 }]) > 0 {
+        capturing += [clam];
       }
     }
-    if len(capturing) >= 2 {
-      lam = capturing[1]!;
+    // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or an
+    // arm that returns and the code after it) leave the cell one owner on each run, which is all
+    // @C74 asks for (P17-G4): refused where two of them can coexist, at the second.
+    body_c = el::def(e, parent).code[0] ?? ir::NdNull;
+    no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
+    second = -1;
+    for ca in capturing {
+      if second >= 0 {
+        break;
+      }
+      for cb in capturing[ca#index + 1..] {
+        if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(body_c, ca, cb)) {
+          second = cb;
+        }
+      }
+    }
+    if second >= 0 {
+      lam = second;
       pos = if lam >= 0 { el::def(e, lam).position } else { el::def(e, parent).position };
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{sb.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {sb.name}: ... }}` captured by all closures)", pos.file, pos.line, pos.pos);
     }

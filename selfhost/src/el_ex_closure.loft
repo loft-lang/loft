@@ -381,6 +381,23 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // its local became; any other written capture is refused below.
       written: vector<text> = [];
       raw_caps = if e.context < 0 { [] } else { captured_names(e, vars, body!, own) };
+      // (The captures are the FIRST pass's, as Rust's `capture_context` is: a local of the
+      // enclosing body bound only after the lambda, `h = …` below it, is no capture on the
+      // second pass either — the lambda's own `h` stays its own.)
+      if !e.first_pass && e.context >= 0 && len(raw_caps) > 0 {
+        p1_root = el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made);
+        p1_k = el::lambda_peek(e, p1_root);
+        p1_lam = el::made_nr(e, "n___lambda_{p1_root}_{p1_k}");
+        p1_rec = el::made_nr(e, "__closure_{p1_root}_{p1_k}");
+        if p1_rec < 0 && p1_lam >= 0 && el::def(e, p1_lam).closure_record >= 0 && el::def(e, p1_lam).closure_record != el::NONE {
+          p1_rec = el::def(e, p1_lam).closure_record;
+        }
+        if p1_rec >= 0 {
+          raw_caps = [for rc in raw_caps if len([for ra in el::def(e, p1_rec).attributes if ra.name == rc || starts_with(ra.name, "{rc}__") || ends_with(ra.name, "__{rc}") { 1 }]) > 0 { rc }];
+        } else if p1_lam >= 0 && !el_ir::is_null(el::def(e, p1_lam).code[0] ?? ir::NdNull) {
+          raw_caps = [];
+        }
+      }
       for c in raw_caps {
         if e.first_pass {
           el_head_cells::note_captured_local(e, c);
@@ -442,7 +459,18 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         shared_coll_cap = (el_types::base(ct) is TyVector || keyed_kind(el_types::base(ct))) && (!(ct is TyOptional) || !rebinds_a_name(e, body!, c));
         if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && !shared_coll_cap {
           if cv < 0 {
-            return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
+            // A capture the enclosing lambda relays (`oc`), written here: the cell its owner frame
+            // boxed it in is shared, as the enclosing lambda's record holds it (`@FR-L-CapWrite`,
+            // P17-D11/D12) — boxed there, never here.  The second pass reads it as that cell.
+            if oc == null || env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") != null {
+              return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
+            }
+            if !(if e.first_pass { el_cell::cell_name(e, ct) != "" } else { el_cell::cell_of(e, ct) >= 0 }) {
+              return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: written by it, of this type {type_kind(ct)}", ret_at: ret);
+            }
+            written += [c];
+            caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+            continue;
           }
           // (A nullable scalar is boxed as its dense twin is, in its `__cell_opt_…`: a written
           // capture left out of the box set would also escape the refusals below, loft#1408.)
@@ -454,7 +482,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if vars.vars[cv].argument && !withdrawn && (vars.vars[cv].value_const || el_vars::tp(vars, cv) is TyRefVar || hidden_param(e, vars, cv)) {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a parameter written by it", ret_at: ret);
           }
-          if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
+          if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") != null {
             return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: a lambda's local written by a nested lambda", ret_at: ret);
           }
           written += [c];
@@ -479,7 +507,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
       shares = false;
       for c in caps {
-        if (record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector) && !written.contains(c.name) {
+        // (A written scalar's cell is no heap capture the answer could share: P17-D11/D12.)
+        if (record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector) && !written.contains(c.name) && el_cell::cell_of(e, c.tp) < 0 {
           shares = true;
         }
       }
