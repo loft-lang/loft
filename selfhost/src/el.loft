@@ -1377,7 +1377,13 @@ fn as_tested(place: text) -> text {
 // declaration left a stub the declaration adopted; with every header declared first there is
 // nothing to adopt.  -1 when no importer declares such a type.
 pub fn bind_importer_type(el: El, name: text, source: integer) -> integer {
+  // The file whose `use` is reading `source` now (`Data::note_reach_edge` is written at that
+  // `use`, before the library is read; the port's records of it come after).
   importers: vector<integer> = [];
+  last = len(el.loading) - 1;
+  if last >= 0 && el.loading[last] != source {
+    importers += [el.loading[last]];
+  }
   for q in el.qualifier_reach {
     if q.lib == source && q.from != source && !importers.contains(q.from) {
       importers += [q.from];
