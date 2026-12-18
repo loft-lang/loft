@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe late_local_target (`@FR-N-Join`, `@FR-Disp-Applicable`): `h(x)` is read before
+// the write that gives `x` its type, and the types of `r`, `s` and `t` each hang on the call
+// before it.  Prints `l|200|two`: every call takes the target the FINAL type of `x` selects.
+// So a call's exact target is known only once the body's locals have their final types — one
+// walk of the body in source order does not have them at `h(x)`.
+struct A { v: integer }
+struct B { v: integer }
+
+fn h(x: A?) -> integer { if x == null { 1 } else { 11 } }
+fn h(x: B?) -> text { if x == null { "two" } else { "twotwo" } }
+fn k(y: integer) -> A? { if y > 0 { null } else { A{v: y} } }
+fn k(y: text) -> B? { if len(y) > 0 { null } else { B{v: 0} } }
+fn m(z: A?) -> integer { if z == null { 100 } else { 101 } }
+fn m(z: B?) -> integer { if z == null { 200 } else { 201 } }
+
+fn main() {
+  x = null;
+  r = h(x);
+  s = k(r);
+  t = m(s);
+  x = B{v: 3};
+  println("l|{t}|{r}");
+}

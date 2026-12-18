@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe const_arg_first (`@FR-F-Order`): const_arg_below with `total` declared above its
+// caller.  Prints `k|3`.  `main` lowers the call as `n_total(OpConstRef(..))`: no copy, no store.
+NAMES = [1, 2];
+
+fn total(v: vector<integer>) -> integer {
+  s = 0;
+  for x in v { s += x; }
+  s
+}
+
+fn main() {
+  println("k|{total(NAMES)}");
+}

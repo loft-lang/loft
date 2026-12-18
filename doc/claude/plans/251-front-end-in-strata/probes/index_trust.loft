@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe index_trust (`@FR-N-Index`, `@FR-F-Order`, `@FR-Disp-Applicable`): `j = len(w)` is
+// trusted as an index into `w` while nothing writes `w` in between, and whether the call in
+// between writes `w` is a fact of the callee's BODY.  `empty` sits below its caller.  Prints
+//   i|plainnull|0
+//   i|null
+// with no diagnostic: `w[j - 1]` is typed a non-null `integer`, `h(x: integer)` is chosen, and it
+// is handed null.  index_trust_first prints `i|opt-null|0` and warns at `x`.  So a fact of one
+// body reaches a TYPE and a chosen TARGET in another, and today only for a callee read first.
+// `@FR-F-Order` gives index_trust_first's answer.  `LOFT_PASS2_REPEAT=1` does not change this
+// one: no return is stale, so nothing is read again.
+fn h(x: integer) -> text { "plain{x}" }
+
+fn h(x: integer?) -> text { if x == null { "opt-null" } else { "opt{x!}" } }
+
+fn main() {
+  w = [1, 2, 3];
+  j = len(w);
+  empty(w);
+  println("i|{h(w[j - 1])}|{len(w)}");
+  x: integer = w[j - 1] + 1;
+  println("i|{x}");
+}
+
+fn empty(v: vector<integer>) { v.clear(); }

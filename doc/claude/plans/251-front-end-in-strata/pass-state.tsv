@@ -1,0 +1,465 @@
+# @PLN251 — what crosses the two passes: a first reading (design.md § The census).
+# Every `Parser` field (417) and the `Data` / `Definition` / `Attribute` / `Function` / `Variable` fields a pass hands
+# to the next (42), each against the README's strata.  SCRATCH rows were read at their doc comment only;
+# a row marked yes or unclear was read at one write site and one read site.  Step T1 re-reads the crossing rows
+# and moves this table under `scripts/parser_state.py`.  Read on the source of e87880233.
+field	type	crosses_passes	what_it_carries	written_in	read_in	proposed_stratum	confidence	evidence
+todo_files	Vec<(String, u16)>	no	files suspended at a `use`, re-parsed from their start after the dependency	both	both	S0	high	src/parser/mod.rs:3777; drained mod.rs:4234
+headers_dir	Option<String>	no	directory a library header is placed from instead of parsing it	setup	both	CONFIG	high	W src/main.rs:9784; R src/parser/imports.rs:836
+limit_refused	bool	no	the last limit(…) refused one of its bounds. The declaration then recovers as plain integer,	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:1393; R src/parser/definitions.rs:1421
+track_sources	bool	no	driver switch: record parsed source paths for the startup cache	setup	both	CONFIG	high	W src/main.rs:9638; R src/parser/imports.rs:63
+pass_started	Option<std::time::SystemTime>	yes	parse start time; both passes re-read sources from disk	setup	post (H5 report)	RETIRED:each source read once, so no between-pass file change to report	high	W src/parser/h5_changed_source_tests.rs:31; R src/parser/h5_changed_source_tests.rs:75
+parsed_sources	Vec<String>	no	paths of every parsed source, for the whole-program cache hash	both	driver	CONFIG	high	W src/parser/imports.rs:64; R src/parser/imports.rs:63
+store_handoffs	Vec<Type>	yes	argument types of store_load/persist/swap_world calls; seeds Data::surviving	pass2	post	S2	med	W src/parser/control.rs:16894; R src/parser/passes.rs:2589
+running_world	Option<String>	no	layout of a running game's world, for the upgrade warning	setup	post	CONFIG	high	W src/parser/passes.rs:2718
+data	Data	yes	definition table: signatures (S1) plus per-def facts (S3) and code (S4); see Data./Definition. rows	both	both	S1	high	src/parser/passes.rs:196 (reset keeps definitions)
+database	Stores	yes	Stores: the laid-out type schema; pass 1 of a program defers its layout	both	both	S1	med	src/parser/mod.rs:4212
+lexer	Lexer	no	token source; restarted at each file start for pass 2 (parse_snapshot keeps bytes)	both	both	S0	high	src/parser/passes.rs:676; src/lexer.rs:2984
+in_loop	bool	no	Are we currently allowing break/continue statements?	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:6185; R src/parser/collections.rs:2875
+in_control_head	bool	no	we are parsing a control-flow HEAD (an if/while condition, a for iterable), where the {	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5717; R src/parser/collections.rs:5716
+complexity	HashMap<u32, u32>	yes	cognitive complexity per definition; cleared per parse	pass2	post	S0	high	W src/parser/control.rs:997; R src/parser/advice.rs:103
+cc_deepest	HashMap<u32, (u32, u32)>	yes	deepest control-flow nesting per definition	pass2	post	S0	high	cleared src/parser/passes.rs:645
+fn_name_at	HashMap<u32, Position>	yes	where each function's name is written	both	post	S0	high	W src/parser/definitions.rs:3648; R src/parser/advice.rs:140
+cc_nest	u32	no	Control-flow nesting depth while parsing, for Parser::complexity. Bumped only around a construct's BODY, so an	same pass	same pass	SCRATCH	high	W src/parser/control.rs:999; R src/parser/control.rs:986
+in_format_expr	bool	no	True while parsing an expression inside a format string {…}. Prevents the v: type =	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:4044; R src/parser/expressions.rs:10775
+prefix_operand	bool	no	Is the value being parsed the OPERAND of a unary prefix operator (-x, !x, ~x)?	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:832; R src/parser/objects.rs:8177
+inplace_hint_declined	bool	no	Set while Parser::parse_object RE-parses a literal with the destination hint declined. The hint is only	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:8591; R src/parser/objects.rs:8177
+inplace_place_declined	bool	no	the literal about to be parsed again is built apart and copied into its PROJECTION	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:8133
+fresh_enum_field	bool	no	the enum field about to be parsed was primed (zeroed) by the literal under construction:	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:7229
+rebuild_watch	Vec<u16>	no	The local a literal is being rebuilt into, and every variable viewing its store (crate::variables::Function::store_viewers),	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:7237; R src/parser/places.rs:63
+rebuild_watch_hit	bool	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/objects.rs:7238; R src/parser/objects.rs:7233
+in_tuple_lhs	bool	no	True while parsing the LHS of a tuple destructuring — (a, b) = expr. The	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:10919; R src/parser/expressions.rs:10778
+preset_rhs	Option<(Value, Type)>	no	over places — the value the next parse_assign_op stores, read off the pattern's temp, in	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:5868; R src/parser/expressions.rs:5504
+update_staged_next	bool	no	the next parse_object_update stages its named fields: each value is bound to a temporary before	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:8878
+update_place	Option<Value>	no	the PLACE (vi, h.u) the next parse_object_update is assigned to, when the update is that	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:8217
+declaring_const	u16	no	The variable whose x: const T = … declaration is being parsed: its own initialising	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:11952; R src/parser/expressions.rs:7068
+in_const_decl	bool	no	True while parsing a const x = … statement.	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:1809; R src/parser/expressions.rs:1808
+sandbox	crate::sandbox::SandboxConfig	no	host-supplied sandbox policy	setup	both	CONFIG	high	W src/parser/sandbox.rs:16; R src/parser/expressions.rs:10559
+def_sandbox	HashMap<u32, String>	yes	sandbox profile each designated function is parsed under	both	post (admission walk)	S1	med	W src/parser/definitions.rs:3724; R src/parser/sandbox.rs:34
+sandbox_unbounded_loops	HashMap<u32, Position>	yes	sandboxed defs containing an unbounded while loop, with position	both	post	S0	med	W src/parser/passes.rs:183; R src/parser/expressions.rs:1998
+sandbox_raw_writes	HashMap<u32, Position>	yes	sandboxed defs performing a raw heap write, with position	both	post	S2	med	W src/parser/expressions.rs:12626; R src/parser/plan86_admission_tests.rs:1571
+len_bound_locals	HashMap<u16, operators::VecKey>	no	3a — locals currently holding a len(X) result (n = len(s)), so for i in	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3455; R src/parser/fields.rs:3553
+sandbox_fn_refs	HashMap<u32, HashSet<u32>>	yes	functions a sandboxed def references as fn-ref values	both	post	S2	med	W src/parser/passes.rs:185; R src/parser/plan86_admission_tests.rs:1869
+declared_capabilities	HashSet<String>	yes	dotted names of every declared capability group	pass1	both	S1	high	W src/parser/definitions.rs:6952; R src/parser/sandbox.rs:147
+member_access	HashMap<(u32, String), Vec<String>>	yes	capability links written on struct fields	pass1	pass2+post	S1	high	R src/parser/expressions.rs:12666; src/parser/sandbox.rs:186
+sandbox_field_reads	HashMap<u32, Vec<(String, Position)>>	yes	sandboxed reads of #read-linked host fields	pass2	post	S2	med	W src/parser/expressions.rs:12702; R src/parser/sandbox.rs:248
+sandbox_built	HashMap<(u32, u16), bool>	yes	sandboxed locals whose every assignment is a struct literal (whole-body lookahead)	pass1	pass2	S2	med	W src/parser/expressions.rs:6605; R src/parser/fields.rs:4610
+sandbox_field_updates	HashMap<u32, Vec<(u32, String, Position)>>	yes	sandboxed raw writes of #update-linked host fields	pass2	post	S2	med	W src/parser/expressions.rs:12710; R src/parser/sandbox.rs:256
+sandbox_field_appends	HashMap<u32, Vec<(u32, String, Position)>>	yes	sandboxed appends to #append-linked host fields	pass2	post	S2	med	W src/parser/expressions.rs:12708; R src/parser/sandbox.rs:264
+last_field_target	Option<(u32, String, usize)>	no	P6.4 (F5) — transient one-shot: the (struct def_nr, field, #read-links recorded) of the field access	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:12650
+param_locks	HashMap<(u32, u32), String>	yes	parameter #default lock tokens by (fn, param index)	pass1	pass2	S1	high	W src/parser/definitions.rs:3683; R src/parser/sandbox.rs:419
+sandbox_param_overrides	HashMap<u32, Vec<(String, Position)>>	yes	sandboxed call arguments overriding a locked parameter default	pass2	post	S2	med	W src/parser/passes.rs:193; R src/parser/plan86_admission_tests.rs:1791
+pending_param_locks	Vec<(usize, String)>	no	transient: the (param index, lock token) pairs parsed while reading a function's parameter list, ferried	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3682
+pending_param_facts	Vec<AliasFact>	no	each parameter's fact (where its declared type names an alias), in order, ferried to parse_function	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:819; R src/parser/definitions.rs:5177
+type_fact	AliasFact	no	the fact of the type spelling parsed last (parser::abstract_alias).	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:1395; R src/parser/abstract_alias.rs:657
+own_fact	Option<AliasFact>	no	the fact the CURRENT parse_type level produced (an alias, a vector of one); a nested	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:5572
+operand_fact	AliasFact	no	where the operand just parsed holds an abstract alias (parser::abstract_alias, the protocol).	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:214; R src/parser/operators.rs:3320
+abstract_vars	HashMap<(u32, u16), AliasFact>	unclear	locals holding an abstract alias, by (function, variable); never cleared between passes	both	both	S2	med	W src/parser/abstract_alias.rs:645; R src/parser/definitions.rs:6197
+plain_declared	HashSet<(u32, u16)>	unclear	locals declared with a plain type annotation; never cleared between passes	both	both	S2	med	W src/parser/abstract_alias.rs:661; R src/parser/definitions.rs:6196
+mid_return_param_deps	HashSet<(u32, bool, u16)>	no	parameters an early return merged into the return deps; keyed by pass	both	both	S3	med	R src/parser/control.rs:15115
+mid_return_justified	HashSet<(u32, bool, u16)>	no	parameters a mid-body return justifies as borrow source; keyed by pass	both	both	S3	med	R src/parser/control.rs:15547
+mid_return_prune_pending	HashSet<(u32, bool)>	no	functions whose D-own-2 prune waits for body end; keyed by pass	both	both	S3	med	R src/parser/control.rs:15551
+in_bind_rhs	bool	no	the parser is reading the right-hand side of a plain local's =: a branch there	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6441; R src/parser/control.rs:8995
+append_dest	u16	no	local a `+=` appends to while its right side is read	both	both	RETIRED:exists because pass 1 cannot yet type an append's destination	med	W src/parser/expressions.rs:6443; R src/parser/vectors.rs:325
+trace_vars	HashMap<(u32, bool), Vec<String>>	no	LOFT_STATE_TRACE: spelled variable types per function and pass	both	both	CONFIG	high	W src/parser/passes.rs:389
+produced	Option<AliasFact>	no	the fact a producer that is not a variable or a call (a field read,	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:210; R src/parser/control.rs:8138
+pending_lambda_facts	Vec<AliasFact>	no	the parameter facts the next lambda's body is seeded with: a generic's type variable an	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:486
+lambda_result	AliasFact	no	the fact the last lambda body yielded (check_result records it).	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:808; R src/parser/abstract_alias.rs:847
+match_subject	AliasFact	no	the fact of the enclosing match's subject, for its tuple patterns.	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:120; R src/parser/abstract_alias.rs:719
+match_arm_facts	Vec<AliasFact>	no	the facts the arms of the enclosing match yielded.	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:121
+match_subject_root	u16	no	the variable at the root of the enclosing match's subject place (u16::MAX for a computed	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:122; R src/parser/control.rs:18882
+guard_checks	Vec<control::GuardCheck>	yes	match guards pass 2 parsed, judged once every body is final	pass2	post	S3	med	W src/parser/control.rs:18885; taken src/parser/control.rs:18898
+closure_arguments	Vec<closure_flow::ClosureArgument>	yes	call arguments that may carry a closure record, judged after all bodies	pass2	post	S3	med	W src/parser/closure_flow.rs:507; R src/parser/closure_flow.rs:517
+carrier_arguments	Vec<closure_flow::CarrierArgument>	yes	values handed to par workers that may carry a closure, judged after all bodies	pass2	post	S3	med	W src/parser/closure_flow.rs:382; R src/parser/closure_flow.rs:396
+method_receiver	AliasFact	no	the receiver fact of the method step being parsed (parse_part sets it).	same pass	same pass	SCRATCH	high	W src/parser/method_calls.rs:333
+method_facts	( Vec<AliasFact>, Vec<(String, AliasFact)>, )	no	the positional and named argument facts of the method call being parsed.	same pass	same pass	SCRATCH	high	W src/parser/method_calls.rs:334; R src/parser/method_calls.rs:423
+method_checked	bool	no	the method step just parsed was checked as a call; check_postfix skips it.	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:244
+comprehension_fact	Option<AliasFact>	no	the fact of the comprehension just parsed, for the literal that holds it.	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:4732
+pending_key_facts	Vec<AliasFact>	no	the facts a keyed lookup's key fields are declared with, for parse_key.	same pass	same pass	SCRATCH	high	W src/parser/fields.rs:2193; R src/parser/abstract_alias.rs:747
+last_called	u32	no	the definition the last call_with_named selected, or u32::MAX: a call lowered to an operator (sort	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:278; R src/parser/abstract_alias.rs:300
+postfix_member	String	no	the member name the current postfix step read (v.insert(…)).	same pass	same pass	SCRATCH	high	W src/parser/abstract_alias.rs:242
+pending_param_positions	Vec<(u16, Position, u16)>	no	tail — a parameter's (arg_index, name_pos, name_len) captured while reading the signature (positions there, but	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3701
+amp_pending	bool	no	transient one-shot: set while parsing a &<lvalue> binding (the prefix & in b = &a,	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6563; R src/parser/expressions.rs:4697
+unlink_word	bool	no	set while slot#remove on a link to a list node parses as the unlink slot	same pass	same pass	SCRATCH	high	W src/parser/list_unlink.rs:250; R src/parser/expressions.rs:4989
+amp_present	Option<Value>	no	x = &E!: the halt the ! stands for, kept by handle_present while the &	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:11759
+first_bind_targets	Vec<String>	no	The variables whose FIRST binding is the assignment being parsed, innermost last. A lambda on	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:13032; R src/parser/calls.rs:700
+first_bind_at	HashMap<(u32, u16), (u32, u32)>	yes	position of the statement that first binds each local	pass1	both	S2	high	W src/parser/expressions.rs:11807; R src/parser/expressions.rs:12069, 13024
+earlier_views	HashMap<(bool, u32, u16), Vec<u16>>	no	stores an earlier bind left a local viewing; keyed by pass	both	both	S3	med	src/parser/expressions.rs:11584, 11630
+update_literals	HashSet<(u32, u32, u32)>	yes	struct literals that are updates (`..base` seen after the fields)	pass1	pass2	S0	high	W src/parser/objects.rs:3583; R src/parser/objects.rs:8511, 8852
+effect_free_rhs	HashSet<(u32, u32, u32)>	yes	assignments whose right side has no call and no block	pass1	pass2	S0	high	W src/parser/expressions.rs:13053; R src/parser/expressions.rs:12807
+demote_literals	HashMap<(u32, u32, u32), String>	yes	literals whose one out-of-line field is its destination, read nowhere else	pass1	pass2	S2	med	W src/parser/objects.rs:8542
+demote_declined	HashSet<(u32, u32, u32)>	no	literals pass 2 found reading their destination beyond the moved field	pass2	pass2	S2	med	W src/parser/objects.rs:8548; cleared src/parser/passes.rs:654
+binding_starts	Vec<(u32, u16, bool)>	no	the (function, variable, after_end) triples whose binding the statement being parsed STARTS: its first binding,	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:12075; R src/parser/expressions.rs:12074
+stmt_if_pending	bool	no	the statement about to be parsed BEGINS with if or match, so whatever that construct	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1371; R src/parser/control.rs:1370
+walk_write_mark	bool	no	the statement being parsed may replace the source of a walk it sits in (Parser::record_replace_write):	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1373
+fit_candidate	Option<fit::FitFusion>	no	step 5 — the narrow store the statement just parsed made, offered to an if	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:2797
+fit_armed	Option<fit::FitFusion>	no	The promoted Self::fit_candidate, live across exactly the following statement.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1013; R src/parser/control.rs:7607
+fit_in_condition	bool	no	True only while the CONDITION of the if directly following such a store is parsed.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7607; R src/parser/fit.rs:167
+pending_arm_mismatch	Option<ArmMismatch>	no	an arm-agreement mismatch found while parsing a construct that BEGAN its statement, held until the	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1372
+arm_convert_reported	bool	no	Set when parse_match_arm_body has already reported an arm whose value its siblings' type cannot hold.	same pass	same pass	SCRATCH	high	W src/parser/arm_join.rs:741; R src/parser/arm_join.rs:728
+null_literal_arms	u32	no	How many arms of the match being parsed are written null or { null }	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:395
+block_tail_null_literal	bool	no	Whether the block parse_block just parsed ENDS in the source token null — the if	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1135; R src/parser/control.rs:7654
+block_tail_empty_literal	bool	no	the block just parsed ends in an untyped (see block_tail_null_literal).	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1136; R src/parser/control.rs:7651
+lit_shape_refused	Option<(u32, u16)>	no	the template accumulator ((function, variable)) whose wrong-shape lit was already refused: one refusal per template,	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:4492; R src/parser/objects.rs:4491
+arms_of_statement_construct	bool	no	the arms currently being parsed belong to a construct in STATEMENT position, so their types	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7600; R src/parser/control.rs:3071
+match_void_arm	bool	no	some arm of the match being parsed yields NOTHING. A void arm is exempt from	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:118; R src/parser/match_expr.rs:128
+arm_body_was_block	bool	no	whether the match arm just parsed had a block body (=> { … }), after	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:1598; R src/parser/match_expr.rs:1546
+amp_head	AmpHead	no	B-Ref-AnnotationOnly — true while the parser is positioned at the HEAD of a place where	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6347
+amp_identity	Option<AmpIdentity>	no	/ @C91 — a &<place> written as a WHOLE operand of == / !=, which	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:2744
+eq_rhs_at	Option<(u32, u32)>	no	Where the right operand of the == / != being parsed begins, so a &	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:7225; R src/parser/operators.rs:2737
+cmp_rhs_at	Option<(u32, u32)>	no	where the right operand of the <=> being parsed starts: a bare variant there is	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:7617; R src/parser/objects.rs:1855
+eq_amp_left	Option<AmpIdentity>	no	The left operand of the == / != about to be handled was a whole	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:3214
+assign_target	u16	no	The local an assignment is writing, for the duration of that assignment's right-hand side; u16::MAX	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6431; R src/parser/expressions.rs:5560
+fn_field_displaces	bool	no	the fn-field write being parsed REPLACES the closure the field held (an assignment, h.f =	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:2587; R src/parser/closures.rs:178
+assign_replaces	bool	no	Whether Parser::assign_target is being REPLACED (=) rather than appended to. Meaningless while assign_target is u16::MAX.	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6432; R src/parser/vectors.rs:226
+build_snapshot_len	usize	no	How many ops at the HEAD of the right-hand side's build are the snapshot a	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6433
+in_sandbox	bool	no	step 0.1 — true while parsing the BODY of a sandboxed def. Gates the parser	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3727; R src/parser/calls.rs:1497
+parse_depth	u32	no	step 0.1 — current expression-nesting depth. Recursive descent over deep nesting (((((…))))) overflows the native	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3732; R src/parser/expressions.rs:1354
+depth_overflowed	bool	no	step 0.1 — latched once the depth limit trips, so the diagnostic is emitted once	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3733; R src/parser/expressions.rs:1383
+depth_trip_mark	Option<(usize, Level)>	no	Where the diagnostics stood just after the nesting refusal: the frames above the refused expression	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3734
+file	u32	no	The current file number that is being parsed	same pass	same pass	SCRATCH	high	W src/parser/mod.rs:4115; R src/lexer.rs:220
+diagnostics	Diagnostics	yes	diagnostic sink shared by both passes (output)	both	both	CONFIG	med	R src/parser/list_unlink.rs:256
+default	bool	no	this parse is the standard library	setup	both	CONFIG	high	W src/parser/passes.rs:143; R src/parser/advice.rs:26
+deferred_layout_from	Option<u32>	yes	first definition whose layout pass 1 deferred to between_passes	pass1	between	RETIRED:layout runs once, after every body's fn-field assignments are known	low	src/parser/mod.rs:4212-4219; src/parser/passes.rs:1171
+deferred_lambda_fields	Vec<(u32, String, u32)>	yes	capturing lambdas assigned to a field of a type declared further down	pass1	between	S2	low	W src/parser/objects.rs:3670; drained src/parser/passes.rs:1129
+context	u32	no	The definition that is currently parsed (function or struct)	same pass	same pass	SCRATCH	high	W src/parser/control.rs:8768; R src/parser/abstract_alias.rs:220
+lib_dirs	Vec<String>	no	library directories for `use` resolution	setup	both	CONFIG	high	W src/parser/packages.rs:2191; R src/parser/imports.rs:239
+flag_lib_dirs	Vec<String>	no	the --lib directories this run was given	setup	both	CONFIG	high	W src/main.rs:9584; R src/parser/imports.rs:296
+lib_override_reported	HashSet<String>	yes	names already reported as taken from a --lib directory	both	both	RETIRED:dedupe of a notice both passes would print	high	W src/parser/packages.rs:490
+own_lib	Option<String>	no	The library short-name of the file being parsed, when that file is a package entry	same pass	same pass	SCRATCH	high	W src/parser/passes.rs:165; R src/parser/match_captures.rs:1335
+pending_native_libs	Vec<String>	no	native shared libraries to load after byte_code()	both	driver	S0	med	W src/parser/packages.rs:1609; R src/parser/packages.rs:1607
+native_lib_regs	Vec<(String, String)>	no	registration inputs behind pending_native_libs	both	driver	S0	med	W src/parser/packages.rs:1610; R src/parser/packages.rs:2059
+pending_native_compile	Vec<String>	no	package dirs of libraries that opted into auto-compilation	both	driver	S0	med	W src/parser/packages.rs:1620; R src/parser/expressions.rs:671
+compiled_bridges	HashSet<String>	no	stdlib functions whose compiled bodies the driver bridges	setup	both	CONFIG	high	W src/parser/passes.rs:103; R src/parser/expressions.rs:668
+library_bridges	bool	no	whether a library's calls cross the shared-store bridge	setup	both	CONFIG	high	W src/parser/passes.rs:104; R src/parser/expressions.rs:669
+pending_placed_libs	Vec<(String, String, crate::manifest::Placeme...	no	libraries declaring process placement	both	driver	S0	med	R src/parser/packages.rs:1853
+pending_pkg_deps	Vec<(String, String, String)>	no	package dependencies discovered while reading manifests	both	both	S0	med	W src/parser/mod.rs:3834; R src/parser/packages.rs:2195
+c_header_dirs	Vec<(String, String, Vec<String>)>	no	registered packages and their C shim directories	both	both	S0	med	W src/parser/packages.rs:2007; R src/parser/packages.rs:1878
+pending_shims	Vec<(String, Vec<String>, Vec<String>)>	no	C shims waiting on a dependency not yet registered	both	both	S0	med	W src/parser/packages.rs:1960; R src/parser/packages.rs:1950
+auto_use_scan_cache	HashMap<String, (Vec<String>, Vec<String>, Ve...	yes	per-file scan of lib:: refs and .method() calls, reused on pass 2	pass1	pass2	S0	high	src/parser/mod.rs:3881-4101
+pkg_dep_cache	HashMap<String, Option<(String, HashSet<Strin...	yes	per-directory cache of nearest manifest root and dependency names	both	both	S0	med	R src/parser/packages.rs:598
+use_paths	HashMap<String, String>	yes	the canonical file each `use` short name was loaded from	pass1	both	S0	high	W src/parser/imports.rs:1075-1095
+placed_files	HashSet<String>	yes	files placed from their headers	both	both	S1	med	R src/parser/imports.rs:1022
+placed_headers	Vec<crate::headers::PlacedFile>	yes	the placed header files	both	post	S1	med	W src/parser/imports.rs:1015
+file_sources	HashMap<String, u16>	yes	source number pass 1 gave each file; pass 2 loads it at the same number	pass1	pass2	RETIRED:a file is loaded and numbered once	high	W src/parser/imports.rs:1080; R src/parser/imports.rs:1068
+undeclared_reported	HashSet<String>	yes	packages already reported as resolved-but-undeclared	both	both	RETIRED:dedupe of a notice both passes would print	high	W src/parser/packages.rs:540
+auto_installed	HashMap<String, Option<String>>	yes	what an auto-install already answered this run	both	both	RETIRED:a bare `use` is probed on every pass, so the answer is cached	high	W src/parser/packages.rs:1250; R src/parser/packages.rs:1189
+declared_sets	HashMap<String, Option<BTreeMap<String, Strin...	yes	per published library, the versions its declared ranges resolve to	both	both	S0	med	W src/parser/packages.rs:1500; R src/parser/packages.rs:1498
+pin_behind_reported	HashSet<String>	yes	packages already told a pin has fallen behind	both	both	RETIRED:dedupe of a notice both passes would print	high	W src/parser/packages.rs:1331
+governed	bool	no	parse governed by another program's entry	setup	both	CONFIG	high	W src/parser/packages.rs:1293; R src/parser/packages.rs:1175
+newest_releases	Option<BTreeMap<String, String>>	yes	newest release per package from the cached index (memo)	both	both	S0	med	src/parser/mod.rs:1059 (decl)
+module_clash_reported	HashSet<String>	yes	module names already reported as captured by another file	both	both	RETIRED:dedupe of a notice the pre-scan and the definition loop both reach	high	W src/parser/imports.rs:1255
+root_dep_pins	Option<HashMap<String, String>>	yes	root project's dependency version constraints (memo)	both	both	S0	med	W src/parser/packages.rs:648; R src/parser/packages.rs:636
+program_scope	Option<crate::resolution_scope::ResolutionScope>	yes	declaration governing the program's registry versions (memo)	both	both	S0	med	W src/parser/packages.rs:263; R src/parser/packages.rs:261
+program_entry	Option<FileName>	yes	the entry file, for program_scope	pass1	both	S0	med	W src/parser/passes.rs:170; R src/parser/mod.rs:2590
+cache_unmet	HashMap<String, String>	yes	per package, the constraint the cache could not satisfy	both	both	S0	med	W src/parser/packages.rs:1425; R src/parser/mod.rs:3793
+registry_refused	HashSet<String>	yes	use ids the registry refused an auto-install for	both	both	S0	med	W src/parser/packages.rs:1270; R src/parser/packages.rs:1420
+auto_use_trigger_map	Option<HashMap<String, String>>	yes	method name to providing package (memo per top-level parse)	both	both	S0	med	W src/parser/imports.rs:279; R src/parser/imports.rs:159
+auto_use_ambiguous	HashMap<String, Vec<String>>	yes	method names two trigger packages both derive	both	both	S0	med	W src/parser/imports.rs:275; R src/parser/imports.rs:468
+auto_use_type_map	HashMap<String, String>	yes	type name to providing package	both	both	S0	med	W src/parser/imports.rs:280; R src/parser/mod.rs:3993
+auto_use_builder_map	HashMap<String, String>	yes	builder function name to providing package	both	both	S0	med	W src/parser/imports.rs:281; R src/parser/mod.rs:4032
+reported_manifest_errors	Vec<crate::manifest::ManifestError>	yes	manifest errors already reported	both	both	RETIRED:each file's parse re-reads the manifests; dedupe	high	W src/parser/packages.rs:215; R src/parser/packages.rs:206
+manifest_errors	RefCell<Vec<crate::manifest::ManifestError>>	no	The errors of the manifests this parse read since the last report (Parser::read_manifest), each once	same pass	same pass	SCRATCH	high	W src/parser/packages.rs:189
+compile_pos	Option<Position>	no	The source line the parse is on, for the report of an internal panic (parse_file).	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1158; R src/parser/mod.rs:3610
+parsing	bool	no	A parse is running: a nested one (an import) leaves the panic report to it.	same pass	same pass	SCRATCH	high	W src/parser/mod.rs:3606; R src/parser/mod.rs:3602
+auto_use_catalog_map	Option<HashMap<String, String>>	yes	catalogue fallback: method to package (memo)	both	both	S0	med	W src/parser/imports.rs:416; R src/parser/imports.rs:409
+auto_use_catalog_builders	Option<HashMap<String, String>>	yes	catalogue fallback: builder to package (memo)	both	both	S0	med	W src/parser/imports.rs:440; R src/parser/imports.rs:433
+auto_use_catalog_ambiguous	Option<HashMap<String, String>>	yes	catalogue methods two packages provide (memo)	both	both	S0	med	W src/parser/imports.rs:501; R src/parser/imports.rs:494
+first_pass	bool	yes	which pass is running	setup	both	RETIRED:strata replace the pass flag (1300 self.first_pass reads)	high	src/parser/passes.rs:243
+ambiguity_reported	HashSet<String>	yes	bare names already refused as ambiguous	both	both	RETIRED:dedupe of a refusal either pass may reach first	high	W src/parser/imports.rs:1391; R src/parser/imports.rs:1343
+force_tret	FxHashSet<u32>	yes	defs the post-pass-2 ownership oracle marks for a hidden text return buffer	post (after_pass2 oracle)	re-lowering (third pass)	S3	low	W src/parser/control.rs:8720; R src/parser/control.rs:8552; cleared src/parser/passes.rs:1036-1068
+param_copy_binds	RefCell<FxHashSet<(u32, u16)>>	yes	(function, parameter) whose returned local is bound once by a whole copy of that parameter	pass1	pass2	S3	med	W src/parser/control.rs:14410; R src/parser/collections.rs:2368
+work_buffer_promoted	FxHashSet<u32>	yes	definitions given a hidden work-buffer parameter, across after_pass2 runs	post	post	S3	med	src/parser/work_buffer.rs:46
+filling_work_buffers	bool	no	phase flag: work buffers are being handed out	post	post	SCRATCH	med	W src/parser/work_buffer.rs:603; R src/parser/call_args.rs:1257
+work_buffer_pool	Option<HashMap<(u32, String, usize), u16>>	no	per-frame pool of work-buffer arguments while callers are patched	post	post	S4	med	W src/parser/work_buffer.rs:601; R src/parser/call_args.rs:1102
+work_buffer_pool_kept	HashMap<(u32, String, usize), u16>	no	the pool between patching rounds	post	post	S4	med	W src/parser/work_buffer.rs:576
+store_text_args	bool	yes	some call handed a text field to a &text parameter; store instances owed	pass2	post	S2	med	W src/parser/call_args.rs:202; R src/parser/store_text.rs:57
+par_worker_defs	HashSet<u32>	yes	defs used as a par worker; rewrites their declared tuple return to a boxed record	both	both	NOFIT	med	W src/parser/collections.rs:7123; R src/parser/definitions.rs:3992, src/parser/passes.rs:1306-1329
+par_deferred	Vec<DeferredPar>	yes	par clauses in a generic template whose route waits for the instance	both	both	S2	low	W src/parser/collections.rs:7743; R src/parser/collections.rs:7742
+par_replay_body	Option<(Value, u16)>	no	IR body of the par clause being replayed for an instance	both	both	S4	low	W src/parser/collections.rs:7707
+late_text_tails	Vec<(u32, u16)>	yes	text-returning functions whose tail local pass 1 could not type	pass1	between	RETIRED:the tail's callee signature is known from S1	high	W src/parser/control.rs:3277; drained src/parser/passes.rs:1424
+pass1_defs	u32	yes	how many definitions pass 1 left	between	pass2	RETIRED:no pass-1/pass-2 definition split to tell apart	high	W src/parser/passes.rs:1227; R src/parser/control.rs:8551
+body_order	Vec<u32>	yes	order pass 2 began bodies in	pass2	pass3 (settle_returns)	RETIRED:callee-first S3 settles a return before any caller reads it	high	src/parser/passes.rs:440-469, 601-628
+pass2_start	FxHashMap<u32, BodyStart>	yes	each body's state as pass 2 began it, for a repeat	pass2	pass3	RETIRED:callee-first S3 settles a return before any caller reads it	high	src/parser/passes.rs:440-469
+pass2_repeating	bool	yes	pass 2 is repeating (settle_returns)	post	pass3	RETIRED:no repeated pass	high	src/parser/passes.rs:320-426
+pass1_ended	FxHashSet<u32>	yes	functions whose pass-1 body has ended	pass1	both	RETIRED:callee-first S3 settles a return before any caller reads it	high	src/parser/passes.rs:473
+unsettled_calls	u32	no	count of calls reading a return nobody settled yet	pass1	pass1	RETIRED:callee-first S3 settles a return before any caller reads it	high	src/parser/passes.rs:492
+unsettled_sites	FxHashSet<(u32, u32, u32)>	yes	return sites that read through an unsettled call; copy on both passes	pass1	pass2	RETIRED:callee-first S3 settles a return before any caller reads it	high	src/parser/passes.rs:572, 576
+ret_site_unsettled	bool	no	the return site being delivered reads through an unsettled call	both	both	RETIRED:callee-first S3 settles a return before any caller reads it	med	src/parser/passes.rs:567
+pass1_unresolved	u32	no	count of constructs pass 1 could not lower for an undeclared type	pass1	pass1	RETIRED:every declaration is in S1 before any body	high	src/parser/passes.rs:542
+pass1_unresolved_binds	FxHashSet<(u32, u16)>	yes	locals a pass-1 bind gave a value pass 1 could not lower	pass1	both	RETIRED:every declaration is in S1 before any body	high	W src/parser/passes.rs:559; R src/parser/control.rs:14627
+pass1_returns	Vec<Vec<u16>>	yes	each pass-1 definition's return dependencies	between	post	RETIRED:LOFT_RETURN_DRIFT debug snapshot of pass-1 return deps	high	src/parser/passes.rs:1227-1233
+late_call_joins	Vec<(u32, u16, String, u32)>	yes	inferred locals bound from a not-yet-declared callee, widened later	pass1	between	RETIRED:a callee's return type is known from S1	high	W src/parser/expressions.rs:5740; drained src/parser/passes.rs:1241
+head_marks	Vec<(u32, u16)>	yes	linked locals (a & bind or handed to a & parameter)	pass1	end of pass 1	S2	med	W src/parser/head_cells.rs:93; drained src/parser/head_cells.rs:194
+head_handed	Vec<(u32, u16)>	yes	marks that hand the local to a & parameter	pass1	end of pass 1	S2	med	W src/parser/head_cells.rs:102; R src/parser/head_cells.rs:219
+head_cell_last	Option<(u16, Value)>	no	the last head-node local parse_var read, with the field read it gave: the annotation of	same pass	same pass	SCRATCH	high	W src/parser/head_cells.rs:336; R src/parser/head_cells.rs:381
+head_cell_narrowed	Vec<(u16, Value, Value, Type)>	no	Each PRESENT head-node local's read in this function (Parser::head_cell_read): the local, the record it read,	same pass	same pass	SCRATCH	high	W src/parser/head_cells.rs:297
+head_links	Vec<(u32, String, u16)>	yes	& binds of a head-node candidate into a local link	pass1	end of pass 1	S2	med	W src/parser/expressions.rs:4793; R src/parser/head_cells.rs:180
+unresolved_read	Option<(u16, Vec<String>)>	no	pass 1's last field read off a receiver of undeclared type	pass1	pass1	RETIRED:(F-Order) receiver types are declared in S1	high	W src/parser/forward_links.rs:48; R src/parser/forward_links.rs:53
+unresolved_binds	Vec<(u32, String, u16, Vec<String>)>	yes	& binds of a link to such a read, judged when declarations are in	pass1	end of pass 1	RETIRED:(F-Order) receiver types are declared in S1	high	src/parser/head_cells.rs:179
+last_forward_value	Option<String>	no	pass 1's last value of an item declared further down	pass1	pass1	RETIRED:(F-Order) forward items are declared in S1	high	W src/parser/control.rs:16552
+late_local_sources	Vec<(u32, u16, String)>	yes	inferred locals bound to a forward item, typed at the end of pass 1	pass1	end of pass 1	RETIRED:(F-Order) forward items are declared in S1	high	src/parser/head_cells.rs:208
+late_link_binds	Vec<(u32, u16, u16)>	yes	first write of a link whose source has no type yet	pass1	end of pass 1	RETIRED:(F-Order) forward items are declared in S1	high	W src/parser/expressions.rs:4797; drained src/parser/forward_links.rs:171
+dense_head_link	HashMap<(u32, u16), u16>	unclear	pass 2's links whose last & bind named a dense head-node local	pass2	pass2	S2	med	src/parser/forward_links.rs:263, 282
+head_copied	Vec<(u32, u16)>	yes	whole-value binds of a head-node candidate (keeps its frame slot)	pass1	end of pass 1	S2	med	W src/parser/expressions.rs:6502; R src/parser/head_cells.rs:197
+head_refused	Vec<(u32, u16)>	yes	links refused for naming a slot-kept local and a field	pass1	both	S2	med	R src/parser/head_cells.rs:170
+tuple_param_seeds	Vec<(u16, Value)>	no	the entry seed of each tuple parameter shadow with a heap member in the function	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:8582
+last_forward_call	Option<String>	no	name of the last call to a not-yet-declared function	pass1	pass1	RETIRED:a callee's signature is known from S1	high	W src/parser/control.rs:2682
+pending_reduce_fwd_init	Option<String>	no	forward callee name from reduce's init argument	pass1	pass1	RETIRED:a callee's signature is known from S1	high	W src/parser/control.rs:16725
+late_lambda_returns	Vec<(u32, String, bool)>	yes	short lambdas whose return comes from a forward-called function	pass1	between	RETIRED:a callee's signature is known from S1	high	W src/parser/control.rs:2684; drained src/parser/passes.rs:1465
+call_def_name	String	no	scratch buffer for a callee's definition name	pass1	pass1	SCRATCH	high	W src/parser/control.rs:16546
+written_call	bool	no	the next call is of a name the PROGRAM wrote (parse_call sets it), not one	same pass	same pass	SCRATCH	high	W src/parser/calls.rs:85
+infer_ret_defs	HashSet<u32>	yes	short lambdas whose return type is read off their own body	both	both	S2	med	W src/parser/vectors.rs:2690; R src/parser/control.rs:2657
+adopted_ret_defs	HashSet<u32>	yes	defs that actually adopted their return type from their body tail	pass1+between	between	S2	med	W src/parser/control.rs:2673; R src/parser/passes.rs:1623
+ref_linked_tuple_locals	HashSet<(u32, String)>	yes	tuple locals that are a & link source; built as a __tuple record	pass1+between	pass2	S2	med	W src/parser/expressions.rs:7140, src/parser/passes.rs:827; R src/parser/convert.rs:1880
+pending_arg_pres	Vec<Value>	no	statements an argument conversion needs run around the call it is an argument of: a	same pass	same pass	SCRATCH	high	W src/parser/call_args.rs:28
+pending_arg_posts	Vec<Value>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/call_args.rs:29
+pending_tuple_args	Vec<(u32, String, usize, String)>	yes	pass 1's tuple-local arguments to not-yet-declared callees	pass1	between	RETIRED:the callee's parameter types are known from S1	high	W src/parser/control.rs:16776; drained src/parser/passes.rs:794
+tuple_place_wanted	bool	no	Set while an argument for a record-backed &(…) parameter parses: a struct field of tuple	same pass	same pass	SCRATCH	high	W src/parser/control.rs:16707; R src/parser/control.rs:16706
+pending_loop_write	Option<(Position, String, bool, usize)>	no	A loop-source-written notice held to the end of its statement (Parser::settle_loop_write): (where, what the loop	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:2168
+pattern_binds_pending	Vec<(String, Option<u16>)>	no	the names a pattern has pointed at its own bindings since the last =>, each	same pass	same pass	SCRATCH	high	W src/parser/control.rs:867; R src/parser/match_expr.rs:2062
+pattern_bind_frames	Vec<Vec<(String, Option<u16>)>>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/control.rs:868
+text_link_kinds	HashMap<(u32, u16), bool>	no	kind of each &text link bound so far; cleared per parse	pass2	pass2	S2	med	cleared src/parser/passes.rs:637
+bind_spellings	HashMap<(u32, u16), bool>	no	spelling (& or plain) of each record/vector local's binds; cleared per parse	pass2	pass2	S2	med	cleared src/parser/passes.rs:638
+amp_vector_locals	HashSet<(u32, String)>	no	vector locals bound by a & link; cleared per parse	pass2	pass2	S2	med	W src/parser/expressions.rs:6949; cleared src/parser/passes.rs:642
+amp_vector_link_partners	HashMap<(u32, String), Vec<String>>	no	the other member of each &-linked vector pair; cleared per parse	pass2	pass2	S2	med	cleared src/parser/passes.rs:643
+literal_chain_lhs	HashSet<(u32, u16, u32, u32)>	yes	locals whose vector literal is the receiver of a chain or subscript	pass1	pass2	S0	med	src/parser/vectors.rs:1306, 1406, 1445
+bound_method_stubs	Vec<(u32, u32, u32)>	yes	bound-method stubs built on pass 1, refreshed between passes	pass1	between	RETIRED:interface method signatures are complete in S1	high	W src/parser/definitions.rs:7779; drained src/parser/passes.rs:1401
+iface_super_names	HashMap<u32, Vec<(String, Position)>>	yes	superinterface names per interface, wired between passes	pass1	between	RETIRED:superinterfaces are declared in S1	high	W src/parser/definitions.rs:8393
+assoc_bound_names	HashMap<u32, Vec<String>>	yes	declared bound names per associated-type placeholder	pass1	between	RETIRED:associated-type bounds are declared in S1	high	W src/parser/definitions.rs:8047
+in_anonymous_object	bool	no	true while parsing the top-level fields of an anonymous { … } record body (p:	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1079; R src/parser/objects.rs:6956
+stub_origin	HashMap<u32, u32>	yes	which interface method each bound stub was minted from	pass1	pass2	S1	med	W src/parser/definitions.rs:7783
+reverse_iterator	bool	no	Set by parse_in_range when rev(collection) (without a .. range) is parsed. Consumed by fill_iter to	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:773; R src/parser/collections.rs:901
+source_refused	bool	no	The source of the for being parsed was refused where it was written (rev(n) over	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:6312; R src/parser/collections.rs:1105
+unordered_iterator	bool	no	set by parse_in_range when the iterable is unordered(c), and taken by keyed_snapshot, which then builds	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5253
+whole_enum_range	bool	no	for c in Color — the source named a whole enum: its range starts at	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:5470
+break_checks	Vec<(u16, u16)>	no	the break checks a call owes: for each __brk_<c> slot add_defaults filled, the caller's flag	same pass	same pass	SCRATCH	high	W src/parser/call_args.rs:1146; R src/parser/calls.rs:1502
+cursor_param_edges	Vec<(u32, String, String, usize)>	yes	calls handing a cursor parameter on; closed to hidden __brk_ parameters	pass1	between	S3	med	W src/parser/call_args.rs:1225; drained src/parser/passes.rs:1503
+walk_by_key	bool	no	for each loop whose body is being parsed, innermost last: its element variable and what	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5075; R src/parser/collections.rs:619
+walk_keep	Vec<(u16, u32, usize)>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/collections.rs:5074; R src/parser/collections.rs:11154
+range_walks	HashMap<(u32, u16), Type>	unclear	collection a key range walks, by walk state variable; never cleared	both	both	S2	med	R src/parser/collections.rs:11090; W src/parser/fields.rs:4296
+cursor_lambda_sites	HashSet<(String, u32, u32)>	yes	where a cast built a generator lambda, so pass 2 parses it at the same site	pass1	pass2	S2	med	src/parser/convert.rs:709-710
+cursor_snippet	Option<(Type, Type, Option<Type>)>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/convert.rs:801; R src/parser/convert.rs:1043
+slice_cursors	HashMap<(u32, u16), SliceCursorSpec>	no	raw slice operands recorded by parse_vector_index per (function, ivar) before negative-index clamping, so va..b as	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5060
+pending_range_cursor	Option<RangeCursorSpec>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/convert.rs:452
+text_slice_ends	HashMap<(u32, u16), u16>	unclear	end variable of a text slice walk, by (function, index var); never cleared	both	both	S2	med	src/parser/collections.rs:426, 662
+last_slice_subject	Option<Value>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/collections.rs:5078
+last_slice_bounds	Option<RawSliceBounds>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/fields.rs:2681
+rev_cursor_pending	bool	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/convert.rs:450
+loop_lasts	Vec<(u16, Result<Value, &'static str>)>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/collections.rs:6181
+ret_proven_present	Option<u16>	no	the local a return copy's enclosing branch has just PROVEN present: the present arm of	same pass	same pass	SCRATCH	high	W src/parser/control.rs:11448; R src/parser/control.rs:11493
+ret_buffer_tested_absent	bool	no	P2 S5 — set while the DEFAULT arm of a ?? whose subject is the	same pass	same pass	SCRATCH	high	W src/parser/control.rs:2319; R src/parser/control.rs:11359
+ret_copy_may_alias	bool	no	set while a return is copied into a buffer that pass 1 renamed onto a	same pass	same pass	SCRATCH	high	W src/parser/control.rs:15220; R src/parser/control.rs:11359
+iterable_context	bool	no	D-key-1: true only while parsing the *iterable* of a for/comprehension (set with save/restore around the	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:6334; R src/parser/fields.rs:3818
+last_range_from	Option<Value>	no	O8.5: range bounds captured by parse_in_range_body for const-unroll detection.	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5726
+literal_walk	Option<(Value, Vec<Value>, Type)>	no	the last scalar vector literal parse_vector built as a block: the block, its items (each	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5131; R src/parser/collections.rs:5786
+last_range_till	Option<Value>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/collections.rs:5727; R src/parser/vectors.rs:4504
+last_range_open	Option<bool>	no	The source parse_in_range read last: None when it was no range, Some(true) for a.. before	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5728; R src/parser/collections.rs:5751
+coalesce_defaults	Vec<(Value, Type)>	no	The default arms of the ??s built last, each with the type it SYNTHESISED before	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:5762; R src/parser/operators.rs:5761
+block_path	Vec<u32>	no	the blocks now open, innermost last, each named by a per-parser ordinal; and, per (function,	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1016; R src/parser/expressions.rs:2172
+pending_loop_binders	Vec<u16>	no	A destructuring for (a, b) in …'s binders, bound by the header like the loop	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5455
+loop_spelling	Option<(String, u16)>	no	The ended binding a for statement's spelling named before its variable took it, handed from	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5104
+loop_spelling_kept	HashMap<(u32, u16), bool>	yes	pass 1's answer to ended_spelling per loop, which pass 2 takes	pass1	pass2	S2	med	W src/parser/collections.rs:4957; R src/parser/collections.rs:4960
+block_ord	u32	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/control.rs:1015; R src/parser/control.rs:1016
+bound_in_block	HashMap<(bool, u32, u16), (Option<u32>, Optio...	yes	block where a statement last bound each local; pass 1's entries kept as lookahead	both	both	S2	high	src/parser/passes.rs:653; R src/parser/objects.rs:526
+block_rebinds	Vec<Vec<(String, u16)>>	no	Per open block, the spellings a bind after an ended binding re-pointed there, with the	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1017; R src/parser/objects.rs:739
+bind_after_end	Option<(u16, Option<u16>)>	no	The variable a binding name just resolved to when its binding had ENDED — read	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:11907; R src/parser/expressions.rs:6368
+discard_slot	Option<u16>	no	The slot the last _ = target made (Parser::parse_assign wraps that bind as the statement	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:11667
+late_join_ended	Option<u16>	no	The variable the assignment being finished binds after its name's block ended, for note_late_call_join.	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:5735
+match_cursor	Option<(u16, u32, usize, u16)>	no	PC1 — set while matching over a CURSOR (a struct with a vector<T> source +	same pass	same pass	SCRATCH	high	W src/parser/compare.rs:171; R src/parser/match_captures.rs:542
+match_cursor_farthest	Option<usize>	no	PC5 — the attribute index of an OPTIONAL farthest: integer field on the cursor struct,	same pass	same pass	SCRATCH	high	W src/parser/match_fields.rs:1202; R src/parser/match_repetition.rs:576
+subrule_edges	Vec<(u32, u32, Position, bool)>	yes	sub-rule invocation edges, for the left-recursion check	pass2	post	S2	med	R src/parser/match_fields.rs:1734; taken src/parser/match_fields.rs:1797
+cursor_consumed	Vec<u16>	no	the cursor variables whose arm BODY is being parsed after the arm's pattern consumed a	same pass	same pass	SCRATCH	high	W src/parser/match_sequences.rs:253; R src/parser/match_fields.rs:1346
+slice_consumes	bool	no	Set by parse_slice_pattern: the pattern just parsed holds a fixed element, so an arm it	same pass	same pass	SCRATCH	high	W src/parser/match_sequences.rs:1106; R src/parser/match_sequences.rs:138
+slice_subrule	bool	no	Set while a slice pattern holds a sub-rule element: the arm then restores the cursor	same pass	same pass	SCRATCH	high	W src/parser/match_fields.rs:1350; R src/parser/match_sequences.rs:1088
+vars	Function	yes	current function's variable table; pass 2 takes pass 1's back by name	both	both	S2	high	src/parser/definitions.rs:4009 (append), 4369 (handed back)
+line	u32	no	Last seen line inside the source code, an increase inserts it in the internal code.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1155; R src/parser/control.rs:1150
+pending_imports	Vec<PendingImport>	no	wildcard/selective imports applied once the target source is parsed	both	both	S1	med	src/parser/mod.rs:4114
+use_public	bool	no	The use statement being parsed was written pub use (@C98).	same pass	same pass	SCRATCH	high	W src/parser/imports.rs:608; R src/parser/imports.rs:612
+pub_taken	bool	no	The use region consumed a pub that opens a definition rather than a pub use;	same pass	same pass	SCRATCH	high	W src/parser/imports.rs:54
+test_mark	bool	no	C23-R10 — the definition being parsed was marked #test; parse_function takes it.	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3657
+routine_marks	Vec<RoutineMark>	no	the deviation markers above the definition being parsed, and where the first stood; parse_function takes	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:3652; R src/parser/mod.rs:4136
+routine_marks_at	Option<Position>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/definitions.rs:3650; R src/parser/mod.rs:3354
+pending_loop_mark	Option<LoopMarkKind>	no	a marker read at a statement's start, which the for or while after it takes	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:1455
+loop_walks	Vec<LoopWalk>	yes	walks whose body hands the walked collection to a call; needs callee writes	pass2	post	S3	med	W src/parser/advice.rs:375; taken src/parser/advice.rs:407
+loop_round	Option<Value>	no	the per-round check of a #bound loop (Parser::loop_bound_check), which the loop takes before its header	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5655
+loop_keyword_pos	Option<Position>	no	The position of the for or while keyword parse_for or parse_while was entered after: where	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5657
+applied_imports	Vec<PendingImport>	no	imports applied this pass, re-applied by resolve_deferred_unknowns	both	both	RETIRED:imports applied once after every declaration; no cyclic re-apply	med	src/parser/passes.rs:2061-2203
+width_decided	BTreeSet<u16>	yes	sources whose 32-bit regime is settled	both	both	S1	med	src/parser/width32.rs:26-27
+machine_types	bool	no	reading the right-hand side of a standard-library type definition, which the 32-bit regime leaves as	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:1398; R src/parser/width32.rs:191
+deferred_unknown	Vec<(u16, u32, Position)>	no	Unknown stubs collected per parse_file, resolved or reported after all files	both	both	RETIRED:every type name is declared in S1 before a use resolves	high	W src/parser/mod.rs:4197; R src/parser/passes.rs:2061-2203
+speculative_type_refs	HashSet<u32>	yes	stubs pass 1 registered for a type named only by a construction	pass1	both	RETIRED:every type name is declared in S1 before a use resolves	high	W src/parser/objects.rs:3507; R src/parser/passes.rs:2148
+qualified_stubs	HashMap<u32, String>	yes	forward stubs a qualified lib::Type left, with the qualifier as written	both	both	RETIRED:every type name is declared in S1 before a use resolves	med	W src/parser/definitions.rs:5714; R src/parser/passes.rs:2180
+deferred_import_misses	Vec<(u16, u16, String, String, bool, Position)>	no	by-name imports that found nothing while the library was suspended	both	both	RETIRED:a mutual `use` pair has both declaration sets before imports apply	high	src/parser/passes.rs:2061-2203
+qualifier_reach	Vec<(u16, String, u16, Position)>	yes	each qualifier pass 2 resolved to a library, for the reach check	pass2	post	S2	high	src/parser/qualifier_reach.rs:33, 39
+unresolved_names	u32	no	identifiers pass 1 turned into unknown variables	pass1	pass1	RETIRED:counts what pass 1 could not resolve yet	med	R src/parser/definitions.rs:4996, 5090
+unresolved_types	u32	no	times pass 1 declined to type an operand	pass1	pass1	RETIRED:counts what pass 1 could not type yet	med	R src/parser/definitions.rs:5098
+record_resolutions	bool	no	LSP switch: record resolved identifier occurrences	setup	both	CONFIG	high	W src/parser/suggest.rs:22; R src/parser/calls.rs:233
+resolutions	Vec<crate::resolution::Occurrence>	no	recorded identifier occurrences; cleared per parse	both	post	S2	high	cleared src/parser/passes.rs:661
+expr_not_null	bool	no	Whether the most recently parsed expression is from a not null field access. Set by	same pass	same pass	SCRATCH	high	W src/parser/control.rs:862; R src/parser/fields.rs:1200
+expr_not_null_name	String	no	The field name for the most recently parsed not null field access (for diagnostics).	same pass	same pass	SCRATCH	high	W src/parser/control.rs:863; R src/parser/operators.rs:4504
+fn_ref_read_attr	Option<(u32, usize)>	no	The struct attribute the most recently parsed fn(…) FIELD read came from — (struct def_nr,	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:6053
+lambda_counters	HashMap<String, u32>	no	next lambda ordinal per enclosing function; same names on both passes	both	both	S0	med	cleared src/parser/passes.rs:204, 665
+expected	Type	no	The single **expected type** — the ⇐ checking mode (@FR-T-Chk) pushed into the value currently	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:5725; R src/parser/control.rs:1315
+reported_dynamic_refusal	bool	no	Set by dynamic_dispatcher when it refused a leaf, so the call site returns rather than	same pass	same pass	SCRATCH	high	W src/parser/calls.rs:139; R src/parser/method_calls.rs:215
+fn_has_body	bool	no	Whether the function whose annotations are being read was written with a body: a #c	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:4051; R src/parser/definitions.rs:4052
+unhinted_set	Option<String>	no	while an argument of a call to an overload set is parsed without a hint,	same pass	same pass	SCRATCH	high	W src/parser/control.rs:16716
+unhinted_set_refused	bool	no	That refusal was made: the call it belongs to ends there, so the definitions are	same pass	same pass	SCRATCH	high	W src/parser/control.rs:16802
+reported_binding_clash	bool	no	A call refused because two parameters bind one type variable to two types (@PLN165 C1,	same pass	same pass	SCRATCH	high	W src/parser/calls.rs:308; R src/parser/calls.rs:307
+declared_fn_names	HashMap<String, HashMap<String, usize>>	yes	per file, how many functions of each name it declares	pass1	pass1	RETIRED:pass 1's lexical answer to "is a definition still below this call?"	high	src/parser/dispatch.rs:575-582
+positionless_loops	HashSet<(u32, u16)>	no	#index variables of loops without positions; cleared per parse	pass2	pass2	S2	med	cleared src/parser/passes.rs:655
+fields_of	u32	no	Set by iter_op when #fields is encountered. Holds the struct def_nr. Checked by parse_for to	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:3221; R src/parser/advice.rs:306
+pending_reflect_types	Vec<Type>	yes	template operand types for deferred type_of/field_value in generic bodies	both	both	S2	low	W src/parser/control.rs:17137; R src/parser/control.rs:17136
+capture_context	Vec<(String, Type)>	no	Outer-scope variable names and types, populated when parsing a lambda body. When a variable is	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:1919; R src/parser/control.rs:17424
+capture_owner	HashMap<String, u32>	no	Which DEFINITION owns each name in Parser::capture_context — the function whose variable table it lives	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:1920; R src/parser/vectors.rs:1876
+capture_const	HashSet<String>	no	the names in capture_context whose value is read-only: an enclosing binding marked value-const, or a	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:1900; R src/parser/objects.rs:1420
+capture_const_saved	Vec<HashSet<String>>	no	The capture_const of each enclosing lambda, restored where capture_context is.	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:1901
+capture_fn_lambda	HashMap<String, u32>	no	the closure LAMBDA each fn-ref local of the enclosing scope holds, by name, where the	same pass	same pass	SCRATCH	high	W src/parser/vectors.rs:1916; R src/parser/vectors.rs:1903
+last_closure_lambda	u32	no	The capturing lambda the expression just parsed built, both passes — what an assignment of	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:13131; R src/parser/expressions.rs:13125
+capture_fn_lambda_saved	Vec<HashMap<String, u32>>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/vectors.rs:1917
+rebound_captures	HashMap<u32, Vec<String>>	unclear	captures a lambda rebinds whole-value, by lambda def	both	both	S2	med	src/parser/expressions.rs:5759; src/parser/vectors.rs:1951
+vp_capture_assigns	Vec<(u32, String, bool, Position)>	no	LOFT_VP_CENSUS data	pass2	pass2	CONFIG	high	W src/parser/vp_census.rs:143; R src/parser/vp_census.rs:129
+captured_names	Vec<(String, Type)>	no	Accumulates captured variable names and types during lambda body parsing. Reset at the start of	same pass	same pass	SCRATCH	high	W src/parser/control.rs:17469; R src/parser/control.rs:4195
+branch_sunk_vectors	HashSet<(u32, String)>	unclear	vector locals whose value-branch bind was written out per arm	both	both	S4	med	src/parser/control.rs:14488; src/parser/expressions.rs:2962
+capture_alias	HashMap<(u32, String), String>	unclear	(lambda, capture) to its attribute in a fn field's union closure record	both	both	S3	low	W src/parser/closures.rs:1140; R src/parser/closures.rs:1178
+lambda_frames	HashMap<u32, u32>	yes	the function each capturing lambda is written in	pass1	both	S2	med	W src/parser/vectors.rs:2111; R src/parser/closures.rs:1117
+union_slot_frames	HashMap<(u32, String), u32>	unclear	(union record, slot) to the frame whose lambdas fill that slot	both	both	S3	low	src/parser/closures.rs:1098-1099, 1159
+value_capture_writes	HashMap<u32, Vec<String>>	yes	definition to the value-struct captures written in it	pass1	pass1 body end + pass2	S3	low	W src/parser/vectors.rs:4155, 4162; src/parser/vectors.rs:11157 (find_written_vars over lambda IR)
+closure_param	u16	no	Variable number of the __closure parameter inside a lambda body (second pass). u16::MAX when not	same pass	same pass	SCRATCH	high	W src/parser/control.rs:4655; R src/parser/collections.rs:2142
+cur_type_vars	Vec<(String, u32)>	no	The type variables the enclosing generic header declares, each as its SOURCE spelling ("T" for	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:1231; R src/parser/definitions.rs:3770
+instance_bindings	Vec<(u32, Type)>	no	type-variable bindings of the generic instance being filled	both	both	S2	med	W src/parser/generics.rs:2363; R src/parser/generics.rs:799
+set_call_refs	Vec<u16>	no	work-refs minted while filling an instance by IR substitution	both	both	S4	low	W src/parser/generics.rs:2065; R src/parser/generics.rs:2420
+boxed_fn_vars	Vec<u16>	no	fn-typed variables of the instance whose return substitution boxed	both	both	S4	low	W src/parser/generics.rs:2374; R src/parser/generics.rs:401
+cyclic_instances	HashSet<u32>	no	generic struct instances found to contain themselves; dedupe	pass2	pass2	S1	med	W src/parser/objects.rs:7926
+forward_template_args	bool	no	A forward reference to a generic struct just had its <…> read and set aside	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:6364
+pending_forward_return	Option<(u32, Vec<Type>)>	no	a return type's forward generic struct, parked until the def is known	pass1	pass1	RETIRED:generic struct returns resolve in S1	high	W src/parser/definitions.rs:3782
+forward_generic_returns	Vec<(u32, u32, Vec<Type>)>	yes	forward generic returns, resolved between the passes	pass1	between	RETIRED:generic struct returns resolve in S1	high	R src/parser/definitions.rs:4029; drained src/parser/passes.rs:1279
+discovering	u32	no	How many generic literals are reading their values to learn their instance (literal_instance) — a	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:7553; R src/parser/objects.rs:1884
+discovery_skipped_lambda	bool	no	A short lambda was stepped over by that read: the value it sits in binds	same pass	same pass	SCRATCH	high	W src/parser/objects.rs:7577; R src/parser/objects.rs:7581
+refused_header_vars	Vec<String>	no	The variables a struct / enum header wrote where the language refuses one: its fields	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:1232; R src/parser/definitions.rs:5886
+context_type_template	u32	no	The struct whose header bind_type_header is binding (@PLN165 D2).	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:1290; R src/parser/definitions.rs:7308
+type_var_holders	HashMap<(String, String), u32>	yes	placeholder definition per (type-variable spelling, bound set)	both	both	S1	med	R src/parser/definitions.rs:3376
+type_var_bounds	HashMap<u32, String>	yes	bound-set key each placeholder was claimed for	both	both	S1	med	W src/parser/definitions.rs:3381; R src/parser/definitions.rs:3341
+last_closure_work_var	u16	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/definitions.rs:4217; R src/parser/expressions.rs:13158
+last_closure_alloc	Option<Box<Value>>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/vectors.rs:3153
+last_closure_captured_vars	Vec<u16>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/control.rs:16532
+closure_captures	HashMap<(bool, u32, u16), Vec<u16>>	no	outer locals each closure record captured; keyed by pass	both	both	S2	med	R src/parser/vectors.rs:3142
+field_closure_captures	HashMap<(u32, u16), Vec<(usize, Vec<u16>)>>, ...	unclear	closure fields written per host local and the locals they captured	both	both	S2	med	W src/parser/vectors.rs:8174
+closure_capture_builds	HashMap<(u32, u16), u32>	unclear	how many closure builds captured each local	both	both	S3	med	src/parser/vectors.rs:2978, 9895
+capture_records	HashMap<(bool, u32, u16), Vec<(u16, u16)>>	no	closure records built over each local so far; keyed by pass	both	both	S4	med	R src/parser/expressions.rs:5795
+yield_copied_captures	HashMap<(u32, u16), u32>	unclear	how many captured closures were yielded with a copy	both	both	S3	med	src/parser/vectors.rs:9893
+referenced_locals	FxHashSet<(u32, u16)>	yes	local vectors a stored reference<T> was set into (whole-body lookahead)	both	pass2	S2	med	W src/parser/collections.rs:2153; R src/parser/expressions.rs:5904
+referenced_assigned	FxHashSet<(u32, u16)>	no	referenced_locals pass 2 has already seen assigned	pass2	pass2	SCRATCH	high	cleared src/parser/passes.rs:650
+mid_return_renames	HashMap<u32, Vec<MidReturnRename>>	no	pass 1's renames of a local onto the return buffer at a mid-body return	pass1	pass1 (body end)	S3	med	R src/parser/control.rs:15166; taken src/parser/control.rs:14236
+mixed_mid_return_locals	HashSet<(u32, String)>	yes	locals renamed at a mid-body return and bound from `??`; pass 2 never renames them	pass1	pass2	S3	med	W src/parser/control.rs:14265
+referenced_members	FxHashSet<(u32, u16, u16)>	yes	tuple members a stored reference<T> was set to (whole-body lookahead)	both	both	S2	med	W src/parser/members.rs:1842; R src/parser/members.rs:1978
+referenced_members_seen	FxHashSet<(u32, u16, u16)>	no	those members pass 2 has parsed the reference of so far	pass2	pass2	SCRATCH	med	W src/parser/members.rs:1844
+fn_lambdas	HashMap<u32, Vec<u32>>	no	capturing lambdas synthesized per function body; cleared per parse	both	both	S2	med	cleared src/parser/passes.rs:205, 666; R src/parser/closures.rs:1403
+field_table	FieldTable	no	The field being parsed, while it has no table of its own yet: Pending from	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:8934; R src/parser/definitions.rs:8952
+init_field_tracking	bool	no	when > 0, record $.<field> accesses for circular-init detection. Decremented after each init(expr) is parsed.	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:9380; R src/parser/members.rs:83
+init_field_deps	Vec<String>	no	field names accessed via $ during the current init(expr) parse.	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:7243; R src/parser/definitions.rs:7264
+default_paths	Vec<String>	no	step 9 — the paths of the stored fields the field default being parsed reads	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:9351; R src/parser/members.rs:105
+default_path_reads	Vec<(Value, String, u32)>	no	(no doc comment) per-statement parser state	same pass	same pass	SCRATCH	med	W src/parser/definitions.rs:9352; R src/parser/members.rs:88
+init_reads_record	bool	no	Whether the init(expr) being parsed mentions $ at all. Separate from Self::init_field_deps, which records the	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:9384; R src/parser/definitions.rs:9457
+dollar_record	Option<u32>	no	while a field default that reads $ and builds a value is re-parsed into a	same pass	same pass	SCRATCH	high	W src/parser/definitions.rs:9505; R src/parser/objects.rs:788
+upgrade_fills	bool	no	synthesise __fill functions for a store upgrade	setup	both	CONFIG	high	W src/host.rs:257; R src/parser/definitions.rs:10235
+in_par_body	bool	no	M11-a: true while parsing the body of a for … par(…) { … } loop.	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:7721; R src/parser/collections.rs:7720
+is_capture_aliases	Vec<(String, Option<u16>)>	no	Field-capture aliases created by if expr is Variant { field } { body }. Drained	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7642
+capture_took_body	Option<Position>	no	Where a field-capture list that was reported as standing in the body's place ended (loft#1828):	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1091
+assign_target_discounted	u16	no	The variable named as the target of the = being parsed (loft#1816), or u16::MAX.	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:5563; R src/parser/collections.rs:2837
+assign_target_taken	bool	no	Whether the route lowering that = already took its target's mention back from uses.	same pass	same pass	SCRATCH	high	W src/parser/collections.rs:2838
+assign_rhs_link	bool	no	The value of the last = parsed was spelled with a & (rhs_link in parse_assign_op_inner).	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:5570; R src/parser/expressions.rs:5582
+last_cast_alias	u32	no	Post-2c: captures the most recently parsed as <alias> cast target's def_nr when the alias has	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:13323; R src/parser/expressions.rs:13328
+dn4_checked_narrow	Option<Type>	no	The narrow target N of the just-parsed checked narrowing cast (e as N?, or e	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:6483; R src/parser/operators.rs:6632
+in_explicit_cast	bool	no	True while the as handler runs the conversion for an EXPLICIT cast. convert serves both	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:6545; R src/parser/convert.rs:1236
+store_ctx	Vec<StoreCtx>	no	the slot a convert is storing into, pushed by Parser::convert_store for the duration of that	same pass	same pass	SCRATCH	high	W src/parser/convert.rs:213; R src/parser/convert.rs:266
+admit_unwrap	u32	no	depth of Parser::convert_admitting: a null TEST, a condition or an overload trial converts τ? to	same pass	same pass	SCRATCH	high	W src/parser/control.rs:3100; R src/parser/convert.rs:1279
+pending_default_rhs	Option<(Value, Type)>	no	x? — a pre-built default RHS for the postfix default-fallback operator. x? desugars to x	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:5207; R src/parser/operators.rs:5078
+coalesce_lhs_is_test	bool	no	the ?? about to be read has, as its left side, an UNPARENTHESISED ||, &&	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:2669
+pending_default_src	Option<String>	no	x? — a synthetic default-value SOURCE for the postfix operator, used when the default must	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:5201; R src/parser/operators.rs:5078
+pending_link_slot	Vec<Value>	no	the slot a NULL collection local is given before a c = &a bind shares	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:4887
+slot_nulled	HashMap<(u32, u16), Vec<i32>>	unclear	out-of-line fields written null since a link was last re-pointed (lint state)	both	both	S2	med	src/parser/expressions.rs:4928, 4997
+slot_bound_depth	HashMap<(u32, u16), u16>	unclear	loop depth of a link's last fresh & bind (lint state)	both	both	S2	med	src/parser/expressions.rs:5012, 5018
+slot_links	SlotLinks	yes	per link, what pass 1 saw bound to it and whether it is written whole	pass1	both	S2	med	W src/parser/calls.rs:381; R src/parser/expressions.rs:4783, src/parser/head_cells.rs:184
+slot_vars	HashMap<(u32, u16), (u16, i32)>	unclear	a field link's slot local and the field's type (doc: pass 2)	pass2	pass2	S2	med	W src/parser/expressions.rs:4883; R src/parser/control.rs:4464
+tuple_self_snapshot	Option<Value>	no	for a tuple — the snapshot an assignment's value must read instead of the tuple	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:3256
+ncc_default_end	Option<(u32, u32)>	no	where the ?? default ENDED, for the redundant-coalesce deletion span. Set as the default is	same pass	same pass	SCRATCH	high	W src/parser/operators.rs:4619
+last_place_discharge	bool	no	The last null-check built by Parser::build_null_coalesce_default came from the postfix x? discharge (@PLN116), not from	same pass	same pass	SCRATCH	high	W src/parser/expressions.rs:11694; R src/parser/expressions.rs:11664
+pass2_bodies	HashSet<u32>	no	definitions whose body pass 2 has parsed so far	pass2	pass2	RETIRED:instances typed from the template's tree need no body-order record	low	W src/parser/expressions.rs:1056; R src/parser/generics.rs:1286
+param_writes_final	FxHashMap<u32, Vec<bool>>	no	final parameter-write facts (callee_param_writes memo)	pass2	pass2	S3	high	src/parser/places.rs:664, 679
+param_writes_final_keys	FxHashSet<u32>	no	keys of param_writes_final	pass2	pass2	S3	high	W src/parser/places.rs:650; R src/parser/places.rs:634
+stale_monomorphs	Vec<(u32, u32, Vec<(u32, Type)>)>	no	monomorphs built from a template whose pass-2 body was not parsed yet	pass2	pass2 end	RETIRED:instances typed from the template's tree are never built from a pass-1 body	low	W src/parser/generics.rs:1289; R src/parser/generics.rs:2827
+refused_templates	HashSet<u32>	no	generic templates refused at their own declaration	pass2	pass2	S1	med	W src/parser/definitions.rs:3676; R src/parser/generics.rs:981
+conv_owned_result	Option<Type>	no	Arc C — set by convert when it dispatches a struct/reference-returning USER conversion (x as	same pass	same pass	SCRATCH	high	W src/parser/convert.rs:2248
+is_capture_bindings	Vec<Value>	no	Field-binding Set nodes created by if expr is Variant { field }. Drained by parse_if	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7643
+is_neg_captures	Vec<(String, u16)>	no	Deferred (field_name, var_nr) captures from expr is not Variant { field }.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7637; R src/parser/expressions.rs:1922
+is_neg_capture_bindings	Vec<Value>	no	Deferred field-binding statements from expr is not Variant { field }.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7638
+is_neg_capture_pos	Option<Position>	no	Source position of the is not capture list for diagnostics when misused.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7639; R src/parser/match_captures.rs:1256
+pending_guard_captures	Option<(Vec<(String, u16)>, Vec<Value>)>	no	Guard-clause is not captures promoted to the enclosing block after a diverging then.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:1582
+in_direct_stmt_if	bool	no	True while parse_if_expecting is parsing a direct block-statement if.	same pass	same pass	SCRATCH	high	W src/parser/control.rs:7601
+trace_types	bool	no	--show-types --trace switch	setup	both	CONFIG	high	W src/main.rs:9951; R src/parser/members.rs:2443
+trace_types_lines	Vec<String>	no	accumulated type-trace lines	both	driver	CONFIG	high	R src/parser/members.rs:2452
+field_read_counts	HashMap<(u32, u32), u32>	yes	per-field read counts for the not-null hint; cleared per parse	pass2	post	S2	high	W src/parser/fields.rs:1190; cleared src/parser/passes.rs:656
+defended_field_reads	HashSet<(u32, u32)>	yes	fields with at least one defensive read site	pass2	post	S2	high	W src/parser/operators.rs:4536; R src/parser/passes.rs:2014
+narrowed_non_null	Vec<u16>	no	DN3 flow-narrowing — the stack of local-var slots PROVEN non-null by an enclosing guard (if	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:283; R src/parser/condition_facts.rs:357
+writes_ahead	HashMap<(u32, u32, u32), Vec<u16>>	yes	names written by code that runs before code written ahead of it (loop bodies)	pass1	pass2	S2	high	W src/parser/condition_facts.rs:421, 559; R src/parser/condition_facts.rs:546
+loop_writes_open	Vec<((u32, u32, u32), Vec<u16>)>	no	loops open on pass 1 with names written so far	pass1	pass1	SCRATCH	high	W src/parser/condition_facts.rs:488; R src/parser/condition_facts.rs:556
+proof_write_log	Option<Vec<u16>>	no	The names written while code is parsed out of its running order (parse_as_at).	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:416
+capture_variant	HashMap<u16, u32>	no	a match arm's root capture (w: Circle { r } => …) and the variant	same pass	same pass	SCRATCH	high	W src/parser/match_expr.rs:673; R src/parser/fields.rs:1550
+const_views	HashMap<(u32, u16), String>	unclear	views of a value-const value, by (context, view variable); never cleared	both	both	S2	med	W src/parser/expressions.rs:15165; R src/parser/collections.rs:3597
+foreign_bound	HashSet<(u32, u16)>	unclear	variables value-const because first bound to a `-> const T` producer	both	both	S2	med	W src/parser/expressions.rs:11218; R src/parser/collections.rs:3607
+const_operands	HashSet<(u32, u16)>	unclear	operands an operator holds read-only	both	both	S1	med	W src/parser/definitions.rs:4089; R src/parser/operators.rs:283
+narrowed_non_null_exprs	Vec<Value>	no	The same proof for a PROJECTION rather than a name — if !db.mapk { …	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:289; R src/parser/condition_facts.rs:358
+divisor_nonzero	Vec<u16>	no	DN3 fault-op narrowing — local-var slots PROVEN non-zero by an enclosing if v != 0	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:294; R src/parser/condition_facts.rs:344
+variant_proven	Vec<(Value, Vec<i32>)>	no	pairs an enclosing is / is not test proves — a variable or a projection	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:375; R src/parser/condition_facts.rs:361
+math_sign_proven	Vec<(u16, Sign)>	no	guard licence for the domain-partial MATH family — local-var slots proven > 0 (Pos) or	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:299; R src/parser/condition_facts.rs:360
+text_payload_views	HashMap<(u32, u16), Value>	unclear	struct-enum text payload bindings that write through to the subject	both	both	S2	med	src/parser/match_expr.rs:2291; src/parser/expressions.rs:13093
+last_index_fit	bool	no	DN3 fault-op (index) — set by parse_vector_index for each SCALAR vi read (true = the	same pass	same pass	SCRATCH	high	W src/parser/fields.rs:2844; R src/parser/fields.rs:2115
+index_bounded	Vec<(u16, operators::VecKey)>	no	DN3 fault-op (index) — the (idx_var, vec) pairs proven in-bounds by an enclosing if idx	same pass	same pass	SCRATCH	high	W src/parser/condition_facts.rs:312; R src/parser/condition_facts.rs:362
+length_locals	( u32, Vec<(u16, u16)>, Vec<(u16, operators::...	yes	locals holding a vector's length; read off the pass-1 lowered body with callee param writes	pass2 (from pass 1's IR body)	pass2	NOFIT	med	W src/parser/expressions.rs:789-795; R src/parser/fields.rs:2478-2503, src/parser/expressions.rs:11700-11723; src/parser/length_locals.rs:453, 471
+length_local_read	Cell<bool>	no	an index read was trusted through a length local; lets the assignment un-optional the local	pass2	pass2	NOFIT	med	src/parser/expressions.rs:11700-11723
+last_field_read_site	Option<(u32, u32)>	no	Plan-07 phase 4h — site of the most recently parsed field read. Set by Parser::field()	same pass	same pass	SCRATCH	high	W src/parser/fields.rs:1194
+advisory_checked	HashSet<(String, String)>	yes	(name, version) pairs already checked against the advisory feed	both	both	RETIRED:dedupe of an advisory warning across passes	med	W src/parser/packages.rs:1039
+advisory_feed	Option<crate::registry_advisories::AdvisoryFeed>	no	the verified advisory feed this parse is held against	setup	both	CONFIG	high	src/parser/mod.rs:2298 (decl)
+Data.definitions	Vec<Definition>	yes	definition numbers survive Data::reset; pass 2 looks each function up (get_fn) instead of adding it	pass1	both	S1	high	src/data.rs:6436; src/data.rs:7727-7737; src/parser/definitions.rs:3617-3643
+Data.use_names	map	no	use short names; the one table Data::reset clears between passes	both	both	S0	high	src/data.rs:7727-7737
+Data.adopted_stubs	list	yes	forward stubs a later declaration adopted, resolved by resolve_adopted_stubs	pass1	between	RETIRED:every type name is declared in S1 before a use resolves	high	src/parser/passes.rs:1171-1233
+Data.compound_place_params	HashMap<(u32,usize),String>	yes	parameters marked compound-place "on the first pass" (doc only; write site not read)	pass1	pass2	S1	med	src/data.rs:6494; src/parser/compound_place.rs:132, 178
+Data.fn_fields_settled	u32	yes	definition count below which fn-field records are settled; layout reads it	between/post	pass2	S2	low	src/data.rs:6548; src/data.rs:14746; src/parser/definitions.rs:10227
+Data.parse_facts	HashMap	yes	body facts as the parsed (pre scope pass) body answers them; a second answer exists after the scope pass	post	post	S3	low	src/data.rs:6500; src/scopes/placed_facts.rs:135
+Data.parsed_facts_elsewhere	HashMap	yes	parsed-body fact answers that differ from the final body's	post	post	S3	low	src/data.rs:6486; src/scopes/placed_facts.rs:93-135
+Data.scoped	bool	yes	the scope pass has run: bodies are final	post	post	S4	med	src/data.rs:6488
+Data.final_templates	HashSet<u32>	yes	templates whose body is final, for monomorph rebuild	pass2	pass2	RETIRED:instances typed from the template's tree	low	src/data.rs:6497; src/parser/generics.rs:1286
+Definition.attributes	Vec<Attribute>	yes	parameters and fields; visible ones are S1, hidden ones are S3 additions; H5 guard forbids other pass-2 growth	pass1 + between (__retbuf, __brk_, promotions) + pass2 (__closure, __work_*)	both	S1	high	src/data.rs:4919; src/parser/passes.rs:1670-1840
+Definition.attr_names	HashMap<String,usize>	yes	attribute name index, restored with attributes on a repeat	pass1	both	S1	high	src/data.rs:4921; src/parser/passes.rs:440-469
+Definition.returned	Type	yes	return type: shape is S1, its dependency list is S3; par workers have the shape rewritten between passes	pass1 (shape) + between (promotions) + pass2 (deps)	both	S1	med	src/data.rs:4925; src/parser/definitions.rs:4016; src/parser/control.rs:3836; src/parser/passes.rs:1329
+Definition.returned_not_null	bool	yes	declared not-null return; set from the signature only	pass1	both	S1	high	src/data.rs:4934; src/parser/definitions.rs:4018
+Definition.returned_fact	AliasFact	yes	alias fact of the declared return type	pass1	both	S1	high	src/data.rs:4931; src/parser/definitions.rs:4016-4032
+Definition.returned_const	bool	yes	declared `-> const T`	pass1	both	S1	high	src/data.rs:5083
+Definition.returned_ref	bool	yes	declared `-> &T`	pass1	both	S1	high	src/data.rs:5086
+Definition.returned_ref_param	u16	yes	which parameter a place return borrows; set from the lowered return leaves, read by caller lowering	body end (both passes)	callers + checks	S3	low	src/data.rs:5089; W src/parser/control.rs:3836; R src/parser/definitions.rs:307-319, src/parser/calls.rs:1545-1562
+Definition.returned_ref_ool	bool	yes	place return names an out-of-line child; set from lowered return leaves, read by caller lowering	body end (both passes)	callers	S3	low	src/data.rs:5093; W src/parser/control.rs:3863; R src/parser/calls.rs:1545
+Definition.code	Value	yes	the lowered body; pass 2 reads pass 1's IR (length locals, early generic instances, parameter defaults)	pass1 (placeholder IR)	pass2	S4	low	src/data.rs:4923; R src/parser/expressions.rs:789-796; src/parser/passes.rs:615
+Definition.variables	Function	yes	the function's variable table, handed back and re-taken by name	pass1	pass2	S2	high	src/data.rs:4963; src/parser/definitions.rs:4009, 4369
+Definition.closure_record	u32	yes	the lambda's closure record type; attribute storage depends on write facts	pass1	pass2	S3	low	src/data.rs:5012; src/parser/vectors.rs:3758-3830
+Definition.mutated_captures	Vec<String>	yes	captures the lambda writes; decides cell boxing in the parent	pass1 (body end)	pass2	S3	low	src/data.rs:5019; src/parser/vectors.rs:11157-11166
+Definition.scalars_to_box	Vec<String>	yes	parent scalars to hold in a __cell_<T>; pass 2 flips the locals' types	pass1 (body end)	pass2	S3	low	src/data.rs:5039; R src/parser/definitions.rs:4173; src/parser/vectors.rs:3515
+Definition.purity	Purity	yes	declared #pure / #impure annotation	pass1	both	S1	high	src/data.rs:5121; W src/parser/definitions.rs:4666, 4707; R src/parser/vectors.rs:6831
+Attribute.assigned_lambda_d_nr	u32	yes	the capturing lambda bodies assign into a struct's fn field; gives the field its split layout	pass1 + between	layout + pass2	S2	low	src/data.rs:4644; W src/parser/members.rs:2231, src/parser/passes.rs:1141; R src/typedef.rs:1566, src/parser/closures.rs:811
+Attribute.hidden	bool	yes	marks a compiler-added parameter (__retbuf, __brk_, __closure, __work_)	pass1 + between + pass2	both	S3	high	src/data.rs:4607; src/parser/passes.rs:1544-1668
+Attribute.work_buffer	bool	yes	marks a promoted work-buffer parameter	post	post	S3	med	src/data.rs:4618; src/parser/work_buffer.rs:46
+Function.variables/names	Vec<Variable>	yes	locals carried by name by Function::append; pass 2 strips carried deps	pass1	pass2	S2	high	src/variables/mod.rs:1530-1639; src/variables/mod.rs:1497-1505
+Function.pass2_rebuilt	HashSet<u16>	no	locals pass 2 has rebuilt so far	pass2	pass2	RETIRED:locals are typed once	high	src/variables/mod.rs:754
+Function.untyped_binds	HashSet<u16>	no	locals a `=` bound on pass 1 to an untypable value	pass1	pass1	RETIRED:every value is typable in S2 because S1 is complete	high	src/variables/mod.rs:758; R src/parser/vectors.rs:6342-6347
+Function.pass1_untyped_bind	HashSet<u16>	no	locals whose latest pass-1 bind was untyped while the local had a type	pass1	pass1	RETIRED:every value is typable in S2 because S1 is complete	high	src/variables/mod.rs:764; R src/parser/objects.rs:767
+Function.nullable_text_buffers	HashSet<u16>	yes	text buffers pass 1 found nullable, carried to pass 2	pass1	pass2	S3	med	src/variables/mod.rs:768; src/variables/mod.rs:1530-1639
+Function.capture_placeholders	HashSet<u16>	yes	placeholder locals standing for captures, carried by append	pass1	pass2	S2	med	src/variables/mod.rs:773
+Function.subject_sites	HashMap	yes	pass 1's numbering of subject sites, handed back to pass 2	pass1	pass2	S0	med	src/variables/mod.rs:828
+Function.body_binds	HashMap	yes	bindings per (loop ordinal, name), carried by append	pass1	pass2	S2	med	src/variables/mod.rs:968
+Function.work_text/work_text_p2/work_ref_p2	u16 counters	no	work-variable counters with separate pass-2 families so names stay pass-stable	both	both	RETIRED:one lowering needs no per-pass name families	med	src/variables/mod.rs:981, 997, 1033
+Variable.type_def	Type	yes	the local's type with its dependency list (shape S2, deps S3); pass 2 changes or strips it	pass1	pass2	S2	high	src/variables/mod.rs:238; src/variables/mod.rs:1497-1505; src/parser/definitions.rs:4053-4092
+Variable.pass1_deps	Vec<u16>	yes	the deps pass 1 ended with, a lookahead for "will this local be a view" (viewed_in_pass_one)	pass1	pass2	S3	med	src/variables/mod.rs:252; src/variables/mod.rs:1513
+Variable.unresolved_pass1_read	bool	yes	pass 1 read this local through an unresolved type	pass1	pass2	RETIRED:every declaration is in S1 before any body	med	src/variables/mod.rs:256
+Variable.head_cell/head_dense	u32/bool	yes	the __head<T> record a linked local is moved into	end of pass 1 (mint_head_cells)	pass2	S2	med	src/variables/mod.rs:441, 444; src/parser/head_cells.rs:176
+Variable.store_text_link	bool	yes	the &text link binds a store text (doc: set on both passes)	both	both	S2	med	src/variables/mod.rs:374
+Variable.blind_capture	bool	yes	capture flagged on pass 1 (doc only; sites not read)	pass1	pass2	S2	low	src/variables/mod.rs:246
