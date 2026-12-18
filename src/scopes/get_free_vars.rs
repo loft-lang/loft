@@ -2285,6 +2285,8 @@ fn release_frees(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
             out.extend(release_frees(e, ops));
             out
         }
+        // A release with its reset (`{ OpFreeRef(x); x = sentinel }`) is a release too.
+        Value::Insert(items) => items.iter().flat_map(|i| release_frees(i, ops)).collect(),
         _ => Vec::new(),
     }
 }
@@ -2312,6 +2314,11 @@ fn release_reads(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
                 }
                 walk(t, ops, out);
                 walk(e, ops, out);
+            }
+            Value::Insert(items) => {
+                for i in items {
+                    walk(i, ops, out);
+                }
             }
             _ => {}
         }
@@ -2385,6 +2392,17 @@ mod witness_order_tests {
         assert_eq!(ordered(&o, sweep.clone()), sweep);
         let pair = vec![free_if(&o, 1, 2), free_if(&o, 2, 1)];
         assert_eq!(ordered(&o, pair.clone()), pair);
+    }
+
+    #[test]
+    fn a_reader_moves_across_a_release_with_its_reset() {
+        let o = ops();
+        let reset = Value::Insert(vec![
+            Value::Call(o.free, vec![Value::Var(4)]),
+            crate::data::v_set(4, Value::Null),
+        ]);
+        let got = ordered(&o, vec![free_if(&o, 1, 9), reset.clone(), free_if(&o, 2, 1)]);
+        assert_eq!(got, vec![free_if(&o, 2, 1), free_if(&o, 1, 9), reset]);
     }
 
     #[test]

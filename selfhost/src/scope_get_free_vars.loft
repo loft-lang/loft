@@ -1135,6 +1135,10 @@ fn release_frees(s: scope_scan::Scopes, op: ir::Node) -> vector<integer> {
       out += release_frees(s, t);
       out += release_frees(s, f);
     },
+    // A release with its reset (`{ OpFreeRef(x); x = sentinel }`) is a release too.
+    NdInsert { items } => for it in items {
+      out += release_frees(s, it);
+    },
     _ => {}
   }
   out
@@ -1171,6 +1175,9 @@ fn release_reads_into(s: scope_scan::Scopes, op: ir::Node, out: vector<integer>)
       }
       release_reads_into(s, t, out);
       release_reads_into(s, f, out);
+    },
+    NdInsert { items } => for it in items {
+      release_reads_into(s, it, out);
     },
     _ => {}
   }
