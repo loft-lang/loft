@@ -105,14 +105,25 @@ def spans(src):
     return out
 
 
+FN_ATTRS = ("test", "recursive", "long", "unmeasured", "allocates")
+
+
 def annotated(src, start):
-    """`start` moved back over the `#test`-style lines that mark the function below them."""
+    """`start` moved back over what marks the function below it: its attribute lines
+    (`#test`, `#long` …, `parse_file_directives`) and the comment block directly above it,
+    which holds its doc and its `@EXPECT_FAIL`.  A file directive (`#cwd`, `#width`) and a
+    blank line stay where they are."""
     while True:
-        head = src[:start].rstrip()
-        line = head[head.rfind("\n") + 1:]
-        if not line.lstrip().startswith("#"):
+        head = src[:start]
+        if not head.endswith("\n"):
             return start
-        start = head.rfind("\n") + 1
+        prev = head[:-1]
+        line = prev[prev.rfind("\n") + 1:]
+        s = line.strip()
+        attr = s.startswith("#") and re.match(r"#(\w+)", s) and re.match(r"#(\w+)", s).group(1) in FN_ATTRS
+        if not (attr or s.startswith("//")):
+            return start
+        start = prev.rfind("\n") + 1
 
 
 def twin(src, runs):
@@ -150,6 +161,11 @@ SELF_NUMBERS = re.compile(r"\b(?:pos|position|store|rec|at)[ =:#]+\d+\b")
 def masked(text, path):
     """`text` with the program's own path and the numbers `@FR-F-Order` lets differ masked."""
     text = text.replace(path, "<prog>").replace(os.path.basename(path), "<prog>")
+    # A diagnostic printed on stdout (`--tests` does) names its position in the program.
+    text = re.sub(r"<prog>:\d+:\d+", "<prog>:<pos>", text)
+    # …and a diagnostic's text may quote a line of the program (`line 26 gives it …`).
+    text = "\n".join(re.sub(r"\bline \d+\b", "line <n>", l) if DIAG.match(l.strip().lower()) else l
+                     for l in text.split("\n"))
     return SELF_NUMBERS.sub("<n>", text)
 
 
@@ -161,10 +177,16 @@ def run(loft, path, mode, backend, env_extra=None):
     cmd += ["--tests", path] if mode == "tests" else [path]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300,
-                           env=env, cwd=os.path.dirname(path))
+                           env=env, cwd=run_dir(path))
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
         return 124, "", "timeout"
+
+
+def run_dir(path):
+    """Where a program runs: the repository's root for its own programs, as the test runner
+    runs them (a `#cwd` program reads paths from there), else the program's directory."""
+    return ROOT if os.path.abspath(path).startswith(ROOT + os.sep) else os.path.dirname(path)
 
 
 DIAG = re.compile(r"^(error|warning|advice)\b")
@@ -182,6 +204,8 @@ def final_walk(stderr):
         m = re.match(r"state (\d+) \S+ fn-end (\S+) (.*)$", l)
         if m:
             line = re.sub(r"^var \d+ ", "var ", m.group(3))
+            # A split local is named by the position of its binding (`e#at0@136:15`).
+            line = re.sub(r"@\d+:\d+", "@<pos>", line)
             per.setdefault(m.group(2), {}).setdefault(int(m.group(1)), []).append(line)
     return {f: sorted(walks[max(walks)]) for f, walks in per.items()}
 
@@ -191,7 +215,7 @@ def ownership(loft, path):
     try:
         r = subprocess.run([loft, "introspect", "--show-ownership", "--lib", os.path.dirname(path), path],
                            capture_output=True, text=True, errors="replace", timeout=300,
-                           env=dict(os.environ, LOFT_NO_CACHE="1"), cwd=os.path.dirname(path))
+                           env=dict(os.environ, LOFT_NO_CACHE="1"), cwd=run_dir(path))
     except subprocess.TimeoutExpired:
         return {}
     per, cur = {}, None
@@ -221,8 +245,13 @@ def observe(loft, path, mode, backends):
         if b == backends[0]:
             obs["diag"] = diagnostics(err, path)
             obs["walk"] = final_walk(err)
-            obs["compiled"] = bool(out) or code == 0
-            obs["first_err"] = next((l for l in err.splitlines() if DIAG.match(l) or "panicked" in l), "")
+            # The exit code names the phase that stopped the run: 3 is a refused compile, and
+            # a compiler panic is no run either.  A failed assert (1) is a run that answered.
+            obs["compiled"] = code != 3 and "panicked at" not in err
+            # (`--tests` prints a file's errors on stdout.)
+            said = [l.strip() for l in (err + "\n" + out).splitlines()]
+            obs["first_err"] = next((l for l in said if l.lower().startswith("error") or "panicked" in l),
+                                    next((l for l in said if DIAG.match(l.lower())), ""))
     obs["own"] = ownership(loft, path)
     return obs
 

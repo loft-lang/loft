@@ -4,8 +4,10 @@
 
 Open — P0 and P1 built on `firewall02-pln250` (2026-12-18), not merged.  Every probe in
 [probes/](probes/) answers the same in both orders on both backends, the `use`-cycle pair
-from either entry; each is a suite cell under `rules/calls/F-Order/` (P0, below).  Left for
-P1: the full `lil_check` gate and the introspect corpus re-baseline.  The design is agreed
+from either entry; each is a suite cell under `rules/calls/F-Order/` (P0, below).  The corpus
+guard (`the_header_sweep_declares_what_every_corpus_program_ends_with`) compares the sweep's
+own part of each declaration and passes; it fails on an injected fault.  Left for P1: the full
+`lil_check` gate and the introspect corpus re-baseline.  The design is agreed
 with the @PLN249 stream, whose header this plan's sweep produces (§ With @PLN249).
 
 What P1 met on the way, each fixed with a guard:
@@ -26,10 +28,18 @@ What P1 met on the way, each fixed with a guard:
 - a sweep released a witness before the release that reads it (`@FR-H-FreeTwice`): the order
   is enforced at the end of `get_free_vars`, as the sweep changes registration order.
 
-Owed for P1: the selfhost asks "has a body" in about twenty more elaborator sites
-(`code[0] is NdNull`) than `el::bodied` covers — each moves to it where `lil-diff` finds the
-two front ends apart; a suite cell that double-frees with `LOFT_NO_WITNESS_ORDER=1`, for the
-store records and the checker (STORE_RECORDS.md § Every new defect).
+This plan is @PLN251's arc H (the declarations stratum), and P1's remainder continues there
+(owner, 2026-12-18: simplify the model rather than patch the two-pass one site by site):
+
+- the selfhost asks "has a body" in about twenty more elaborator sites (`code[0] is NdNull`)
+  than `el::bodied` covers — each becomes a read through `row_of` (@PLN251 R2), not another
+  `el::bodied` patch;
+- `ds = []; ds += mk()`: the selfhost does not take the appended vector's element type on the
+  first pass, as Rust's `change_var(to, &append_source)` does, and refuses the empty literal.
+  The port is [held/append-retype.patch](held/append-retype.patch) (it makes the four F-Order
+  "empty local grown" cells agree), held until the step that needs it;
+- a suite cell that double-frees with `LOFT_NO_WITNESS_ORDER=1`, for the store records and the
+  checker (STORE_RECORDS.md § Every new defect).
 
 ## Goal
 
