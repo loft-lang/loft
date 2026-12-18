@@ -176,6 +176,7 @@ Per step in [steps.md § Documentation](steps.md#documentation), and when the pl
 
 ## See also
 
+- [defects.md](defects.md) — every defect the plan's probes met, with the step that removes it.
 - [design.md](design.md), [steps.md](steps.md), [pass-state.tsv](pass-state.tsv).
 - [250-every-body-after-every-header](../250-every-body-after-every-header/README.md) — the
   header sweep.

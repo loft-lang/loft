@@ -423,6 +423,16 @@ the suite:
 `integer ⤳ float` and `integer ⤳ single` stay as `(C-Num)` has them: they round above 2^53
 and 2^24, and the owner accepts that.
 
+**Null detection is not what goes.**  The conversion to `boolean` exists to ask "is this
+value there?", and every construction that asks it is a truthiness position or an operator
+of its own: `if v`, `while v`, `assert(v, …)`, `!v`, `a && b`, `a || b`, `v ?? d`, `v?`, `v!`,
+`v != null`, and the narrowing an `if v` gives.
+[`probes/null_detect.loft`](probes/null_detect.loft) runs them all and prints the same four
+lines with the refusal on as with it off.  What goes is the one spelling that is none of
+them: the bare value in a boolean SLOT — `flag(v)`, `fn has(v: integer?) -> boolean { v }`,
+`P { on: v }` — which reads as handing the value over and answers "is not null".  Written
+`flag(v != null)` or `flag(!!v)` it says what it does, and both run today.
+
 - **Compared against:** the census before and after: no `OpConvBoolFrom…` and no
   `OpConvCharacterFromInt` is applied at a store; every diagnostic of the corpus but the
   three cells' is unchanged; the five `→ boolean` rows and `integer → character` of
@@ -475,7 +485,8 @@ on their own:
 The dense field (`f: float`) converts on both backends and so does the literal
 (`F { f: a }`), so the first seam is the nullable assignment alone.  Both are defects of
 what is there, not of a ruling: the answer is wrong and nothing says so on the interpreter,
-and the two backends disagree.  Not filed — this build is the branch's, not `main`'s.
+and the two backends disagree.  [defects.md](defects.md) lists them with every other defect
+the plan's probes met.
 
 **The step:** the nullable field assignment asks `convert_store` as the dense one does; a
 character into a `text` local is refused as it is at every other store.
