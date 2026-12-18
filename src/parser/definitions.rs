@@ -5719,7 +5719,8 @@ impl Parser {
             }
         } else {
             // `@FR-G-Gen` — the enclosing generic header gets first refusal on the spelling.
-            self.def_nr_in_scope(type_name)
+            let d = self.def_nr_in_scope(type_name);
+            if d == u32::MAX { self.importer_type(type_name) } else { d }
         };
         if self.first_pass && tp_nr == u32::MAX && type_name != "spatial" {
             // For a qualified `lib::Type` reference, `tp_nr`

@@ -683,6 +683,27 @@ impl Diagnostics {
         self.last_dropped = false;
     }
 
+    /// `@FR-F-Order` — drop each entry added since `mark` that repeats one before it: the same
+    /// level, message and place.  The body sweep reads again the text the header sweep read
+    /// (a function's header, an item whose reading it does not step over), and what both
+    /// walks find there is one finding.  The level stays: the first report raised it.
+    pub fn drop_repeats_since(&mut self, mark: (usize, Level)) {
+        let at = mark.0.min(self.entries.len());
+        let later = self.entries.split_off(at);
+        for e in later {
+            let repeat = self.entries.iter().any(|b| {
+                b.level == e.level
+                    && b.line == e.line
+                    && b.col == e.col
+                    && b.file == e.file
+                    && b.message == e.message
+            });
+            if !repeat {
+                self.entries.push(e);
+            }
+        }
+    }
+
     pub fn last_index(&self) -> Option<usize> {
         if self.last_dropped {
             return None;

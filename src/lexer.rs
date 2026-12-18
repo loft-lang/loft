@@ -1575,6 +1575,11 @@ impl Lexer {
         self.diagnostics.rewind(mark);
     }
 
+    /// See [`Diagnostics::drop_repeats_since`].
+    pub fn drop_repeated_diagnostics(&mut self, mark: (usize, Level)) {
+        self.diagnostics.drop_repeats_since(mark);
+    }
+
     /// Tell this lexer's diagnostics who the compilation's lints are addressed
     /// to.  See [`Diagnostics::reaches_author`].
     pub fn set_lint_scope_for(&mut self, entry: &str) {

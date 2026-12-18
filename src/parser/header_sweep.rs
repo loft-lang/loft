@@ -69,6 +69,17 @@ impl Parser {
             && self.swept_fns.values().any(|f| *f == d)
     }
 
+    /// `@FR-F-Surface` (loft#801) — on the body sweep, the type `name` a file that `use`s this
+    /// one declares: the declaration a body naming it above it met as a stub to adopt on the
+    /// single walk, bound here now that every header is declared first.
+    pub(super) fn importer_type(&mut self, name: &str) -> u32 {
+        if !self.sweeping_bodies() {
+            return u32::MAX;
+        }
+        let source = self.data.source;
+        self.data.bind_importer_type(name, source)
+    }
+
     /// Does `value` call a text-returning function whose body the header sweep stepped over?
     /// Such a callee may take a hidden buffer that only its body gives it, so a field default
     /// that calls it cannot be judged replayable in place yet: the declaring walk lowers it
@@ -117,7 +128,10 @@ impl Parser {
             self.pending_imports.clear();
             self.applied_imports.clear();
             reload(self);
+            let mark = self.lexer.diagnostics().mark();
             self.parse_file();
+            // What the body sweep finds again where the header sweep read is one finding.
+            self.lexer.drop_repeated_diagnostics(mark);
         }
         self.header_sweep = 0;
     }
@@ -176,12 +190,20 @@ impl Parser {
         let mut depth: i32 = 0;
         // The depth to return to as each open hole closes.
         let mut holes: Vec<i32> = Vec::new();
+        // The next string is the rest of a literal a `}` just resumed, not a literal of its own.
+        let mut resumed = false;
         loop {
             match self.lexer.peek().has {
                 LexItem::None => return,
                 LexItem::CString(_) => {
                     self.lexer.cont();
-                    if self.lexer.nested_hole_open() || self.lexer.mode() == Mode::Formatting {
+                    // A resumed rest opens another hole when the lexer is left formatting, as
+                    // `parse_string`'s loop asks; `nested_hole_open` is the question of a new
+                    // literal, and of a rest it reads the hole of the literal around it.
+                    let opens = self.lexer.mode() == Mode::Formatting
+                        || (!resumed && self.lexer.nested_hole_open());
+                    resumed = false;
+                    if opens {
                         self.lexer.set_mode(Mode::Code);
                         holes.push(depth);
                         depth = 0;
@@ -190,6 +212,7 @@ impl Parser {
                 }
                 _ => {}
             }
+            resumed = false;
             if depth == 0
                 && let Some(&outer) = holes.last()
             {
@@ -202,6 +225,7 @@ impl Parser {
                 if closes {
                     if self.lexer.peek_token("}") {
                         self.lexer.set_mode(Mode::Formatting);
+                        resumed = true;
                     }
                     holes.pop();
                     depth = outer;

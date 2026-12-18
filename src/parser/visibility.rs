@@ -81,6 +81,7 @@ impl Parser {
         if owner.source == self.data.source
             || owner.position.file == self.lexer.pos().file
             || owner.name.starts_with("__")
+            || self.data.is_importer_type(owner_nr, self.data.source)
             || self
                 .data
                 .shares_internals(&owner.position.file, &self.lexer.pos().file)

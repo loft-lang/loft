@@ -3033,6 +3033,9 @@ impl Parser {
         } else {
             self.data.source_nr(source, name)
         };
+        if d_nr == u32::MAX && source == u16::MAX && self.lexer.peek_token("{") {
+            d_nr = self.importer_type(name);
+        }
         // @PLN22 Phase 1 — a qualified `Enum::Variant` resolves WITHIN the
         // qualifier enum via the variant_of chokepoint, NOT the first-wins flat
         // key (which may point at a different enum's same-named variant).

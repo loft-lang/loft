@@ -6625,6 +6625,10 @@ pub struct Data {
     /// file that writes no `use` had loaded for a qualifier it names (`Disp-Trigger`'s
     /// qualifier half).
     reach_edges: Vec<(u16, u16)>,
+    /// `@FR-F-Surface` — `(name, source, def)`: an importer's type bound in a file that names it
+    /// ([`Self::bind_importer_type`]).  Not an import — a private type is still the library's
+    /// own to name — so a rebuild re-applies these beside the import log.
+    importer_types: Vec<(String, u16, u32)>,
     /// Names a plain `use` bound in a source, as `source → key → (the def it bound, the
     /// library the import read it from)`: they
     /// serve that source only and are not passed on to whoever imports it; a `pub use`
@@ -7670,6 +7674,7 @@ impl Data {
             applied: Vec::new(),
             bare_uses: Vec::new(),
             reach_edges: Vec::new(),
+            importer_types: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
             package_files: HashSet::new(),
@@ -7954,6 +7959,9 @@ impl Data {
         // The loop above restored each definition under its own source only; an
         // import's cross-source alias has to be re-applied.
         self.replay_imports();
+        for (name, src, d) in self.importer_types.clone() {
+            self.def_names.insert_if_absent(&name, src, d);
+        }
     }
 
     /// Cache-verify oracle: compare the DERIVED indices (rebuilt by
@@ -16136,6 +16144,50 @@ impl Data {
         if !self.reach_edges.contains(&(into_source, lib_source)) {
             self.reach_edges.push((into_source, lib_source));
         }
+    }
+
+    /// `@FR-F-Surface` (loft#801, @PLN250) — the type `name` a file that `use`s `source` declares,
+    /// bound in `source` as an import of it: a module may name its importer's type.  On the
+    /// single walk a body that named it above its declaration left a stub the declaration
+    /// adopted, making the two one definition whether the type is `pub` or not; with every
+    /// header declared first there is nothing to adopt, so the name is bound here, to the
+    /// declaration.  `u32::MAX` when no importer declares such a type.
+    pub fn bind_importer_type(&mut self, name: &str, source: u16) -> u32 {
+        let mut importers: Vec<u16> = Vec::new();
+        let edges = self.reach_edges.iter().map(|&(into, lib)| (into, lib));
+        let bare = self.bare_uses.iter().map(|(into, _, lib)| (*into, *lib));
+        let applied = self.applied.iter().map(|a| (a.into_source, a.lib_source));
+        for (into, lib) in edges.chain(bare).chain(applied) {
+            if lib == source && into != source && !importers.contains(&into) {
+                importers.push(into);
+            }
+        }
+        for s in importers {
+            let Some(d) = self.def_names.get(name, s) else {
+                continue;
+            };
+            let def = &self.definitions[d as usize];
+            if def.source != s
+                || !matches!(
+                    def.def_type,
+                    DefType::Struct | DefType::Enum | DefType::Type | DefType::EnumValue
+                )
+            {
+                continue;
+            }
+            self.def_names.insert_if_absent(name, source, d);
+            self.importer_types.push((name.to_string(), source, d));
+            return self.def_names.get(name, source).unwrap_or(u32::MAX);
+        }
+        u32::MAX
+    }
+
+    /// `@FR-F-Surface` — was `d` bound in `source` by [`Self::bind_importer_type`]: a type the
+    /// module names from its importer, which the single walk made the module's own by adopting
+    /// its stub, so the module reaches its fields as the declaring file does.
+    #[must_use]
+    pub fn is_importer_type(&self, d: u32, source: u16) -> bool {
+        self.importer_types.iter().any(|(_, s, x)| *s == source && *x == d)
     }
 
     /// `@FR-F-Reach` (@C209) — the libraries file `source` reaches: those it names in a `use` (or had
