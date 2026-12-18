@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 control — null in arithmetic, and a result that cannot be computed (quiet-answers.md).
+// `@FR-E-NullArg`: arithmetic on null is null, `==` is definite.  `@FR-E-Uncomp`: an integer
+// that overflows or divides by zero is null; a float keeps IEEE's `inf` and its NaN reads null.
+// The `cmp` line is Q30's ordering, kept here beside the rest of the null rules.
+fn add(a: integer?, b: integer?) -> integer? { a + b }
+fn lt(a: integer?, b: integer?) -> text { if a < b { "T" } else { "F" } }
+fn eq(a: integer?, b: integer?) -> text { if a == b { "T" } else { "F" } }
+fn main() {
+  big = 9223372036854775807;
+  println("add  1+null:{add(1, null)} null+null:{add(null, null)}");
+  println("cmp  null<3:{lt(null, 3)} 3<null:{lt(3, null)} null==null:{eq(null, null)} null==0:{eq(null, 0)}");
+  m = 0 - big - 1;
+  println("min  0-max-1:{m} is-null:{m == null}");
+  w = big + 1;
+  println("wrap max+1:{w}");
+  z = 0.0 / 0.0;
+  println("nan  0/0:{z} is-null:{z == null} 1/0:{1.0 / 0.0}");
+  d = 7 / 0;
+  println("div  7/0:{d} 7%0:{7 % 0}");
+}
+// EXPECT: add  1+null:null null+null:null
+// EXPECT: cmp  null<3:T 3<null:F null==null:T null==0:F
+// EXPECT: min  0-max-1:null is-null:true
+// EXPECT: wrap max+1:null
+// EXPECT: nan  0/0:null is-null:true 1/0:inf
+// EXPECT: div  7/0:null 7%0:null

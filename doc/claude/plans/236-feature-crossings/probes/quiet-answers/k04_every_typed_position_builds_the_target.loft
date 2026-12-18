@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 control — a template builds its target type at every typed position (quiet-answers.md).
+// `@FR-F-Target-Pos` names a binding, a reassignment, a struct-literal field, an argument and a
+// return.  These are the positions its list does NOT name; each builds the `Q` all the same, so
+// the compiler keeps the rule's first sentence ("every position that has one") and the list is
+// short by eight: a field assignment, an element, an append, a `yield`, a parameter default, a
+// field default, a `match` arm and the right side of `??`.
+struct Q { const log: vector<text> }
+struct H { q: Q }
+struct D { n: integer, q: Q = "d{$.n}" }
+operator lit(self: Q, s: text) { self.log += ["L({s})"]; }
+operator hole_int(self: Q, v: integer) { self.log += ["I({v})"]; }
+fn cat(v: vector<text>) -> text { r = ""; for x in v { r += x; } r }
+fn dflt(n: integer, q: Q = "p{n}") -> text { cat(q.log) }
+fn gen(n: integer) -> iterator<Q> { yield "y{n}"; }
+fn main() {
+  n = 7;
+  h = H { q: "x" };
+  h.q = "a{n}";
+  println("field assignment  {cat(h.q.log)}");
+  v: vector<Q> = ["b{n}"];
+  v += ["c{n}"];
+  println("element, append   {cat(v[0].log)} {cat(v[1].log)}");
+  for q in gen(n) { println("yield             {cat(q.log)}"); }
+  println("parameter default {dflt(n)}");
+  d = D { n: n };
+  println("field default     {cat(d.q.log)}");
+  m: Q = match n { 7 => "e{n}", _ => "f{n}" };
+  println("match arm         {cat(m.log)}");
+  o: Q? = null;
+  c: Q = o ?? "g{n}";
+  println("coalesce          {cat(c.log)}");
+}
+// EXPECT: field assignment  L(a)I(7)
+// EXPECT: element, append   L(b)I(7) L(c)I(7)
+// EXPECT: yield             L(y)I(7)
+// EXPECT: parameter default L(p)I(7)
+// EXPECT: field default     L(d)I(7)
+// EXPECT: match arm         L(e)I(7)
+// EXPECT: coalesce          L(g)I(7)
