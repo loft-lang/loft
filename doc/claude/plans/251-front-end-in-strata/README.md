@@ -16,6 +16,9 @@ second stratum (§ With @PLN250 and @PLN249).
   a body reached a type in another body; chosen from four alternatives, each run (step S2).
 - **Ruling R3** (owner, 2026-12-18): what is limited is which definitions a name may have,
   never the call: no rule asks a caller for an `as` it did not need (design.md § Ruling R3).
+- **Ruling R4** (owner, 2026-12-18): a number is not stored into a `boolean` or `character`
+  slot without an `as`; a character into an integer converts at every store; an integer
+  into `float` or `single` stays automatic, its rounding accepted (steps S5–S7).
 
 ## Goal
 
@@ -143,9 +146,8 @@ syntax, type or operator.
   differ only by `?`, none that differ only by an integer's range, one generic definition
   per name (steps.md S4).
 - **Q9** — answered, ruling R2: the clause goes (steps.md S2).
-- **Q10** — *the owner's*: a number handed to a `boolean` or `character` parameter, return
-  or field converts silently, though the same store into a local is refused.  Refusing it at
-  every store changes four suite cells and no other program of 4,609 (steps.md S5).
+- **Q10** — answered, ruling R4: a `boolean` or `character` slot takes no number without an
+  `as`; a character into an integer is automatic at every store (steps.md S5–S7).
 
 ## With @PLN250 and @PLN249
 

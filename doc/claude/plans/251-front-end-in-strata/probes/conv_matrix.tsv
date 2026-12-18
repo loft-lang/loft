@@ -1,0 +1,30 @@
+# @PLN251 S5–S7 — conv_matrix.py on --interpret, a debug build of this branch.  A `?` on a column is the same position with the slot nullable.
+# The last column asks only taken / refused / warns: a taken cell can still hold a wrong value (`assign?`).
+pair	local	param	return	field	element	assign	local?	param?	return?	field?	assign?	one answer
+u8 -> integer	200	200	200	200	200	200	200	200	200	200	200	yes
+u8 -> u16	200	200	200	200	200	200	200	200	200	200	200	yes
+single -> float	1.5	1.5	1.5	1.5	1.5	1.5	1.5	1.5	1.5	1.5	null	yes
+Circle -> S	warns 2	warns 2	warns 2	warns 2	warns 2	warns 2	warns 2	warns 2	warns 2	warns 2	warns 2	yes
+integer -> integer?	300	300	300	300	300	300	-	-	-	-	-	yes
+integer -> float	300	300	300	300	300	300	300	300	300	300	0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000148	yes
+integer -> single	300	300	300	300	300	300	300	300	300	300	0.00000000000000000000000000000000000000000042	yes
+character -> integer	refused	8364	8364	8364	8364	8364	refused	8364	8364	8364	-9223372036854767444	NO
+D -> integer	2	2	2	2	2	2	2	2	2	2	-9223372036854775806	yes
+integer -> u8	refused	refused	refused	refused	refused	refused	null	null	null	null	null	NO
+character -> u8	refused	8364	8364	0	0	0	refused	null	null	null	null	NO
+float -> single	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+float -> integer	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+integer? -> integer	warns 5	warns 5	warns 5	warns 5	warns 5	warns 5	5	5	5	5	5	NO
+integer -> boolean	refused	true	true	true	true	true	refused	true	true	true	false	NO
+float -> boolean	refused	true	true	true	true	true	refused	true	true	true	false	NO
+text -> boolean	refused	true	true	true	true	true	refused	true	true	true	exit 101	NO
+character -> boolean	refused	true	true	true	true	true	refused	true	true	true	false	NO
+D -> boolean	refused	true	true	true	true	true	refused	true	true	true	false	NO
+integer -> character	refused	Ĭ	Ĭ	Ĭ	Ĭ	Ĭ	refused	Ĭ	Ĭ	Ĭ	Ĭ	NO
+boolean -> integer	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+character -> float	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+integer -> D	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+S -> Circle	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+integer -> text	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes
+character -> text	null	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	NO
+text -> character	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	refused	yes

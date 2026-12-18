@@ -35,7 +35,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 | Arc | What is true afterwards | Steps | A program can tell |
 |---|---|---|---|
 | **T** | the order a program is declared in is measured, per program | T1–T3 | no |
-| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S5 | **yes** — one refusal, one clause of `(N-Index)` gone, and S4 if the owner takes it |
+| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S7 | **yes** — one refusal, one clause of `(N-Index)` gone, and S4 if the owner takes it |
 | **H** | every declaration is read before any body (@PLN250) | H1–H4 | only programs @PLN250 lists |
 | **R** | one function reads another body's facts | R1–R3 | no |
 | **O** | every body is walked after the bodies it mentions | O0–O6 | **yes** — the rows of O6 |
@@ -375,7 +375,7 @@ argument's type (`Data::select`).
   program; `variant_fallback` and `q(b)` on `q(integer)` / `q(float)` as cells that print
   what they print today.
 
-### S5 — a boolean or a character slot takes no number  ·  S  ·  the owner's call
+### S5 — a boolean or a character slot takes no number  ·  S  ·  ruling R4
 
 `(C-Only)` says `⤳` is the only implicit conversion, and `⤳` holds no `integer ⤳ boolean`
 and no `integer ⤳ character`.  `(E-Truthy)` reads any value as present-or-absent at a
@@ -394,12 +394,15 @@ loop: `convert` takes every `OpConv…` operator the standard library declares, 
 operators a condition needs (`OpConvBoolFromInt`) and a character literal needs
 (`OpConvCharacterFromInt`) are declared the same way as `OpConvFloatFromInt`.
 
+**Ruling R4 (the owner, 2026-12-18): taken, but a character into an integer stays automatic,
+everywhere** — step S6.
+
 **The step:** a value store (`convert_store_as`: argument, return, yield, field, element)
-takes none of `OpConvBoolFrom…`, `OpConvCharacterFromInt`, `OpConvIntFromCharacter`.  The
+takes none of `OpConvBoolFrom…` and `OpConvCharacterFromInt`.  The
 condition (`convert_condition`), `!`, `&&`, `||`, the compiler's own presence tests and an
 explicit `as` keep them.  `(Disp-Applicable)` loses "`character` or `boolean`" from its list
 of implicit conversions.  The refusal is the one a local gets today, with its cure:
-`n != null` or `n as boolean`, `n as character`, `c as integer`.
+`n != null` or `n as boolean`, `n as character`.
 
 **Measured** with [`probes/conv_census.patch`](probes/conv_census.patch) (not in the tree: it
 prints each operator `convert` applies, and has a mode that refuses these at a store) over
@@ -408,10 +411,11 @@ the suite:
 
 - conditions are where these operators are used: 10,955 distinct sites of `OpConvBoolFromInt`
   through the test face, against 5 through a store;
-- with the stores refused, **four programs change, all suite cells**: `Disp-Applicable`'s
+- with the stores refused, **three programs change, all suite cells**: `Disp-Applicable`'s
   `a-set-member-takes-every-argument-its-lone-twin-takes`, `G-Yield`'s
-  `a-yielded-value-converts-into-its-element-type`, and two in the attic.  Each states the
-  conversion; none is a program that uses it;
+  `a-yielded-value-converts-into-its-element-type`, and `1925b` in the attic.  Each states
+  the conversion; none is a program that uses it.  (The run also refused a character into
+  an integer, which R4 keeps: that was a fourth cell, `1925` in the attic, and it stays.)
 - nothing in `default/`, `lib/`, `selfhost/`, `examples/` or `tests/` changes, and a cell of
   conditions, `assert(n, …)`, `!v`, `n && !t` and every explicit `as` prints the same with
   the mode on.
@@ -419,14 +423,68 @@ the suite:
 `integer ⤳ float` and `integer ⤳ single` stay as `(C-Num)` has them: they round above 2^53
 and 2^24, and the owner accepts that.
 
-- **Compared against:** the census before and after: no `OpConvBoolFrom…`,
-  `OpConvCharacterFromInt` or `OpConvIntFromCharacter` is applied at a store; every
-  diagnostic of the corpus but the four cells' is unchanged; `lil_check` agrees on
-  `bool_char_slots`, the self-hosted front end refusing the same lines.
+- **Compared against:** the census before and after: no `OpConvBoolFrom…` and no
+  `OpConvCharacterFromInt` is applied at a store; every diagnostic of the corpus but the
+  three cells' is unchanged; the five `→ boolean` rows and `integer → character` of
+  [`probes/conv_matrix.tsv`](probes/conv_matrix.tsv) read `refused` in every column;
+  `lil_check` agrees on `bool_char_slots`, the self-hosted front end refusing the same lines.
 - **Red on its own:** `bool_char_slots` as cells — one per position, each refused naming
   the `as` — fail on the build before the step, where they print the three lines above; the
   condition cell passes before and after.  It breaks a program that compiled, so the
   change carries `freeze:broken`.
+
+### S6 — a character is its code point, at every store  ·  S  ·  ruling R4
+
+`⤳` gains one rule: `character ⤳ Integer[0, 0x10FFFF]`, the code point, the character null
+reading as the integer null.  Nothing is lost by it, so by the design it takes no `as`.
+
+Today ([`probes/conv_matrix.tsv`](probes/conv_matrix.tsv), row `character -> integer`): taken
+at a parameter, a return, a field and an element, refused at a declared local.  And the
+range is not asked — row `character -> u8`, with `'€'` (8364): a `u8` parameter and a `u8`
+return hold 8364, a `u8` field and element hold 0, a local refuses; only the nullable
+slots answer as `(I-Narrow-Opt)` says, null.
+
+**The step:** the variable seam takes the pair as it takes `(C-Num)`'s
+(`changes_representation`, `parser/expressions.rs`), and the conversion's result carries
+the code-point range, so `(C-Int)` and `(I-Narrow)` decide a narrower slot as they do for
+any integer: refused into a dense `u8`, checked into `u8?`.
+
+- **Compared against:** the two rows of the matrix: `character -> integer` reads 8364 in
+  every column, `character -> u8` reads `refused` in every dense column and null in every
+  nullable one.  `'a'` into a `u8` slot is not a literal that fits (the value is not known
+  where a variable holds it), so it takes the cure `(I-Narrow)` names.
+- **Red on its own:** the `local` cell of the first row and the `param`, `return`, `field`,
+  `element` and `assign` cells of the second each fail on the build before the step.
+
+### S7 — one relation at every store  ·  S  ·  two defects the matrix found
+
+The invariant S5 and S6 rest on: **a pair of types has one answer, whatever the store** —
+LOFT_OPERATORS.md says a conversion's mode "depends on the types involved, not on the
+context".  [`probes/conv_matrix.py`](probes/conv_matrix.py) asks it of 27 pairs at six
+positions, each with the slot dense and nullable.  After S5 and S6 two seams still answer
+on their own:
+
+| Seam | Program | `--interpret` | `--native` |
+|---|---|---|---|
+| an assignment to a NULLABLE field makes no conversion | `x.f = a` with `f: float?`, `a: integer = 300` | prints the integer's bits as a float (`0.000…`) | `a float expected, a Int found` |
+| | the same with `single` into `float?` | `null` | refused likewise |
+| | a plain enum, a character into `integer?` | `i64::MIN + 2`, `i64::MIN + 8364` | refused; `8364` for the character |
+| | a text into `boolean?` | panics, `index out of bounds` in `database/allocation.rs` | refused |
+| a character into a `text` local | `b: text = ch` | `null` | `a text expected, a Char found` |
+
+The dense field (`f: float`) converts on both backends and so does the literal
+(`F { f: a }`), so the first seam is the nullable assignment alone.  Both are defects of
+what is there, not of a ruling: the answer is wrong and nothing says so on the interpreter,
+and the two backends disagree.  Not filed — this build is the branch's, not `main`'s.
+
+**The step:** the nullable field assignment asks `convert_store` as the dense one does; a
+character into a `text` local is refused as it is at every other store.
+
+- **Compared against:** the matrix, whole: every pair's row is one answer among its dense
+  columns and one among its nullable ones, each cell's value computed by hand, on both
+  backends.  It becomes a suite cell per pair under `C-Num`, `C-Int`, `C-Only`.
+- **Red on its own:** the `assign?` column of ten rows and the `local` cell of
+  `character -> text` fail today.
 
 ---
 
@@ -643,7 +701,9 @@ Beside the README's list, each with the step that changes it:
   INTERFACES.md and LOFT.md on overloads, `DIAGNOSTICS.md` — S4, if taken;
 - `formal/dispatch.md` (`Disp-Applicable`: its list of implicit conversions),
   `LOFT_OPERATORS.md` § Type-conversion rules (the pairs, and that a mode depends on the
-  types alone), CHANGELOG — S5, if taken;
+  types alone), CHANGELOG — S5;
+- `formal/types.md` (`⤳` gains `character ⤳ Integer[0, 0x10FFFF]`), `LOFT_OPERATORS.md`
+  (the `character → integer` row: implicit) — S6;
 - `formal/ownership.md` (`O-Borrow-Final`: "declared below" becomes "in the reader's group"),
   `formal/calls.md` (`F-Order`: the body-order case, held) — O6;
 - `TESTING.md` (the order twin and its ratchet), `DEBUG_TRACE.md` (`LOFT_TRACE_ROWS`,

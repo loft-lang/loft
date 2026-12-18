@@ -8,8 +8,9 @@
 //   s|ca|97                an integer into a `character` parameter, a character into `integer`
 //   s|yes                  the same integer as a condition: `(E-Truthy)`, which stays
 // The same pairs at a declared local (`b: boolean = n`) are refused today.  Step S5 refuses
-// each of the first three lines the same way; the cure is the `as` or the test the local asks
-// for (`n != null`, `n as boolean`, `n as character`, `c as integer`).
+// the first two lines and `letter(n)` the same way; the cure is the `as` or the test the local
+// asks for (`n != null`, `n as boolean`, `n as character`).  `code(ch)` stays: a character
+// into an integer is automatic, and step S6 makes it so at a local too (ruling R4).
 struct P { on: boolean }
 
 fn flag(x: boolean) -> text { "b{x}" }
