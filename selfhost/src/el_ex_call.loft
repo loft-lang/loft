@@ -5028,7 +5028,7 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       def = el::def(e, def_nr);
-      if def.rust != "" || def.def_type != el::DT_FUNCTION || el_ir::is_null(def.code[0] ?? ir::NdNull) || len(args) == 0 || len(def.attributes) != len(args) {
+      if def.rust != "" || def.def_type != el::DT_FUNCTION || !el::bodied(e, def_nr) || len(args) == 0 || len(def.attributes) != len(args) {
         return false;
       }
       last = def.attributes[len(args) - 1]!;

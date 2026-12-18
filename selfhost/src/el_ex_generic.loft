@@ -1375,6 +1375,8 @@ pub fn overfilled_call(e: el::El, vars: el_vars::Vars, def: ir::Definition, give
         NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && starts_with(el_vars::label(vars, bv), "__"),
         NdBlock { block: bb } => len(bb) > 0 && bb[0].name == "default ref",
         NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).name == "OpCreateStack",
+        // (The null `add_defaults` hands a `__retbuf` an instance types as no buffer kind.)
+        NdNull => own::attr_label(attrs[gi]!) == "__retbuf",
         _ => false
       };
       if !ok_buf {
