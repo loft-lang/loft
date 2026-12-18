@@ -780,8 +780,11 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
   // The cells of the written captures, made before the record (`synthesize_cell_structs`);
   // each record field shares its cell (`box_captured_names_for_outer_scalars`).
   cells: vector<integer> = [];
+  // (`box_captured_names_for_outer_scalars`: a capture its owner frame boxes already — a
+  // closure before this one writes it, P17-G4 — shares that cell too, read or written.)
   for c in caps {
-    cells += [if written.contains(c.name) { el_cell::ensure_cell(e, c.tp, el::pos_at(e, end + 1)) } else { -1 }];
+    boxed_by_owner = el_vars::program_var(vars, c.name) >= 0 && e.context >= 0 && len([for sb in el::def(e, e.context).scalars_to_box if sb.name == c.name { 1 }]) > 0;
+    cells += [if written.contains(c.name) || boxed_by_owner { el_cell::ensure_cell(e, c.tp, el::pos_at(e, end + 1)) } else { -1 }];
   }
   rd = el::add_made_def(e, rec_nm, el::pos_at(e, end + 1), el::DT_STRUCT);
   e.b.data.definitions[rd].returned = [ir::TyReference { n: rd, dep: [] }];

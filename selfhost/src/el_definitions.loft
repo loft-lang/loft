@@ -26,6 +26,7 @@ use el;
 use el_vars;
 use el_types;
 use scope_fn;
+use scope_capture_adoption;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
