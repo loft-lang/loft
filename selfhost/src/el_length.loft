@@ -258,7 +258,8 @@ fn callee_of(e: el::El, f: integer?) -> integer {
 
 // `writes_node`'s call arm for argument `i`: UNTRUSTED where the parameter is a `&` or the
 // callee's body writes it (`callee_param_writes`), TRUSTED where nothing writes it, UNDECIDED
-// where the callee is unknown or its body is not elaborated yet.
+// where the callee is unknown.  A length local is asked about on the second pass only, when every
+// body has its first-pass code, so a callee declared below its caller is answered as one above.
 fn arg_writes(e: el::El, d: integer, i: integer) -> integer {
   if d < 0 || i >= len(el::def(e, d).attributes) {
     return UNDECIDED;
@@ -266,9 +267,6 @@ fn arg_writes(e: el::El, d: integer, i: integer) -> integer {
   pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
   if pt is TyRefVar || el_types::base(pt) is TyRefVar {
     return UNTRUSTED;
-  }
-  if d >= e.context {
-    return UNDECIDED;
   }
   if (el::def(e, d).code[0] ?? ir::NdNull) is NdNull {
     return TRUSTED;
