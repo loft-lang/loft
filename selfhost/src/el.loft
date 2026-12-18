@@ -584,6 +584,12 @@ pub struct El {
   pub walked: vector<integer>,
   // `Parser::unit_first_def`: a definition numbered before it is of a unit read before this one
   pub unit_first_def: integer = 0,
+  // `Rows::reading` (@PLN251 R2): the body whose walk is open, for `LOFT_TRACE_ROWS` (-1: none)
+  pub reading: integer = -1,
+  // `Rows::found`: the reads `el_rows::trace_read` found since the outermost walk opened
+  pub rows_found: vector<text>,
+  // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
+  pub trace_rows: boolean = false,
   pub stale: vector<StaleInstance>,
   // `Parser::loop_walks`: the collection walks whose body hands the collection to a call
   pub loop_walks: vector<LoopWalk> = [],
@@ -812,6 +818,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     type_vars: [],
     bodies2: [],
     walked: [],
+    rows_found: [],
+    trace_rows: (env_variable("LOFT_TRACE_ROWS") ?? "") != "",
     stale: [],
     refused_instances: [],
     captures: [],

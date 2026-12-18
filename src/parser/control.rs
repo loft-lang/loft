@@ -19165,6 +19165,7 @@ fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<
 /// store its callee delivered itself, never one built into the buffer it was handed?  `false`
 /// for a function whose body is not here.
 pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> bool {
+    data.trace_row_read(d_nr, "code", "forwards_foreign_store");
     let def = data.def(d_nr);
     if *def.code() == Value::Null {
         return false; // unparsed / native stub — assume it consumes.

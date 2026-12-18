@@ -12,6 +12,7 @@ use lex;
 use syntax;
 use diagnostics;
 use el;
+use el_rows;
 use el_definitions;
 use el_expressions;
 use el_ex_instance;
@@ -54,8 +55,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
     e.lines += [ln];
   }
   e.first_pass = true;
-  e.walked = [];
-  e.unit_first_def = len(e.b.data.definitions);
+  el_rows::start_unit(e);
   e.line = 0;
   el_definitions::first_pass_walks(e, tree!);
   el_definitions::between_passes(e);

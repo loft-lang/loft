@@ -475,6 +475,7 @@ pub(super) fn callee_param_writes(
     data: &Data,
     cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_writes");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -522,6 +523,7 @@ pub(crate) fn callee_param_whole_writes(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_whole_writes");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }

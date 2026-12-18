@@ -90,6 +90,8 @@ dist/
 # @PLN251 T2: the order twin's ratchet is committed for the same reason —
 # `scripts/order_twin.py` compares against it, and the diff is the receipt.
 !/index/order_twin.tsv
+# @PLN251 R2: the reads of a body's facts before they are final — the same reason.
+!/index/row_reads.tsv
 # (Cap-Safe): the reviewed list of ungated stdlib functions is committed — every one is
 # admitted in every sandbox, so the list IS the review, and
 # `the_ungated_stdlib_surface_is_the_reviewed_list` compares against it.

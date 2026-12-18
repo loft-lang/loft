@@ -31,12 +31,26 @@ ownership class and `placed_facts::FACTS` are each computed, on demand, from the
 | the return's ownership | `Ownership::return_ownership` (use_analysis.rs) from closures.rs, control.rs, expressions.rs, operators.rs | none |
 | `FACTS` while walking | `callee_forwards_foreign_store` (control.rs), `sub_rule_is_pure` (match_fields.rs), `buffer_exits` (expressions.rs) | `placed_fact` first, then the body; none |
 
-## The instrument's constraint
+## The instrument
 
-The entry points take `&Data`, not `&Parser`: they cannot ask `row_of`.  `Data::def(d)` sees
-every number but answers every column (about 1900 calls in src/parser).  So R2's trace needs
-the walker's row state where `Data` can read it — a trace-only copy of the walked set and the
-context on `Data`, written by `row_walked` and `row_instance`, read by the entry points above
-under `LOFT_TRACE_ROWS` — not a thread local (RUNTIME_LIFETIME.md).  The end state the steps
-name, an accessor that takes a token only `row_of` makes, moves these entry points onto
-`Parser` or hands them the token.
+The entry points take `&Data`, not `&Parser`, so the rule moved to `Data` (`src/rows.rs`:
+`Data::row`, the walked set and `unit_first_def`), and `Parser::row_of` asks it.  While a body's
+walk is open (`parse_code`; the selfhost's `parse_function`), `Rows::reading` names its reader,
+and each entry point above calls `Data::trace_row_read`.  Under `LOFT_TRACE_ROWS=1` a read of a
+body that is not final is collected, and the outermost walk prints its set sorted when it
+closes, so the report does not depend on when an analysis asks or how often; the selfhost
+prints the same lines (`lil_diff --channels LOFT_TRACE_ROWS` agrees on the probes).
+
+`scripts/row_reads.py` counts the lines over tests/scripts and tests/docs into the ratchet
+`index/row_reads.tsv`.  First count: 1109 reads in 48 of 646 programs — `call_dependencies`
+1073, `return_ownership` 36; none in the corpus at `callee_param_writes` (the probe
+`index_trust` has one).  860 of them are five programs that `use`
+the parser library, whose bodies call functions declared below them.
+
+A declaration that never gets a loft body (an operator, a `#rust` function) has no row to fill,
+so it is final (`Data::is_native_callee`).  That changed no program: introspect_diff IDENTICAL
+3283/3283.
+
+Not yet traced: the readers of `returned` deps outside `call_dependencies`, and of
+`returned_ref_param` outside `call_nr` (the table above).  Each is hooked as it is moved, and
+the count may rise when one is hooked: the ratchet is rewritten in that commit.

@@ -17,6 +17,7 @@
 use lex;
 use syntax;
 use el;
+use el_rows;
 use el_definitions;
 use el_ex_instance;
 use el_ex_closure;
@@ -240,6 +241,7 @@ pub fn leading_use_region(source: text) -> text {
 fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
   el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);

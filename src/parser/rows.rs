@@ -1,53 +1,26 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-F-Order` (@PLN251 R1) — the one reader of another body's facts.
-//!
-//! A walk of one body may read the declarations, its own body, and the facts of other bodies
-//! that are FINAL.  A body's facts are final once its walk in this pass has ended, or when its
-//! unit was read before this one (the standard library for a program, an earlier file of the
-//! standard library for a later one).  Every site that reads
-//! a fact a body fills — a callee's parameter writes, its return's dependencies, its purity —
-//! asks [`Parser::row_of`] whether it may, so "may I read this yet?" has one answer.
+//! `@FR-F-Order` (@PLN251 R1) — the parser's door to the one reader of another body's facts
+//! ([`crate::rows`]).  Every site that reads a fact a body fills — a callee's parameter writes,
+//! its return's dependencies, its purity — asks [`Parser::row_of`] whether it may, so "may I
+//! read this yet?" has one answer.
 
 use super::Parser;
-
-/// What a walk may take of another body's facts (@PLN251 design.md § One reader).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Row {
-    /// The body's walk in this pass has ended, or its unit was read before: final.
-    Final,
-    /// The reader's own body: read by its declaration and its lookahead row.
-    Group,
-    /// Neither: the body is walked later in this pass, so what it filled is the last pass's.
-    Late,
-}
+pub(crate) use crate::rows::Row;
 
 impl Parser {
     /// May the walk of `self.context` read the facts body `d` fills?
     pub(crate) fn row_of(&self, d: u32) -> Row {
-        // A body's own row is final once its walk has ended, and `Group` while it is walked.
-        if (d as usize) >= self.data.definitions.len() {
-            Row::Late
-        } else if d < self.unit_first_def
-            // A bound holder's method stub is a declaration that never gets a body.
-            || crate::data::Data::is_bound_stub_name(self.data.def(d).name())
-            || self.walked.contains(&(self.first_pass, d))
-            || (!self.default && self.data.def(d).is_stdlib())
-        {
-            Row::Final
-        } else if d == self.context {
-            Row::Group
-        } else {
-            Row::Late
-        }
+        self.data
+            .row(d, self.context, self.first_pass, self.default)
     }
 
     /// Generic instance `d` was filled from template `g`'s body: its row is final when the
     /// template's is, as its body is made at once from the template's.
     pub(crate) fn row_instance(&mut self, d: u32, g: u32) {
         if self.row_of(g) == Row::Final || self.data.final_templates.contains(&g) {
-            self.walked.insert((self.first_pass, d));
+            self.data.rows.walked.insert((self.first_pass, d));
         }
     }
 
@@ -55,7 +28,27 @@ impl Parser {
     /// after it in this pass.
     pub(crate) fn row_walked(&mut self) {
         if self.context != u32::MAX {
-            self.walked.insert((self.first_pass, self.context));
+            self.data
+                .rows
+                .walked
+                .insert((self.first_pass, self.context));
+        }
+    }
+
+    /// A body's walk opens: `LOFT_TRACE_ROWS` names its reader until [`Self::row_close`].
+    pub(crate) fn row_open(&mut self) -> Option<(u32, bool, bool)> {
+        let was = self.data.rows.reading;
+        if self.context != u32::MAX {
+            self.data.rows.reading = Some((self.context, self.first_pass, self.default));
+        }
+        was
+    }
+
+    /// The walk [`Self::row_open`] opened has ended: the enclosing walk reads again.
+    pub(crate) fn row_close(&mut self, was: Option<(u32, bool, bool)>) {
+        self.data.rows.reading = was;
+        if was.is_none() {
+            self.data.trace_rows_flush();
         }
     }
 }

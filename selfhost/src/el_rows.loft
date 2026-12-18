@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-F-Order` (@PLN251 R1) — `parser/rows.rs`: the one reader of another body's facts.
+// `@FR-F-Order` (@PLN251 R1, R2) — `rows.rs` and `parser/rows.rs`: the one reader of another
+// body's facts, and `LOFT_TRACE_ROWS`'s report of a read of a body that is not final yet.
 //
 // A walk of one body may read the declarations, its own body, and the facts of other bodies
 // that are FINAL: a body whose walk in this pass has ended, or whose unit was read before this
@@ -13,6 +14,13 @@ use el;
 pub const FINAL = 0;
 pub const GROUP = 1;
 pub const LATE = 2;
+
+// `Parser::start_first_pass`'s part: a unit's parse starts, so no walk of it has ended and every
+// definition made so far is an earlier unit's.
+pub fn start_unit(e: el::El) {
+  e.walked = [];
+  e.unit_first_def = len(e.b.data.definitions);
+}
 
 fn key(first: boolean, d: integer) -> integer {
   d * 2 + if first { 1 } else { 0 }
@@ -27,7 +35,9 @@ pub fn row_of(e: el::El, d: integer) -> integer {
   // (A bound holder's method stub, `Data::is_bound_stub_name`, is a declaration that never gets
   // a body.)
   stub = starts_with(el::def(e, d).name, "t_") && el::def(e, d).name.contains("#g");
-  if d < e.unit_first_def || stub || e.walked.contains(key(e.first_pass, d)) || (!e.default && el::def(e, d).source == el::STD_SOURCE) {
+  // (An operator or a `#rust` function never gets a loft body, so it has no row to fill:
+  // `Data::is_native_callee`, which counts a body still ahead of this walk as one.)
+  if d < e.unit_first_def || stub || !el::bodied(e, d) || e.walked.contains(key(e.first_pass, d)) || (!e.default && el::def(e, d).source == el::STD_SOURCE) {
     return FINAL;
   }
   if d == e.context { GROUP } else { LATE }
@@ -52,4 +62,57 @@ pub fn walked(e: el::El) {
       e.walked += [k];
     }
   }
+}
+
+// `Parser::row_open`: a body's walk opens; `LOFT_TRACE_ROWS` names it as the reader until the
+// caller puts back what this returns.
+pub fn open(e: el::El) -> integer {
+  was = e.reading;
+  if e.context >= 0 {
+    e.reading = e.context;
+  }
+  was
+}
+
+// `Data::trace_row_read`: under `LOFT_TRACE_ROWS`, report that `site` reads `column` of body
+// `d`, when a walk is open and `d`'s row is not final for it.  The walked body's own row is no
+// finding.
+pub fn trace_read(e: el::El, d: integer, column: text, site: text) {
+  if !e.trace_rows || e.reading < 0 || d == e.reading || d < 0 || d >= len(e.b.data.definitions) {
+    return;
+  }
+  if row_of(e, d) != FINAL {
+    pass = if e.first_pass { "first" } else { "final" };
+    line = "rows {pass} {el::def(e, e.reading).name} reads {el::def(e, d).name} {column} at {site}";
+    if !e.rows_found.contains(line) {
+      e.rows_found += [line];
+    }
+  }
+}
+
+// `Parser::row_close`: the walk `open` opened has ended; when it was the outermost, print what
+// `trace_read` found in it, once each, sorted (`Data::trace_rows_flush`).
+pub fn close(e: el::El, was: integer) {
+  e.reading = was;
+  if was < 0 && len(e.rows_found) > 0 {
+    for line in sorted_texts(e.rows_found) {
+      eprintln(line);
+    }
+    e.rows_found = [];
+  }
+}
+
+fn sorted_texts(v: vector<text>) -> vector<text> {
+  out: vector<text> = [];
+  for t in v {
+    at = len(out);
+    for o in out {
+      if t < o {
+        at = o#index;
+        break;
+      }
+    }
+    out.insert(at, t);
+  }
+  out
 }

@@ -6469,6 +6469,8 @@ pub struct Data {
     /// ([`Data::loft_defined`], [`Data::is_native_callee`]): a body read later in the same
     /// walk is a body all the same (`@FR-F-Order`).
     pub bodied_ahead: HashSet<u32>,
+    /// @PLN251 — the walks that have ended, for [`Data::row`] (`crate::rows`).
+    pub(crate) rows: crate::rows::Rows,
     /// @PLN249 B10d — the files this program placed from their headers: their header is the
     /// one it read, never one it writes, as the facts of their bodies are not here.
     pub placed_sources: HashSet<u16>,
@@ -7651,6 +7653,7 @@ impl Data {
             per_file: false,
             bodied_elsewhere: HashSet::new(),
             bodied_ahead: HashSet::new(),
+            rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
             returns_elsewhere: HashMap::new(),

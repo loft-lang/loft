@@ -629,6 +629,8 @@ impl Parser {
                   carry `reopt` and the peel state into each part"
     )]
     pub(super) fn call_dependencies(&mut self, d_nr: u32, types: &[Type]) -> Type {
+        self.data
+            .trace_row_read(d_nr, "returned", "call_dependencies");
         // loft#938 — peel `Optional` before asking the shape question, and put it back on
         // the answer.  Every arm below matches a BARE shape, so a `-> vector<T>?` return
         // matched none of them and fell through the final `else { tp }`, which hands the

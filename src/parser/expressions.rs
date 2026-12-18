@@ -779,6 +779,7 @@ impl Parser {
     /// Parse the code on the last inserted definition.
     /// This way we can use recursion with the definition itself.
     pub(crate) fn parse_code(&mut self) -> Type {
+        let reading = self.row_open();
         let mut v = Value::Null;
         let result = if self.context == u32::MAX {
             Type::Void
@@ -798,7 +799,9 @@ impl Parser {
         self.finish_mid_return_prune();
         self.refuse_too_deep_tree(&mut v);
         self.check_result(&v);
-        self.finish_body(v, result)
+        let tp = self.finish_body(v, result);
+        self.row_close(reading);
+        tp
     }
 
     /// `@FR-F-Ret` — the D-own-2 prune of a function whose `return`s are all mid-body: a
@@ -15989,6 +15992,7 @@ pub(crate) fn buffer_exits(
     d_nr: u32,
     active: &mut Vec<u32>,
 ) -> Option<bool> {
+    data.trace_row_read(d_nr, "code", "buffer_exits");
     if active.contains(&d_nr) {
         return None;
     }

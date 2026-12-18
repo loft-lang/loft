@@ -41,8 +41,8 @@ impl Parser {
     /// library's files, parsed and scope-checked before it, do not count.
     fn start_first_pass(&mut self) {
         self.first_pass = true;
-        self.walked.clear();
-        self.unit_first_def = self.data.definitions.len() as u32;
+        self.data.rows.walked.clear();
+        self.data.rows.unit_first_def = self.data.definitions.len() as u32;
         self.data.scoped = false;
     }
 
@@ -644,7 +644,7 @@ impl Parser {
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
         self.body_order.clear();
         // A repeated final walk starts its row record again (@PLN251 R1).
-        self.walked.retain(|(first, _)| *first);
+        self.data.rows.walked.retain(|(first, _)| *first);
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
         // from the parse before, every first bind read as a second one of the other kind.
         self.text_link_kinds.clear();

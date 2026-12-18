@@ -2455,6 +2455,7 @@ impl<'a> Ownership<'a> {
     /// classifies the return EXPRESSION (recovering a `??` join); for a native
     /// definition it falls back to the flattened canonical fact.
     fn return_ownership(&mut self, d_nr: u32) -> Own {
+        self.data.trace_row_read(d_nr, "code", "return_ownership");
         if let Some(&(c, cut)) = self.ret_memo.get(&d_nr) {
             // A class derived under a cut to a frame of ANOTHER path: whatever reads it now
             // depends on who asked, so it is not shared either.

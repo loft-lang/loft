@@ -2847,7 +2847,7 @@ impl Parser {
                 }
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
-                self.walked.insert((self.first_pass, d_nr));
+                self.data.rows.walked.insert((self.first_pass, d_nr));
                 self.derive_monomorph_return_deps(d_nr, g_nr);
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
                 // retargeted at that one's monomorph again.

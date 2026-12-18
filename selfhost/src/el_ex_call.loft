@@ -275,6 +275,7 @@ fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Nod
   if el_rows::row_of(e, callee) != el_rows::FINAL {
     return true;
   }
+  el_rows::trace_read(e, callee, "code", "callee_param_writes");
   opt_length::param_writes(e.b, callee, opt_length::new_cache(e.b))[nr] ?? true
 }
 
@@ -923,6 +924,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     list = copied;
   }
+  el_rows::trace_read(e, d, "returned", "call_dependencies");
   ret = def.returned[0];
   if retbuf {
     // `add_defaults`: the hidden return buffer is a fresh `__ref_N` of the result's record, and

@@ -20,6 +20,7 @@ use el_types;
 use el_ir;
 use ir;
 use opt_length;
+use el_rows;
 
 pub const TRUSTED = 1;
 pub const UNTRUSTED = 0;
@@ -271,6 +272,7 @@ fn arg_writes(e: el::El, d: integer, i: integer) -> integer {
   if (el::def(e, d).code[0] ?? ir::NdNull) is NdNull {
     return TRUSTED;
   }
+  el_rows::trace_read(e, d, "code", "callee_param_writes");
   if opt_length::param_writes(e.b, d, opt_length::new_cache(e.b))[i] ?? true { UNTRUSTED } else { TRUSTED }
 }
 

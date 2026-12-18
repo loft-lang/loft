@@ -2156,12 +2156,6 @@ pub struct Parser {
     /// the pass-1 body; [`Parser::rebuild_stale_monomorphs`] redoes those at the end of
     /// the pass, when every template body exists.
     pub(crate) pass2_bodies: std::collections::HashSet<u32>,
-    /// @PLN251 R1 — the bodies whose walk has ended, per pass (`first_pass`, definition):
-    /// what [`Parser::row_of`] answers `Final` for.  Cleared where a parse starts again.
-    pub(crate) walked: std::collections::HashSet<(bool, u32)>,
-    /// @PLN251 R1 — the first definition of the unit being parsed: one numbered before it
-    /// belongs to a unit read before this one (a standard library file), so its row is final.
-    pub(crate) unit_first_def: u32,
     /// @PLN229 A3 — the parameter-write facts (`callee_param_writes`) that are final:
     /// of a function whose body this pass has read and whose every callee's facts are final
     /// too.  [`Parser::check_ref_mutations`] starts each function's walk from them, so a call
@@ -3048,8 +3042,6 @@ impl Parser {
             ncc_default_end: None,
             last_place_discharge: false,
             pass2_bodies: std::collections::HashSet::new(),
-            walked: std::collections::HashSet::new(),
-            unit_first_def: 0,
             param_writes_final: crate::fxhash::FxHashMap::default(),
             param_writes_final_keys: crate::fxhash::FxHashSet::default(),
             stale_monomorphs: Vec::new(),
@@ -4707,6 +4699,7 @@ pub(crate) fn callee_param_reassigns(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_reassigns");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -4749,6 +4742,7 @@ pub(crate) fn callee_param_rebinds_owned(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_rebinds_owned");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
