@@ -32,8 +32,9 @@ pub(crate) struct Walk {
     rank: HashMap<u32, (usize, u32, u32)>,
     /// The bodies this sweep has read.
     read: HashSet<u32>,
-    /// Where the sweep goes back to after a body it read ahead.
-    back: Option<Position>,
+    /// Where the sweep goes back to after a body it read ahead, and whether the `pub` of the
+    /// item there was already read (`Parser::pub_taken`: a file's first definition).
+    back: Option<(Position, bool)>,
     /// The function the header sweep just declared, waiting for its item's start.
     last: Option<u32>,
 }
@@ -268,12 +269,10 @@ impl Parser {
         };
         let (source, _, end) = self.walk.items[&d];
         if self.walk.read.contains(&d) {
-            let to = Position {
-                file: at.file,
-                line: end.0,
-                pos: end.1,
-            };
-            return self.lexer.resume_at(to);
+            // Stepped over as the body sweep steps over any other item: the end is where the
+            // next token starts, or the end of the file, which is no token to resume at.
+            self.skip_tokens(Some(end), None);
+            return true;
         }
         if self.walk.back.is_none() {
             let first = self.walk.queue.get(&source).and_then(|q| {
@@ -292,7 +291,9 @@ impl Parser {
                         self.data.def(d).name()
                     );
                 }
-                self.walk.back = Some(at);
+                // A `pub` read before the loop belongs to the item the sweep is at, not to the
+                // body read ahead.
+                self.walk.back = Some((at, std::mem::take(&mut self.pub_taken)));
                 return true;
             }
         }
@@ -303,8 +304,9 @@ impl Parser {
     /// At the end of the body sweep's item loop: back to where the sweep was, after a body
     /// read ahead.
     pub(super) fn walk_back(&mut self) {
-        if let Some(back) = self.walk.back.take() {
+        if let Some((back, pub_taken)) = self.walk.back.take() {
             self.lexer.resume_at(back);
+            self.pub_taken = pub_taken;
         }
     }
 }

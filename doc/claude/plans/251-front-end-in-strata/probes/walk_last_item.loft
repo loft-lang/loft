@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 O2 (`@FR-F-Order`): `main` calls `last`, the file's last item, so the mention-order
+// walk reads `last` first and steps over it when the file's walk reaches it.  Nothing but a
+// comment follows it: the end the header sweep recorded is the end of the file, inside that
+// comment, which is no token to resume at.  Prints `w|7` in either walk order.
+fn main() {
+  println("w|{last()}");
+}
+
+fn last() -> integer {
+  7
+}
+// the end of the file is inside this comment

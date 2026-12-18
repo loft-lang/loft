@@ -220,7 +220,7 @@ impl Parser {
     /// this walks holes as [`Parser::peek_paren_value_apart`] does — a text that leaves a hole
     /// open (its own, or a nested literal's) starts a hole at depth 0, a `:` there is a spec
     /// ([`Parser::skip_format_spec_ahead`]), and a `}` there resumes the text.
-    fn skip_tokens(
+    pub(super) fn skip_tokens(
         &mut self,
         to: Option<(u32, u32)>,
         mut names: Option<&mut std::collections::BTreeSet<String>>,
