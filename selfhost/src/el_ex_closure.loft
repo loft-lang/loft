@@ -628,6 +628,19 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && el_cell::cell_name(e, mct) != "" {
             written += [mc];
             el_cell::box_in(e, e.context, mc);
+          } else if !written.contains(mc) && mcv < 0 && outer_capture(e, mc) != null && mscalar && el_cell::cell_name(e, mct) != "" {
+            // (A capture the enclosing lambda relays: the frame that holds it boxes it, and
+            // this record shares the cell the enclosing record holds — P17-D11.  The enclosing
+            // lambda is still being read, so its frame is not registered yet: the function
+            // it is written in holds the capture.)
+            rfr = el::lambda_frame(e, e.context);
+            if rfr < 0 {
+              rfr = el::def_nr(e, "n_{el::lambda_root(el::def(e, e.context).name, el::def(e, e.context).made)}");
+            }
+            if rfr >= 0 {
+              written += [mc];
+              el_cell::box_in(e, rfr, mc);
+            }
           }
         }
       }
