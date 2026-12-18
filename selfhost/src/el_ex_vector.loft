@@ -1871,7 +1871,9 @@ pub fn text_place(e: el::El, n: ir::Node) -> ir::Node? {
       inner = el_ir::unspan(args[0]);
       // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the place `l`
       // links: `OpVarRef(l)` itself.)
-      if !calls(e, inner, "OpVarRef") && place_root(e, inner) < 0 {
+      // (A written capture's cell, `OpGetText(OpGetDbRef(__closure, pos), 0)`, is the
+      // variable's own place — P17-G7.)
+      if !calls(e, inner, "OpVarRef") && place_root(e, inner) < 0 && !reads_a_capture_whole(e, inner) {
         return null;
       }
       match inner {

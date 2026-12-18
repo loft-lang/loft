@@ -456,7 +456,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // read off is one: `is_amp_place`'s getter arm.)
     get_base = match place { NdCall { def_nr: gbd, args: gba } => if starts_with(el::def(e, gbd).name, "OpGet") && len(gba) > 0 { el_ir::unspan(gba[0]!) } else { ir::NdNull }, _ => ir::NdNull };
     // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the field `l` links.)
-    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef"));
+    // (So is a written capture's cell, `OpGetInt(OpGetDbRef(__closure, pos), 0)`: the cell the
+    // capture shares is the variable's own — P17-G7.)
+    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef") || reads_a_capture_whole(e, get_base));
     // (A struct's TUPLE field handed to a `&(…)` parameter, `bump(h.pair)` — `@FR-T-Ref-Src`:
     // the field is its `__tuple<…>` record inline in the host, `OpGetField(h, pos, <tuple>)`,
     // held in a second-pass work ref borrowing the host and linked, as a vector's element is.)

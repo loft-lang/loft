@@ -582,6 +582,25 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         ltp = lambda_value_type(e, d);
         return ex(if el::def(e, d).def_type == el::DT_GENERIC { ir::NdFnRef { def_nr: d, var: 65535, t: [ltp] } } else { ir::NdInt { n: d } }, ltp);
       }
+      // `accumulate_scalars_to_box` reads the captures the body's IR writes
+      // (`walk_for_mutations`), a `&` hand-off among them (P17-G7): a scalar one the name walk
+      // above did not see written is boxed now, before its record is built.
+      if e.first_pass && env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") == null {
+        for mc in rust_mutated_captures(e, d, caps, body!) {
+          mcv = el_vars::program_var(vars, mc);
+          mct: ir::TypeT = ir::TyVoid;
+          for mcap in caps {
+            if mcap.name == mc {
+              mct = mcap.tp;
+            }
+          }
+          mscalar = el_convert::plain_scalar(el_types::base(mct)) || el_convert::plain_enum(el_types::base(mct)) || el_types::base(mct) is TyText;
+          if !written.contains(mc) && mcv >= 0 && !vars.vars[mcv].argument && mscalar && el_cell::cell_name(e, mct) != "" {
+            written += [mc];
+            el_cell::box_in(e, e.context, mc);
+          }
+        }
+      }
       outer_assign_target = vars.assign_target;
       vars.assign_target = -1;
       cval = closure_value(e, vars, d, rec_nm, caps, body!, written);
@@ -668,6 +687,31 @@ fn capture_field(e: el::El, n: ir::Node, cp: integer) -> integer {
   }
 }
 
+// `mark_ref_arguments` (P17-G7, `@FR-F-ParamRef`): the capture each `&` argument names —
+// `refs[i]` says argument `i` meets a `&` parameter.  The argument names the capture as a read of
+// the closure record's slot, or through `OpCreateStack` or an accessor chain over one; an
+// argument rooted elsewhere names no capture.
+fn mark_ref_args(e: el::El, args: vector<ir::Node>, refs: vector<boolean>, cand: vector<text>, cp: integer, f: ir::Function, out: vector<text>) {
+  for arg in args {
+    if !(refs[arg#index] ?? false) {
+      continue;
+    }
+    a = el_ir::unspan(arg);
+    #decreases 1000
+    while match a { NdCall { def_nr: sd, args: sa } => sd >= 0 && sd < len(e.b.data.definitions) && el::def(e, sd).name == "OpCreateStack" && len(sa) > 0, _ => false } {
+      a = match a { NdCall { args: sa2 } => el_ir::unspan(sa2[0]!), _ => a };
+    }
+    fld = capture_field(e, a, cp);
+    name = if fld >= 0 { cand[fld] ?? "" } else {
+      root = accessor_root(e, a);
+      if root >= 0 && root < len(f.variables) { f.variables[root]!.name } else { "" }
+    };
+    if name != "" {
+      mark_mutated(name, cand, out);
+    }
+  }
+}
+
 // `walk_for_mutations`.
 fn walk_mutations(e: el::El, n: ir::Node, cand: vector<text>, cp: integer, f: ir::Function, out: vector<text>) {
   match n {
@@ -702,9 +746,20 @@ fn walk_mutations(e: el::El, n: ir::Node, cand: vector<text>, cp: integer, f: ir
           _ => {}
         }
       }
+      // `@FR-F-ParamRef` — a capture handed to a `&` parameter is a write the closure makes, as
+      // `n += 1` in its body is (P17-G7).
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        mark_ref_args(e, args, [for pa in el::def(e, def_nr).attributes { (pa.typedef[0] ?? ir::TyVoid) is TyRefVar }], cand, cp, f, out);
+      }
       for a in args { walk_mutations(e, a, cand, cp, f, out); }
     },
-    NdCallRef { var: _, args } => { for a in args { walk_mutations(e, a, cand, cp, f, out); } },
+    NdCallRef { var: crv, args } => {
+      crefs: vector<boolean> = if crv >= 0 && crv < len(f.variables) {
+        match el_types::base(f.variables[crv]!.type_def[0] ?? ir::TyVoid) { TyFunction { args: fps } => [for fp in fps { el_types::base(fp) is TyRefVar }], _ => [] }
+      } else { [] };
+      mark_ref_args(e, args, crefs, cand, cp, f, out);
+      for a in args { walk_mutations(e, a, cand, cp, f, out); }
+    },
     NdInsert { items } => { for a in items { walk_mutations(e, a, cand, cp, f, out); } },
     NdBlock { block } => { for c in block[0].operators { walk_mutations(e, c, cand, cp, f, out); } },
     NdLoop { block } => { for c in block[0].operators { walk_mutations(e, c, cand, cp, f, out); } },
