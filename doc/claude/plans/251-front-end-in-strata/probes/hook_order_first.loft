@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe hook_order_first (`@FR-F-Order`): hook_order with `pick`'s body above its caller.
+// Prints
+//   h|1|7
+//   D101
+//   D7
+//   D1
+// `v` is the copy `pick` returns (its element's id is 101 after the copy hook) and is dropped
+// first; then `w` and `p`.
+struct R { id: integer }
+
+operator drop(self: R) { println("D{self.id}"); }
+
+operator copy(self: R) { self.id += 100; }
+
+struct P { xs: vector<R> }
+
+fn pick(q: P) -> vector<R> { q.xs }
+
+fn main() {
+  p = P{xs: [R{id: 1}]};
+  w = R{id: 7};
+  v = pick(p);
+  println("h|{len(v)}|{w.id}");
+}

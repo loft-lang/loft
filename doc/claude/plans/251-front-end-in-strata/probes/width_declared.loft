@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 probe — an integer width chooses by DECLARED types only (@FR-N-Arith: a local's range
+// is its declaration, an operator's type is its own).  Measured on --interpret:
+//   w|int5|int5|u85|int5|int5|int6
+fn h(x: integer) -> text { "int{x}" }
+fn h(x: u8) -> text { "u8{x}" }
+fn main() {
+  a = 5;
+  b: u8 = 5;
+  c = a & 255;
+  println("w|{h(5)}|{h(a)}|{h(b)}|{h(c)}|{h(a & 255)}|{h(b + 1)}");
+}

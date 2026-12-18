@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe local_join (`@FR-N-Join`): `ds`'s type is the join of its writes, and the one
+// that gives it an element type is the line below its bind.  The bind is lowered as
+// `vector<integer>`.  Prints `a|[7]`.
+fn main() {
+  ds = [];
+  ds += [7];
+  println("a|{ds}");
+}

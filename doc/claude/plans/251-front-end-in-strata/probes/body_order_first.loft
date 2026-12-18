@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe body_order_first (`@FR-F-Order`): body_order with `pick`'s body above its
+// caller.  Prints `b|[1,2]`.
+struct P { xs: vector<integer> }
+
+fn pick(q: P) -> vector<integer> { q.xs }
+
+fn main() {
+  p = P{xs: [1, 2]};
+  v = pick(p);
+  println("b|{v}");
+}

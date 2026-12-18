@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe index_trust_first (`@FR-N-Index`, `@FR-F-Order`): index_trust with `empty` above
+// its caller.  Prints
+//   i|opt-null|0
+//   i|null
+// and warns that a nullable `integer?` is stored into `x: integer`: `empty` writes its
+// parameter, so `j` is no longer trusted, `w[j - 1]` is an `integer?` and `h(x: integer?)` is
+// chosen.
+fn h(x: integer) -> text { "plain{x}" }
+
+fn h(x: integer?) -> text { if x == null { "opt-null" } else { "opt{x!}" } }
+
+fn empty(v: vector<integer>) { v.clear(); }
+
+fn main() {
+  w = [1, 2, 3];
+  j = len(w);
+  empty(w);
+  println("i|{h(w[j - 1])}|{len(w)}");
+  x: integer = w[j - 1] + 1;
+  println("i|{x}");
+}

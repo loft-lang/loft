@@ -1,0 +1,434 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 251 — the steps
+
+The design is [design.md](design.md); read its invariant, its ruling R1 and its findings
+first, because the ORDER below comes from them.  Every step passes two tests, and says how:
+
+- **Compared against** — while the step is half done, the old path and the new one both run
+  and are compared *exactly*.  A step whose only check is "swap it and look" is too big.
+- **Red on its own** — something fails if THIS step is done wrong, before the next one lands.
+  A step that builds something nobody calls cannot fail, so it is not a step.
+
+The instruments, all in the tree unless a step below makes them:
+
+| Instrument | Compares |
+|---|---|
+| `scripts/introspect_diff.sh <before> <after>` | IR, bytecode, C and stderr, byte for byte, over the corpus: reads IDENTICAL for a pure move |
+| `LOFT_STATE_TRACE=1` | a body's end state per walk, by NAME: its return, each local's type and dependencies |
+| `scripts/return_drift.py`, `index/return_drift.tsv` | callers that read a return its callee then changed: a ratchet that may only fall |
+| `selfhost/bench/lil_check.py`, `make lil-diff` | the self-hosted front end against the Rust one, layer by layer |
+| `probes/order_twin.py` (step T2 makes it a script with a ratchet) | a program against itself with its functions reordered |
+
+"Both backends" is `--interpret` and `--native`, with `LOFT_STRICT_STORES=1` and
+`LOFT_POISON=1`.  "Both front ends" is the Rust parser and the self-hosted elaborator; a step
+that changes what either emits changes both in ONE commit, the cheaper side written first
+(`plans/91-self-host/README.md` § After parity).
+
+Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of its own.
+
+## The arcs
+
+| Arc | What is true afterwards | Steps | A program can tell |
+|---|---|---|---|
+| **T** | the order a program is declared in is measured, per program | T1–T3 | no |
+| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S3 | **yes** — one refusal, and one clause of `(N-Index)` gone |
+| **H** | every declaration is read before any body (@PLN250) | H1–H4 | only programs @PLN250 lists |
+| **R** | one function reads another body's facts | R1–R3 | no |
+| **O** | every body is walked after the bodies it mentions | O0–O6 | **yes** — the rows of O6 |
+| **X** | the machinery the order made idle is gone | X1–X5 | no |
+| **F** | the facts found after the parser use the parser's groups | F0–F4 | rows, if F0 finds one |
+
+T, S and H do not wait for each other.  R waits for nothing and is pure moves.  O waits for
+T2, S2, H2 and R.  (S2 as alternative B would wait for H2; as D it waits for nothing.)  X waits for O6.  F waits for O3.
+
+A cloud session can do T1, T2, T3's cells, S0, O0's first half and F0: they measure and write.
+Every other step builds the compiler and is a local checkout's.
+
+---
+
+## Arc T — the instruments
+
+Nothing here changes what the compiler emits.
+
+### T1 — the census under its script  ·  S
+
+[`pass-state.tsv`](pass-state.tsv) becomes a column of `scripts/parser_state.py`: each field
+of `Parser` gets the stratum that writes it, read from a map file beside
+`selfhost/front/state-map.tsv`.  The 137 rows that cross the passes or are never cleared are
+re-read against design.md § The strata, each by opening the field's writes.
+
+- **Compared against:** `pass-state.tsv`, row for row; a row whose stratum changes on the
+  re-read says why in the map.
+- **Red on its own:** `parser_state.py --check` fails on a `Parser` field with no stratum, and
+  on a crossing field mapped to no stratum.  A field added to `Parser` without a row fails
+  the next run, which is the point: the count of crossing fields is a ratchet from here on.
+
+### T2 — the order twin  ·  S
+
+`scripts/order_twin.py`, grown from [`probes/order_twin.py`](probes/order_twin.py).  For each
+program it writes twins — the functions reversed over all their slots, reversed inside each
+run of adjacent functions, and (from O0 on) in mention order — and compares, by name:
+
+1. what the program prints and its exit code, on both backends;
+2. its diagnostics, sorted, positions masked;
+3. per function, the final walk's `fn-end` line of `LOFT_STATE_TRACE` and its row of
+   `loft introspect --show-ownership`.
+
+Numbers a program prints of itself (a bytecode position, a store number) are masked:
+`@FR-F-Order` leaves them out.  The result is `index/order_twin.tsv`, one row per program that
+is not `same`, with a kind — `value`, `diagnostic`, `lowering`, `refused` — and a ratchet on
+each kind's count.
+
+The first reading is [`probes/order_twin.scripts.tsv`](probes/order_twin.scripts.tsv): of 400
+programs under `tests/scripts`, 10 are not `same` with every function reversed, 6 with adjacent
+functions reversed, on `--interpret`, by output only.  Each row is read before it is counted:
+a harness fault is fixed in the harness, a real one becomes a row with its cause.
+
+- **Compared against:** the controls.  `hook_order`, `hook_order_first`, `index_trust` and
+  `index_trust_first` read `value`; `cycle_order` and `const_arg_below` read `lowering`;
+  `local_join`, `late_local_target` and `declared_null` read `same`.
+- **Red on its own:** a control that reads the wrong kind fails the run, so a harness that
+  compares nothing cannot pass.  The `hook_order_first` control needs the second twin: with
+  every function reversed it reads `same`, because `struct P` then lies below `pick` too and
+  the hook runs again — a third order of one program, and a third answer.
+
+### T3 — the order cells  ·  XS
+
+`loft-suite/rules/calls/F-Order/`, one file per order, the expected output computed by hand:
+`hook-above` / `hook-below` (four lines: the copy `pick` makes is dropped) and `trust-above` /
+`trust-below`.  The `-below` cells carry `@EXPECT_FAIL` until O6.  `cycle_order` and
+`const_arg` print the same in both orders, so they stay rows of T2 and get no cell.
+
+- **Compared against:** the hand-computed lines, never "the two orders agree".
+- **Red on its own:** each `-above` cell passes today and each `-below` cell fails today;
+  `make falsify` on the build before O6 is the receipt.  Each passes `lil_check.py`.
+
+---
+
+## Arc S — what a call reaches is read from declarations
+
+Ruling R1 (design.md): a programmer can tell which function a call reaches.  Today the
+nullability of an argument chooses between `m(τ)` and `m(τ?)`, and nullability is the one part
+of a type the compiler infers from flow — `probes/narrowing_selects.loft` shows seven
+narrowings choosing — and in one case from another function's body (`index_trust`).  This arc
+takes nullability out of the choice, and the other body out of the type.  Why a close case
+is refused: because a reader of the call cannot tell what runs, never because it is hard to
+build.
+
+### S0 — the census of close definitions  ·  XS
+
+[`probes/null_overloads.py`](probes/null_overloads.py) over every tree a release reaches.
+Measured here: no pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`;
+one in `tests/scripts` (`2701-…`: `bump_tree(&Tree)` beside `bump_tree(&Tree?)`).  Still to
+run: `loft-suite` (the `F-Recv` cells declare such pairs on purpose), the other `loft-libs-*`
+repositories, and the consumers' trees on a copy.
+
+- **Compared against:** the compiler's own answer — a debug print where an overload set takes
+  a member (`parser/dispatch.rs`), run over the same trees, lists the same pairs.
+- **Red on its own:** the script reads signatures by a pattern; a pair the counter lists and
+  the script does not is a fault of the script, fixed before S1 trusts its zero.
+
+### S1 — two definitions that differ only by `?` are one  ·  S  ·  ⚑ a documented surface
+
+`@FR-Disp-Key` drops nullability from the key: `m(τ)` beside `m(τ?)` is a redefinition, refused
+where the second is declared, with the cure in the message (keep the `τ?` one and test
+`self == null` in it).  `@FR-Disp-Specific` drops its nullability step: nullability ranks
+nothing, so in a set whose members differ elsewhere the same member is reached whatever the
+compiler knows about null at the call.  `@FR-F-Recv` keeps its first half (a lone `m(τ?)`
+takes every receiver; a lone `m(τ)` takes a `τ?` with (N-Store)'s warning) and loses the pair.
+This reverses a shipped surface (@PLN25), so it is one PR, labelled `freeze:broken`, with the
+decision entered in the register as it lands: the refusal is its site, the cell its guard.
+
+- **Compared against:** `loft introspect --show-resolution` over the corpus, before and
+  after: every call of every program without a close pair reaches the same definition.
+  S0's list is the whole difference.
+- **Red on its own:** a cell declaring the pair is refused in both declaration orders; a cell
+  with `f(a: integer?, b: u8)` beside `f(a: integer, b: integer)` reaches the same member for
+  a nullable `a` and for `a` under `if a != null`; the falsified receipt is the build before.
+
+### S2 — `(N-Index)` loses its length-local clause  ·  S  ·  the owner's call (Q9)
+
+`(N-Index)` reads `v[i]` as non-null for a constant index, a loop's own variable or counter,
+an index tested against `len(v)`, and — the clause in question — arithmetic over a local
+`n = len(v)` "assigned once, with v and every view of it written by no statement that can run
+after it".  Whether a call writes `v` is read from the callee's body.  That clause is the one
+place a body reaches a type in another body.
+
+**The alternatives, each run.**  One switch at the one site that decides it
+([`probes/trust_switch.patch`](probes/trust_switch.patch), not in the tree), six call shapes
+([`probes/trust_cells.loft`](probes/trust_cells.loft)), the same with every callee below
+`main` ([`trust_cells_below.loft`](probes/trust_cells_below.loft)), and the corpus: 670
+programs through `--check` (`tests/scripts`, `tests/docs`, `examples`, the library tests,
+`selfhost/bench/bgen_check.loft`) and 477 scripts run on `--interpret`.
+
+| | What ends the trust at a call | The sentence a programmer needs | Callees above: which of the six reads are trusted | Callees below | Corpus |
+|---|---|---|---|---|---|
+| **A** | the callee's body writes the vector, through any call it makes (today) | read every function the call can reach | no call, a reader, a `const` reader, a built-in | **all six**, the two writers too: null into `integer`, silently | — |
+| **B** | the vector goes to a parameter not declared `const` | read the callee's signature | no call, a `const` reader, a built-in | all six, as A | no diagnostic changes |
+| **B′** | B, for the internal operators too | the same | none: the operators declare no `const` | none | not run: nothing is trusted |
+| **C** | the vector goes to any call | none needed | no call only — `len(v)` itself ends it | all six, as A | no diagnostic changes |
+| **D** | there is no such trust: the clause goes | "an index held in a local is not proven" | none | none: **the same in both orders** | no diagnostic and no output changes |
+
+What the runs show:
+
+- **A, B and C are all wrong with the callee below** (A and B run on `--native` too):
+  `main`'s first walk does not know a function declared below it, so the call is not seen
+  as a write at all.
+  B and C become right only after the header sweep (H2); D is right today.
+- **C is not a rule**: the standard library's `len` is a call, so the trust ends at the next
+  `len(v)`.  It needs a list of readers, which is B.
+- **Nothing in the corpus needs the clause for its types.**  With it gone no program gains a
+  warning and no script prints another line.  The control
+  ([`probes/trust_needed.loft`](probes/trust_needed.loft)) gains two warnings, so the run can
+  fail.
+
+**Recommended: D.**  It is the only alternative whose answer a programmer reads off the call
+site, the only one right in both orders before any other step, and it costs no program of
+the corpus anything.  A program that held a length in a local writes `v[-1]`, an index tested
+against `len(v)`, or `!`, which is what the warning already says.  The C backend's loop form
+(`formal/rewrites.md` § The length-local form) keeps `length_locals` as its own fact: an
+optimisation may read bodies, because it changes no type and no answer (`GOALS.md` § No gun).
+
+Not measured: `selfhost/bench/lil_elab.loft` (the debug build's `--check` aborts on it, with
+or without the switch), library sources no test of theirs reaches, the other `loft-libs-*`
+repositories, the consumers.  The step's first half runs the switch over those.
+
+- **Compared against:** the switch, on by default at the end: every program of the corpus,
+  `lib/` and `selfhost/` prints and diagnoses as before, or is a row here with the spelling
+  it changes to.  The C writer's loop form is compared apart: its rows of the perf portal do
+  not move, since it keeps its fact.
+- **Red on its own:** `trust-below` and `trust-above` both print `i|opt-null|0` / `i|null`
+  with the warning, before any change of order; `trust_needed` warns twice; a cell with an
+  index tested against `len(v)` stays trusted.
+
+### S3 — no walk reads another body for a type or a target  ·  XS
+
+An assert, on in every build: from the start of a final walk to its end, the reads of another
+body's row (step R1's reader) are tagged with what they decide, and a read that feeds a type's
+nullability, a type's identity or the choice of a definition panics with the site.
+
+- **Compared against:** the corpus runs with the assert on and nothing else changed.
+- **Red on its own:** on a build before S2, `index_trust_first` trips it.  That is its falsified
+  receipt, and it is what keeps R1 true after this plan.
+
+---
+
+## Arc H — every declaration before any body
+
+@PLN250 owns the sweep and its cells; this arc is the part this design adds to it.
+
+### H1 — a declaration half and a body half  ·  M
+
+Each item function of both front ends is cut in two at the point its declaration is complete
+(`parse_function`: after `add_fn`, before `parse_code`).  One step per item kind: function,
+struct, enum, constant, interface, alias, `use`.
+
+- **Compared against:** `introspect_diff.sh` IDENTICAL over the corpus; `lil_check` agrees.
+- **Red on its own:** the two halves are called in today's order by today's caller, so a cut
+  at the wrong point changes what is emitted and the diff shows it.
+
+### H2 — the sweep, and the item index  ·  M
+
+@PLN250 P1: the declaration halves run for every file before any body half.  While the sweep
+steps over a body it records the item index (design.md § Stratum 0): where the body starts,
+and the names it mentions.  The self-hosted side reads both from its tree.
+
+- **Compared against:** `headers::declaration` of every definition after the sweep equals what
+  it is today after pass 1, less the columns a body fills (@PLN249 B5); the mention sets of
+  the two front ends are equal per body, by name.
+- **Red on its own:** @PLN250's P0 cells turn green; a body whose recorded start is wrong
+  fails O1's token comparison.
+
+### H3 — layout after every lookahead  ·  S
+
+The layout step (`reserve_late_return_buffers` and the passes around it, `passes.rs:1223`) is
+named as one function with one precondition: every lookahead walk has ended.
+
+- **Compared against:** IDENTICAL: it runs where it runs today.
+- **Red on its own:** an assert that no `layout_blocked` record is left when the first final
+  walk starts; a build that moves a lookahead walk after layout trips it.
+
+### H4 — a constant without a type, typed on demand  ·  S
+
+Design.md § Stratum 1.  The value is walked when a reader first asks for the type; a constant
+reached again while its own value is being walked is an error naming the cycle.
+
+- **Compared against:** every constant's type and value in the corpus equal today's.
+- **Red on its own:** `untyped_const_below` prints `u|4|5` with no `const-reevaluated` advice;
+  a two-constant cycle cell is refused.
+
+---
+
+## Arc R — one reader
+
+### R1 — `row_of`, one site per step  ·  M in all, XS each
+
+A function `row_of(callee)` (design.md § One reader) that answers each site exactly as that
+site's own test answers today.  The sites, in this order: `calls.rs:860`, `call_args.rs:666`,
+`control.rs:12428`, `control.rs:8551`, then the eleven uses of `pass2_bodies`, then the twins
+in `selfhost/src/el*.loft`.
+
+- **Compared against:** IDENTICAL after each site.
+- **Red on its own:** `row_of` is given the site's old test as an argument for one commit and
+  asserts the two answers equal over the corpus; the argument goes in the next commit.
+
+### R2 — every other read, counted  ·  S
+
+`LOFT_TRACE_ROWS=1` prints each read of a definition's body-filled columns
+(`placed_facts::FACTS` and the columns of @PLN249 B5) that does not come through `row_of`:
+the reading function and the column.  Each printed site is moved to `row_of`, or marked as a
+read of the body's OWN row.
+
+- **Compared against:** IDENTICAL after each site moved.
+- **Red on its own:** the count over the corpus is a ratchet that ends at zero; the accessor
+  of those columns takes a token only `row_of` and a body's own walk can make, so a new
+  direct read does not compile.
+
+### R3 — the implicit calls have mention edges  ·  S
+
+For each kind of call a body makes without naming it — a drop or copy hook at a scope end, an
+operator, a conversion, a field default, an iterator, a generic's template — the item index
+gets the edge, from declarations alone (a local of a type with a hook mentions the hook).
+
+- **Compared against:** the calls the final walks resolve, per body: every resolved callee is
+  in the body's mention set.
+- **Red on its own:** `row_of`'s `Late` count (design.md) over the corpus is zero, and a cell
+  per kind — `hook_order` is the hook's — has a `Late` read with its edge removed.
+
+---
+
+## Arc O — the order
+
+### O0 — the group census  ·  S
+
+Two counts per corpus program, by name: the groups of the mention graph, and the groups of
+the calls the final walks resolve.  The first half (mention groups, from H2's index or from
+`probes/mention_census.py`) needs no build.
+
+- **Compared against:** each other.  A mention group that is no call group is a set of bodies
+  the group rule treats worse than it must.
+- **Red on its own:** it decides Q6 with numbers: if a mention-only group holds a body whose
+  lowering the order twin shows changing, the design takes the exact order for that case or
+  narrows the mention graph (a name that is a local in the body is no edge).
+
+### O1 — `resume_at`  ·  S
+
+`Lexer::resume_at(source, offset)` in the Rust front end.
+
+- **Compared against:** for every body of the corpus, the tokens read from `resume_at` equal
+  the tokens the sequential read gave for the same span, positions included.
+- **Red on its own:** a unit test over `default/` and `lib/`; a wrong offset from H2 fails it.
+
+### O2 — the lookahead walks in mention order  ·  M  ·  behind a switch
+
+`LOFT_WALK_ORDER=mention`, in both front ends.  The final walks stay in source order.
+
+- **Compared against:** two things.  A program with no forward mention is IDENTICAL, switch
+  on or off.  A program with one equals, by name, TODAY's compiler on its mention-order twin
+  (T2 writes the twin): the same lookahead rows, since the twin's source order is the walk
+  order.  A group member is compared with the twin that puts it first in its group.
+- **Red on its own:** B3 of the design — `assert_pass2_def_attr_stable` and
+  `check_argument_geometry` run in every build and fire when a final walk needs what its
+  lookahead did not make.
+
+### O3 — the final walks in mention order, and the group rule  ·  M  ·  behind the switch
+
+- **Compared against:** the twin, as in O2, now for the final rows and the output.  For
+  groups the prediction is written before the step runs: `ev` lowers as in `cycle_order`,
+  `od` as in `cycle_order_swapped`, in either declaration order.
+- **Red on its own:** `return_drift.py` under the switch counts zero stale reads outside
+  groups; one outside a group is a read that missed `row_of`.  The order twin under the
+  switch reads `same` for `hook_order` and `const_arg_below`.
+
+### O4 — diagnostics in source order  ·  S
+
+Printed sorted by (stratum, source, position) (design.md § Diagnostics).
+
+- **Compared against:** every corpus program's diagnostics with the switch off, as a sorted
+  list AND as printed: for a program with no forward mention they are the same bytes.
+- **Red on its own:** a cell with a warning in a callee declared below its caller prints the
+  caller's warning first.
+
+### O5 — the other drivers  ·  S
+
+`parse_source`, `parse_virtual`, `parse_str`, the standard library's `parse_dir_inner`, the
+self-hosted `lil_test_run`, and the cache key (B8, B11).
+
+- **Compared against:** each driver on a program it can take, against the main driver.
+- **Red on its own:** the T3 cells run through each driver that can take a file.
+
+### O6 — the default  ·  H  ·  ⚑ one commit, both front ends
+
+The switch flips; `LOFT_WALK_ORDER=source` stays for bisecting until X.  Every row of
+`index/order_twin.tsv` that changes is listed in the PR: a `value` row that turns `same` is a
+defect closed, and any other change is read.
+
+- **Compared against:** the suite and the corpus on both backends, `lil_check`'s image
+  equality, the perf portal.
+- **Red on its own:** the T3 cells lose `@EXPECT_FAIL`; `index/order_twin.tsv` reads zero
+  `value` rows under both twins; the `Late` count is zero.
+
+---
+
+## Arc X — what the order made idle
+
+One commit each, in both front ends, each IDENTICAL over the corpus, each with the cell that
+fails if it was still needed.
+
+| Step | Goes | Its cell |
+|---|---|---|
+| X1 | `settle_returns`, `LOFT_PASS2_REPEAT` | `pass3_check.py` reads no differing end state before it goes: nothing is left for a repeat to settle outside a group, and inside one a repeat does not converge (design.md finding 3) |
+| X2 | the four number tests and `pass2_bodies`, now arguments nobody passes | R1's assert, deleted with them |
+| X3 | @PLN250's list: the untyped binds of pass 1, the declared-below part of `resolve_deferred_unknowns`, `claim_declared_type_names`, `pending_tuple_args` | @PLN250's P0 cells |
+| X4 | the fields of `Parser` that T1 maps to "retired", one field per commit | `parser_state.py --check`: the count of crossing fields falls by one |
+| X5 | `LOFT_WALK_ORDER` | the bisect docs name no switch that is gone |
+
+Two things the README listed stay: the layout step (H3 names it) and the guard on parameter
+counts between the walks, which is O2's alarm.
+
+---
+
+## Arc F — the facts found after the parser
+
+### F0 — a program whose answer follows the visit order  ·  XS
+
+`use_analysis::return_ownership`, `callee_param_writes` / `callee_written_params`,
+`opt::non_sentinel` and `effect_confined` each walk the program with a cut of their own for
+a cycle, and keep what the cut answered.  Read from the code, the answer for a member of a
+cycle depends on which member was asked first.  Three programs tried here showed no change.
+
+- **Compared against:** each walk run twice in one build, callers first and callees first,
+  with a debug print of every row that differs.
+- **Red on its own:** if no row differs over the corpus, F1–F4 are pure moves and say so; if
+  one does, it is a cell first.
+
+### F1–F4 — one walk per step onto the parser's groups  ·  S each
+
+Each walk takes its order from the groups of O3 and its repetition from `fixpoint::solve`.
+
+- **Compared against:** every row the old walk gives, over the corpus; a difference is a row
+  here with the program that shows which answer is right.
+- **Red on its own:** F0's print, kept as an assert that the two visit orders agree.
+
+---
+
+## Documentation
+
+Beside the README's list, each with the step that changes it:
+
+- `formal/dispatch.md` (`Disp-Key`, `Disp-Specific`), `formal/calls.md` (`F-Recv`), LOFT.md
+  and the user docs on methods of a nullable receiver, `DIAGNOSTICS.md` (the refusal's code),
+  CHANGELOG, the decision register — S1;
+- `formal/types.md` (`N-Index`: the length-local clause goes), `formal/rewrites.md` § The
+  length-local form (the fact is the C writer's own), LOFT.md on indexing, `WARNING_FIXES.md`,
+  CHANGELOG — S2;
+- `formal/ownership.md` (`O-Borrow-Final`: "declared below" becomes "in the reader's group"),
+  `formal/calls.md` (`F-Order`: the body-order case, held) — O6;
+- `TESTING.md` (the order twin and its ratchet), `DEBUG_TRACE.md` (`LOFT_TRACE_ROWS`,
+  `LOFT_WALK_ORDER` while it exists) — T2, R2, O2;
+- `COMPILER_PARSER.md` § Two-pass design, § How a forward reference actually resolves, § The
+  H5 two-pass contract; `COMPILER.md` § Pipeline overview — O6, and again after X.
