@@ -2156,7 +2156,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   // (A tuple member of a place — `v[1].1 += 3`, `w[0].1.1 += 7` — is the member's field in the
   // element: a place as any field is.)
-  member_of_place = match e.p.nodes[target] { STupleGet { e: tpe } => tpe != null && !(e.p.nodes[tpe!] is SName) && !(e.p.nodes[tpe!] is STupleGet), _ => false } || el_ex_tuple::tuple_member_chain_of_place(e, target) || el_ex_bind::linked_tuple_record_member(e, vars, target);
+  member_of_place = match e.p.nodes[target] { STupleGet { e: tpe } => tpe != null && !(e.p.nodes[tpe!] is SName) && !(e.p.nodes[tpe!] is STupleGet), _ => false } || el_cell::tuple_member_of_cell(e, vars, target) || el_ex_tuple::tuple_member_chain_of_place(e, target) || el_ex_bind::linked_tuple_record_member(e, vars, target);
   // `write_to_file` on a FIELD (`b.h += "ab"`): the file the field holds, read where it lies,
   // takes the write as a file local does (loft#2088).
   // `c.f += R { … }` into a keyed field of a local record: each record built in the
