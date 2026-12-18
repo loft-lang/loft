@@ -14,6 +14,8 @@ second stratum (§ With @PLN250 and @PLN249).
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
 - **Ruling R2** (owner, 2026-12-18): `(N-Index)` loses its length-local clause, the one place
   a body reached a type in another body; chosen from four alternatives, each run (step S2).
+- **Ruling R3** (owner, 2026-12-18): what is limited is which definitions a name may have,
+  never the call: no rule asks a caller for an `as` it did not need (design.md § Ruling R3).
 
 ## Goal
 
@@ -136,8 +138,10 @@ syntax, type or operator.
 - **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
 - **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
-  fewer types" pass ruling R1?  Four alternatives run; outside the suite cells that state the
-  ranking rules, no call is decided by a rank; recommended: the exact definition, else the only one, else refused (steps.md S4).
+  fewer types" pass ruling R1?  Ruling R3: the definitions are limited, never the call — no
+  `as` is asked of a caller.  Open: the limits themselves; measured: no two definitions that
+  differ only by `?`, none that differ only by an integer's range, one generic definition
+  per name (steps.md S4).
 - **Q9** — answered, ruling R2: the clause goes (steps.md S2).
 
 ## With @PLN250 and @PLN249

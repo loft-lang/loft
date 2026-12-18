@@ -84,6 +84,14 @@ concrete one and "the one admitting strictly fewer types" above another generic.
 clause is the nearest thing in the rules to C++'s partial ordering.  Step S4 runs the
 alternatives.
 
+### Ruling R3 — the definitions are limited, not the call
+
+The owner, 2026-12-18: a rule that keeps a call readable by asking the caller for an `as` it
+did not need changes the wrong side.  What is made sound is the definition side — which
+definitions one name may have — and a call into a sound set is written as it is today.  So
+an alternative that refuses a CALL two definitions take is out; one that refuses the SET
+where it is declared is what S4 measures.
+
 ## What is already there
 
 | Need | What exists | Where |
@@ -343,8 +351,8 @@ Q1–Q4 are the README's.
   "admits strictly fewer types" pass the rule that a programmer can tell which function a call
   reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
   libraries or the self-hosted compiler is decided by a rank; in the language suite 84 are,
-  all in the 23 cells written to state the ranking rules.  Recommended: among several definitions the exact one, else the
-  only one that takes the call, else refused.
+  all in the 23 cells written to state the ranking rules.  By ruling R3 the answer limits the
+  definitions and leaves the call alone; which limits is open (steps.md S4, alternative E).
 - **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
 - **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
   stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?

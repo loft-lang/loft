@@ -245,7 +245,7 @@ nullability, a type's identity or the choice of a definition panics with the sit
 - **Red on its own:** on a build before S2, `index_trust_first` trips it.  That is its falsified
   receipt, and it is what keeps R1 true after this plan.
 
-### S4 — among several definitions, the exact one  ·  S  ·  the owner's call (Q8)
+### S4 — which definitions one name may have  ·  S  ·  ruling R3, its limits the owner's (Q8)
 
 `(Disp-Specific)` ranks each argument against each parameter — exact, widened, lossy,
 converted — adds a nullability step, compares definitions position by position, and
@@ -281,12 +281,52 @@ the 15 library test files and four entries of the self-hosted compiler
 - **no call is decided by a rank**, so B, C and D each leave every call of the corpus where
   it is.
 
-**Recommended: B.**  It is the only one a programmer applies by reading the signatures: no
-rank to remember, and it covers S1 (two definitions equal but for `?` are both exact, so they
-are one).  It refuses `q(b)`, which A answers the way most readers would guess; the cure is
-written at the call (`q(b as integer)`), and a refusal can be lifted later without moving a
-program, where a rank once shipped cannot be taken back.  Nothing in the measured code pays
-for it.  It also retires the clause nearest to C++'s partial ordering.
+**Ruling R3 (the owner, 2026-12-18): the definitions are limited, not the call.**  B, C and D
+each make a call harder to write: `q(b)` wants `q(b as integer)`.  That is the wrong side.
+What is made sound is what a name may be DEFINED as; a call into a sound set needs no `as`.
+
+**Alternative E — a set of definitions is refused where it is declared, when it holds:**
+
+| Limit | The set it refuses | What that set does today | Probe |
+|---|---|---|---|
+| **null** (R1, step S1) | two definitions that differ only by `?` | routes on a nullability the flow infers | `narrowing_selects` |
+| **range** | two that differ only by the range of an integer: `t(u16)` beside `t(integer)` | `t(b: u8)` is `ambiguous-call`, at every such call | [`range_tie`](probes/range_tie.loft) |
+| **generic** | more than one definition with type parameters | `(G-Select)` orders them by what they admit: `p([1])` reaches `p<T>(vector<T>)` | `overload_ranks` |
+
+With the three, what a call reaches is one sentence: **the definition written for these
+types — a variant is also its enum, a ranged integer is an integer — before one that
+converts an argument; the generic definition when no written one takes the call.**  A call
+is never refused for a tie two ranges make, and no clause compares two generic definitions.
+
+**What E costs**, by [`probes/set_limits.py`](probes/set_limits.py) (a reading of `fn`
+lines) and the census joined to it:
+
+- `default/`, `lib/`, `selfhost/`, `examples/`: no set outside a limit.  The standard
+  library's `abs`, `min`, `pow` are `integer` beside `single` beside `float`: kinds, not
+  ranges.
+- `tests/`: 2 sets (`bump_tree`, S1's; `touch`, a range pair beside a generic).
+- the suite: 49 sets in 26 rule cells and 16 in 9 attic cells, each written to state the
+  clause its limit retires.
+- **no call changes its answer and none gains an `as`.**  Of the suite's 83 calls a rank
+  decides in a named set, 44 sit in a set a limit refuses and go with it.  The other 39 stay
+  as they are, in three shapes the sentence above covers: a variant beside its enum at one
+  position of several (18: `hit(Fireball, Crate)` reaches `hit(Fireball, Entity)`), a written
+  definition beside the one generic (12), and one position where one definition takes the
+  argument as it is and another converts it (9: a `u32` on `wu1(integer)` / `wu1(float)`).
+
+[`probes/variant_fallback.loft`](probes/variant_fallback.loft) holds the three shapes that
+stay; B refuses two of them and C one.
+
+Open inside E, each the owner's:
+
+- a call only a conversion and the generic definition take (`t(3)` on `t(float)` /
+  `t<T>(T)`) is `ambiguous-call` today, by `(D-Rank)`.  The sentence above gives it to
+  `t(float)`; keeping today's refusal keeps one call-side `as`.
+- two definitions that cross (`two(Fire, Ent)` beside `two(Ent, Ice)`) are refused at the
+  call that meets both, `(Fire, Ice)`.  Refusing the set until `two(Fire, Ice)` is written
+  moves that to the declaration too.
+- a user's `operator` members on one left type are a set by the right operand; the range
+  limit applies to them as to a function (`times(V, u8)` beside `times(V, integer)`).
 
 **What the language suite holds** (3,608 cells at the pinned `0b2d29e`;
 [`probes/disp_suite.tsv`](probes/disp_suite.tsv) per rule).  991 calls go through a set; at
@@ -310,12 +350,13 @@ repositories; the consumers.  The built-in operators and the names with one defi
 receiver type are not sets and are not touched: a call there is chosen by its first
 argument's type (`Data::select`).
 
-- **Compared against:** the probe's line for every call of every tree a release reaches:
-  each call several definitions take is `B=same`, or is a row here with the spelling it
-  changes to.  The 23 suite cells are each rewritten as what B says of their calls — the
-  exact ones stay, the ranked ones become refusals with the cure — never deleted.
-- **Red on its own:** `overload_ranks` as three cells: the exact calls answer as today, and
-  `m(1, 2)`, `q(b)` and `p([1])` are each refused naming both definitions and the cure.
+- **Compared against:** the probe's line for every call of every tree a release reaches,
+  before and after: a call into a set that stays reaches the definition it reached, and no
+  call gains a diagnostic.  The suite cells that hold a refused set are each rewritten as the
+  refusal of that set, naming both definitions — never deleted.
+- **Red on its own:** one cell per limit, refused at the declaration with no call in the
+  program; `variant_fallback` and `q(b)` on `q(integer)` / `q(float)` as cells that print
+  what they print today.
 
 ---
 

@@ -1,0 +1,34 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe variant_fallback (`@FR-Disp-Specific`, steps.md S4): the calls of one small
+// program that alternative B refuses.  Prints, on both backends:
+//   v|fire 1|any|fire 7
+//   v|fire-any 1|any-ice 2|any-any
+//   v|integer 5|integer 2|generic
+// `one`: a definition for a variant beside one for its enum.  Each call has an exact
+// definition or only one that takes it, so A, B, C and D agree.
+// `two`: the same over two positions.  `two(Fire, Crate)` is taken by `two(Fire, Ent)` and by
+// `two(Ent, Ent)`, neither written for exactly these types: B refuses it, C takes the one
+// that is exact at the first position.  `two(Crate, Ice)` likewise.
+// `g`: `g(b)` with `b: u8` is taken by `g(integer)` by widening and by `g<T>(T)`; A and D
+// answer `integer 2`, B and C refuse it.
+enum Ent { Fire { n: integer }, Ice { n: integer }, Crate { n: integer } }
+
+fn one(f: Fire) -> text { "fire {f.n}" }
+fn one(e: Ent) -> text { "any" }
+
+fn two(f: Fire, d: Ent) -> text { "fire-any {f.n}" }
+fn two(p: Ent, w: Ice) -> text { "any-ice {w.n}" }
+fn two(a: Ent, b: Ent) -> text { "any-any" }
+
+fn g(x: integer) -> text { "integer {x}" }
+fn g<T>(_x: T) -> text { "generic" }
+
+fn main() {
+  i = Ice { n: 2 };
+  h: Ent = Fire { n: 7 };
+  b: u8 = 2;
+  println("v|{one(Fire { n: 1 })}|{one(i)}|{one(h)}");
+  println("v|{two(Fire { n: 1 }, Crate { n: 2 })}|{two(Crate { n: 1 }, i)}|{two(Crate { n: 1 }, Crate { n: 2 })}");
+  println("v|{g(5)}|{g(b)}|{g("t")}");
+}

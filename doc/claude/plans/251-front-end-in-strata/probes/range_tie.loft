@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe range_tie (`@FR-Disp-Ambiguous`, steps.md S4): two definitions that differ
+// only by the range of an integer.  Refused today, at the call, on both backends:
+//   error[ambiguous-call]: `t(u8)` is ambiguous — it is taken by t(u16) and t(integer) and
+//   nothing ranks them
+// So such a set already costs an `as` at every call with a narrower argument; alternative E
+// refuses the set where it is declared.  Without the `u8` call the program prints `t|u16|integer`.
+fn t(x: u16) -> text { "u16" }
+fn t(x: integer) -> text { "integer" }
+
+fn main() {
+  b: u8 = 2;
+  c: u16 = 3;
+  d: u32 = 4;
+  println("t|{t(c)}|{t(d)}");
+  println("t|{t(b)}");
+}
