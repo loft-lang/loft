@@ -29,6 +29,7 @@ use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
 use el_ex_call;
+use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
 use el_ex_link;
@@ -1157,8 +1158,8 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
         visible += 1;
       }
     }
-    if visible == params && el_ex_call::text_work_buffers(d) > most {
-      most = el_ex_call::text_work_buffers(d);
+    if visible == params && el_ex_instance::text_work_buffers(d) > most {
+      most = el_ex_instance::text_work_buffers(d);
     }
   }
   most

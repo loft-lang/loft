@@ -1281,7 +1281,7 @@ pub fn builds_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> 
 }
 
 // port: capture_adoption.rs fn lambdas_are_mutually_exclusive — `builds_are_mutually_exclusive`
-// for two LAMBDAS, by definition number: what `(L-CapOne)` asks of two records, asked on pass 1
+// for two LAMBDAS, by definition number: what `@FR-L-CapOne` asks of two records, asked on pass 1
 // by the @C74 refusal of two closures over one written scalar (P17-G4).
 pub fn lambdas_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> boolean {
   builds_exclusive(body, a, b, true)

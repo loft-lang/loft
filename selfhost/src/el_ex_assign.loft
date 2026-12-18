@@ -31,6 +31,7 @@ use el_ex_member;
 use el_ex_store;
 use el_ex_builtin;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_format;
 use el_ex_null;
 use el_ex_if;
@@ -1236,7 +1237,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     },
     SIntrinsic { at, kind, args } => el_ex_builtin::intrinsic(e, vars, at, kind, args),
     SMember { at, e: re, name, args, call } => tuple_field_copy(e, vars, n, el_ex_member::member(e, vars, at, re, name, args, call)),
-    SBin { at, op, l, r } => el_ex_call::binary(e, vars, at, op, l, r),
+    SBin { at, op, l, r } => el_ex_binary::binary(e, vars, at, op, l, r),
     SUnary { op, e: ue } => el_ex_vector::unary(e, vars, op, ue),
     SIf { cond, then, other } => el_ex_if::if_expr(e, vars, cond, then, other, if n == vars.expect_node { el_types::without_deps(vars.expect) } else { ir::TyVoid }),
     SStructLit { at: sla, name, member, via: slv, fields, base } => if slv != "" && el_ex_name::via_enum(e, name, slv, member) < 0 {
@@ -1483,7 +1484,7 @@ fn binds_foreign_value(e: el::El, vars: el_vars::Vars, n: ir::Node, target: inte
 // pattern capture are never the target of `=` (@C194; `@FR-F-ParamNoAssign`,
 // `@FR-I-LoopNoAssign`, `@FR-P-CapNoAssign`, @PLN236 VP-R1); each message names the cures: a name of its own, for a parameter `&`, for a
 // loop variable over a collection the write that replaces the element.
-// port: parser/binder_assign.rs fills_a_default — this assignment to the parameter fills a
+// Whether this assignment to the parameter fills a
 // default: its value is `name ?? …` (the lexer's `peek_coalesce_of`: the value's first two
 // tokens are the name and `??`), or a test proved the parameter null where it stands.
 fn fills_a_default(e: el::El, vars: el_vars::Vars, rhs: integer?, name: text, v: integer, named: integer) -> boolean {
@@ -2414,7 +2415,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         if op != "=" && el_convert::plain_scalar(el_types::base(mt)) {
           cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: tvar, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
           if !el_types::is_unknown(cx.tp) {
-            cx = el_ex_call::width32_op(e, op[..-1], mt, tx.tp, cx);
+            cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
             guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);
             return ex(ir::NdTuplePut { var: tvar, idx: tix, inner: guarded }, ir::TyVoid);
           }

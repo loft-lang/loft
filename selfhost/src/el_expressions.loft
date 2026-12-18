@@ -38,7 +38,7 @@ use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_into;
 use el_ex_name;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_closure;
 use el_ex_literal;
 use el_ex_object;
@@ -2398,7 +2398,7 @@ fn view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result
     NdBlock { block: lvb } => lvb[0].name != "Object" && lvb[0].name != "EnumUnitLit",
     _ => false
   };
-  if el_ex_call::has_return(value) && !leaving_br {
+  if el_ex_instance::has_return(value) && !leaving_br {
     return null;
   }
   enum_result = el_types::struct_enum_def(result) >= 0;
@@ -2957,7 +2957,7 @@ pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
 // in the body keeps every one, a coarser test than Rust's).
 fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
   for op in ops[..-1] {
-    if el_ex_call::has_return(op) {
+    if el_ex_instance::has_return(op) {
       return;
     }
   }
@@ -4281,7 +4281,7 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   // A branch that can leave the function from inside an arm is copied arm by arm, its
   // sources bound first (`leaving_branch`, `bind_leaving_source`) — on the second pass, by
   // `materialize_join_tail`; the first still takes `Bind`, the buffer named in the result.
-  if !e.first_pass && el_ex_call::has_return(el_ir::last(bl.operators)) && el_types::struct_enum_def(ret) < 0 {
+  if !e.first_pass && el_ex_instance::has_return(el_ir::last(bl.operators)) && el_types::struct_enum_def(ret) < 0 {
     return null;
   }
   // Pass 2, the buffer already among the result's deps (`bound_already`): every named local

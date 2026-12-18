@@ -362,9 +362,9 @@ pub struct Vars {
   // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
   // local made — the names `same_place_names` joins.
   pub link_edges: vector<LinkEdge> = [],
-  // `Parser::build_snapshot_len` at a keyed destination (`keyed_stage_end`, `@FR-E-Asgn`): how
-  // many leading ops of the last `keyed_items` list are the staged reads of the destination,
-  // which the `=` clear goes after.
+  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
+  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
+  // list are the staged reads of the destination, which the `=` clear goes after.
   pub keyed_stage_len: integer = 0,
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
@@ -1944,7 +1944,7 @@ fn place_key(t: ir::TypeT) -> text {
 // names, so a write by any of them ends a proof made under another — the locals joined to it
 // by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
 // binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
-// place, since a caller may hand one variable to both (`(F-ParamHeap)`).
+// place, since a caller may hand one variable to both (`@FR-F-ParamHeap`).
 pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   if nr < 0 || nr >= len(v.vars) {

@@ -2,7 +2,9 @@ uncarried	0
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_head_cells.loft
 port	selfhost/src/el_loop_walk.loft
 port	selfhost/src/scope_buffers.loft
@@ -114,7 +116,6 @@ registered	loft#1538	The port has no refused templates: a template refused at it
 registered	@FR-Col-Len	An index's `len` is the B+tree's own count in the port's `by_receiver_type`.	selfhost/src/el_ex_member.loft
 registered	loft#1028	The port refuses a `null` into a type variable's slot: `convert_store` answers null for it, which its caller refuses by name.
 registered	loft#1537	An `insert` over a type variable's element is stamped (`tvinsert`) and lowered by each instance in the port's `insert_call`.	selfhost/src/el_ex_store.loft
-registered	@C185	The port refuses a template body holding a `tvparamset` block (`instance_carried`; `fill_instance` refuses "a generic body holding a `tvparamset` block").
 registered	@FR-F-Render	A bound `to_text` with no one-argument operator renders through the port's format module.	selfhost/src/el_ex_format.loft
 registered	@FR-F-Package	A `#package` file's internals shown to its directory are the port's `note_package_file` and `shares_internals`.	selfhost/src/el.loft
 registered	@FR-R-ByteCopy	The operators that write into their first argument are listed in the port's closure module (`writes_first_arg`).	selfhost/src/el_ex_closure.loft
@@ -140,3 +141,4 @@ registered	@FR-O-Opaque	the switch reader `vector_value_body_off` is ported besi
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	@FR-M-Sep	the port owes it: the comma after a block-bodied match arm is optional
 registered	@FR-N-Guard	the port keeps where a proof ends in its proof walk	selfhost/src/el_ex_proof.loft
+registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft

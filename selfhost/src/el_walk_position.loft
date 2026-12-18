@@ -2731,7 +2731,7 @@ fn walk_decline_reason(
     return "holder";
   }
   // `@FR-R-WalkPlain` — an append to the walked vector itself keeps the walk from the plain form:
-  // the plain step reads the length once, and `(I-Position)` gives an element appended ahead in
+  // the plain step reads the length once, and `@FR-I-Position` gives an element appended ahead in
   // its turn.  The body cannot name the vector to append (the mutation guard refuses it), but a
   // link bound before the loop, or a link to its holder, can (P13-D1).
   if env_variable("LOFT_NO_WALK_GROW_DECLINE") == null && len([for gp in direct_grows + call_grows if mp_affects_walk(e.b, gp, src_places) { 1 }]) > 0 {

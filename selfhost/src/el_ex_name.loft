@@ -1281,8 +1281,9 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   }
   // A whole heap local bound into a heap destination is a copy, made independent of its
   // source.  Only the bare name gets `copy_into`: a `.f`, `[i]`, `#attr` or `as` after it is
-  // another node, a projection that stays a view of its place (`@FR-H-View`), and a method
-  // call's receiver keeps the deps its `[self]` return borrows (loft#1407).
+  // another node, a projection that stays a view of its place (`@FR-H-View`; an index read,
+  // `@FR-B-View-Depth`), and a method call's receiver keeps the deps its `[self]` return borrows
+  // (loft#1407).
   if copy_into >= 0 {
     dd = heap_def(el_vars::tp(vars, copy_into));
     vd = heap_def(el_vars::tp(vars, v));

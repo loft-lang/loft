@@ -28,7 +28,7 @@ use own;
 use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
 use el_ex_link;
@@ -277,7 +277,7 @@ pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> bo
       kr_stub = key_rest(el::def(e, def_nr).name);
       is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
       is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
-      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::enum_order_stub(e, def_nr, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
+      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::enum_order_stub(e, def_nr, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_instance::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },
@@ -678,7 +678,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         r0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
         return if r0 != "" { r0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
       }
-      if cd.def_type == el::DT_GENERIC && !el_ex_call::has_body(e, def_nr) {
+      if cd.def_type == el::DT_GENERIC && !el_ex_instance::has_body(e, def_nr) {
         return "a call of a generic whose second-pass body is not read yet";
       }
       // A vector write's triplet, a collection format and a liveness test over the variable are
@@ -690,7 +690,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       triplet = w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpPreAllocVector" || w == "OpAppendVector";
       // (`lowers`: a format hole over the variable is lowered with the bound type's.)
       hole = lowers && (w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef" || w == "OpRefIsNull");
-      if !(writes && triplet) && !hole && (w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpAppendVector" || w == "OpPreAllocVector" || w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef" || w == "OpRefIsNull") && el_ex_call::reads_over(n, tv, h) {
+      if !(writes && triplet) && !hole && (w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpAppendVector" || w == "OpPreAllocVector" || w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef" || w == "OpRefIsNull") && el_ex_instance::reads_over(n, tv, h) {
         return "a `{w}` over the variable";
       }
       // (`@FR-G-Assoc`: an associated-type holder sits in a later parameter — `__retbuf`, `extra`.)
@@ -988,7 +988,7 @@ pub fn instantiate_template_lambda(e: el::El, owner_d: integer, d: integer, hs: 
     el::set_returned(e, inst, ret_sub);
   }
   for h in hs {
-    _ = el_ex_call::fill_instance(e, inst, d, h, bounds[h#index] ?? ir::TyVoid, closing: h#index + 1 == len(hs), all_hs: hs, all_bounds: bounds);
+    _ = el_ex_instance::fill_instance(e, inst, d, h, bounds[h#index] ?? ir::TyVoid, closing: h#index + 1 == len(hs), all_hs: hs, all_bounds: bounds);
   }
   inst
 }
@@ -1306,7 +1306,7 @@ pub fn owned_return_views(e: el::El, d: integer, g: integer, code: ir::Node) -> 
     }
   }
   selfs = if g >= 0 && g != d { [d, g] } else { [d] };
-  !el_ex_call::leaves_view(e, code, params, selfs, false)
+  !el_ex_instance::leaves_view(e, code, params, selfs, false)
 }
 
 fn replace_view_leaf_op(e: el::El, leaf: ir::Node, copy: integer, owned: ir::TypeT, rec_tp: integer) -> ir::Node? {

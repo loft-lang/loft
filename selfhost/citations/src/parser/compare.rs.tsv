@@ -1,12 +1,13 @@
 uncarried	0
 port	selfhost/src/el_compare.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_op_def.loft
 registered	@C132	Only a standard-library `Op…` backs an operator, and the cure a refusal names is `operator_cure`'s, both in the port's operator call.	selfhost/src/el_ex_base.loft
 registered	@FR-C-Int	Two vectors of different number widths meet in the port's `sound_vector_eq`, beside the content comparison.	selfhost/src/el_ex_operator.loft
 registered	@FR-Cap-Read	The port's sandbox admission walks the syntax tree and reads both operands of a `==` / `!=` there, not at the operator.	selfhost/src/sandbox.loft
-registered	@FR-F-Order	The first-pass deferral of an operand with no type yet is the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Back	A form on the program's own type is judged on the second pass in the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Left	The program's own left operand is the port's `programs_own_type`.	selfhost/src/el_ex_base.loft
 registered	@PLN25	`!` on an inline `__nullable<S>` reads its discriminant in the port's `enum_null_test`, which `!` reaches through `unary`.	selfhost/src/el_ex_null.loft

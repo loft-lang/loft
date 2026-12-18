@@ -53,7 +53,7 @@ use el_keys;
 use el_head_cells;
 use el_convert;
 use el_diag;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
 use el_length;
@@ -1218,7 +1218,7 @@ fn leading_null_guards(e: el::El, body: ir::Node) -> vector<integer> {
 fn null_guard_param(e: el::El, st: ir::Node) -> integer {
   match el_ir::unspan(st) {
     NdIf { cond, t, f: _ } => {
-      if !el_ex_call::has_return(t) {
+      if !el_ex_instance::has_return(t) {
         return -1;
       }
       match el_ir::unspan(cond) {

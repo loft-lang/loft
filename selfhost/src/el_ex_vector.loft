@@ -28,6 +28,7 @@ use el_expressions;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_format;
 use el_ex_null;
 use el_ex_operator;
@@ -1390,7 +1391,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
 // of the first mint, in source order (`stage_all`: the second element's read sees what the
 // destination held before the first was filed).  The destination's staged reads lead the list
 // (`keyed_stage_end`), and `vars.keyed_stage_len` counts them: an `=` puts its clear after them,
-// as `(E-Asgn)` reduces the right-hand side before the write (LOFT_NO_KEYED_STAGE_CLEAR).
+// as `@FR-E-Asgn` reduces the right-hand side before the write (LOFT_NO_KEYED_STAGE_CLEAR).
 fn stage_keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, w: ir::Node, elm: integer, kt: integer, kpos: integer) -> vector<ir::Node> {
   vars.keyed_stage_len = 0;
   if e.first_pass || len(pend_at) == 0 {
@@ -2081,7 +2082,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
         ab_base = el_types::base(a.tp);
         ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
         if !e.first_pass && ab_rec {
-          a = ex(el_ex_call::nullable_getter(e, a.code), a.tp);
+          a = ex(el_ex_binary::nullable_getter(e, a.code), a.tp);
         } else if !e.first_pass && !(ab_base is TyVector || keyed_kind(ab_base)) {
           a = ex(el_ex_base::nullable_arith(e, a.code, true), a.tp);
         }
@@ -2576,8 +2577,8 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     b = if n#index == 0 && first_b != null { first_b! } else { el_ex_assign::expression(e, vars, n) };
     vars.wide_lit_ok = keep_plus_wlo;
     x = el_ex_operator::builtin_op(e, vars, "+", acc, b);
-    x = el_ex_call::width32_op(e, "+", acc.tp, b.tp, x);
-    x.tp = el_ex_call::propagated(acc, b, x.tp);
+    x = el_ex_binary::width32_op(e, "+", acc.tp, b.tp, x);
+    x.tp = el_ex_binary::propagated(acc, b, x.tp);
     acc = el_ex_operator::arithmetic_span(e, ats[n#index] ?? at, "+", x);
   }
   acc
