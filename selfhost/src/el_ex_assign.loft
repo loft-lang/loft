@@ -1953,7 +1953,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   el_ex_name::capture_target_placeholder(e, vars, target);
   // (A shared record capture written whole by a literal: built into the record it points at.)
   if rhs != null {
-    rcl = el_ex_closure::record_capture_literal(e, vars, op, target, rhs!);
+    rcl = el_ex_closure::record_capture_literal(e, vars, op, target, rhs!) ?? el_ex_closure::heap_capture_write(e, vars, op, target, rhs!);
     if rcl != null {
       return rcl!;
     }

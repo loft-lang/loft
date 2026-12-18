@@ -428,13 +428,14 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         // a text (boxed in a cell), and every change in place are allowed.
         if !e.first_pass && cv >= 0 && vars.vars[cv].argument && rebinds_a_name(e, body!, c) {
           pbt = el_types::base(el_vars::tp(vars, cv));
-          if pbt is TyVector || keyed_kind(pbt) || pbt is TyReference {
+          // (A struct-enum is shared as a struct is, so it is asked too — P17-D3.)
+          if pbt is TyVector || keyed_kind(pbt) || pbt is TyReference || el_convert::struct_enum(pbt) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null {
             el::diag_error(e, -1, "Cannot replace the whole value of the captured parameter '{c}' from a closure — the closure shares the caller's storage, so the replacement would reach the caller, where a rebind of a parameter is local to this function. Change it in place if the caller should see it (`{c}.clear()`, `{c} += [...]`, `{c}[i] = ...`), or build a local and use that.");
           }
         }
         // (A record the lambda writes whole is shared as a read one is: the write builds into the
         // record the capture points at — `plain_capture_write`.)
-        if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && record_type(e, ct) && !(ct is TyOptional) {
+        if writes_a_name(e, body!, [el::Capture { name: c, tp: ct }]) && (record_type(e, ct) || el_convert::struct_enum(el_types::base(ct)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null) && !(ct is TyOptional) {
           caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
           continue;
         }
@@ -1009,7 +1010,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
         ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}__clos") }])])];
         continue;
       }
-      if record_type(e, c.tp) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
+      if record_type(e, c.tp) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) || el_convert::struct_enum(el_types::base(c.tp)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null {
         ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
         continue;
       }
@@ -1161,6 +1162,76 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
   place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
   el_walk_replace::record_write(e, vars, place, op, ft);
   el_ex_place::literal_into_place(e, vars, place, srd, rhs, in_place: true)
+}
+
+// `@FR-L-CapHeap` — a shared heap capture written whole inside its closure, `x = mk(3)` or
+// `x = B`: the capture is the variable (P17-D3), so the value is copied into the record the
+// capture shares (`OpCopyRecord(v, OpGetDbRef(__closure, pos), kt)`), built apart first where
+// it reads that record — as a field's whole write is.  A call's own store is freed with the
+// copy.  A struct literal is built in place by `record_capture_literal`.  Second pass only;
+// null otherwise.
+pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
+  name = match e.p.nodes[target] { SName { name: tn, member: tm } => if tm == "" { tn } else { "" }, _ => "" };
+  if e.first_pass || op != "=" || name == "" || e.closure_var < 0 || e.closure_rec < 0 || el_vars::var(vars, name) >= 0 {
+    return null;
+  }
+  cap_tp: ir::TypeT = ir::TyVoid;
+  found = false;
+  for c in e.captures {
+    if c.name == name && !el_types::is_unknown(c.tp) {
+      cap_tp = c.tp;
+      found = true;
+    }
+  }
+  if !found || cap_tp is TyOptional {
+    return null;
+  }
+  shared_enum = el_convert::struct_enum(el_types::base(cap_tp)) && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null;
+  if !shared_enum && !record_type(e, cap_tp) {
+    return null;
+  }
+  cslot = capture_slot(e, e.context, e.closure_rec, name);
+  a = attr_nr(el::def(e, e.closure_rec), cslot);
+  if a < 0 {
+    return null;
+  }
+  ft = el::def(e, e.closure_rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
+  shared = match el_types::base(ft) { TyReference { n: fn0, dep: fd0 } => len(fd0) > 0 && el_cell::cell_of(e, ft) < 0, _ => false };
+  if !shared {
+    return null;
+  }
+  rd = if shared_enum { el_types::struct_enum_def(el_types::base(cap_tp)) } else { struct_ref(e, el_types::base(cap_tp)) };
+  if rd < 0 {
+    return null;
+  }
+  x = el_ex_assign::expression(e, vars, rhs);
+  if el_types::is_unknown(x.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  src_ok = if shared_enum {
+    el_types::struct_enum_def(el_types::base(x.tp)) == rd || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == rd, _ => false }
+  } else {
+    struct_ref(e, el_types::base(x.tp)) >= 0 && el_ex_bind::copies_as(e, rd, struct_ref(e, el_types::base(x.tp)))
+  };
+  if !src_ok || x.tp is TyOptional {
+    return null;
+  }
+  kt = el::def(e, rd).known_type;
+  bit = 0;
+  match el_ir::unspan(x.code) {
+    NdCall { def_nr } => {
+      d = el::def(e, def_nr);
+      if starts_with(d.name, "n_") && !el_ir::is_null(d.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
+        bit = 32768;
+      }
+    },
+    _ => {}
+  }
+  el_vars::in_use(vars, e.closure_var, true);
+  place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
+  el_walk_replace::record_write(e, vars, place, op, cap_tp);
+  src_code = el_ex_place::staged_place_source(e, vars, place, x.code, rd, kt);
+  ex(el::cl(e, "OpCopyRecord", [src_code, place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
 pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
@@ -1580,6 +1651,9 @@ pub fn closure_attr_type(e: el::El, t0: ir::TypeT) -> ir::TypeT {
     TyIndex { n: ki } => ir::TyReference { n: ki, dep: [el_types::MARKER] },
     TyRadix { n: kr } => ir::TyReference { n: kr, dep: [el_types::MARKER] },
     TyTrie { n: kt2 } => ir::TyReference { n: kt2, dep: [el_types::MARKER] },
+    // A STRUCT-ENUM is a record in a store like a struct, so it is shared like one (P17-D3);
+    // `LOFT_NO_ENUM_CAPTURE_SHARE` copies it in again.
+    TyEnum { n: en, is_ref } => if is_ref && env_variable("LOFT_NO_ENUM_CAPTURE_SHARE") == null { ir::TyReference { n: en, dep: [el_types::MARKER] } } else { t },
     _ => t
   }
 }
