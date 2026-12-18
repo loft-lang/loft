@@ -8,8 +8,8 @@ Open — designed and measured, not built.  [design.md](design.md) is the design
 second stratum (§ With @PLN250 and @PLN249).
 
 - **Effort:** VH — both front ends change the order they walk a program in.
-- **Design:** ~ — settled but for Q5 and Q7, which are the owner's, and Q6, which step
-  O0 decides with numbers.
+- **Design:** ~ — settled but for Q5, Q6 and Q7, which are the owner's; Q6 is measured
+  (step O0) and has a recommendation.
 - **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
 - **Ruling R2** (owner, 2026-12-18): `(N-Index)` loses its length-local clause, the one place
@@ -144,7 +144,9 @@ syntax, type or operator.
 - **Q4** — the standard library's files stay units of their own, read before the program;
   `stdlib_ops::verify` pins the operators.
 - **Q5** — *the owner's*: the Rust front end's own syntax tree, as a plan of its own?
-- **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
+- **Q6** — *the owner's, measured*: mention order, or a callee's walk started at the read that
+  needs it.  Five alternatives run (steps.md O0); recommended: mention order by name, the
+  header among a function's mentions.
 - **Q7** — *the owner's*: is one walk per body a goal after this plan?
 - **Q8** — answered, rulings R3, R5 and R6: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
   fewer types" pass ruling R1?  Rulings R3 and R5: the definitions are limited, never the

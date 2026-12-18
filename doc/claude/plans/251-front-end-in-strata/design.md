@@ -149,6 +149,7 @@ Each row is a probe pair or a reading of the code, and what it does to the READM
 | 11 | **Real code calls downward; the test corpus does not.**  By name, inside one file: 37 of 740 files under `tests/scripts`, `tests/docs` and `examples` have a body that mentions a function declared below it (1% of bodies); 121 of 169 under `lib/` (18% of bodies) and 176 of 206 under `selfhost/src` (21%).  Groups by name reach 114 functions (`lib/loft_syntax/src/syntax.loft`). | [`probes/mention_census.py`](probes/mention_census.py) | The order a program is read in is tested where it matters least.  Step T2 measures every corpus program against its reordered twin. |
 | 12 | **One in forty test programs does not survive its functions being reversed.**  Of 400 programs under `tests/scripts`, 10 print something else, stop with an error or panic the compiler (`Unknown definition`); 6 of 394 when only adjacent functions swap.  In the language suite it is one in seventeen: 108 of 1,819 runnable cells, among them 15 compiler panics, 9 wrong releases of a store and 15 cells whose own assertion fails.  Read by output on `--interpret`; the rows are sorted by their first line and not read further. | [`probes/order_twin.py`](probes/order_twin.py), [`order_twin.scripts.tsv`](probes/order_twin.scripts.tsv), [`order_twin.suite.tsv`](probes/order_twin.suite.tsv) | The order twin is an instrument that goes red today (step T2). |
 | 13 | **The shape of the tree is read from a declaration.**  `mk(3)()` is a call on a call's result only when the parser holds `mk`'s return type: with `mk` declared below, the second `(` is `Expect token ;` and the program is refused on both backends; with `mk` above it prints `c|4|5`.  18 suite cells stop this way with their functions reversed (`f(x)()`, `g(3)#next`, a lambda's `return`). | `call_of_call_below`, `call_of_call_first` | A refusal by order, so no rule of the language: arc H gives every body all declarations, and the twin's `parse` family going to zero is its check. |
+| 14 | **A declaration reads functions too.**  A parameter default and a field default are expressions inside a declaration.  `t: integer = twice(k)` is refused (`Unknown variable 'k'`) with `twice` declared below, a vector field default (`= mk()`) is refused with the struct above `mk`, and a `par` worker declared below its loop is refused for a write it does not make.  The call a parameter default makes is resolved in each CALLER, so the calls resolved for the function that declares it do not hold it. | `param_default_below`, `field_default_below`, `par_worker_below` | A function's mentions are read from its header as from its body, and a default is walked with the bodies, not parsed with the declaration.  And the calls a walk RESOLVES are not the reads a walk MAKES — which is what an exact order would have to follow (Q6). |
 
 The premises the README probed hold, with one correction each:
 
@@ -212,7 +213,8 @@ error.  Today pass 1 types it with what it knows and pass 2 replaces both type a
 ### Mention order
 
 The **mention graph** has an edge from body A to body B when A's text holds a token that is a
-name B is declared under: a function or method name, or an operator symbol B defines.  It is
+name B is declared under: a function or method name, or an operator symbol B defines.  A's
+text is its body and its header: a parameter default is an expression (finding 14).  It is
 read from stratum 0, needs no type, and does not depend on declaration order.  Every call a
 walk can resolve is an edge of it; it also has edges that are no call (a local named like a
 function, an overload not chosen).
@@ -362,10 +364,13 @@ Q1–Q4 are the README's.
   design needs only the item index.  Is the tree still wanted, as a plan of its own?  For: one
   parse of each body, and both front ends walk the same input.  Against, inside this plan:
   every parse function changes what it reads from, and no step here can go red for lack of it.
-- **Q6** — decided by step O0's numbers: mention order, or the callee's walk started at the
-  call that needs it.  The second is exact and has no groups by name; it needs a suspended
-  walk in both front ends.  The design takes mention order unless O0 counts groups without
-  recursion that change a program's answer.
+- **Q6** — *the owner's, measured* (steps.md O0): mention order, or the callee's walk started
+  at the read that needs it.  The second has no groups by name; it needs a walk suspended in
+  an expression, a header or a `par` check, in both front ends, and its order does not exist
+  before the walk.  O0 found no group without recursion that changes a program's answer:
+  callee first by name gives every program the twins broke its own answer back and changes
+  none.  Recommended: mention order by name, unnarrowed, the header among a function's
+  mentions (finding 14).
 - **Q8** — answered (rulings R3, R5, R6), from ruling R1: do `(Disp-Specific)`'s four ranks
   and `(G-Select)`'s "admits strictly fewer types" pass the rule that a programmer can tell
   which function a call reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the

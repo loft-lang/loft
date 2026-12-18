@@ -17,6 +17,12 @@ order is not part of the program.
 | 3 | `call_of_call_below`, `call_of_call_first`: `mk(3)()` | `c\|4\|5` | refused, `Expect token ;` | H2 |
 | 4 | `const_arg_below`, `const_arg_first`: a constant handed to a function that only reads it | handed over in place | copied per call: a store, an append, a free.  The answer is the same | O6 |
 | 5 | `cycle_order`, `cycle_order_swapped`: two functions that call each other | — | the member declared first takes the hidden result buffer; swapped, the roles swap.  The answer is the same | O3 |
+| 12 | `param_default_below`, `param_default_first`: a parameter default that calls a function, `t: integer = twice(k)` | `p\|3:6\|3:40` | refused, `Unknown variable 'k'` | H2 |
+| 13 | `field_default_below`, `field_default_first`: a vector field default that calls a function, `ids: vector<integer> = mk()`, the struct above the function | `f\|1\|3\|9` | refused, `Tuple types require at least 2 elements`.  A scalar default (`y: integer = base() + 1`) runs in this order | H2 |
+| 14 | `par_worker_below`, `par_worker_first`: a `par` worker that writes its own copy of its input | `w\|204\|1\|3` | refused, "par() worker whole writes captured `e`": a write the worker does not make | O6 |
+
+Rows 12 to 14 were met by the walk-order twins of step O0 (the numbers go on from the
+second table).
 
 The order twin ([`probes/order_twin.py`](probes/order_twin.py)) reverses the functions of
 every program and compares what it prints, on `--interpret` only:

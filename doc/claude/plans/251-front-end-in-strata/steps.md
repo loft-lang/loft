@@ -45,7 +45,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 T, S and H do not wait for each other.  R waits for nothing and is pure moves.  O waits for
 T2, S2, H2 and R.  (S2 waits for nothing: alternative D is right in both orders as it stands.)  X waits for O6.  F waits for O3.
 
-A cloud session can do T1, T2, T3's cells, S0, O0's first half and F0: they measure and write.
+A cloud session can do T1, T2, T3's cells, S0, O0 (done) and F0: they measure and write.
 Every other step builds the compiler and is a local checkout's.
 
 ---
@@ -541,6 +541,10 @@ Each item function of both front ends is cut in two at the point its declaration
 (`parse_function`: after `add_fn`, before `parse_code`).  One step per item kind: function,
 struct, enum, constant, interface, alias, `use`.
 
+A parameter default and a field default are expressions: they belong to the body half, so
+that they are walked with every declaration known (design.md finding 14).  The declaration
+half records where the default starts and steps over it.
+
 - **Compared against:** `introspect_diff.sh` IDENTICAL over the corpus; `lil_check` agrees.
 - **Red on its own:** the two halves are called in today's order by today's caller, so a cut
   at the wrong point changes what is emitted and the diff shows it.
@@ -555,7 +559,8 @@ and the names it mentions.  The self-hosted side reads both from its tree.
   it is today after pass 1, less the columns a body fills (@PLN249 B5); the mention sets of
   the two front ends are equal per body, by name.
 - **Red on its own:** @PLN250's P0 cells turn green; a body whose recorded start is wrong
-  fails O1's token comparison.
+  fails O1's token comparison.  `param_default_below` and `field_default_below`, refused
+  before the step, print what their `_first` controls print.
 
 ### H3 — layout after every lookahead  ·  S
 
@@ -617,17 +622,115 @@ gets the edge, from declarations alone (a local of a type with a hook mentions t
 
 ## Arc O — the order
 
-### O0 — the group census  ·  S
+### O0 — the walk order, measured  ·  S  ·  Q6 is the owner's
 
-Two counts per corpus program, by name: the groups of the mention graph, and the groups of
-the calls the final walks resolve.  The first half (mention groups, from H2's index or from
-`probes/mention_census.py`) needs no build.
+[`probes/walk_order.py`](probes/walk_order.py) reads three graphs over the functions of one
+program.  It needs no compiler change but one line of dump
+([`probes/dump_numbers.patch`](probes/dump_numbers.patch), applied, measured and reversed).
+
+| | The graph | An edge from body A to body B |
+|---|---|---|
+| **B** | mention, by name | A's header, its body or a format hole holds B's name; or A calls B without naming it (an operator, a hook) |
+| **D** | B, narrowed | as B, but not for a name that is a parameter or an assigned local of A |
+| **D2** | B, narrowed less | as D, but only where A never writes a `(` after the name; and not for a name that stands only as a field |
+| **C** | resolved | the compiler resolved a call, a function value or a `par` worker in A to B (`--dump`, the inliners off) |
+
+**The twin — does the order change an answer?**  A twin is the program with every other item
+first and then its functions in one order.  Today's compiler walks bodies in source order, so
+the twin's order is the walk order.  Run on `--interpret`; the verdict is the exit code and
+the output.
+
+| | The suite: 1,805 cells | `tests/`: 596 programs |
+|---|---|---|
+| callee first over B, D or C, against source order | no cell changes; 110 are reordered | none; 29 are reordered |
+| the functions reversed | 80 change: 77 refused, 3 others | 10 change |
+| reversed, then callee first over B | all 80 answer as in source order | all 10 |
+| … over D | all 80 | all 10 |
+| … over C | 79: `F-Default/1758` stays refused, `Unknown variable 'k'` | all 10 |
+
+Rows left out, each read by hand.  A twin whose baseline already differs from the program
+(19 in the suite, 12 in `tests/`): it reaches a library beside the file, prints its own
+line numbers, or is `698`, defect 13 of [defects.md](defects.md) — hoisting put its struct
+above the function its default calls.  A `#cwd` line that has to stay above the first
+function (1 and 8).  One program that prints its functions in declaration order, by
+design.
+
+The cell C leaves refused is finding 14: `fn call_d(k, t = mk(k))` reads `mk` in its HEADER,
+and the call is resolved in each caller.  The calls a walk resolves are not the reads a walk
+makes, so an exact order cannot be computed from them: it exists only while walking.
+
+**The census — which calls are answered from a lookahead row?**  Counted per resolved call of
+one body to another.  Today (A) that is every call whose callee is declared below; under an
+order it is every call between two members of one group.
+
+| | The suite: 3,100 programs, 30,299 functions | `tests/`: 1,134 programs, 8,302 functions | `lib/loft_syntax/src/syntax.loft`: 201 functions |
+|---|---|---|---|
+| **A**, today | 587, in 196 programs | 178, in 48 | 237 |
+| **B** | 65, in 21 | 14, in 5 | 219 |
+| **D** | 58 | 14 | 219 |
+| **D2** | 57 | 14 | 208 |
+| **C** | 56, in 19 | 14, in 5 | 192 |
+| real calls the narrowing takes the edge of: D / D2 | 1 / 0 | 2 / 0 | 1 / 1 |
+| of B's and C's: calls whose callee is ABOVE the caller | 38 / 29 | 7 / 7 | 66 / 57 |
+
+- **B against C** is 8 calls in one suite cell, none in `tests/`: an attic cell whose test
+  functions are named `i`, `k`, `p`, `q` and `s`, beside `bump(i: Inner)` — a parameter and
+  a field named like a function.  (The ninth of the table is a call spelled `n_h2@cp1`,
+  which the tool did not read when the suite ran; the pair does call each other.)  In the
+  syntax library it is 27 of 237.
+- **D loses real calls**: `area = c.area()`, a local named like the method it calls, in the
+  user documentation's own enum page.  D2 loses none there and one in the syntax library,
+  where a grammar pattern `(s: assoc)?` calls the rule `assoc` without a `(` beside a local
+  of that name.  A lost edge is a `Late` read (design.md § One reader): sound, counted, and
+  a call answered worse than B answers it.
+- **Real code is one group.**  106 of the syntax library's 201 functions call each other in
+  a circle, as a recursive-descent parser does.  No order takes that group apart: on
+  balance B answers 18 calls more from a final row than today does, C 45.  What decides such a file is the
+  group rule (step O3) and how good a lookahead row is (arc R), not Q6.
+- **The last row is the group rule's cost, and it is new here.**  Today a member of a group
+  reads a member declared ABOVE it by that member's final row.  The design's group rule has
+  every member read every other by its lookahead row, so that the answer does not follow
+  the declaration order.  Those calls — 29 in the suite, 7 in `tests/`, 57 in the syntax
+  library under C — are answered from a final row today and from a lookahead row after
+  step O3.  Whether a group keeps today's rule instead (a member above is read by its final
+  row: no call answered worse than today, and the order inside a group still shows) is a
+  question step O3 has to put, with these numbers.
+
+**Q6 — the alternatives, each run:**
+
+| | The order bodies are walked in | What the measurements give | What it costs |
+|---|---|---|---|
+| **A** | today: source order, twice | 80 suite cells and 10 test programs answer differently with their functions reversed; 587 + 178 calls read a lookahead row | nothing new; the plan's defects stay |
+| **B** | callee first over the mention graph by name; a group by the group rule | every one of those programs answers as in source order; no program that runs today changes; 65 + 14 calls | groups by name: 8 calls, in one of 4,234 programs, are in a group no call makes |
+| **C** | a callee is walked at the read that needs it | the same programs; 56 + 14 calls | a walk stopped in the middle of an expression, of a header (a default) or of a `par` check, in both front ends; and no order exists before the walk — nothing to print, to compare by twin (O2, O3) or to hold the two front ends to |
+| **D** | B, less the parameters and locals | as B; 58 + 14 calls | 3 real calls lose their edge in the suite and the tests |
+| **D2** | B, less the names a body never calls | as B; 57 + 14 calls | a rule about what counts as a call, kept the same in two front ends, for 8 calls in one attic cell |
+
+**Recommended: B, as the design has it, with the header in a function's mentions** (finding
+14).  It repairs every program the twins found and changes none; the exact order buys 8
+calls in 4,234 programs and costs the suspended walk, and its order cannot be written down
+before the walk, which is what steps O2 and O3 compare against.  Narrowing is not worth its
+rule: D is unsound on the documentation's own page, D2 gains one attic cell.  A group by
+name that no call makes costs what a forward call costs today, and `row_of`'s `Late` count
+and this census keep it visible.
+
+Not measured: `default/`, `selfhost/` and the other libraries have no resolved graph here
+(a file without a `main` dumps nothing, and the self-hosted front end did not finish a
+debug-build dump); by name their groups are in finding 11.  The twins ran on `--interpret`
+only, and on today's compiler: they show what an ORDER changes, not what the group rule
+changes inside a group.  The suite's census ran before the tool read a call spelled
+`n_f@cp1(…)`; one cell is known to move by it (A 3 to 4, B 1 to 2, C 0 to 2) and the suite
+was not run again.  In the `tests/` twin, 14 programs share a file name with another and
+their rows may hold the other's result; the tool names its twins apart since.  Of the
+per-row results only the `tests/` census is kept
+([`probes/walk_census.tests.tsv`](probes/walk_census.tests.tsv)); the twins and the suite's
+census are the tool's to print again, some ten minutes each on a debug build.
 
 - **Compared against:** each other.  A mention group that is no call group is a set of bodies
   the group rule treats worse than it must.
-- **Red on its own:** it decides Q6 with numbers: if a mention-only group holds a body whose
-  lowering the order twin shows changing, the design takes the exact order for that case or
-  narrows the mention graph (a name that is a local in the body is no edge).
+- **Red on its own:** the twin has controls that fail: each `_first` probe reversed is
+  refused or prints something else, and callee first over B gives its own answer back;
+  `hook_order` in mention order prints the fourth line its control prints.
 
 ### O1 — `resume_at`  ·  S
 
