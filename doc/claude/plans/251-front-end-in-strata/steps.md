@@ -771,6 +771,12 @@ census are the tool's to print again, some ten minutes each on a debug build.
 - **Compared against:** for every body of the corpus, the tokens read from `resume_at` equal
   the tokens the sequential read gave for the same span, positions included.
 - **Red on its own:** a unit test over `default/` and `lib/`; a wrong offset from H2 fails it.
+- **Built:** `Lexer::resume_at(at)` rebuilds the line source from the kept text and steps to
+  the column; it refuses while a link is open.  The unit test
+  `a_read_resumed_at_a_function_reads_what_the_sequential_read_did` resumes at every top-level
+  `fn` of `default/` and `lib/*/src` and compares 40 tokens, positions included; a resume one
+  column late fails it.  No port twin: the self-host walks a body from its syntax-tree node,
+  so it has no cursor to move.
 
 ### O2 — the lookahead walks in mention order  ·  M  ·  behind a switch
 

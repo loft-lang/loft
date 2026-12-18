@@ -2976,6 +2976,64 @@ impl Lexer {
     /// than loft's tokens: a type's own format spec (`{dt:%Y-%m}`, `{m:0.00}`), which the
     /// tokens would respell (`0.00` is the number `0`).  A replayed token's cursor is not the
     /// scan cursor, so there the kept source answers.
+    /// `@PLN251` O1 — move the read cursor to `at`, the start of an item in a source this
+    /// lexer has read whole (`switch` keeps it), so a body is walked in mention order rather
+    /// than where the sequential read reaches it.  What is buffered for a look-ahead is
+    /// dropped, so no link may be open, and the mode is code: an item starts at the top
+    /// level.  `false`, the cursor unmoved, when the source is not kept or a link is open.
+    pub fn resume_at(&mut self, at: Position) -> bool {
+        if self.links.get() != 0 {
+            return false;
+        }
+        let name = at.file.as_str();
+        let lines: Vec<String> = if let Some(text) = self.virtual_files.get(name) {
+            text.split('\n').map(String::from).collect()
+        } else if let Some(text) = self
+            .page_files
+            .get(name)
+            .or_else(|| self.parse_snapshot.get(name))
+        {
+            text.lines().map(String::from).collect()
+        } else {
+            return false;
+        };
+        let skip = (at.line as usize).saturating_sub(1).min(lines.len());
+        let offset: usize = lines[..skip].iter().map(|l| l.len() + 1).sum();
+        let rest: Vec<IoResult<String>> = lines.into_iter().skip(skip).map(Ok).collect();
+        self.lines = Box::new(rest.into_iter());
+        self.position = Position {
+            file: at.file,
+            line: skip as u32,
+            pos: 0,
+        };
+        self.seek_return = None;
+        self.prev_end = self.position;
+        self.peek = LexResult {
+            has: LexItem::None,
+            position: self.position,
+        };
+        self.memory.clear();
+        self.replay_return = None;
+        self.link = 0;
+        self.iter = LineCursor::default();
+        self.line_at = offset;
+        self.next_line_at = offset;
+        self.mode = Mode::Code;
+        self.in_format_expr = false;
+        self.open_strings.clear();
+        self.backtick_strip.clear();
+        if let Some(Ok(line)) = self.lines.next() {
+            self.enter_line(line);
+            self.position.line += 1;
+            self.position.pos = 1;
+            while self.position.pos < at.pos && self.iter.peek().is_some() {
+                self.next_char();
+            }
+        }
+        self.cont();
+        true
+    }
+
     #[must_use]
     pub fn source_line(&self, pos: &Position) -> Option<&str> {
         if self.replay_return.is_none()
@@ -3892,6 +3950,59 @@ mod test {
         lexer.switch(&path_s);
         test_id(&lexer, "second_pass_text");
         let _ = crate::file_access::remove_file(&path);
+    }
+
+    /// `@PLN251` O1 — a read resumed at an item gives the tokens, positions included, the
+    /// sequential read gave from that item on: over every `fn` of `default/` and `lib/`.
+    #[test]
+    fn a_read_resumed_at_a_function_reads_what_the_sequential_read_did() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let mut files: Vec<std::path::PathBuf> = Vec::new();
+        for dir in ["default"].iter().map(|d| format!("{root}/{d}")).chain(
+            std::fs::read_dir(format!("{root}/lib"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| format!("{}/src", e.path().display())),
+        ) {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if entry.path().extension().is_some_and(|x| x == "loft") {
+                    files.push(entry.path());
+                }
+            }
+        }
+        files.sort();
+        assert!(files.len() > 10, "the corpus was found: {}", files.len());
+        let mut resumed = 0;
+        for path in &files {
+            let path = path.to_string_lossy().to_string();
+            let mut lexer = Lexer::default();
+            lexer.begin_parse();
+            lexer.switch(&path);
+            // A bare scan does not drive the format-string modes as the parser does, so it
+            // can drift out of code mode; an item is compared only where it read in code.
+            let top = |l: &Lexer| l.mode == Mode::Code && l.open_strings.is_empty();
+            let mut seq: Vec<LexResult> = vec![lexer.peek().clone()];
+            let mut at_top: Vec<bool> = vec![top(&lexer)];
+            while lexer.scan() {
+                seq.push(lexer.peek().clone());
+                at_top.push(top(&lexer));
+            }
+            for (i, tok) in seq.iter().enumerate() {
+                if tok.has != LexItem::Token("fn") || !at_top[i] || tok.position.pos != 1 {
+                    continue;
+                }
+                assert!(lexer.resume_at(tok.position), "{path}: resume at {:?}", tok.position);
+                let mut got: Vec<LexResult> = vec![lexer.peek().clone()];
+                while got.len() < 40 && lexer.scan() {
+                    got.push(lexer.peek().clone());
+                }
+                let want = &seq[i..(i + got.len()).min(seq.len())];
+                assert_eq!(got.as_slice(), want, "{path}: resumed at {:?}", tok.position);
+                resumed += 1;
+            }
+        }
+        assert!(resumed > 100, "functions resumed at: {resumed}");
     }
 
     fn validate(s: &'static str, data: &[LexItem]) {
