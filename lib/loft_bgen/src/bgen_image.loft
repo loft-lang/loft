@@ -13,6 +13,7 @@
 use ir;
 use own;
 use binds;
+use gen_facts;
 use lower;
 use types;
 use frame;
@@ -566,6 +567,7 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
   // An argument's slot is the code writer's (`def_code` lays the arguments out from 0, each
   // at its stepped width), not the program image's: the image is written before it.
   arg_pos = 0;
+  owned = gen_facts::owned_store_locals(b.data, d);
   for v in f.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     slot = v.stack_pos;
@@ -582,28 +584,9 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
         g.text_locals += [v.stack_pos];
       }
     }
-    // `owned_store_local_slots`: the stores an abandoned suspended frame frees.
-    // An argument is the caller's, except a generator handle, which the frame holds (`@FR-G-Hold`,
-    // loft#1708); a local a closure record adopted is the record's to release (`@FR-L-CapOwn`,
-    // loft#1676).
-    iterator = bgen::base(t) is TyIterator;
-    if v.argument && !iterator {
-      continue;
-    }
-    if !own::is_dbref(t) && !(t is TyIterator) {
-      continue;
-    }
-    // `Function::owns_store`: no inline reference, never skipped, and independent — no
-    // dependency, or a lone dependency on itself for anything but a record.
-    deps = own::tp_depend(f, v#index);
-    record = match bgen::base(t) {
-      TyReference { n: _, dep: _ } => true,
-      TyEnum { n: _, is_ref, dep: _ } => is_ref,
-      _ => false,
-    };
-    independent = len(deps) == 0 || (len(deps) == 1 && deps[0] == v#index && !record);
-    owns = !binds::is_inline_ref(f, v#index) && !v.skip_free && independent;
-    if owns && !v.captured && slot != 65535 {
+    // `owned_store_local_slots`: the slots of the stores an abandoned suspended frame frees
+    // (`gen_facts::owned_store_locals`, the answer the loft VM's release reads beside them).
+    if owned.contains(v#index) && slot != 65535 {
       g.owned_locals += [slot];
     }
   }

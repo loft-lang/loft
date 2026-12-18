@@ -14,6 +14,7 @@ use crt;
 use natives;
 use binds;
 use own;
+use gen_facts;
 
 // The number of the definition named `name` in the program image `b`; -1 for none.
 pub fn def_named(b: ir::Bundle, name: text) -> integer {
@@ -120,6 +121,9 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   } else if s.native == state::DISPLAY_OVERRIDE {
     s.native = -1;
     run_display_overrides(img, s);
+  } else if s.native == state::STOPPED_DROPS {
+    s.native = -1;
+    run_stopped_drops(img, s);
   } else if s.native == state::PAR_RETURNED {
     // A `par` worker returned: its answer taken, then the job's next worker entered at the
     // same depth, or after the last the job's result left for the caller.
@@ -326,8 +330,10 @@ fn override_def_for(b: ir::Bundle, type_nr: integer) -> integer {
   -1
 }
 
-// `@C177` — register every type's `operator to_text` display override on `s`.
+// `@C177` — register every type's `operator to_text` display override on `s`; and, read off
+// the same program, each generator's stopped-frame drop routines (`install_gen_drops`).
 pub fn install_overrides(b: ir::Bundle, s: state::State) {
+  install_gen_drops(b, s);
   s.ov_tps = [];
   s.ov_fns = [];
   s.ov_plans = [];
@@ -371,6 +377,67 @@ pub fn install_overrides(b: ir::Bundle, s: state::State) {
       s.ov_plans += [plan];
     }
   }
+}
+
+// `@FR-H-Drop` at a stopped frame: for each generator, the drop routine the body runs on each
+// of its owned locals (`gen_facts::stopped_cascade`), by the local's place in the image's
+// `owned_locals` — the slots `bgen_image::gen_shape` and Rust's image write for
+// `gen_facts::owned_store_locals`, each local with a slot.  Rust's interpreter asks the same
+// facts of its `Data` at the release.
+pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
+  s.gen_drops = [];
+  for g in s.gens {
+    d = g.def;
+    if d < 0 || d >= len(b.data.definitions) {
+      continue;
+    }
+    f = b.data.definitions[d]!.variables;
+    k = 0;
+    for v in gen_facts::owned_store_locals(b.data, d) {
+      var = f.variables[v]!;
+      if !var.argument && var.stack_pos == 65535 {
+        continue;
+      }
+      dr = gen_facts::stopped_cascade(b.data, d, v);
+      if dr >= 0 {
+        s.gen_drops += [g#index, k, dr];
+      }
+      k += 1;
+    }
+  }
+}
+
+// The releases a stopped generator's frame handed back (`state::co_free`), in order: each
+// store's drop routine called with the store alone, as `run_display_overrides` calls an
+// override, then the store freed (`state::stopped_free`).  A release inside one of them queues
+// its own, run in a later round.
+fn run_stopped_drops(img: ir::RunImage, s: state::State) {
+  saved_sp = s.stack_pos;
+  saved_ip = s.code_pos;
+  end_pc = len(img.code);
+  #ends "each round takes the queue whole; a round's releases queue only what the frames they free still held"
+  while len(s.stop_drops) > 0 && !s.stopped {
+    batch = s.stop_drops;
+    s.stop_drops = [];
+    s.native = -1;
+    n = len(batch) / 4;
+    for k in 0..n {
+      dr = batch[4 * k] ?? -1;
+      o = state::DbRef { store_nr: batch[4 * k + 1] ?? state::NULL_STORE, rec: batch[4 * k + 2] ?? 0, pos: batch[4 * k + 3] ?? 0 };
+      if dr >= 0 && !s.stopped && o.store_nr != state::NULL_STORE && crt::store_live(o.store_nr) {
+        args_base = s.stack_pos;
+        s.put_stack_dbref(o);
+        s.code_pos = end_pc;
+        s.fn_call(dr, s.stack_pos - args_base, img.starts[dr] ?? 0);
+        run_to(img, s, end_pc);
+        s.stack_pos = saved_sp;
+      }
+      s.stopped_free(o);
+    }
+  }
+  s.native = -1;
+  s.stack_pos = saved_sp;
+  s.code_pos = saved_ip;
 }
 
 fn run_display_overrides(img: ir::RunImage, s: state::State) {
