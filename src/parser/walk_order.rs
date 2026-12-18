@@ -319,6 +319,8 @@ impl Parser {
         };
         let (source, _, end) = self.walk.items[&d];
         if self.walk.read.contains(&d) {
+            // What is found after it sorts after what its own read found, as in source order.
+            self.walk_item_key(at);
             // Stepped over as the body sweep steps over any other item: the end is where the
             // next token starts, or the end of the file, which is no token to resume at.
             self.skip_tokens(Some(end), None);
