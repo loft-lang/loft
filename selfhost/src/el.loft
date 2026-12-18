@@ -1727,6 +1727,17 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
 // `lib::Name` (`Parser::parse_var`'s `source`): the definition `member` of the library `name`
 // names, or -1 where `name` is no library.  A bare `name` (`member` "") is the name's own
 // definition.
+// `Parser::parse_constant_value`'s lookup of a literal's type, `Name { … }`: `qualified_def`,
+// then on the body sweep a type this file's importer declares (`@FR-F-Surface`,
+// `Parser::importer_type`).
+pub fn literal_named_def(el: El, name: text, member: text) -> integer {
+  d = qualified_def(el, name, member);
+  if d < 0 && member == "" && el.header_sweep == 2 {
+    d = bind_importer_type(el, name, el.source);
+  }
+  d
+}
+
 pub fn qualified_def(el: El, name: text, member: text) -> integer {
   if member == "" {
     return def_nr(el, name);
