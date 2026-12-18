@@ -246,6 +246,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     ls += scratches;
   }
   pair_literal_buffers(s, b, f, ls, delivered.sources);
+  readers_before_their_witnesses(s, ls);
   for r in pass_records {
     ls += [scope_fn::v_set(r, ir::NdNull)];
   }
@@ -1056,6 +1057,122 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       continue;
     }
     i += 1;
+  }
+}
+
+// `@FR-H-FreeTwice` — `readers_before_their_witnesses`: a release that READS another local
+// of the sweep (an `OpFreeRefIfDistinct` witness, an operand of the `OpDistinctStore` guard
+// around a free) runs before that local's own release, which reads back as null on `--native`
+// and as the store it held on the interpreter.  A reader after such a release moves to just
+// before it, across releases only; a pair that reads each other keeps its order.
+// `LOFT_NO_WITNESS_ORDER=1` keeps the registration order.
+fn readers_before_their_witnesses(s: scope_scan::Scopes, ls: vector<ir::Node>) {
+  if env_variable("LOFT_NO_WITNESS_ORDER") != null {
+    return;
+  }
+  budget = len(ls) * len(ls);
+  i = 0;
+  #ends "each move puts a reader before a release it read after and spends the budget; a reader never moves back past a release it reads, and every other round steps i"
+  while i < len(ls) {
+    freed = release_frees(s, ls[i]!);
+    read = release_reads(s, ls[i]!);
+    reader = -1;
+    if len(freed) > 0 {
+      j = i + 1;
+      #ends "j climbs to len(ls), or stops at the first statement that is no release"
+      while reader < 0 && j < len(ls) {
+        later_frees = release_frees(s, ls[j]!);
+        if len(later_frees) == 0 {
+          j = len(ls);
+        } else {
+          if shares_any(release_reads(s, ls[j]!), freed) && !shares_any(later_frees, read) {
+            reader = j;
+          }
+          j += 1;
+        }
+      }
+    }
+    if reader >= 0 && budget > 0 {
+      budget -= 1;
+      moved: vector<ir::Node> = [];
+      for o in ls {
+        if o#index == i {
+          moved += [ls[reader]!];
+        }
+        if o#index != reader {
+          moved += [o];
+        }
+      }
+      ls.clear();
+      ls += moved;
+    } else {
+      i += 1;
+    }
+  }
+}
+
+fn shares_any(a: vector<integer>, b: vector<integer>) -> boolean {
+  for x in a {
+    if scope_fn::has(b, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// The locals a sweep op releases: the first operand of an `OpFreeRef` or an
+// `OpFreeRefIfDistinct`, also behind an `if` guard.
+fn release_frees(s: scope_scan::Scopes, op: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => if (def_nr == s.ops.free_ref || def_nr == s.ops.free_if_distinct) && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) {
+        NdVar { n } => { out += [n]; },
+        _ => {}
+      }
+    },
+    NdIf { t, f } => {
+      out += release_frees(s, t);
+      out += release_frees(s, f);
+    },
+    _ => {}
+  }
+  out
+}
+
+// The OTHER locals a sweep op reads to decide its release: an `OpFreeRefIfDistinct`'s witness
+// and the operands of an `OpDistinctStore` guard, less the locals it releases.
+fn release_reads(s: scope_scan::Scopes, op: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  release_reads_into(s, op, out);
+  freed = release_frees(s, op);
+  [for x in out if !scope_fn::has(freed, x) { x }]
+}
+
+fn release_reads_into(s: scope_scan::Scopes, op: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(op) {
+    NdCall { def_nr, args } => if def_nr == s.ops.free_if_distinct && len(args) > 1 {
+      match scope_fn::unspan(args[1]!) {
+        NdVar { n } => { out += [n]; },
+        _ => {}
+      }
+    },
+    NdIf { cond, t, f } => {
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if def_nr == s.ops.distinct_store {
+          for a in args {
+            match scope_fn::unspan(a) {
+              NdVar { n } => { out += [n]; },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+      release_reads_into(s, t, out);
+      release_reads_into(s, f, out);
+    },
+    _ => {}
   }
 }
 
