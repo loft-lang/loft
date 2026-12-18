@@ -2238,6 +2238,17 @@ pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
         data.def_nr("OpFreeRefIfDistinct"),
         data.def_nr("OpDistinctStore"),
     );
+    let conv = data.def_nr("OpConvBoolFromRef");
+    // A release and the drop hook the sweep lists just before it (`@FR-H-Drop`) are one unit:
+    // the pass that guards the hooks reads them as a pair, so a move goes before the hook too,
+    // and takes the reader's own hook along.
+    let unit_start = |ls: &[Value], at: usize| {
+        if at > 0 && hook_of(&ls[at - 1], conv).is_some_and(|x| release_frees(&ls[at], ops).contains(&x)) {
+            at - 1
+        } else {
+            at
+        }
+    };
     // Each move puts a reader before a release it read after; a reader never moves back past
     // one it reads, so the moves are bounded — the budget only makes that visible.
     let mut budget = ls.len() * ls.len();
@@ -2248,6 +2259,9 @@ pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
         let mut reader = None;
         if !freed.is_empty() {
             for (j, later) in ls.iter().enumerate().skip(i + 1) {
+                if hook_of(later, conv).is_some() {
+                    continue;
+                }
                 let later_frees = release_frees(later, ops);
                 if later_frees.is_empty() {
                     break;
@@ -2263,11 +2277,31 @@ pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
         match reader {
             Some(j) if budget > 0 => {
                 budget -= 1;
-                let op = ls.remove(j);
-                ls.insert(i, op);
+                let from = unit_start(ls, j);
+                let to = unit_start(ls, i);
+                let unit: Vec<Value> = ls.drain(from..=j).collect();
+                for (k, op) in unit.into_iter().enumerate() {
+                    ls.insert(to + k, op);
+                }
+                i = to;
             }
             _ => i += 1,
         }
+    }
+}
+
+/// The local a sweep op runs the drop hook of — `if OpConvBoolFromRef(x) <hook>(x) else null`,
+/// listed just before `x`'s release — or `None`.
+fn hook_of(op: &Value, conv: u32) -> Option<u16> {
+    let Value::If(c, t, e) = op.unspan() else {
+        return None;
+    };
+    let (Value::Call(cd, cargs), Value::Call(_, hargs), Value::Null) = (c.unspan(), t.unspan(), e.unspan()) else {
+        return None;
+    };
+    match (cargs.as_slice(), hargs.first().map(Value::unspan)) {
+        ([Value::Var(x)], Some(Value::Var(y))) if *cd == conv && x == y => Some(*x),
+        _ => None,
     }
 }
 
@@ -2403,6 +2437,28 @@ mod witness_order_tests {
         ]);
         let got = ordered(&o, vec![free_if(&o, 1, 9), reset.clone(), free_if(&o, 2, 1)]);
         assert_eq!(got, vec![free_if(&o, 2, 1), free_if(&o, 1, 9), reset]);
+    }
+
+    #[test]
+    fn a_reader_moves_before_the_drop_hook_of_the_release_it_reads() {
+        let mut o = ops();
+        let pos = Position { file: no_file(), line: 0, pos: 0 };
+        let conv = o.data.add_def("OpConvBoolFromRef", &pos, DefType::Function);
+        let drop = o.data.add_def("t_3Res_#drop", &pos, DefType::Function);
+        let hook = |x: u16| {
+            Value::If(
+                Box::new(Value::Call(conv, vec![Value::Var(x)])),
+                Box::new(Value::Call(drop, vec![Value::Var(x)])),
+                Box::new(Value::Null),
+            )
+        };
+        // `__ref_p2_1` (4) with its hook, then `_ncr_1` (3) released against it: the reader
+        // goes before the hook, which stays right before the release it belongs to — between
+        // them, the pass that guards the hooks took `4`'s hook for `3`'s and ran it unguarded.
+        let free4 = Value::Call(o.free, vec![Value::Var(4)]);
+        let sweep = vec![hook(4), free4.clone(), free_if(&o, 3, 4), hook(6), free_if(&o, 6, 2)];
+        let want = vec![free_if(&o, 3, 4), hook(4), free4, hook(6), free_if(&o, 6, 2)];
+        assert_eq!(ordered(&o, sweep), want);
     }
 
     #[test]
