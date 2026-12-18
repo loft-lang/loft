@@ -9,6 +9,7 @@
 // active `for` loop, format-spec mismatches, and `@FR-I-Narrow` / `@FR-N-Reserve` / `@FR-N-Store`
 // store-type checks.
 
+use scope_capture_adoption;
 use lex::*;
 use ir;
 use syntax;
@@ -2333,7 +2334,9 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       capturing: vector<integer> = [];
       for lk in 0..vars.lambdas {
         lam = el::made_nr(e, "n___lambda_{lroot}_{lk}");
-        if lam >= 0 {
+        // (Only the closures this body builds: a nested one is its lambda's — P17-D11.)
+        lfr = if lam >= 0 { el::lambda_frame(e, lam) } else { -1 };
+        if lam >= 0 && (lfr < 0 || lfr == d) {
           crec = el::def(e, lam).closure_record;
           if crec < 0 || crec == el::NONE {
             crec = el::made_nr(e, "__closure_{lroot}_{lk}");
@@ -2348,8 +2351,19 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
           }
         }
       }
-      if len(capturing) >= 2 {
-        pos2 = el::def(e, capturing[1]!).position;
+      // `@FR-L-CapOne` (P17-G4): only closures that can coexist on one run share the cell.
+      body_c = el::def(e, d).code[0] ?? ir::NdNull;
+      no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
+      second = -1;
+      for ca in capturing {
+        for cb in capturing[ca#index + 1..] {
+          if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(body_c, ca, cb)) {
+            second = cb;
+          }
+        }
+      }
+      if second >= 0 {
+        pos2 = el::def(e, second).position;
         diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{mc.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {mc.name}: ... }}` captured by all closures)", pos2.file, pos2.line, pos2.pos);
       }
     }

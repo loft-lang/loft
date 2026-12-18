@@ -456,7 +456,9 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     // read off is one: `is_amp_place`'s getter arm.)
     get_base = match place { NdCall { def_nr: gbd, args: gba } => if starts_with(el::def(e, gbd).name, "OpGet") && len(gba) > 0 { el_ir::unspan(gba[0]!) } else { ir::NdNull }, _ => ir::NdNull };
     // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the field `l` links.)
-    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef"));
+    // (So is a written capture's cell, `OpGetInt(OpGetDbRef(__closure, pos), 0)`: the cell the
+    // capture shares is the variable's own — P17-G7.)
+    on_place = !(get_base is NdNull) && (is_place_read(e, get_base) || place_root(e, get_base) >= 0 || calls(e, get_base, "OpVarRef") || reads_a_capture_whole(e, get_base));
     // (A struct's TUPLE field handed to a `&(…)` parameter, `bump(h.pair)` — `@FR-T-Ref-Src`:
     // the field is its `__tuple<…>` record inline in the host, `OpGetField(h, pos, <tuple>)`,
     // held in a second-pass work ref borrowing the host and linked, as a vector's element is.)
@@ -471,7 +473,11 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       el_vars::set_skip_free(vars, fw, reason);
       return ir::NdInsert { items: [el_ir::v_set(fw, frec!), el::cl(e, "OpCreateStack", [ir::NdVar { n: fw }])] };
     }
-    if !on_place && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
+    // (A closure's capture is the variable it names, `@FR-L-CapHeap`, read whole out of the
+    // record: a place, as the variable is outside the closure — P17-G6.  A nullable pointee is
+    // refused at the call, with its reason.)
+    cap_whole = reads_a_capture_whole(e, place) && !(inner is TyOptional);
+    if !on_place && !cap_whole && !is_place_read(e, place) && place_root(e, place) < 0 && !calls(e, place, "OpRefFromChildRec") {
       if !e.first_pass {
         if tuple_param {
           el::diag_error(e, -1, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
@@ -486,7 +492,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     ref_call = match place { NdCall { def_nr: rcd } => rcd >= 0 && rcd < len(e.b.data.definitions) && el::def(e, rcd).returned_ref, _ => false };
     // (A record element of a vector whose type a collection keys is read `OpVectorRef`, the
     // linked-record spelling of the same place.)
-    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || ref_call;
+    is_place = calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || ref_call || cap_whole;
     same = !el_types::is_unknown(at) && !(at is TyOptional) && el_types::is_equal(e, el_types::base(inner), el_types::base(at));
     narrow = match el_types::base(at) { TyInteger { spec } => spec.forced_size > 0, _ => false };
     // (`scalar_place_ref` / `tuple_member_type` of a TUPLE member, `@FR-B-Ref-Lvalue` /

@@ -37,6 +37,13 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
             push_present(vars, pp.v);
           }
         }
+        // `if v != null { return … }`: the fall-through is where `v` is null.
+        for dj in disjuncts(cond) {
+          np = narrowing(e, vars, dj);
+          if np != null && np!.then {
+            push_absent(vars, np!.v);
+          }
+        }
         vp = variant_proof(e, cond);
         if vp != null && !vp!.then {
           vars.proven += [vp!];
@@ -375,6 +382,29 @@ pub fn push_sign(vars: el_vars::Vars, p: SignProof) {
   }
 }
 
+// `Parser::narrowing_from_condition`: the one fact a test proves (`a && b` / `a || b`: the first).
+fn narrowing(e: el::El, vars: el_vars::Vars, test: ir::Node) -> DivProof? {
+  ps = presence_proofs(e, vars, test);
+  if len(ps) == 0 {
+    return null;
+  }
+  ps[0]
+}
+
+// `disjuncts`: the operands of an `||` chain (`if a { true } else { b }`), or the test itself.
+fn disjuncts(test: ir::Node) -> vector<ir::Node> {
+  match el_ir::unspan(test) {
+    NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } { disjuncts(cond) + disjuncts(f) } else { [test] },
+    _ => [test]
+  }
+}
+
+pub fn push_absent(vars: el_vars::Vars, v: integer) {
+  if v >= 0 && !vars.absent.contains(v) {
+    vars.absent += [v];
+  }
+}
+
 pub fn push_nonzero(vars: el_vars::Vars, v: integer) {
   if v >= 0 && !vars.nonzero.contains(v) {
     vars.nonzero += [v];
@@ -382,7 +412,7 @@ pub fn push_nonzero(vars: el_vars::Vars, v: integer) {
 }
 
 pub fn fact_mark(vars: el_vars::Vars) -> FactMark {
-  FactMark { nonzero: len(vars.nonzero), present: len(vars.present), present_exprs: len(vars.present_exprs), proven: len(vars.proven), bounded: len(vars.bounded), signs: len(vars.sign_vars) }
+  FactMark { nonzero: len(vars.nonzero), present: len(vars.present), present_exprs: len(vars.present_exprs), proven: len(vars.proven), bounded: len(vars.bounded), signs: len(vars.sign_vars), absent: len(vars.absent) }
 }
 
 // `Parser::assume_condition` (`@FR-N-Guard`): what `test` proves on its `side` (true: where it
@@ -401,6 +431,13 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
   for pp in presence_proofs(e, vars, test) {
     if pp.then == side {
       push_present(vars, pp.v);
+    }
+  }
+  // A single-name test's other side: the name is null there (`if x == null { … }`).
+  if !(el_ir::unspan(test) is NdIf) {
+    np = narrowing(e, vars, test);
+    if np != null && np!.then != side {
+      push_absent(vars, np!.v);
     }
   }
   jp = projection_proof(e, test);
@@ -424,6 +461,13 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
 pub fn end_proofs_of(e: el::El, vars: el_vars::Vars, v: integer) {
   if v < 0 {
     return;
+  }
+  // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link bound to
+  // it, the name a link names, a second `&` parameter that may be handed it.
+  if env_variable("LOFT_NO_PLACE_PROOF_END") == null {
+    for other in el_vars::same_place_names(vars, v) {
+      el_vars::put_out_proofs(vars, other, true);
+    }
   }
   el_vars::put_out_proofs(vars, v, true);
   if vars.proof_log_on {
@@ -540,6 +584,7 @@ fn keep_writes_ahead(e: el::El, key: text, written: vector<integer>) {
 // (`parse_as_at`), and for a literal read again after a revert.
 pub struct Facts {
   pub present: vector<integer>,
+  pub absent: vector<integer> = [],
   pub present_exprs: vector<ir::Node>,
   pub nonzero: vector<integer>,
   pub sign_vars: vector<integer>,
@@ -551,6 +596,7 @@ pub struct Facts {
 pub fn facts_snapshot(vars: el_vars::Vars) -> Facts {
   Facts {
     present: [for x in vars.present { x }],
+    absent: [for x in vars.absent { x }],
     present_exprs: [for x in vars.present_exprs { x }],
     nonzero: [for x in vars.nonzero { x }],
     sign_vars: [for x in vars.sign_vars { x }],
@@ -564,6 +610,7 @@ pub fn facts_snapshot(vars: el_vars::Vars) -> Facts {
 pub fn restore_facts(vars: el_vars::Vars, f: Facts) {
   c = facts_snapshot_of(f);
   vars.present = c.present;
+  vars.absent = c.absent;
   vars.present_exprs = c.present_exprs;
   vars.nonzero = c.nonzero;
   vars.sign_vars = c.sign_vars;
@@ -575,6 +622,7 @@ pub fn restore_facts(vars: el_vars::Vars, f: Facts) {
 fn facts_snapshot_of(f: Facts) -> Facts {
   Facts {
     present: [for x in f.present { x }],
+    absent: [for x in f.absent { x }],
     present_exprs: [for x in f.present_exprs { x }],
     nonzero: [for x in f.nonzero { x }],
     sign_vars: [for x in f.sign_vars { x }],

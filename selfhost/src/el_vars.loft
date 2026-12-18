@@ -172,6 +172,9 @@ pub struct PendingLoopWrite {
   pub block_depth: integer
 }
 
+// `Function::amp_link_edges`' pair: `link` was bound `&target`.
+pub struct LinkEdge { pub link: integer, pub target: integer }
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -352,6 +355,17 @@ pub struct Vars {
   pub sign_vals: vector<integer>,
   // `@FR-N-Guard`: the record locals a test proves present where they are read
   pub present: vector<integer>,
+  // `narrowed_null`: the locals a test proves null where they are read (`if x == null { … }`,
+  // the fall-through of `if x != null { return … }`) — what `@FR-F-ParamNoAssign` reads as a
+  // default being filled.
+  pub absent: vector<integer> = [],
+  // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
+  // local made — the names `same_place_names` joins.
+  pub link_edges: vector<LinkEdge> = [],
+  // `Parser::build_snapshot_len` at a keyed destination (`keyed_stage_end`, `@FR-E-Asgn`): how
+  // many leading ops of the last `keyed_items` list are the staged reads of the destination,
+  // which the `=` clear goes after.
+  pub keyed_stage_len: integer = 0,
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
   pub present_exprs: vector<ir::Node>,
@@ -1313,6 +1327,11 @@ pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
       v.present[pi] = -1;
     }
   }
+  for ai in 0..len(v.absent) {
+    if v.absent[ai] == nr {
+      v.absent[ai] = -1;
+    }
+  }
   for zi in 0..len(v.nonzero) {
     if v.nonzero[zi] == nr {
       v.nonzero[zi] = -1;
@@ -1683,6 +1702,8 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.sign_vars = [];
   v.sign_vals = [];
   v.present = [];
+  v.absent = [];
+  v.link_edges = [];
   v.bounded = [];
   v.vec_links = [];
   v.vec_link_pairs = [];
@@ -1894,6 +1915,85 @@ pub fn set_amp_link(v: Vars, nr: integer) {
 // `Function::set_amp_container_link` (`@FR-B-Ref-Alias`): `nr` was bound with a `&` at a
 // COLLECTION (`d = &cv.data`, `a = &s.h`, a collection place a call returns); kept on the
 // variable, which the link re-aim reads (`Variable::amp_container_link`, @C191).
+// `Function::record_amp_link`: `link` was bound `&target`, a local.  A re-point records the
+// second place too: both are kept.
+pub fn record_amp_link(v: Vars, link: integer, target: integer) {
+  if link < 0 || target < 0 || link == target {
+    return;
+  }
+  for ed in v.link_edges {
+    if ed.link == link && ed.target == target {
+      return;
+    }
+  }
+  v.link_edges += [LinkEdge { link: link, target: target }];
+}
+
+// The place key `same_place_names` compares two `&` parameters' declared types by: the type's
+// kind, and for a record or an enum its definition.
+fn place_key(t: ir::TypeT) -> text {
+  b = el_types::base(t);
+  match b {
+    TyReference { n } => "R{n}",
+    TyEnum { n } => "E{n}",
+    _ => el_ex_base::type_kind(b)
+  }
+}
+
+// `Function::same_place_names` (`@FR-N-Guard`): the other names that may be the place `nr`
+// names, so a write by any of them ends a proof made under another — the locals joined to it
+// by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
+// binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
+// place, since a caller may hand one variable to both (`(F-ParamHeap)`).
+pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if nr < 0 || nr >= len(v.vars) {
+    return out;
+  }
+  edges = [for ed in v.link_edges { LinkEdge { link: ed.link, target: ed.target } }];
+  for x in v.vars {
+    l = x#index;
+    if x.amp_link || x.amp_container_link {
+      for t in el_types::deps(x.type_def[0] ?? ir::TyVoid) {
+        if t != l && t >= 0 && len([for ed in edges if ed.link == l && ed.target == t { 1 }]) == 0 {
+          edges += [LinkEdge { link: l, target: t }];
+        }
+      }
+    }
+  }
+  todo = [nr];
+  #decreases (len(v.vars) + 1 - len(out)) * (len(edges) + 2) + len(todo)
+  while len(todo) > 0 {
+    n = todo[-1]!;
+    todo = todo[0..len(todo) - 1];
+    for ed in edges {
+      other = if ed.link == n { ed.target } else if ed.target == n { ed.link } else { -1 };
+      if other >= 0 && other != nr && !out.contains(other) {
+        out += [other];
+        todo += [other];
+      }
+    }
+  }
+  if v.vars[nr].argument {
+    match el_types::base(tp(v, nr)) {
+      TyRefVar { inner } => {
+        mine = place_key(inner);
+        for p in v.vars {
+          pn = p#index;
+          if pn != nr && p.argument && !out.contains(pn) {
+            match el_types::base(p.type_def[0] ?? ir::TyVoid) {
+              TyRefVar { inner: pi } => if place_key(pi) == mine { out += [pn]; },
+              _ => {}
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
 pub fn set_amp_container_link(v: Vars, nr: integer) {
   if nr >= 0 && nr < len(v.vars) {
     v.vars[nr].amp_container_link = true;

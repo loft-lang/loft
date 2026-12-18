@@ -736,6 +736,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       el::refuse(e, "a keyed field of a group whose primary is a linked vector, given a literal");
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if vars.keyed_stage_len > 0 {
+      match kfa.code {
+        NdInsert { items: kfi } => { return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, kclears!, kfi) }, ir::TyVoid); },
+        _ => {}
+      }
+    }
     return ex(ir::NdInsert { items: kclears! + [kfa.code] }, ir::TyVoid);
   }
   // An `S?` slot (`__nullable<S>`): an `S { … }` literal is built as the `Some` and copied in;

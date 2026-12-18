@@ -109,6 +109,19 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
           return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), el::cl(e, "OpNullRefSentinel", []), copy), ntp);
         }
       },
+      // A struct-enum is shared as a struct is (`closure_attr_type`), so its bind copies the
+      // same way, and the binding keeps the enum's type (P17-D3).
+      TyEnum { n: ted, is_ref: ter } => {
+        if ter {
+          kt = ir::NdInt { n: el::def(e, ted).known_type };
+          w = el_vars::work_ref(vars, ir::TyEnum { n: ted, is_ref: true, dep: [] });
+          wb = ir::NdVar { n: w };
+          copied = ir::TyEnum { n: ted, is_ref: true, dep: [w] };
+          copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wb, kt]), el::cl(e, "OpCopyRecord", [x.code, wb, kt]), wb], copied, "materialized_capture_bind");
+          ntp = if x.tp is TyOptional { ir::TyOptional { inner: copied } } else { copied };
+          return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), el::cl(e, "OpNullRefSentinel", []), copy), ntp);
+        }
+      },
       _ => {}
     }
   }

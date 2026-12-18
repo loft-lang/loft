@@ -61,12 +61,15 @@ def program(kind, form):
 
 
 def main():
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print(f"usage: {sys.argv[0]} OUT_DIR  -- writes the m_*.loft probes into OUT_DIR")
+        sys.exit(0 if len(sys.argv) == 2 else 2)
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     n = 0
     for kind in KINDS:
         for form in FORMS:
-            with open(os.path.join(out, f"m_{kind}_{form[0]}.loft"), 'w') as f:
+            with open(os.path.join(out, f"m_{kind}_{form[0]}.loft"), 'w', encoding="utf-8") as f:
                 f.write(program(kind, form))
             n += 1
     print(n)

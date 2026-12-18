@@ -48,6 +48,11 @@ fn int_stem(spec: ir::IntegerSpec) -> text {
 pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
   nullable = t is TyOptional;
   b = match t { TyOptional { inner } => inner, _ => t };
+  // (A struct-enum is a record, never a cell — `cell_struct_name` answers none: asked after
+  // `value_type`, which drops the flag, `E?` took a plain enum's cell.)
+  if match b { TyEnum { n: _, is_ref: bir } => bir, _ => false } {
+    return "";
+  }
   stem = match value_type(b) {
     TyInteger { spec } => int_stem(spec),
     TyFloat => "float",
