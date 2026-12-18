@@ -6,9 +6,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 # 251 — Design: the front end in strata
 
 The plan is [README.md](README.md); the ordered work is [steps.md](steps.md).  This file is the
-hypothesis those steps test: the invariant, what the probes changed in the plan, how each
-stratum is built from the code that exists, the ways it breaks, and the decisions a step cannot
-take for itself.
+hypothesis those steps test: the invariant, the owner's ruling on what a call may depend on,
+what the probes changed in the plan, how each stratum is built from the code that exists, the
+ways it breaks, and the decisions a step cannot take for itself.
 
 Every claim about today's compiler below was **run**, on a debug build of the source at
 `e87880233`, with `--interpret` and `--native`.  Its program is in [`probes/`](probes/) with the
@@ -38,6 +38,46 @@ more.  A site that forgets the test is silent: it reads what the first pass left
 `N × silence`, and `index_trust` below is one such site.  After the plan there is one reader
 of another body's facts, and it cannot answer with a fact that is not final.
 
+## Ruling R1 — a programmer can see which function a call reaches
+
+The owner, 2026-12-18, on finding 1 below: *decisions inside loft, like which function you
+actually call, must be easy enough for a programmer to know; where a situation has become
+complex it is simplified again; two functions too close in definition are an error; nothing
+near C++'s templates.*  The rule is in [GOALS.md § No gun](../../GOALS.md#no-gun-to-shoot-yourself-in-the-foot-with).
+
+The refusal is for the programmer's sake, not the compiler's: the pair below is refused
+because a reader of a call cannot tell which of the two runs, not because choosing is hard
+to build.
+
+What it changes here, measured:
+
+- **Nullability is the one part of a type the compiler infers from flow**, and today it
+  chooses between `m(τ)` and `m(τ?)` (`@FR-F-Recv`, `@FR-Disp-Key`).
+  `probes/narrowing_selects.loft` calls one pair eight ways and reaches `opt`, `plain`,
+  `plain`, `plain`, `plain`, `opt`, `plain`, `plain`: a test for null, a `!`, a `??`, a
+  constant index and a guarded index each move the call to the other function.  An integer's
+  width does not behave so: it is declared (`probes/width_declared.loft`).
+- **So the pair is refused.**  Two definitions of a name that differ only by `?` are one
+  definition, an error where the second is declared, and nullability ranks nothing in a set
+  that differs elsewhere (step S1).  [`probes/null_overloads.py`](probes/null_overloads.py)
+  finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, and
+  one in `tests/scripts`.
+- **And the index trust reads a declaration** (step S2): a call ends `(N-Index)`'s trust in
+  `n = len(v)` unless `v` goes to a `const` parameter.  With a switch at the one site that
+  decides it, no diagnostic changes in 654 programs of the test corpus, the 15 library test
+  files or the self-hosted bytecode writer's check, which holds 146 calls that end a trust
+  under the declaration and not under the body (steps.md S2 says what was not measured).
+
+After S1 and S2 the README's premise holds as a rule: **a call's target and every type are
+read from the declarations and the caller's own body.**  What a walk still reads of another
+body is what lowering needs — dependencies, ownership, hidden buffers, purity — and step S3
+asserts that no such read reaches a type or a target.
+
+**Held against the same rule, not decided here** (Q8): `(Disp-Specific)` ranks four kinds of
+conversion per argument, and `(D-Rank)` with `(G-Select)` orders a generic member under a
+concrete one and "the one admitting strictly fewer types" above another generic.  That last
+clause is the nearest thing in the rules to C++'s partial ordering.
+
 ## What is already there
 
 | Need | What exists | Where |
@@ -63,8 +103,8 @@ Each row is a probe pair or a reading of the code, and what it does to the READM
 
 | # | Finding | Probe | Consequence |
 |---|---|---|---|
-| 1 | **A fact of one body reaches a TYPE and a chosen TARGET in another.**  `(N-Index)` trusts `j = len(w)` as an index while nothing writes `w`; whether the call in between writes `w` is read from the callee's body.  With the callee above, `w[j - 1]` is an `integer?` and `h(x: integer?)` is chosen; with it below, `h(x: integer)` is chosen and is handed null, with no diagnostic. | `index_trust`, `index_trust_first` | Types cannot be a stratum that ends before facts begin.  A body's final types, its facts and its code are found by ONE walk, and that walk needs its callees' facts final (§ The strata). |
-| 2 | **Body order changes what a program prints, and skips a drop hook.**  `pick` copies into its buffer in both orders; with `pick` below, its caller reads the result by the return `pick` had on pass 1 and never drops the copy. | `hook_order`, `hook_order_first` | The order cell is a value cell, not a comparison of lowering. |
+| 1 | **A fact of one body reaches a TYPE and a chosen TARGET in another.**  `(N-Index)` trusts `j = len(w)` as an index while nothing writes `w`; whether the call in between writes `w` is read from the callee's body.  With the callee above, `w[j - 1]` is an `integer?` and `h(x: integer?)` is chosen; with it below, `h(x: integer)` is chosen and is handed null, with no diagnostic. | `index_trust`, `index_trust_first` | Ruling R1: the trust reads the callee's declaration, and the pair `h(integer)` / `h(integer?)` is refused (steps S1, S2).  Until then a body's final types need its callees' facts; after, no type does. |
+| 2 | **Body order changes what a program prints, and skips a drop hook.**  `pick` copies into its buffer in both orders; with `pick` below, its caller reads the result by the return `pick` had on pass 1 and never drops the copy.  With `struct P` declared below `pick` as well, the copy is dropped again: three orders, two answers. | `hook_order`, `hook_order_first` | The order cell is a value cell, not a comparison of lowering. |
 | 3 | **A recursion has no fixed point under today's delivery rules, and facts are replaced and pruned, not only grown** (@PLN233: `f(n) { match n { NdSpan { inner } => f(inner), _ => n } }` reads `[0]` and gives `[1]`, reads `[1]` and gives `[0]`; `dep.retain` at `control.rs:15550`; `returned_ref_ool` is set and withdrawn at `place_values.rs:587`). | read | The README's "a fact only grows, so the repetition ends" does not hold.  No repetition: § The group rule. |
 | 4 | **Inside a recursion group the lowering follows declaration order.**  The member declared first takes `__retbuf` as its hidden parameter, the other `__ref_1`; swap them and the roles swap. | `cycle_order`, `cycle_order_swapped` | The group rule must be the same for every member. |
 | 5 | **A constant handed to a read-only function declared below is copied**: a store, an append and a free per call. | `const_arg_below`, `const_arg_first` | One of the four number tests.  One reader replaces them (§ One reader). |
@@ -74,13 +114,14 @@ Each row is a probe pair or a reading of the code, and what it does to the READM
 | 9 | **Layout reads the bodies.**  A struct's fn-field layout depends on which lambdas any body assigns to it (`passes.rs:1128`, `typedef.rs:1566`); a `par` call site boxes its worker's tuple return (`passes.rs:1305`); a written capture turns a local into a cell (`definitions.rs:4173`). | read | Layout is settled after every lookahead walk and before any final walk, as today. |
 | 10 | **The type of a local that holds a function carries the result's dependencies of the function assigned to it.**  A declared `fn(…)` type carries none, and a call through it gives an owner. | `fn_value_deps` | Q3 of the README is answered by what the compiler does: taking a function as a value reads its facts; a declared fn type gives the safe answer. |
 | 11 | **Real code calls downward; the test corpus does not.**  By name, inside one file: 37 of 740 files under `tests/scripts`, `tests/docs` and `examples` have a body that mentions a function declared below it (1% of bodies); 121 of 169 under `lib/` (18% of bodies) and 176 of 206 under `selfhost/src` (21%).  Groups by name reach 114 functions (`lib/loft_syntax/src/syntax.loft`). | [`probes/mention_census.py`](probes/mention_census.py) | The order a program is read in is tested where it matters least.  Step T2 measures every corpus program against its reordered twin. |
+| 12 | **One in forty test programs does not survive its functions being reversed.**  Of 400 programs under `tests/scripts`, 10 print something else, stop with an error or panic the compiler (`Unknown definition`); 6 of 394 when only adjacent functions swap.  Read by output on `--interpret`; the rows are not read yet. | [`probes/order_twin.py`](probes/order_twin.py), [`order_twin.scripts.tsv`](probes/order_twin.scripts.tsv) | The order twin is an instrument that goes red today (step T2). |
 
 The premises the README probed hold, with one correction each:
 
 - *A function's type is never read from its body* — but a short lambda's return type is
   (`short_lambda_return`), inside the body that holds it.
 - *Typing reads declared nullability, not the body* (`declared_null`) — for a return type.
-  Finding 1 is the case where a body is read.
+  Finding 1 is the case where a body is read, and step S2 closes it.
 - *A declaration never needs a body's type*: a field always writes `name: type` (`Expect token
   :` without it), `limit(…)` and `size(…)` take literals only, a constant without a type is
   typed by its value from declarations alone (`untyped_const_below`).
@@ -291,6 +332,10 @@ Q1–Q4 are the README's.
   call that needs it.  The second is exact and has no groups by name; it needs a suspended
   walk in both front ends.  The design takes mention order unless O0 counts groups without
   recursion that change a program's answer.
+- **Q8** — *the owner's*, from ruling R1: do `(Disp-Specific)`'s four ranks and `(G-Select)`'s
+  "admits strictly fewer types" pass the rule that a programmer can tell which function a call
+  reaches?  A census first, as S0 is for nullability: the overload sets of the corpus where
+  the rank, not an exact match, picks the member.
 - **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
   stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?
 
@@ -302,6 +347,6 @@ Q1–Q4 are the README's.
 - [250-every-body-after-every-header](../250-every-body-after-every-header/README.md) — the
   header sweep.
 - [249-per-file-compile/design.md](../249-per-file-compile/design.md) — B5, the header.
-- `formal/calls.md` (`F-Order`), `formal/ownership.md` (`O-Borrow-Final`), `formal/types.md`
-  (`N-Index`, `N-Join`).
+- `formal/calls.md` (`F-Order`, `F-Recv`), `formal/dispatch.md` (`Disp-Key`, `Disp-Specific`),
+  `formal/ownership.md` (`O-Borrow-Final`), `formal/types.md` (`N-Index`, `N-Join`).
 - `COMPILER_PARSER.md` § The H5 two-pass contract.

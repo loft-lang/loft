@@ -170,6 +170,15 @@ src/main.rs            CLI; loads default/ then user file
 - **Three optimisation tiers, kept apart** (NATIVE.md § Optimisation tiers): a perf number taken on
   the semantics build (`--native`, the test runner) is not a measurement of what ships (`--ship`,
   every library's C unit: `-O3`).
+- **A programmer can see what the program does** (owner, hard): which function a call reaches,
+  what type a value has and where it is released are read from the declarations and the text
+  at the site — never from a rule the reader must run the compiler in their head to apply.
+  Where a rule has grown that way, simplify it: refuse the close case, do not rank it — and
+  refuse it because the case is a problem for the programmer who meets it, never because it
+  is hard to build or debug.
+  Nothing near C++'s templates is proposed.  A design that touches resolution, typing or
+  inference states the sentence a programmer predicts it with
+  ([GOALS.md § No gun](doc/claude/GOALS.md#no-gun-to-shoot-yourself-in-the-foot-with)).
 - **No run-time lifetime mechanism** (owner, hard): who owns and frees a store is decided by
   the compiler — never a reference count, GC, thread local or per-run test picking the
   release; swapping one for another is no removal.  Allowed only for an outward circumstance

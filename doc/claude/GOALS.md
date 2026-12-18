@@ -63,6 +63,23 @@ already done.*
   what a program answers, read from its text, never a mechanism: "copy", "share", "inline" or
   "box" is an implementation, free to change per site as long as no program can tell.  A
   rule phrased as a storage choice is restated as a meaning before it is decided.
+- **A programmer can see what the program does.**  Which function a call reaches, what type
+  a value has and where a value is released are read from what is written: the declarations
+  and the text at the site.  A rule a reader can apply only by working through the
+  compiler's own steps is unsound in this sense, even when every program it admits answers
+  right, because the programmer cannot tell what runs.  Such a rule is simplified, and the
+  first cure is to REFUSE the close case, not to rank it: two
+  definitions too alike to tell apart at a call are an error where they are declared.
+  The reason for such a refusal is the programmer, never the compiler: a case is refused
+  because whoever meets it in a program cannot tell what it does, not because it is hard to
+  build or to debug.  A refusal argued from the compiler's cost is Goal F's "error that
+  exists to feed the compiler", and is not made.
+  Nothing near C++'s templates enters the language — no definition chosen by substitution,
+  by ranking candidates on facts the compiler inferred, or by which candidate fails to
+  compile (the owner's veto).  A design that touches which definition is reached, how a
+  type is found or what the compiler infers is held to this with diligence: it states the
+  one sentence a programmer uses to predict the answer, and shows a program for every
+  input that sentence reads.
 - **Performance-critical decisions stay the programmer's.**  Allocation topology stays
   visible and in the programmer's hands; the bookkeeping that is not performance-critical
   is automated deterministically, and robustness is the compiler's work, not a run-time

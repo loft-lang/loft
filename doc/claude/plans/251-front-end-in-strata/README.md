@@ -2,50 +2,49 @@
 
 ## Status
 
-Open — designed and measured, not built.  The premises below were each checked with a probe in
-[probes/](probes/) on `--interpret` and `--native`; the design itself has no code yet.
-@PLN250's header sweep is this plan's second stratum (§ With @PLN250 and @PLN249).
+Open — designed and measured, not built.  [design.md](design.md) is the design and
+[steps.md](steps.md) the ordered work; each premise was checked with a probe in
+[probes/](probes/) on `--interpret` and `--native`.  @PLN250's header sweep is this plan's
+second stratum (§ With @PLN250 and @PLN249).
 
-- **Effort:** VH — both front ends change how they walk a program.
-- **Design:** ~ — the strata and their premises are settled; the questions below are open.
+- **Effort:** VH — both front ends change the order they walk a program in.
+- **Design:** ~ — settled but for Q5, Q7 and Q8, which are the owner's, and Q6, which step O0
+  decides with numbers.
+- **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
+  definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
 
 ## Goal
 
-The front end reads a program in strata — one parse of each file into a syntax tree with no
-types, then declarations, types, body facts and code — and no stratum changes what an earlier
-one decided, so `@FR-F-Order` holds by construction and the state the parser carries between
-its passes goes.
+The front end reads a program in strata — what each file holds, then declarations, then every
+body after the bodies it calls — and no walk reads a fact of another body that can still
+change, so `@FR-F-Order` holds by construction and the state the parser carries from one body
+to another goes.
 
 ## The invariant
 
-> Each stratum reads only what the strata before it finished, and writes a kind of fact no
-> other stratum writes.
+> A walk of one body reads the declarations, its own body, and facts of other bodies that are
+> final.  It writes only its own row.
 
-The one repetition left is inside stratum 3: the facts of functions that call each other are
-recomputed until they stop changing.  A fact only grows (a dependency added, a parameter
-found written), so the repetition ends.
+`@FR-F-Order` says a use site reads an item declared below it "as if the item were declared
+first".  The design makes that the construction: every body is walked as if every body it
+calls were declared above it.  Bodies that call each other cannot all come first; they read
+each other as a caller reads a callee declared below it today, the same for every member, and
+nothing is repeated (design.md § The group rule).
 
 ## The strata
 
-| # | Stratum | Reads | Writes |
+| # | Stratum | What runs | Writes |
 |---|---|---|---|
-| 0 | **Syntax** — each file parsed once | the file's text | a tree of the file, every node pointing at its text; no types, no definitions |
-| 1 | **Declarations** | the tree; a placed file's mmapped header (@PLN249) | every struct's fields, enum's variants, function's signature, alias, interface and typed constant: what `headers::declaration` keeps |
-| 2 | **Types** — every body, in any order | declarations; the body's own tree | each local's type without its dependency list, each call's exact target (so the exact call graph), each generic instance asked for, every call-site fact a callee's form depends on |
-| 3 | **Body facts** — callee first over the call graph | declarations, types, the callees' facts | what a caller reads of a callee's body (@PLN249 B5): the result's dependencies, result-not-null, result-is-a-reference, the alias fact, purity, the parameters it writes, its hidden buffers, the result's ownership; each local's dependency list |
-| 4 | **Code** — every body, once | everything above | the IR, as pass 2 writes it today |
+| 0 | **Syntax** | `loft_syntax`'s tree in the self-hosted front end; in Rust the file's kept bytes and an index of its items | per item: where its header and bodies start, the names each body mentions |
+| 1 | **Declarations** | the declaration half of each item (@PLN250's sweep) | what `headers::declaration` keeps |
+| 2 | **Lookahead** | today's first walk of a body, in mention order | the body's variable table as its own writes give it; what layout needs |
+| — | **Layout** | once per unit | every record's layout, every function's parameter list |
+| 3+4 | **Facts and code** | today's second walk of a body, in mention order | the body's final types, its IR, its fact row (@PLN249 B5) |
 
-Stratum 1 still reads the file being compiled before its bodies are read, so a file is read
-twice, as today.  The difference is what the first reading does: today's pass 1 reads every
-body and guesses what it cannot know yet; stratum 1 reads declarations only, and what it writes
-is complete when it ends.  Rust, Java and C# compile this way.
-
-Two kinds of item need care inside stratum 1, and neither needs a body:
-
-- **A constant without a declared type** is typed by its value, which needs only the
-  declarations of what the value calls.  Constants are typed after the signatures, ordered by
-  which constant reads which; two constants that read each other are an error.
-- **A field's or parameter's default value** is a body: read in stratum 2.
+Each body is still read twice.  What goes is every read of ANOTHER body that is not final:
+the body walker is kept and driven in a different order, because a second typer beside it
+would have nothing to be compared with until it was complete.  Rust, Java and C# read
+declarations before bodies in the same way.
 
 ## Why
 
@@ -77,99 +76,81 @@ in pass 2 against those records:
 |---|---|---|
 | loft's grammar parses without types | `lib/loft_syntax` | the self-hosted front end parses the whole language with it |
 | a function's type is never read from its body | `return_declared` (`@FR-F-Drop`) | `fn f(x: integer) { x + 1 }` returns nothing: `Cannot format type void` at its use |
-| a call's target is chosen on declared types | `overload_shape`, `overload_shape_below` (`@FR-Disp-Applicable`) | `mk() -> S?`, whose body never answers null, takes `h(x: S?)` over `h(x: S)` in both orders, on both backends; `dispatch_rank` (`src/parser/dispatch.rs`) compares identity, nullability, width and conversions, never the dependency list |
+| a call's target is chosen on declared types | `overload_shape`, `overload_shape_below` (`@FR-Disp-Applicable`) | holds for a RETURN type: `mk() -> S?`, whose body never answers null, takes `h(x: S?)` over `h(x: S)` in both orders, on both backends |
+| …and never on another body | `index_trust`, `index_trust_first` (`@FR-N-Index`) | **false today**: an element read `w[j - 1]` is `integer` or `integer?` by whether a callee's BODY writes `w`, so `h(x: integer)` is handed null when the callee is declared below.  Ruling R1 makes it true (steps S1, S2) |
+| a narrowing never chooses a function | `narrowing_selects` (`@FR-F-Recv`) | **false today**: a null test, `!`, `??`, a constant index and a guarded index each move a call between `h(x: integer)` and `h(x: integer?)`.  Step S1 refuses the pair; no library declares one |
 | a local's type is settled inside its own body | `local_join` (`@FR-N-Join`) | `ds = []; ds += [7]` lowers the bind as `vector<integer>`: the type is the join of the body's writes, so stratum 2 walks a body before its types are final, and needs nothing outside it |
 | body facts make order matter, with two passes | `body_order`, `body_order_first` (`@FR-F-Order`) | the caller's lowering differs (§ Why) |
+| …and change what a program prints | `hook_order`, `hook_order_first` (`@FR-H-DropOnce`) | with the callee below, the copy it makes is never dropped: three lines printed against four |
 
 ## Design
 
-**The tree.**  Stratum 0 is `lib/loft_syntax` in the self-hosted front end.  The Rust front end
-has no tree: it parses and elaborates in one step, so it gets a syntax layer of its own, the
-same grammar as `loft_syntax`.
+[design.md](design.md).  What the measurements changed in the first reading of this plan:
 
-**Types without their dependencies.**  A type value carries its dependency list today
-(`Type::Vector(elem, Deps)`), and that list is a body fact: it is what `body_order` changes.
-Stratum 2 writes the type's shape; stratum 3 writes its dependencies.
-
-**The call graph.**  Stratum 2 resolves every call, so the graph is exact.  A call through a
-function value has a declared fn type, enough to type it; stratum 3 does not know which body it
-reaches and takes the safe answer for its facts (Q3).
-
-**Facts that flow from caller to callee.**  Some of a callee's form is decided at its call
-sites: a `par` worker's boxed tuple return (loft#808), a work buffer a caller hands down.
-Stratum 2 sees every call site, so these are complete before stratum 3 starts.
-
-**Numbering.**  Definitions a body makes (a lambda, a closure record, a generic instance, a
-tuple) are numbered in stratum order, not source order.  `@FR-F-Order` lets numbers differ;
-values, diagnostics and the order of frees may not.  Every introspect baseline and the
-self-hosted front end's image are re-baselined once, in the phase that turns the strata on.
-
-**Diagnostics.**  A stratum reports in its own order; the diagnostics are sorted by position
-before they are printed, so the order a user reads stays the source order.
-
-**What it retires**, each in its own commit with the cell that fails if it is wrong: the
-`Parser` fields that carry a fact between the passes, `reserve_late_return_buffers`,
-`settle_returns` and its `LOFT_PASS2_REPEAT` switch, the guard on parameter counts between the
-passes, `resolve_deferred_unknowns`, the untyped binds of pass 1, `claim_declared_type_names`,
-`pending_tuple_args`, and their self-hosted twins.
+- **Types are not a stratum that ends before facts begin** — today.  Ruling R1 removes the
+  one place a callee's body reached a type, and a step asserts it stays removed.
+- **Nothing is repeated until it stops changing.**  A recursion has no fixed point under the
+  delivery rules (@PLN233), and facts are replaced and pruned, not only grown.
+- **The Rust front end gets an item index and one lexer entry**, not a syntax tree (Q5).
+- **Diagnostics are sorted by (stratum, source, position)**, which is today's order and keeps
+  today's staging: an error of the lookahead walks stops the final ones.
+- **A type keeps its dependency list**; no second representation of a type is made.
+- **The layout step and the guard on parameter counts stay**: the first is a stratum, the
+  second is the alarm for a final walk that needs what its lookahead did not make.
 
 ## Phases
 
-Each phase runs beside today's front end and compares with it exactly; the switch that turns a
-stratum on stays until P6.
+[steps.md](steps.md): seven arcs, every step with what it is compared against and what goes
+red if it is done wrong.
 
-- **P0 — the census of what crosses the passes.**  Every `Parser` field that carries something
-  between the passes, and every self-hosted twin, assigned the stratum that writes it — or
-  "retired" with the reason.  A field that fits no stratum falsifies the design, and stops the
-  plan here.  Output: a table in this directory.
-- **P1 — the order cells.**  `body_order` as a suite cell under `rules/calls/F-Order/`, its
-  guard comparing the two orders' lowering with the numbers masked (`introspect_diff.sh`);
-  `@EXPECT_FAIL` until P4.
-- **P2 — stratum 2 in the self-hosted front end**, beside today's walk.  Guard: on every suite
-  program and on `lil_elab`, the call targets stratum 2 resolves equal the ones pass 2 resolves
-  today, with the bodies typed in REVERSE source order — an order dependence shows as a
-  difference.
-- **P3 — shapes apart from dependencies.**  Guard: each local's stratum-2 shape equals today's
-  final type with its dependency list dropped.
-- **P4 — stratum 3, callee first.**  Guard: every function's facts equal the ones its @PLN249
-  header carries today, except where the body order changes them (P1's cell turns green, and
-  each other difference is a row in this plan).
-- **P5 — stratum 4, one lowering.**  Guard: every suite program answers as today on both
-  backends, its IR equal with the numbers masked; `lil_check` agrees.
-- **P6 — the Rust front end**: the syntax layer, then P2–P5 in Rust, each against the
-  self-hosted one and against today's parser.
-- **P7 — the retirements**, one per commit, in the order of the list above.
+| Arc | What is true afterwards |
+|---|---|
+| **T** | the order a program is declared in is measured per program, with a ratchet |
+| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body |
+| **H** | every declaration is read before any body (@PLN250) |
+| **R** | one function reads another body's facts |
+| **O** | every body is walked after the bodies it mentions |
+| **X** | the machinery the order made idle is gone |
+| **F** | the facts found after the parser use the parser's groups |
 
-This plan adds no syntax, type or operator: no composition matrix and no crossing pass.
+Arc S ships a refusal and changes a trust, so the plan's last phase is the **crossing pass**
+for those two (`STABILITY_METHOD.md` § The feature crossing pass).  The other arcs add no
+syntax, type or operator.
 
 ## Open questions
 
-- **Q1** — while P2–P5 run, the self-hosted front end and the Rust one disagree on
-  numbering.  Is their gate output equality, with the IR compared numbers masked, until P6
-  ends?  The owner's call.
-- **Q2** — a generic instance asked for while typing a body: its body is typed in stratum 2 as
-  one more body; is its layout settled before any body that uses it, as a struct's is
+- **Q1** — answered: the two front ends change order in one commit behind one switch, so they
+  never disagree on numbering at a commit.
+- **Q2** — a generic instance is made by the final walk that asks for it, after its template's
+  final walk; is its layout settled before any body that uses it, as a struct's is
   (@PLN250 Q2)?
-- **Q3** — a call through a function value: the safe answer for every fact, or the facts of
-  every function whose address is taken with that signature?
-- **Q4** — the standard library's `default/*.loft` is read in strata like any file; its
-  definitions keep their numbers (`index/target_surface.json`, @PLN250 Q3).
+- **Q3** — answered by what the compiler does: a declared fn type carries the safe answer for
+  every fact, and a local that holds a function carries that function's
+  (`probes/fn_value_deps.loft`).
+- **Q4** — the standard library's files stay units of their own, read before the program;
+  `stdlib_ops::verify` pins the operators.
+- **Q5** — *the owner's*: the Rust front end's own syntax tree, as a plan of its own?
+- **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
+- **Q7** — *the owner's*: is one walk per body a goal after this plan?
+- **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
+  fewer types" pass ruling R1?
 
 ## With @PLN250 and @PLN249
 
-- **@PLN250** builds stratum 1 for headers declared below a body.  Built inside today's token
-  parser, its sweep steps over bodies by matching braces; built as stratum 1, it is a walk over
-  the tree.  The two agree on what is declared, so P0 of this plan decides where @PLN250's
-  sweep is built.  @PLN250's Q1 (a constant without a declared type) is answered in § The
-  strata.
-- **@PLN249** writes stratum 1's output and stratum 3's facts into a header (B5), and its
-  `callee_first_groups` is stratum 3's order.  A placed file enters at stratum 1 from its header
-  and its facts at stratum 3 from the same header.
+- **@PLN250** builds stratum 1 for headers declared below a body, and its sweep is where this
+  plan's item index is filled (step H2).  Arc H adds the cut of each item into a declaration
+  half and a body half, which the sweep is built on.  @PLN250's Q1 (a constant without a
+  declared type) is step H4.
+- **@PLN249** writes stratum 1's output and a body's fact row into a header (B5).  A placed
+  file enters at stratum 1 from its header with its fact rows final, so every body that calls
+  into it reads them as it reads a body walked before it.
 
 ## Documentation
 
-When the plan finishes:
+Per step in [steps.md § Documentation](steps.md#documentation), and when the plan finishes:
 
+- `GOALS.md` § No gun and `CLAUDE.md` § Conventions carry ruling R1's rule already; the
+  decision register gets its entry with step S1, which brings the refusal and its guard;
 - `COMPILER.md`, `COMPILER_PARSER.md`, `INTERNALS.md` and `CLAUDE.md`'s architecture block:
   the strata in place of the two passes;
 - `plans/91-self-host/1a-parser.md`: the elaborator walks the tree in strata;
@@ -181,8 +162,10 @@ When the plan finishes:
 
 ## See also
 
+- [design.md](design.md), [steps.md](steps.md), [pass-state.tsv](pass-state.tsv).
 - [250-every-body-after-every-header](../250-every-body-after-every-header/README.md) — the
   header sweep.
+- [233-settled-return-protocols.md](../233-settled-return-protocols.md) — the drift census.
 - [249-per-file-compile](../249-per-file-compile/README.md) — the header, B5, `place_file`.
 - [91-self-host/1a-parser.md](../91-self-host/1a-parser.md) — the syntax tree and the
   elaborator.
