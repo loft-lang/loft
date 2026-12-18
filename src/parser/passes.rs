@@ -44,6 +44,15 @@ impl Parser {
         self.data.scoped = false;
     }
 
+    /// [`Self::start_first_pass`] of a whole program's parse.  The source each `use`d file
+    /// was given (`file_sources`) is a fact of ONE parse: a session parser that compiles a
+    /// program again after rolling the last one back gives the file a new source, and a later
+    /// walk bound to the old one read the library into a source it no longer was.
+    fn start_program_parse(&mut self) {
+        self.file_sources.clear();
+        self.start_first_pass();
+    }
+
     /// # Panics
     /// With filesystem problems.
     pub fn parse(&mut self, filename: &str, default: bool) -> bool {
@@ -169,7 +178,7 @@ impl Parser {
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2289,7 +2298,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2352,7 +2361,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2779,7 +2788,7 @@ impl Parser {
         // prior parse's errors into this one (poisoning REPL re-entrancy: a typo
         // would make every later input mis-parse).  A new lexer is fully clean.
         self.lexer = Lexer::default();
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.default = false;
         self.vars.logging = logging;
