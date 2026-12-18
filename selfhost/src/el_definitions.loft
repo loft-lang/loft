@@ -4629,7 +4629,10 @@ pub fn reserve_late_return_buffers(e: el::El) {
     // (Any function of the program, not a lambda only: one whose result named a record
     // declared below it — `fn mk(n) -> X { … }` before `struct X` — was the stub's `Unknown` at
     // its signature, so it gets its buffer here, once the stub resolved.)
-    if d.def_type != el::DT_FUNCTION || d.returned_ref || !el::is_active_source(e, d.source) || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) {
+    // A template whose result's shape names none of its type variables is reserved for as a
+    // function is (`is_promotable_generic`): its instances take the buffer with its signature.
+    promotable = d.def_type == el::DT_GENERIC && !el_types::shape_mentions_type_var(e, d.returned[0] ?? ir::TyVoid);
+    if (d.def_type != el::DT_FUNCTION && !promotable) || d.returned_ref || !el::is_active_source(e, d.source) || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) {
       continue;
     }
     // A `τ?` result's buffer is `τ`'s, the borrows the first pass merged kept.

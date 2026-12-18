@@ -1636,6 +1636,21 @@ pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
+// `Parser::shape_mentions_type_var`: does `t`'s SHAPE name a type variable a later instantiation
+// substitutes?  Structural, read off the type alone: an open instance (`Box<T>`) is a record
+// whatever `T` becomes, and an interface's associated type is no variable here.
+pub fn shape_mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
+  for r in named_defs(e, t) {
+    if is_type_var_placeholder(e, r) {
+      parent = el::def(e, r).parent;
+      if !(parent >= 0 && parent < len(e.b.data.definitions) && el::def(e, parent).def_type == el::DT_INTERFACE) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // A type variable's placeholder: a struct with no fields that is its own type.
 pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
