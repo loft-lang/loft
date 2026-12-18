@@ -25,6 +25,8 @@ pub struct DiagEntry {
   pub file: text,
   pub line: integer,
   pub col: integer,
+  // `@FR-F-Order` (@PLN251 O4): the walk and the item it was found in (`order_by_walk`)
+  pub walk: integer = 0,
 }
 
 pub struct Diagnostics {
@@ -33,6 +35,8 @@ pub struct Diagnostics {
   pub scope_kind: integer,
   pub scope_path: text,
   pub last_dropped: boolean,
+  // `Diagnostics::walk_key`: the key the next entry takes
+  pub walk_key: integer = 0,
 }
 
 pub fn new_diagnostics() -> Diagnostics {
@@ -181,6 +185,7 @@ pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_
     file: target_file,
     line: ln,
     col: cl,
+    walk: d.walk_key,
   }];
   if lvl > d.max_level {
     d.max_level = lvl;
@@ -200,6 +205,7 @@ pub fn add_plain(d: Diagnostics, lvl: integer, msg: text) {
     file: "",
     line: 0,
     col: 0,
+    walk: d.walk_key,
   }];
   if lvl > d.max_level {
     d.max_level = lvl;
@@ -235,9 +241,25 @@ pub fn error_count(d: Diagnostics) -> integer {
   n
 }
 
+// `Diagnostics::order_by_walk` (@PLN251 O4): the entries in walk-key order, stably — what a
+// walk in source order finds, in the order it finds it.  Every key is 0 unless the walk order is
+// switched, so the order is then the order found.
+fn by_walk(d: Diagnostics) -> vector<DiagEntry> {
+  out: vector<DiagEntry> = [];
+  for e in d.entries {
+    at = len(out);
+    #decreases at
+    while at > 0 && out[at - 1].walk > e.walk {
+      at -= 1;
+    }
+    out.insert(at, e);
+  }
+  out
+}
+
 pub fn compact_lines(d: Diagnostics) -> vector<text> {
   out: vector<text> = [];
-  for e in d.entries {
+  for e in by_walk(d) {
     out += [to_compact(e)];
   }
   out
@@ -245,7 +267,7 @@ pub fn compact_lines(d: Diagnostics) -> vector<text> {
 
 pub fn compact_lines_outside(d: Diagnostics, excluded_file: text) -> vector<text> {
   out: vector<text> = [];
-  for e in d.entries {
+  for e in by_walk(d) {
     if e.file != excluded_file {
       out += [to_compact(e)];
     }

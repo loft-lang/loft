@@ -133,6 +133,12 @@ pub struct WalkRead {
 }
 
 // The bodies one name reaches, by the name (`el_walk`'s index).
+// An item's place in the order the header sweep read the items (O4), by its file and node.
+pub struct WalkSeq {
+  pub key: text,
+  pub seq: integer
+}
+
 pub struct WalkName {
   pub name: text,
   pub nodes: vector<integer>
@@ -631,6 +637,9 @@ pub struct El {
   pub walk_list: vector<integer>,
   pub walk_queues: vector<WalkQueue>,
   pub walk_read: hash<WalkRead[def]>,
+  // the items' places for O4's diagnostic order, and the walk being read (`Walk::seq`, `walk_no`)
+  pub walk_seq: hash<WalkSeq[key]>,
+  pub walk_no: integer = 0,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
   // `LOFT_TRACE_ROWS=all`: `el_rows::trace_read` reports a read of a body that is final only
@@ -873,6 +882,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     walk_list: [],
     walk_queues: [],
     walk_read: [],
+    walk_seq: [],
     trace_rows: (env_variable("LOFT_TRACE_ROWS") ?? "") != "",
     trace_rows_all: (env_variable("LOFT_TRACE_ROWS") ?? "") == "all",
     stale: [],
@@ -1325,10 +1335,15 @@ pub fn reset_uses(el: El) {
   el.applied_imports = [];
   el.deferred_imports = [];
   el.match_subject_roots = [];
-  // `Parser::walk_restart` (@PLN251 O3): every walk starts here, with no body of it read.
+  // `Parser::walk_restart` (@PLN251 O3): every walk starts here, with no body of it read; and
+  // `walk_boundary` (O4): what it finds comes after what was found before.
   el.walk_read = [];
   for q in 0..len(el.walk_queues) {
     el.walk_queues[q]!.next = 0;
+  }
+  if el.walk_mention {
+    el.walk_no += 1;
+    el.diags.walk_key = el.walk_no * 4294967296;
   }
 }
 

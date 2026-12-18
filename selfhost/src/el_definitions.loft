@@ -105,7 +105,9 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     e.walk_list = [];
     e.walk_queues = [];
     e.walk_read = [];
+    e.walk_seq = [];
     elab_file(e, tree);
+    el_walk::boundary(e);
     if (env_variable("LOFT_TRACE_MENTIONS") ?? "") != "" {
       lines: vector<text> = [];
       for m in 0..len(e.mentions) {
@@ -124,6 +126,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     el::reset_uses(e);
   }
   elab_file(e, tree);
+  el_walk::boundary(e);
   e.header_sweep = 0;
 }
 
@@ -158,6 +161,7 @@ pub fn elab_file(e: el::El, file: integer) {
         // walk puts first before this one, and steps over one it read ahead.
         for x in el_walk::ahead(e, it) {
           el_walk::trace(e, x, it);
+          el_walk::item_key(e, x);
           before = len(e.b.data.definitions);
           top_item(e, x);
           if item_public(e, x) {

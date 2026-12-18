@@ -446,6 +446,8 @@ pub fn ahead(e: el::El, item: integer) -> vector<integer> {
     return [item];
   }
   if e.walk_read[d] != null {
+    // What is found after it sorts after what its own read found, as in source order.
+    item_key(e, item);
     return [];
   }
   out: vector<integer> = [];
@@ -459,6 +461,30 @@ pub fn ahead(e: el::El, item: integer) -> vector<integer> {
   e.walk_read += [el::WalkRead { def: d }];
   out += [item];
   out
+}
+
+// `Parser::walk_boundary` (O4): a walk ends; what is found from here on comes after it.
+pub fn boundary(e: el::El) {
+  if e.walk_mention {
+    e.walk_no += 1;
+    e.diags.walk_key = e.walk_no * 4294967296;
+  }
+}
+
+// `Parser::walk_item_key` (O4): the walk is about to read item `item`, and what it finds is that
+// item's.  The header sweep gives each item its place.
+pub fn item_key(e: el::El, item: integer) {
+  if !e.walk_mention {
+    return;
+  }
+  key = "{e.source}\t{item}";
+  if e.header_sweep == 1 && e.walk_seq[key] == null {
+    e.walk_seq += [el::WalkSeq { key: key, seq: len(e.walk_seq) + 1 }];
+  }
+  s = e.walk_seq[key];
+  if s != null {
+    e.diags.walk_key = e.walk_no * 4294967296 + s!.seq;
+  }
 }
 
 // `LOFT_TRACE_WALK`: the sweep reads `read` at item `at`, ahead of where its file puts it.
