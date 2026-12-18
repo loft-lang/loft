@@ -85,12 +85,56 @@ fn swept_differences(p: &Parser) -> Vec<String> {
         if swept.source == STD_SOURCE || matches!(swept.def_type, DefType::Unknown) {
             continue;
         }
-        let (was, is) = (signature(swept), signature(p.data.def(d)));
-        if was != is {
+        if !declares_alike(swept, p.data.def(d)) {
+            let (was, is) = (signature(swept), signature(p.data.def(d)));
             out.push(format!("swept:    {was}\nfinished: {is}"));
         }
     }
     out
+}
+
+/// Does the header sweep's declaration `swept` declare what the finished parse holds?  Its
+/// own part, compared whole: the kind, every parameter by name and type, constness, the
+/// return type.  What arrives after the sweep by design is not its part:
+/// - which parameters and fields are written (`mut`): a fact of the bodies;
+/// - a lambda's captures (`__closure`) and the routines an enum's methods dispatch through:
+///   made where the body and the dispatch are built;
+/// - a type the sweep met as a stub (`Unknown`), a `Rewritten` marker, a nullable record
+///   lowered to its struct-enum twin and a tuple lowered to its `__tuple<…>` record — see
+///   [`type_agrees`].
+fn declares_alike(swept: &Definition, finished: &Definition) -> bool {
+    let own = |def: &Definition| -> Vec<(String, crate::data::Type, bool)> {
+        def.attributes
+            .iter()
+            .filter(|a| !a.hidden && !(def.def_type == DefType::EnumValue && a.name == "enum"))
+            .filter(|a| a.name != "__closure" && !matches!(a.typedef, crate::data::Type::Routine(_)))
+            .map(|a| (a.name.clone(), a.typedef.clone(), a.constant))
+            .collect()
+    };
+    let (was, is) = (own(swept), own(finished));
+    swept.name == finished.name
+        && swept.def_type == finished.def_type
+        && type_agrees(swept.returned(), finished.returned())
+        && was.len() == is.len()
+        && was.iter().zip(&is).all(|(w, i)| w.0 == i.0 && w.2 == i.2 && type_agrees(&w.1, &i.1))
+}
+
+/// A type the sweep declared agrees with the finished one: the same shape, where a stub
+/// (`Unknown`, resolved once the walk has seen every item) agrees with whatever it resolved
+/// to, and a later lowering — `Rewritten`, `S?` of a record to its struct-enum, a tuple to its
+/// `__tuple<…>` record — agrees with what it lowered.
+fn type_agrees(was: &crate::data::Type, is: &crate::data::Type) -> bool {
+    use crate::data::Type;
+    match (was, is) {
+        (Type::Unknown(_), _) => true,
+        (Type::Rewritten(w), _) => type_agrees(w, is),
+        (Type::Optional(w), Type::Enum(_, true, _)) if matches!(**w, Type::Reference(..) | Type::Unknown(_)) => true,
+        (Type::Tuple(_), Type::Reference(..)) => true,
+        (Type::Optional(w), Type::Optional(i)) | (Type::RefVar(w), Type::RefVar(i)) => type_agrees(w, i),
+        (Type::Vector(w, _), Type::Vector(i, _)) => type_agrees(w, i),
+        (Type::Tuple(w), Type::Tuple(i)) => w.len() == i.len() && w.iter().zip(i).all(|(w, i)| type_agrees(w, i)),
+        _ => was.without_deps() == is.without_deps(),
+    }
 }
 
 /// Every item kind, each used above its declaration: what the header sweep declares of it
