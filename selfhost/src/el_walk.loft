@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// `src/parser/walk_order.rs` (`@FR-F-Order`, @PLN251 O2): under `LOFT_WALK_ORDER=mention` the
-// body sweep reads, before a function's body, every unread body of the same file the mention
-// order puts before it.  The order is the item index's own: an edge from a body to every
+// `src/parser/walk_order.rs` (`@FR-F-Order`, @PLN251 O2, O3): under `LOFT_WALK_ORDER=mention`
+// the body sweep and each final walk read, before a function's body, every unread body of the
+// same file the mention order puts before it; `lookahead` takes the body sweep alone.  The order is the item index's own: an edge from a body to every
 // function a name of its mention set reaches, the groups of bodies that reach each other walked
 // as one, a group after every group it reaches, the roots and the members of a group in source
-// order.  `LOFT_TRACE_WALK` prints each body read ahead: `walk <f> before <g>`.
+// order.  `LOFT_TRACE_WALK` prints each body read ahead: `walk <f> before <g>` on the body sweep,
+// `final <f> before <g>` on a final walk.
 
 use el;
 
@@ -437,7 +438,7 @@ fn item_def(e: el::El, item: integer) -> integer {
 // Every unread body the walk puts before it comes first, and then the item itself, unless it is
 // a function this sweep read ahead, which the walk steps over.
 pub fn ahead(e: el::El, item: integer) -> vector<integer> {
-  if !e.walk_mention || e.header_sweep != 2 || len(e.walk_queues) == 0 {
+  if !(e.header_sweep == 2 || (!e.first_pass && e.walk_final)) || len(e.walk_queues) == 0 {
     return [item];
   }
   d = item_def(e, item);
@@ -463,6 +464,7 @@ pub fn ahead(e: el::El, item: integer) -> vector<integer> {
 // `LOFT_TRACE_WALK`: the sweep reads `read` at item `at`, ahead of where its file puts it.
 pub fn trace(e: el::El, read: integer, at: integer) {
   if read != at && (env_variable("LOFT_TRACE_WALK") ?? "") != "" {
-    eprintln("walk {el::def(e, item_def(e, read)).name} before {el::def(e, item_def(e, at)).name}");
+    walk = if e.first_pass { "walk" } else { "final" };
+    eprintln("{walk} {el::def(e, item_def(e, read)).name} before {el::def(e, item_def(e, at)).name}");
   }
 }

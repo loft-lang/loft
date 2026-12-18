@@ -621,10 +621,12 @@ pub struct El {
   // line `LOFT_TRACE_MENTIONS` prints names the function as it is named when the sweep ends
   pub mention_defs: vector<integer>,
   pub mentions: vector<text>,
-  // `Parser::walk` (@PLN251 O2, `el_walk`): `LOFT_WALK_ORDER=mention` is set; each function the
+  // `Parser::walk` (@PLN251 O2, O3, `el_walk`): `LOFT_WALK_ORDER` takes the body sweep
+  // (`lookahead`, `mention`) and the final walks (`mention`) in mention order; each function the
   // header sweep declared, by definition and in the order it was declared; each file's queue in
   // walk order; the bodies the body sweep has read
   pub walk_mention: boolean = false,
+  pub walk_final: boolean = false,
   pub walk_fns: hash<WalkFn[def]>,
   pub walk_list: vector<integer>,
   pub walk_queues: vector<WalkQueue>,
@@ -865,7 +867,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     rows_found: [],
     mention_defs: [],
     mentions: [],
-    walk_mention: (env_variable("LOFT_WALK_ORDER") ?? "") == "mention",
+    walk_mention: (env_variable("LOFT_WALK_ORDER") ?? "") == "mention" || (env_variable("LOFT_WALK_ORDER") ?? "") == "lookahead",
+    walk_final: (env_variable("LOFT_WALK_ORDER") ?? "") == "mention",
     walk_fns: [],
     walk_list: [],
     walk_queues: [],
@@ -1322,6 +1325,11 @@ pub fn reset_uses(el: El) {
   el.applied_imports = [];
   el.deferred_imports = [];
   el.match_subject_roots = [];
+  // `Parser::walk_restart` (@PLN251 O3): every walk starts here, with no body of it read.
+  el.walk_read = [];
+  for q in 0..len(el.walk_queues) {
+    el.walk_queues[q]!.next = 0;
+  }
 }
 
 // Whether `src` is a source elaborated in this compilation unit (the main program or a library
