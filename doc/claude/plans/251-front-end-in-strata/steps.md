@@ -35,7 +35,7 @@ Effort letters: XS a sitting, S a day's work of one agent, M several, H a PR of 
 | Arc | What is true afterwards | Steps | A program can tell |
 |---|---|---|---|
 | **T** | the order a program is declared in is measured, per program | T1–T3 | no |
-| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S4 | **yes** — one refusal, one clause of `(N-Index)` gone, and S4 if the owner takes it |
+| **S** | which function a call reaches, and every type, is read from declarations and the caller's own body | S1–S5 | **yes** — one refusal, one clause of `(N-Index)` gone, and S4 if the owner takes it |
 | **H** | every declaration is read before any body (@PLN250) | H1–H4 | only programs @PLN250 lists |
 | **R** | one function reads another body's facts | R1–R3 | no |
 | **O** | every body is walked after the bodies it mentions | O0–O6 | **yes** — the rows of O6 |
@@ -375,6 +375,59 @@ argument's type (`Data::select`).
   program; `variant_fallback` and `q(b)` on `q(integer)` / `q(float)` as cells that print
   what they print today.
 
+### S5 — a boolean or a character slot takes no number  ·  S  ·  the owner's call
+
+`(C-Only)` says `⤳` is the only implicit conversion, and `⤳` holds no `integer ⤳ boolean`
+and no `integer ⤳ character`.  `(E-Truthy)` reads any value as present-or-absent at a
+condition, `!`, `&&` and `||` — "and nothing else".  The compiler does more
+([`probes/bool_char_slots.loft`](probes/bool_char_slots.loft), both backends):
+
+| Stored without an `as` | Into | Today | What is lost |
+|---|---|---|---|
+| an integer, a float, a single, a text, a character, an enum | a `boolean` parameter, return, yielded value or field | accepted | `flag(0)` is `true`: the value becomes "is not null" |
+| an integer | a `character` parameter | accepted | `55296` is no code point and reads as an empty character |
+| a character | an `integer` parameter | accepted | nothing; its `as` is asked for at a local |
+| any of them | a declared local (`b: boolean = n`) | refused, naming the `as` | — |
+
+So one pair is accepted or refused by the position it is written in.  The cause is one
+loop: `convert` takes every `OpConv…` operator the standard library declares, and the
+operators a condition needs (`OpConvBoolFromInt`) and a character literal needs
+(`OpConvCharacterFromInt`) are declared the same way as `OpConvFloatFromInt`.
+
+**The step:** a value store (`convert_store_as`: argument, return, yield, field, element)
+takes none of `OpConvBoolFrom…`, `OpConvCharacterFromInt`, `OpConvIntFromCharacter`.  The
+condition (`convert_condition`), `!`, `&&`, `||`, the compiler's own presence tests and an
+explicit `as` keep them.  `(Disp-Applicable)` loses "`character` or `boolean`" from its list
+of implicit conversions.  The refusal is the one a local gets today, with its cure:
+`n != null` or `n as boolean`, `n as character`, `c as integer`.
+
+**Measured** with [`probes/conv_census.patch`](probes/conv_census.patch) (not in the tree: it
+prints each operator `convert` applies, and has a mode that refuses these at a store) over
+4,609 programs — `tests/`, `examples/`, `lib/`, four entries of the self-hosted compiler and
+the suite:
+
+- conditions are where these operators are used: 10,955 distinct sites of `OpConvBoolFromInt`
+  through the test face, against 5 through a store;
+- with the stores refused, **four programs change, all suite cells**: `Disp-Applicable`'s
+  `a-set-member-takes-every-argument-its-lone-twin-takes`, `G-Yield`'s
+  `a-yielded-value-converts-into-its-element-type`, and two in the attic.  Each states the
+  conversion; none is a program that uses it;
+- nothing in `default/`, `lib/`, `selfhost/`, `examples/` or `tests/` changes, and a cell of
+  conditions, `assert(n, …)`, `!v`, `n && !t` and every explicit `as` prints the same with
+  the mode on.
+
+`integer ⤳ float` and `integer ⤳ single` stay as `(C-Num)` has them: they round above 2^53
+and 2^24, and the owner accepts that.
+
+- **Compared against:** the census before and after: no `OpConvBoolFrom…`,
+  `OpConvCharacterFromInt` or `OpConvIntFromCharacter` is applied at a store; every
+  diagnostic of the corpus but the four cells' is unchanged; `lil_check` agrees on
+  `bool_char_slots`, the self-hosted front end refusing the same lines.
+- **Red on its own:** `bool_char_slots` as cells — one per position, each refused naming
+  the `as` — fail on the build before the step, where they print the three lines above; the
+  condition cell passes before and after.  It breaks a program that compiled, so the
+  change carries `freeze:broken`.
+
 ---
 
 ## Arc H — every declaration before any body
@@ -588,6 +641,9 @@ Beside the README's list, each with the step that changes it:
   CHANGELOG — S2;
 - `formal/dispatch.md` (`Disp-Specific`, `D-Rank`), `formal/interfaces.md` (`G-Select`),
   INTERFACES.md and LOFT.md on overloads, `DIAGNOSTICS.md` — S4, if taken;
+- `formal/dispatch.md` (`Disp-Applicable`: its list of implicit conversions),
+  `LOFT_OPERATORS.md` § Type-conversion rules (the pairs, and that a mode depends on the
+  types alone), CHANGELOG — S5, if taken;
 - `formal/ownership.md` (`O-Borrow-Final`: "declared below" becomes "in the reader's group"),
   `formal/calls.md` (`F-Order`: the body-order case, held) — O6;
 - `TESTING.md` (the order twin and its ratchet), `DEBUG_TRACE.md` (`LOFT_TRACE_ROWS`,

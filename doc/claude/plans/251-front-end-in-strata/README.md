@@ -143,6 +143,9 @@ syntax, type or operator.
   differ only by `?`, none that differ only by an integer's range, one generic definition
   per name (steps.md S4).
 - **Q9** — answered, ruling R2: the clause goes (steps.md S2).
+- **Q10** — *the owner's*: a number handed to a `boolean` or `character` parameter, return
+  or field converts silently, though the same store into a local is refused.  Refusing it at
+  every store changes four suite cells and no other program of 4,609 (steps.md S5).
 
 ## With @PLN250 and @PLN249
 

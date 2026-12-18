@@ -354,6 +354,10 @@ Q1–Q4 are the README's.
   all in the 23 cells written to state the ranking rules.  By ruling R3 the answer limits the
   definitions and leaves the call alone; which limits is open (steps.md S4, alternative E).
 - **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
+- **Q10** — *the owner's*: `(C-Only)` and `(E-Truthy)` give a number no way into a `boolean`
+  or `character` slot but a condition and an `as`; the compiler takes one at a parameter, a
+  return and a field, and refuses the same store into a local.  Step S5 refuses it at every
+  store: four suite cells change, no other program of 4,609.
 - **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
   stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?
 

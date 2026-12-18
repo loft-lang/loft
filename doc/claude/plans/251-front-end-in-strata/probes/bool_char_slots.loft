@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe bool_char_slots (`@FR-E-Truthy`, `@FR-C-Only`, steps.md S5): a number, a text
+// or a character handed to a slot of another kind, without an `as`.  Prints today, on both
+// backends:
+//   s|btrue|btrue|btrue    an integer 0, a text and a float 0.0 into a `boolean` parameter
+//   s|true|true            an integer into a `boolean` return (0) and a `boolean` field (3)
+//   s|ca|97                an integer into a `character` parameter, a character into `integer`
+//   s|yes                  the same integer as a condition: `(E-Truthy)`, which stays
+// The same pairs at a declared local (`b: boolean = n`) are refused today.  Step S5 refuses
+// each of the first three lines the same way; the cure is the `as` or the test the local asks
+// for (`n != null`, `n as boolean`, `n as character`, `c as integer`).
+struct P { on: boolean }
+
+fn flag(x: boolean) -> text { "b{x}" }
+fn letter(x: character) -> text { "c{x}" }
+fn code(x: integer) -> integer { x }
+fn is_set(n: integer) -> boolean { n }
+
+fn main() {
+  zero: integer = 0;
+  t = "x";
+  f = 0.0;
+  println("s|{flag(zero)}|{flag(t)}|{flag(f)}");
+  three: integer = 3;
+  p = P { on: three };
+  println("s|{is_set(zero)}|{p.on}");
+  n: integer = 97;
+  ch = 'a';
+  println("s|{letter(n)}|{code(ch)}");
+  if zero { println("s|yes") }
+}
