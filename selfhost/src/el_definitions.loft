@@ -98,7 +98,18 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     e.header_sweep = 1;
     e.swept_fns = [];
     e.bodied_ahead = [];
+    e.mention_defs = [];
+    e.mentions = [];
     elab_file(e, tree);
+    if (env_variable("LOFT_TRACE_MENTIONS") ?? "") != "" {
+      lines: vector<text> = [];
+      for m in 0..len(e.mentions) {
+        lines += ["mentions {el::def(e, e.mention_defs[m]).name}{e.mentions[m]}"];
+      }
+      for line in el_rows::sorted_texts(lines) {
+        eprintln(line);
+      }
+    }
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
@@ -1109,6 +1120,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // `end_swept_header`); its return buffer is a fact of the signature, there before any body.
   if e.header_sweep == 1 && body != null && !made {
     e.bodied_ahead += [e.context];
+    note_mentions(e, body!);
     if takes_buffer {
       a = el::attribute("__retbuf", el_types::without_deps(rp));
       a.hidden = true;
@@ -2476,5 +2488,74 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
     local = el_vars::new_var(vars, sb.name, ir::TyText { dep: [] }, el_vars::Written);
     el_vars::set_name(vars, sb.name, local, el_vars::Written);
     el_vars::in_use(vars, local, true);
+  }
+}
+
+// `Parser::skip_body`'s item index (@PLN251 H2): the identifiers the body of the function the
+// header sweep declares holds, each once, as the line `LOFT_TRACE_MENTIONS` prints.  As
+// `skip_tokens` reads a string: a segment that opens a hole (`StrHole`) starts the hole's code
+// at depth 0, a `}` at depth 0 resumes the text, and a `:` at depth 0 starts the hole's format
+// spec (`{v:j}`), which names nothing and ends the hole at the next segment of the literal.
+fn note_mentions(e: el::El, body: integer) {
+  match e.p.nodes[body] {
+    SBlock { at, end } => {
+      names: vector<text> = [];
+      depth = 0;
+      holes: vector<integer> = [];
+      spec = false;
+      for k in at..end + 1 {
+        if k < len(e.p.src) {
+          match e.p.src[k] {
+            StrHole { s: _ } => {
+              if spec {
+                depth = holes[-1] ?? 0;
+                holes.remove(len(holes) - 1);
+                spec = false;
+              }
+              holes += [depth];
+              depth = 0;
+            },
+            Str { s: _ } => {
+              if spec {
+                depth = holes[-1] ?? 0;
+                holes.remove(len(holes) - 1);
+                spec = false;
+              }
+            },
+            LBrace => { depth += 1; },
+            LParen => { depth += 1; },
+            LBracket => { depth += 1; },
+            RBrace => {
+              if depth == 0 && len(holes) > 0 && !spec {
+                depth = holes[-1] ?? 0;
+                holes.remove(len(holes) - 1);
+              } else if !spec {
+                depth -= 1;
+              }
+            },
+            RParen => { depth -= 1; },
+            RBracket => { depth -= 1; },
+            Colon => {
+              if depth == 0 && len(holes) > 0 {
+                spec = true;
+              }
+            },
+            Ident { name } => {
+              if !spec && !names.contains(name) {
+                names += [name];
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+      line = "";
+      for n in el_rows::sorted_texts(names) {
+        line += " {n}";
+      }
+      e.mention_defs += [e.context];
+      e.mentions += [line];
+    },
+    _ => {}
   }
 }

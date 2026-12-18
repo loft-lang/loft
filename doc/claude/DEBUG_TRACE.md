@@ -199,6 +199,23 @@ function misbehaves.  They grow only when a concrete mismatch shows that a concl
 state hides is needed.  `selfhost/front/elab_probe.py one <prog>` prints the two front
 ends' lines that differ.
 
+## What one body reads of another
+
+Two switches show what the front end knows about the bodies of a program before it walks
+them, and what one walk reads of a body walked elsewhere.  Both are printed on stderr by
+the Rust front end and by the self-hosted one alike, so `lil_diff` compares them as
+channels (DEBUG_LOFT_IN_LOFT.md § The channels).
+
+- **`LOFT_TRACE_MENTIONS=1`**: when the header sweep ends, one line per function it
+  declared, `mentions <fn> <names>`: every identifier the function's body holds, sorted,
+  each once, a string hole's code included and its format spec (`{v:j}`) left out.  These
+  are the edges of the mention graph a body is walked after
+  ([@PLN251 design.md § Mention order](plans/251-front-end-in-strata/design.md)).
+- **`LOFT_TRACE_ROWS=1`**: after each function's walk, one line per read of another body's
+  body-filled column whose row is not final yet, `rows <first|final> <reader> reads <body>
+  <column> at <site>`.  Every such read is a callee walked after its caller; the corpus
+  count is the ratchet `index/row_reads.tsv` (`scripts/row_reads.py`).
+
 ## Inspecting a Specific Function
 
 ### IR inspection with `LOFT_IR`

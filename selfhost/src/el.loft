@@ -588,6 +588,11 @@ pub struct El {
   pub reading: integer = -1,
   // `Rows::found`: the reads `el_rows::trace_read` found since the outermost walk opened
   pub rows_found: vector<text>,
+  // `Parser::mentions` (@PLN251 H2): per function the header sweep declared, its number in
+  // `mention_defs` and the names its body holds, space-separated, in `mentions` beside it; the
+  // line `LOFT_TRACE_MENTIONS` prints names the function as it is named when the sweep ends
+  pub mention_defs: vector<integer>,
+  pub mentions: vector<text>,
   // `LOFT_TRACE_ROWS` is set: `el_rows::trace_read` reports
   pub trace_rows: boolean = false,
   pub stale: vector<StaleInstance>,
@@ -819,6 +824,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     bodies2: [],
     walked: [],
     rows_found: [],
+    mention_defs: [],
+    mentions: [],
     trace_rows: (env_variable("LOFT_TRACE_ROWS") ?? "") != "",
     stale: [],
     refused_instances: [],

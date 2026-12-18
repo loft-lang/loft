@@ -114,7 +114,9 @@ impl Parser {
         self.data.bodied_ahead.clear();
         self.swept_fns.clear();
         self.swept_items.clear();
+        self.mentions.clear();
         self.parse_file();
+        self.trace_mentions();
         #[cfg(test)]
         {
             self.swept_declarations = (0..self.data.definitions())
@@ -170,13 +172,39 @@ impl Parser {
         let Some(&end) = self.swept_items.get(&self.sweep_key(&at)) else {
             return false;
         };
-        self.skip_tokens(Some(end));
+        self.skip_tokens(Some(end), None);
         true
     }
 
-    /// Step over a function body: the group the next token opens.
+    /// Step over a function body: the group the next token opens.  The identifiers it holds
+    /// are the body's mention set in the item index (@PLN251 H2).
     pub(super) fn skip_body(&mut self) {
-        self.skip_tokens(None);
+        let mut names = std::collections::BTreeSet::new();
+        self.skip_tokens(None, Some(&mut names));
+        if self.context != u32::MAX {
+            self.mentions.insert(self.context, names);
+        }
+    }
+
+    /// `LOFT_TRACE_MENTIONS=1`: each swept function's mention set, by its name, once the header
+    /// sweep has declared every item.
+    fn trace_mentions(&self) {
+        if !crate::env_once!(std::env::var_os("LOFT_TRACE_MENTIONS").is_some()) {
+            return;
+        }
+        let mut lines: Vec<String> = self
+            .mentions
+            .iter()
+            .filter(|(d, _)| (**d as usize) < self.data.definitions.len())
+            .map(|(d, names)| {
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                format!("mentions {} {}", self.data.def(*d).name(), names.join(" "))
+            })
+            .collect();
+        lines.sort();
+        for line in lines {
+            eprintln!("{line}");
+        }
     }
 
     /// Step over tokens as the parse would read them: up to and including the closer of the
@@ -187,7 +215,11 @@ impl Parser {
     /// this walks holes as [`Parser::peek_paren_value_apart`] does — a text that leaves a hole
     /// open (its own, or a nested literal's) starts a hole at depth 0, a `:` there is a spec
     /// ([`Parser::skip_format_spec_ahead`]), and a `}` there resumes the text.
-    fn skip_tokens(&mut self, to: Option<(u32, u32)>) {
+    fn skip_tokens(
+        &mut self,
+        to: Option<(u32, u32)>,
+        mut names: Option<&mut std::collections::BTreeSet<String>>,
+    ) {
         let mut depth: i32 = 0;
         // The depth to return to as each open hole closes.
         let mut holes: Vec<i32> = Vec::new();
@@ -210,6 +242,11 @@ impl Parser {
                         depth = 0;
                     }
                     continue;
+                }
+                LexItem::Identifier(ref name) => {
+                    if let Some(names) = names.as_deref_mut() {
+                        names.insert(name.clone());
+                    }
                 }
                 _ => {}
             }

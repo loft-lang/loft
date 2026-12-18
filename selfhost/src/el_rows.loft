@@ -102,7 +102,7 @@ pub fn close(e: el::El, was: integer) {
   }
 }
 
-fn sorted_texts(v: vector<text>) -> vector<text> {
+pub fn sorted_texts(v: vector<text>) -> vector<text> {
   out: vector<text> = [];
   for t in v {
     at = len(out);

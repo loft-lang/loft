@@ -561,6 +561,11 @@ and the names it mentions.  The self-hosted side reads both from its tree.
 - **Red on its own:** @PLN250's P0 cells turn green; a body whose recorded start is wrong
   fails O1's token comparison.  `param_default_below` and `field_default_below`, refused
   before the step, print what their `_first` controls print.
+- **Built:** the mention sets.  `skip_body` records each body's identifiers, a string
+  hole's code in and its format spec out, and `LOFT_TRACE_MENTIONS=1` prints them; the
+  self-hosted side reads the same set from its tree.  Equal per body by name on 55
+  programs (`lil_diff --channels LOFT_TRACE_MENTIONS`).  Open: the header's names (a
+  parameter default, finding 14) and the body's start, for O1.
 
 ### H3 — layout after every lookahead  ·  S
 

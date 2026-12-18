@@ -1712,6 +1712,9 @@ pub struct Parser {
     /// Where the header sweep's reading of each other item ended, by where it started: the
     /// body sweep steps over the item to there.
     swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
+    /// header sweep declared mentions, by that function.  `LOFT_TRACE_MENTIONS=1` prints them.
+    mentions: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
     /// What the header sweep declared, read by `header_sweep_tests` against the finished parse.
     #[cfg(test)]
     swept_declarations: Vec<crate::data::Definition>,
@@ -2653,6 +2656,7 @@ impl Parser {
             header_sweep: 0,
             swept_fns: HashMap::new(),
             swept_items: HashMap::new(),
+            mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
             swept_declarations: Vec::new(),
             unresolved_names: 0,
