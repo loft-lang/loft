@@ -46,6 +46,7 @@ impl Parser {
     pub(super) fn note_swept_fn(&mut self, at: &Position, d_nr: u32) {
         if self.sweeping_headers() && d_nr != u32::MAX {
             self.swept_fns.insert(self.sweep_key(at), d_nr);
+            self.note_walk_fn(d_nr);
         }
     }
 
@@ -115,8 +116,10 @@ impl Parser {
         self.swept_fns.clear();
         self.swept_items.clear();
         self.mentions.clear();
+        self.walk_clear();
         self.parse_file();
         self.trace_mentions();
+        self.walk_rank();
         #[cfg(test)]
         {
             self.swept_declarations = (0..self.data.definitions())

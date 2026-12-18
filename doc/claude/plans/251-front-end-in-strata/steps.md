@@ -806,6 +806,15 @@ census are the tool's to print again, some ten minutes each on a debug build.
   `check_argument_geometry` run in every build and fire when a final walk needs what its
   lookahead did not make.
 
+- **In progress (Rust):** `src/parser/walk_order.rs` behind `LOFT_WALK_ORDER=mention`, the graph
+  and the group numbering ported from `scripts/late_reads.py`; the body sweep reads ahead with
+  `resume_at` and steps over a body already read.  On the probes each first-pass read of a body
+  declared below disappears (`LOFT_TRACE_ROWS=1`); `hook_order` still answers by declaration
+  order, which is pass 2's (O3).  Still to do: the corpus comparisons above
+  (`scripts/introspect_diff.sh` with a wrapper that sets the switch, every differing program
+  having a `LOFT_TRACE_WALK` line), the two assertions under the switch, and the self-host
+  twin (`el_definitions::first_pass_walks` in the same order).
+
 ### O3 — the final walks in mention order, and the group rule  ·  M  ·  behind the switch
 
 - **Compared against:** the twin, as in O2, now for the final rows and the output.  For

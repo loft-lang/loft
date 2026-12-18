@@ -1,0 +1,310 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! `@FR-F-Order` (@PLN251 O2) — the body sweep reads bodies callee first.
+//!
+//! Under `LOFT_WALK_ORDER=mention` the body sweep still walks each file from the top, so every
+//! `use`, import and item is met where it stands, but before it reads a function's body it
+//! reads, first, every body of the same file the mention order puts before it.  The order is
+//! the item index's own: an edge from a body to every function a name in its mention set
+//! reaches (`Lexer::mention_of`), the groups of bodies that reach each other walked as one, a
+//! group after every group it reaches, the roots in source order, and the members of a group
+//! in source order (design.md § The order; `scripts/late_reads.py` reads the same graph).  A
+//! body read ahead is stepped over when the walk reaches it.  The final walks (pass 2) keep
+//! source order until O3.  `LOFT_TRACE_WALK=1` prints each body read ahead: `walk <f> before
+//! <g>`.
+
+use super::Parser;
+use crate::lexer::Position;
+use std::collections::{HashMap, HashSet};
+
+/// The walk state of the body sweep in mention order.
+#[derive(Default)]
+pub(crate) struct Walk {
+    /// Each function the header sweep declared: its file, where its item starts (its marks
+    /// included) and where the item after it starts.
+    items: HashMap<u32, (u16, Position, (u32, u32))>,
+    /// The function whose item starts at a place.
+    at: HashMap<(u16, u32, u32), u32>,
+    /// Each file's functions in walk order.
+    queue: HashMap<u16, Vec<u32>>,
+    /// Each function's place in the walk: its group's number, then its line and column.
+    rank: HashMap<u32, (usize, u32, u32)>,
+    /// The bodies this sweep has read.
+    read: HashSet<u32>,
+    /// Where the sweep goes back to after a body it read ahead.
+    back: Option<Position>,
+    /// The function the header sweep just declared, waiting for its item's start.
+    last: Option<u32>,
+}
+
+/// The operator forms a symbol calls without naming them, by their name's prefix.
+fn forms(symbol: &str) -> &'static [&'static str] {
+    match symbol {
+        "+" | "+=" => &["#plus"],
+        "-" => &["#minus", "#negate"],
+        "-=" => &["#minus"],
+        "*" | "*=" => &["#times"],
+        "/" | "/=" => &["#divided_by"],
+        "%" | "%=" => &["#remainder"],
+        "as" => &["#to_"],
+        "for" => &["#next"],
+        "\"" => &["#lit", "#hole_"],
+        "<" | "<=" | ">" | ">=" | "==" | "!=" | "<=>" => &["#compare"],
+        _ => &[],
+    }
+}
+
+/// A definition's length-prefixed part: `t_4Type_f` gives (`Type`, `f`).
+fn split(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("t_").or_else(|| name.strip_prefix("f_"))?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let len: usize = rest[..digits].parse().ok()?;
+    let owner = rest.get(digits..digits + len)?;
+    Some((owner, rest[digits + len..].trim_start_matches('_')))
+}
+
+/// The name a definition is mentioned by: `n_f`, `t_4Type_f` and `f_<spelling>_f` are `f`.
+fn short(name: &str) -> &str {
+    name.strip_prefix("n_")
+        .or_else(|| split(name).map(|(_, f)| f))
+        .unwrap_or(name)
+}
+
+/// The type a method `t_<LEN><Type>_…` belongs to.
+fn owner(name: &str) -> Option<&str> {
+    name.starts_with("t_")
+        .then(|| split(name).map(|(o, _)| o))
+        .flatten()
+}
+
+/// Each node's group (by its root) over `edges`, Tarjan's algorithm without recursion.
+fn groups(edges: &[Vec<usize>]) -> Vec<usize> {
+    let n = edges.len();
+    let mut index = vec![usize::MAX; n];
+    let mut low = vec![0; n];
+    let mut on = vec![false; n];
+    let mut stack = Vec::new();
+    let mut comp = vec![usize::MAX; n];
+    let mut counter = 0;
+    for root in 0..n {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        index[root] = counter;
+        low[root] = counter;
+        counter += 1;
+        stack.push(root);
+        on[root] = true;
+        let mut call: Vec<(usize, usize)> = vec![(root, 0)];
+        while let Some(&(v, e)) = call.last() {
+            if e < edges[v].len() {
+                call.last_mut().expect("a frame").1 += 1;
+                let w = edges[v][e];
+                if index[w] == usize::MAX {
+                    index[w] = counter;
+                    low[w] = counter;
+                    counter += 1;
+                    stack.push(w);
+                    on[w] = true;
+                    call.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            call.pop();
+            if let Some(&(p, _)) = call.last() {
+                low[p] = low[p].min(low[v]);
+            }
+            if low[v] == index[v] {
+                while let Some(w) = stack.pop() {
+                    on[w] = false;
+                    comp[w] = v;
+                    if w == v {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    comp
+}
+
+/// Each group's place in the walk: a group after every group it reaches, the roots and the
+/// groups a member reaches taken in source order.
+fn group_order(edges: &[Vec<usize>], comp: &[usize]) -> Vec<usize> {
+    let n = edges.len();
+    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for v in 0..n {
+        for &w in &edges[v] {
+            if comp[w] != comp[v] {
+                succ[comp[v]].push(comp[w]);
+            }
+        }
+    }
+    let mut order = vec![usize::MAX; n];
+    let mut seen = vec![false; n];
+    let mut next = 0;
+    for v in 0..n {
+        let g = comp[v];
+        if seen[g] {
+            continue;
+        }
+        seen[g] = true;
+        let mut call: Vec<(usize, usize)> = vec![(g, 0)];
+        while let Some(&(g, e)) = call.last() {
+            if e < succ[g].len() {
+                call.last_mut().expect("a frame").1 += 1;
+                let h = succ[g][e];
+                if !seen[h] {
+                    seen[h] = true;
+                    call.push((h, 0));
+                }
+                continue;
+            }
+            call.pop();
+            order[g] = next;
+            next += 1;
+        }
+    }
+    order
+}
+
+impl Parser {
+    /// Is the body sweep to read in mention order?  `LOFT_WALK_ORDER=mention`.
+    fn walks_in_mention_order() -> bool {
+        crate::env_once!(std::env::var("LOFT_WALK_ORDER").is_ok_and(|v| v == "mention"))
+    }
+
+    /// The header sweep is to start: no function is indexed yet.
+    pub(super) fn walk_clear(&mut self) {
+        self.walk = Walk::default();
+    }
+
+    /// The header sweep declared function `d`; its item's start comes with
+    /// [`note_walk_item`](Self::note_walk_item).
+    pub(super) fn note_walk_fn(&mut self, d: u32) {
+        self.walk.last = Some(d);
+    }
+
+    /// The header sweep read the item that starts at `start`: if it declared a function, index
+    /// where the item starts and ends.
+    pub(super) fn note_walk_item(&mut self, start: Position) {
+        let Some(d) = self.walk.last.take() else {
+            return;
+        };
+        if !self.sweeping_headers() {
+            return;
+        }
+        let end = *self.lexer.peek_pos();
+        let key = (self.data.source, start.line, start.pos);
+        self.walk.at.insert(key, d);
+        self.walk
+            .items
+            .insert(d, (self.data.source, start, (end.line, end.pos)));
+    }
+
+    /// Between the sweeps: each indexed function's place in the walk, from the mention sets.
+    pub(super) fn walk_rank(&mut self) {
+        if !Self::walks_in_mention_order() {
+            return;
+        }
+        let mut nodes: Vec<u32> = self.walk.items.keys().copied().collect();
+        nodes.sort_by_key(|d| {
+            let (source, at, _) = self.walk.items[d];
+            (source, at.line, at.pos, *d)
+        });
+        let place: HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, d)| (*d, i)).collect();
+        let names: Vec<String> = nodes
+            .iter()
+            .map(|d| self.data.def(*d).name().to_string())
+            .collect();
+        let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, name) in names.iter().enumerate() {
+            named.entry(short(name)).or_default().push(i);
+        }
+        let empty = std::collections::BTreeSet::new();
+        let edges: Vec<Vec<usize>> = nodes
+            .iter()
+            .map(|d| {
+                let mut out: Vec<usize> = Vec::new();
+                for m in self.mentions.get(d).unwrap_or(&empty) {
+                    out.extend(named.get(m.as_str()).into_iter().flatten());
+                    for form in forms(m) {
+                        out.extend((0..nodes.len()).filter(|&i| short(&names[i]).starts_with(form)));
+                    }
+                    out.extend((0..nodes.len()).filter(|&i| {
+                        owner(&names[i]) == Some(m.as_str()) && short(&names[i]).starts_with('#')
+                    }));
+                }
+                out.sort_unstable();
+                out.dedup();
+                out
+            })
+            .collect();
+        let comp = groups(&edges);
+        let order = group_order(&edges, &comp);
+        for (i, d) in nodes.iter().enumerate() {
+            let (source, at, _) = self.walk.items[d];
+            self.walk.rank.insert(*d, (order[comp[i]], at.line, at.pos));
+            self.walk.queue.entry(source).or_default().push(*d);
+        }
+        for queue in self.walk.queue.values_mut() {
+            let rank = &self.walk.rank;
+            queue.sort_by_key(|d| (rank[d], place[d]));
+        }
+    }
+
+    /// At the top of the body sweep's item loop: `true` when the cursor moved — over a body
+    /// already read ahead, or to the first unread body the walk puts before this one.
+    pub(super) fn walk_ahead(&mut self) -> bool {
+        if !self.sweeping_bodies() || self.walk.rank.is_empty() {
+            return false;
+        }
+        let at = *self.lexer.peek_pos();
+        let Some(&d) = self.walk.at.get(&(self.data.source, at.line, at.pos)) else {
+            return false;
+        };
+        let (source, _, end) = self.walk.items[&d];
+        if self.walk.read.contains(&d) {
+            let to = Position {
+                file: at.file,
+                line: end.0,
+                pos: end.1,
+            };
+            return self.lexer.resume_at(to);
+        }
+        if self.walk.back.is_none() {
+            let first = self.walk.queue.get(&source).and_then(|q| {
+                q.iter()
+                    .copied()
+                    .find(|e| !self.walk.read.contains(e) && *e != d)
+            });
+            if let Some(e) = first
+                && self.walk.rank[&e] < self.walk.rank[&d]
+                && self.lexer.resume_at(self.walk.items[&e].1)
+            {
+                if crate::env_once!(std::env::var_os("LOFT_TRACE_WALK").is_some()) {
+                    eprintln!(
+                        "walk {} before {}",
+                        self.data.def(e).name(),
+                        self.data.def(d).name()
+                    );
+                }
+                self.walk.back = Some(at);
+                return true;
+            }
+        }
+        self.walk.read.insert(d);
+        false
+    }
+
+    /// At the end of the body sweep's item loop: back to where the sweep was, after a body
+    /// read ahead.
+    pub(super) fn walk_back(&mut self) {
+        if let Some(back) = self.walk.back.take() {
+            self.lexer.resume_at(back);
+        }
+    }
+}

@@ -1712,6 +1712,8 @@ pub struct Parser {
     /// Where the header sweep's reading of each other item ended, by where it started: the
     /// body sweep steps over the item to there.
     swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
+    walk: walk_order::Walk,
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
     /// header sweep declared mentions, by that function.  `LOFT_TRACE_MENTIONS=1` prints them.
     mentions: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
@@ -2528,6 +2530,7 @@ mod visibility;
 mod vp_census;
 mod walk_follow;
 mod walk_holder;
+mod walk_order;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 pub(crate) mod walk_replace_args;
@@ -2645,6 +2648,7 @@ impl Parser {
             header_sweep: 0,
             swept_fns: HashMap::new(),
             swept_items: HashMap::new(),
+            walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
             #[cfg(test)]
             swept_declarations: Vec::new(),
@@ -4151,6 +4155,9 @@ impl Parser {
         self.file += 1;
         self.line = 0;
         loop {
+            if self.walk_ahead() {
+                continue;
+            }
             let mark_at = *self.lexer.peek_pos();
             let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
@@ -4184,6 +4191,7 @@ impl Parser {
                 break;
             }
             self.note_swept_item(&item_at);
+            self.note_walk_item(mark_at);
             // @PLN244 — the same for a deviation marker.
             if !self.routine_marks.is_empty() {
                 let at = self.routine_marks_at.take().unwrap_or(mark_at);
@@ -4220,6 +4228,7 @@ impl Parser {
             for d_nr in self.data.adopted_since(adopted_before).to_vec() {
                 self.data.def_mut(d_nr).pub_visible = is_pub;
             }
+            self.walk_back();
         }
         let res = self.lexer.peek().clone();
         if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {
