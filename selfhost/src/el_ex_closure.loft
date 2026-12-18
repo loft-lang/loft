@@ -516,7 +516,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if (env_variable("LOFT_ELAB_REFUSE_SHARED_VECTOR_LAMBDA") ?? "") == "" && answer != null && el_types::base(answer!) is TyVector {
         shares = false;
       }
-      if shares && answer != null && !el_types::is_unknown(answer!) && !el_ex_generic::scalar_type(answer!) && !(el_types::base(answer!) is TyText) && !(answer! is TyVoid) && !record_type(e, answer!) && !el_convert::struct_enum(el_types::base(answer!)) {
+      if shares && answer != null && !el_types::is_unknown(answer!) && !el_ex_generic::scalar_type(answer!) && !(el_types::base(answer!) is TyText) && !(el_types::base(answer!) is TyIterator) && !(answer! is TyVoid) && !record_type(e, answer!) && !el_convert::struct_enum(el_types::base(answer!)) {
         return refuse_lambda(e, vars, at, params, names, body, "a lambda answering a record or a collection beside a shared capture", ret_at: ret);
       }
       // (`next_lambda_name`: numbered in the enclosing FUNCTION's sequence, a lambda inside a
