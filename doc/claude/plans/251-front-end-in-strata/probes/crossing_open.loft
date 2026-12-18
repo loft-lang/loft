@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe crossing_open (`@FR-Disp-Ambiguous`, steps.md S4): the set of crossing_meet
+// without the definition for the meet.  Refused today, on both backends, at the second call:
+//   error: `two(Fire, Ent)` is ambiguous at (Fire, Ice) — that pair is taken by
+//   two(Fire, Ent) and two(Ent, Ice) and nothing ranks them; give the call the arguments
+//   that pick one, or drop one definition
+// The value `a` holds is a `Crate`, so the pair (Fire, Ice) never occurs; the refusal is for
+// what `a` could hold.  The same set with every call written at its variants and none at
+// (Fire, Ice) compiles and prints `x|fire-any 1|any-ice 2|any-any`: the crossing is in the
+// definitions from the start and is reported at whichever call first holds a value at the enum.
+enum Ent { Fire { n: integer }, Ice { n: integer }, Crate { n: integer } }
+
+fn two(f: Fire, d: Ent) -> text { "fire-any {f.n}" }
+fn two(p: Ent, w: Ice) -> text { "any-ice {w.n}" }
+fn two(a: Ent, b: Ent) -> text { "any-any" }
+
+fn main() { a: Ent = Crate { n: 1 }; println("x|{two(a, Crate { n: 2 })}|{two(Fire { n: 3 }, a)}"); }

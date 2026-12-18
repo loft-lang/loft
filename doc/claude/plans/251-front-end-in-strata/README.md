@@ -8,10 +8,23 @@ Open — designed and measured, not built.  [design.md](design.md) is the design
 second stratum (§ With @PLN250 and @PLN249).
 
 - **Effort:** VH — both front ends change the order they walk a program in.
-- **Design:** ~ — settled but for Q5, Q7, Q8 and Q9, which are the owner's, and Q6, which
-  step O0 decides with numbers.
+- **Design:** settled.  What a program MEANS is the owner's and is ruled (R1 to R6); how the
+  compiler walks a program to keep those rules is this plan's own (Q5 to Q7, decided below).
 - **Ruling R1** (owner, 2026-12-18): a programmer can tell which function a call reaches; two
   definitions too close to tell apart are an error (design.md § Ruling R1, steps S1–S3).
+- **Ruling R2** (owner, 2026-12-18): `(N-Index)` loses its length-local clause, the one place
+  a body reached a type in another body; chosen from four alternatives, each run (step S2).
+- **Ruling R3** (owner, 2026-12-18): what is limited is which definitions a name may have,
+  never the call: no rule asks a caller for an `as` it did not need (design.md § Ruling R3).
+- **Ruling R4** (owner, 2026-12-18): a number is not stored into a `boolean` or `character`
+  slot without an `as`; a character into an integer converts at every store; an integer
+  into `float` or `single` stays automatic, its rounding accepted (steps S5–S7).
+- **Ruling R5** (owner, 2026-12-18): a name's definitions are limited as step S4's alternative
+  E has it, and the one generic definition is the fallback, reached only when no written
+  definition takes the call.
+- **Ruling R6** (owner, 2026-12-18): two definitions that cross — each the closer one at a
+  different argument — are refused where they are declared, until the definition for both
+  is written (step S4).
 
 ## Goal
 
@@ -75,6 +88,7 @@ in pass 2 against those records:
 | Premise | Probe | Measured |
 |---|---|---|
 | loft's grammar parses without types | `lib/loft_syntax` | the self-hosted front end parses the whole language with it |
+| …and the Rust parser takes the tree's shape from the text alone | `call_of_call_below`, `call_of_call_first` | **false today**: `mk(3)()` parses only with `mk` declared above; below, it is `Expect token ;` on both backends |
 | a function's type is never read from its body | `return_declared` (`@FR-F-Drop`) | `fn f(x: integer) { x + 1 }` returns nothing: `Cannot format type void` at its use |
 | a call's target is chosen on declared types | `overload_shape`, `overload_shape_below` (`@FR-Disp-Applicable`) | holds for a RETURN type: `mk() -> S?`, whose body never answers null, takes `h(x: S?)` over `h(x: S)` in both orders, on both backends |
 | …and never on another body | `index_trust`, `index_trust_first` (`@FR-N-Index`) | **false today**: an element read `w[j - 1]` is `integer` or `integer?` by whether a callee's BODY writes `w`, so `h(x: integer)` is handed null when the callee is declared below.  Ruling R1 makes it true (steps S1, S2) |
@@ -129,13 +143,22 @@ syntax, type or operator.
   (`probes/fn_value_deps.loft`).
 - **Q4** — the standard library's files stay units of their own, read before the program;
   `stdlib_ops::verify` pins the operators.
-- **Q5** — *the owner's*: the Rust front end's own syntax tree, as a plan of its own?
-- **Q6** — mention order, or a callee's walk started at the call that needs it: step O0.
-- **Q7** — *the owner's*: is one walk per body a goal after this plan?
-- **Q8** — *the owner's*: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
-  fewer types" pass ruling R1?
-- **Q9** — *the owner's*: what ends `(N-Index)`'s trust in a held length.  Four alternatives
-  run; recommended: the clause goes (steps.md S2).
+- **Q5** — decided here, no rule of the language in it: the Rust front end gets the item
+  index, not a syntax tree.  A tree is a plan of its own if a later need shows.
+- **Q6** — decided here, by step O0's numbers: bodies are walked callee first over the
+  mention graph by name, the header among a function's mentions.  The rule it serves is
+  the owner's and is written: a program's answer does not follow the order of its
+  functions (`@FR-F-Order`).
+- **Q7** — decided here: one walk per body is not this plan's goal; the two walks of a body
+  stay.
+- **Q8** — answered, rulings R3, R5 and R6: do `(Disp-Specific)`'s ranks and `(G-Select)`'s "admits strictly
+  fewer types" pass ruling R1?  Rulings R3 and R5: the definitions are limited, never the
+  call.  No two definitions that differ only by `?` or only by an integer's range; one
+  generic definition per name, the fallback.  Ruling R6: two definitions that cross are
+  refused at the declaration, until the definition for both is written (steps.md S4).
+- **Q9** — answered, ruling R2: the clause goes (steps.md S2).
+- **Q10** — answered, ruling R4: a `boolean` or `character` slot takes no number without an
+  `as`; a character into an integer is automatic at every store (steps.md S5–S7).
 
 ## With @PLN250 and @PLN249
 
@@ -164,6 +187,7 @@ Per step in [steps.md § Documentation](steps.md#documentation), and when the pl
 
 ## See also
 
+- [defects.md](defects.md) — every defect the plan's probes met, with the step that removes it.
 - [design.md](design.md), [steps.md](steps.md), [pass-state.tsv](pass-state.tsv).
 - [250-every-body-after-every-header](../250-every-body-after-every-header/README.md) — the
   header sweep.

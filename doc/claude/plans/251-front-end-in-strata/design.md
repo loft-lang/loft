@@ -60,14 +60,17 @@ What it changes here, measured:
 - **So the pair is refused.**  Two definitions of a name that differ only by `?` are one
   definition, an error where the second is declared, and nullability ranks nothing in a set
   that differs elsewhere (step S1).  [`probes/null_overloads.py`](probes/null_overloads.py)
-  finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, and
-  one in `tests/scripts`.
-- **And `(N-Index)`'s length-local clause goes** (step S2, recommended; Q9 is the owner's):
+  finds no such pair in `default/`, `lib/`, `selfhost/`, `examples/` or `loft-libs-core`, one
+  in `tests/scripts`, and 27 in 13 cells of the language suite, each written to state the
+  pair.
+- **And `(N-Index)`'s length-local clause goes** (step S2; ruling R2, the owner's, on the
+  alternatives of steps.md S2):
   the trust in `n = len(v)` "while nothing after it writes `v`" is the one place a body
   reaches a type in another body.  Four alternatives were run with a switch at the one site
   that decides it.  Reading the callee's declaration (`const`) is still wrong with the callee
   declared below; removing the clause is right in both orders and changes no diagnostic in
-  670 programs and no output in 477 scripts (steps.md S2 has the table and what was not
+  670 programs, no output in 477 scripts, and one cell of the suite's 3,608 — the clause's
+  own (steps.md S2 has the table and what was not
   measured).
 
 After S1 and S2 the README's premise holds as a rule: **a call's target and every type are
@@ -75,10 +78,38 @@ read from the declarations and the caller's own body.**  What a walk still reads
 body is what lowering needs — dependencies, ownership, hidden buffers, purity — and step S3
 asserts that no such read reaches a type or a target.
 
-**Held against the same rule, not decided here** (Q8): `(Disp-Specific)` ranks four kinds of
+**Held against the same rule** (Q8, since answered by rulings R3, R5 and R6): `(Disp-Specific)` ranks four kinds of
 conversion per argument, and `(D-Rank)` with `(G-Select)` orders a generic member under a
 concrete one and "the one admitting strictly fewer types" above another generic.  That last
-clause is the nearest thing in the rules to C++'s partial ordering.
+clause is the nearest thing in the rules to C++'s partial ordering.  Step S4 runs the
+alternatives.
+
+### Ruling R3 — the definitions are limited, not the call
+
+The owner, 2026-12-18: a rule that keeps a call readable by asking the caller for an `as` it
+did not need changes the wrong side.  What is made sound is the definition side — which
+definitions one name may have — and a call into a sound set is written as it is today.  So
+an alternative that refuses a CALL two definitions take is out; one that refuses the SET
+where it is declared is what S4 measures.
+
+### Ruling R5 — three limits, and the generic is the fallback
+
+The owner, 2026-12-18, on S4's alternative E: a name may not have two definitions that
+differ only by `?` (R1), nor two that differ only by an integer's range, nor more than one
+generic definition.  A call reaches the definition written for its types — a variant is
+also its enum, a ranged integer is an integer — before one that converts an argument, and
+the generic definition only when no written one takes the call.  `(D-Rank)`'s
+"incomparable with a conversion" and `(G-Select)`'s order of two generics go with it.
+
+### Ruling R6 — a crossing is refused where it is declared
+
+The owner, 2026-12-18, from four alternatives run (steps.md S4).  Two definitions cross
+when each is the closer one at a different argument: `two(Fire, Ent)` beside
+`two(Ent, Ice)`.  The set is refused at the two definitions until the one for both —
+`two(Fire, Ice)` — is written.  With every meet written each call has one closest
+definition, so `(Disp-Ambiguous)` has nothing left to refuse at a call, and no call of a
+number set needs an `as` (R3).  The sentence a definer checks by reading the set: *where two
+definitions each fit better at a different argument, the one for both is written.*
 
 ## What is already there
 
@@ -116,7 +147,9 @@ Each row is a probe pair or a reading of the code, and what it does to the READM
 | 9 | **Layout reads the bodies.**  A struct's fn-field layout depends on which lambdas any body assigns to it (`passes.rs:1128`, `typedef.rs:1566`); a `par` call site boxes its worker's tuple return (`passes.rs:1305`); a written capture turns a local into a cell (`definitions.rs:4173`). | read | Layout is settled after every lookahead walk and before any final walk, as today. |
 | 10 | **The type of a local that holds a function carries the result's dependencies of the function assigned to it.**  A declared `fn(…)` type carries none, and a call through it gives an owner. | `fn_value_deps` | Q3 of the README is answered by what the compiler does: taking a function as a value reads its facts; a declared fn type gives the safe answer. |
 | 11 | **Real code calls downward; the test corpus does not.**  By name, inside one file: 37 of 740 files under `tests/scripts`, `tests/docs` and `examples` have a body that mentions a function declared below it (1% of bodies); 121 of 169 under `lib/` (18% of bodies) and 176 of 206 under `selfhost/src` (21%).  Groups by name reach 114 functions (`lib/loft_syntax/src/syntax.loft`). | [`probes/mention_census.py`](probes/mention_census.py) | The order a program is read in is tested where it matters least.  Step T2 measures every corpus program against its reordered twin. |
-| 12 | **One in forty test programs does not survive its functions being reversed.**  Of 400 programs under `tests/scripts`, 10 print something else, stop with an error or panic the compiler (`Unknown definition`); 6 of 394 when only adjacent functions swap.  Read by output on `--interpret`; the rows are not read yet. | [`probes/order_twin.py`](probes/order_twin.py), [`order_twin.scripts.tsv`](probes/order_twin.scripts.tsv) | The order twin is an instrument that goes red today (step T2). |
+| 12 | **One in forty test programs does not survive its functions being reversed.**  Of 400 programs under `tests/scripts`, 10 print something else, stop with an error or panic the compiler (`Unknown definition`); 6 of 394 when only adjacent functions swap.  In the language suite it is one in seventeen: 108 of 1,819 runnable cells, among them 15 compiler panics, 9 wrong releases of a store and 15 cells whose own assertion fails.  Read by output on `--interpret`; the rows are sorted by their first line and not read further. | [`probes/order_twin.py`](probes/order_twin.py), [`order_twin.scripts.tsv`](probes/order_twin.scripts.tsv), [`order_twin.suite.tsv`](probes/order_twin.suite.tsv) | The order twin is an instrument that goes red today (step T2). |
+| 13 | **The shape of the tree is read from a declaration.**  `mk(3)()` is a call on a call's result only when the parser holds `mk`'s return type: with `mk` declared below, the second `(` is `Expect token ;` and the program is refused on both backends; with `mk` above it prints `c|4|5`.  18 suite cells stop this way with their functions reversed (`f(x)()`, `g(3)#next`, a lambda's `return`). | `call_of_call_below`, `call_of_call_first` | A refusal by order, so no rule of the language: arc H gives every body all declarations, and the twin's `parse` family going to zero is its check. |
+| 14 | **A declaration reads functions too.**  A parameter default and a field default are expressions inside a declaration.  `t: integer = twice(k)` is refused (`Unknown variable 'k'`) with `twice` declared below, a vector field default (`= mk()`) is refused with the struct above `mk`, and a `par` worker declared below its loop is refused for a write it does not make.  The call a parameter default makes is resolved in each CALLER, so the calls resolved for the function that declares it do not hold it. | `param_default_below`, `field_default_below`, `par_worker_below` | A function's mentions are read from its header as from its body, and a default is walked with the bodies, not parsed with the declaration.  And the calls a walk RESOLVES are not the reads a walk MAKES — which is what an exact order would have to follow (Q6). |
 
 The premises the README probed hold, with one correction each:
 
@@ -180,7 +213,8 @@ error.  Today pass 1 types it with what it knows and pass 2 replaces both type a
 ### Mention order
 
 The **mention graph** has an edge from body A to body B when A's text holds a token that is a
-name B is declared under: a function or method name, or an operator symbol B defines.  It is
+name B is declared under: a function or method name, or an operator symbol B defines.  A's
+text is its body and its header: a parameter default is an expression (finding 14).  It is
 read from stratum 0, needs no type, and does not depend on declaration order.  Every call a
 walk can resolve is an edge of it; it also has edges that are no call (a local named like a
 function, an overload not chosen).
@@ -326,23 +360,34 @@ Q1–Q4 are the README's.
 - **Q4** — the standard library's files stay units of their own.  Two bodies of 167 in
   `default/`, in one file, mention a function declared below them (by name), so a number can
   move in that file; `stdlib_ops::verify` pins the operators.
-- **Q5** — *the owner's.*  The README gives the Rust front end a syntax tree of its own.  This
+- **Q5** — decided here; no rule of the language is in it.  The README gives the Rust front end a syntax tree of its own.  This
   design needs only the item index.  Is the tree still wanted, as a plan of its own?  For: one
   parse of each body, and both front ends walk the same input.  Against, inside this plan:
   every parse function changes what it reads from, and no step here can go red for lack of it.
-- **Q6** — decided by step O0's numbers: mention order, or the callee's walk started at the
-  call that needs it.  The second is exact and has no groups by name; it needs a suspended
-  walk in both front ends.  The design takes mention order unless O0 counts groups without
-  recursion that change a program's answer.
-- **Q8** — *the owner's*, from ruling R1: do `(Disp-Specific)`'s four ranks and `(G-Select)`'s
-  "admits strictly fewer types" pass the rule that a programmer can tell which function a call
-  reaches?  A census first, as S0 is for nullability: the overload sets of the corpus where
-  the rank, not an exact match, picks the member.
-- **Q9** — *the owner's*: step S2's alternative.  Recommended D, the clause removed; B keeps
-  `v[n - 1]` without a `!` for a vector handed only to `const` parameters, at the price of a
-  rule that reads a signature and of waiting for the header sweep.
-- **Q7** — *the owner's.*  This plan removes what crosses BODIES.  The two walks of one body
-  stay, and with them the tests of the pass.  Is one walk per body a goal after this plan?
+- **Q6** — decided here, by measurement (steps.md O0): mention order, or the callee's walk started
+  at the read that needs it.  The second has no groups by name; it needs a walk suspended in
+  an expression, a header or a `par` check, in both front ends, and its order does not exist
+  before the walk.  O0 found no group without recursion that changes a program's answer:
+  callee first by name gives every program the twins broke its own answer back and changes
+  none.  Taken: mention order by name, unnarrowed, the header among a function's mentions
+  (finding 14).  The rule this serves is the owner's and is written, `@FR-F-Order`: the
+  order of a program's functions is not part of the program.
+- **Q8** — answered (rulings R3, R5, R6), from ruling R1: do `(Disp-Specific)`'s four ranks
+  and `(G-Select)`'s "admits strictly fewer types" pass the rule that a programmer can tell
+  which function a call reaches?  Four alternatives were run (steps.md S4).  No call of the test programs, the
+  libraries or the self-hosted compiler is decided by a rank; in the language suite 84 are,
+  all in the 23 cells written to state the ranking rules.  Answered by rulings R3 and R5: the
+  definitions are limited and the call is left alone.  Ruling R6 closes the last part: two
+  definitions that cross are refused at the declaration until the definition for both is
+  written.
+- **Q9** — answered, ruling R2: `(N-Index)` loses the clause (alternative D of step S2).
+- **Q10** — answered, ruling R4 (the owner, 2026-12-18): a number is not stored into a
+  `boolean` or `character` slot without an `as` — `(C-Only)` and `(E-Truthy)` never allowed
+  it; a character into an integer is automatic at every store; an integer into `float` or
+  `single` stays automatic, its rounding above 2^53 and 2^24 accepted.  Steps S5–S7; the
+  check is one matrix, every pair at every store.
+- **Q7** — decided here: this plan removes what crosses BODIES.  The two walks of one body
+  stay, and with them the tests of the pass; one walk per body is not a goal of it.
 
 ## See also
 

@@ -83,7 +83,7 @@ def twin(src, runs):
 def run(loft, path):
     env = dict(os.environ, LOFT_TIMEOUT='60', LOFT_NO_CACHE='1')
     try:
-        r = subprocess.run([loft, '--interpret', path], capture_output=True, text=True, timeout=120, env=env)
+        r = subprocess.run([loft, '--interpret', path], capture_output=True, text=True, errors='replace', timeout=120, env=env)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
         return 124, '', 'timeout'
