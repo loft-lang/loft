@@ -2,6 +2,9 @@ uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_drop.loft
 port	selfhost/src/el_head_cells.loft
