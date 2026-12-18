@@ -118,6 +118,12 @@ Not measured: the same cells on `--native`, and through the self-hosted front en
   compares nothing cannot pass.  The `hook_order_first` control needs the second twin: with
   every function reversed it reads `same`, because `struct P` then lies below `pick` too and
   the hook runs again — a third order of one program, and a third answer.
+- **Built** (6c75e915cb, a1d665fa45): `scripts/order_twin.py` and its ratchet
+  `index/order_twin.tsv` over `tests/scripts` — 509 programs, 247 rows (refused 8, value 12,
+  lowering 227).  What read as a difference but was the harness is masked in the harness
+  (test order, diagnostic positions, split-local names, attributes that move with their
+  function); TESTING.md says what the twin compares.  Not built yet: the mention-order twin
+  (O0 on) and the controls' kind check.
 
 ### T3 — the order cells  ·  XS
 
@@ -606,6 +612,11 @@ in `selfhost/src/el*.loft`.
 - **Compared against:** IDENTICAL after each site.
 - **Red on its own:** `row_of` is given the site's old test as an argument for one commit and
   asserts the two answers equal over the corpus; the argument goes in the next commit.
+- **Built** (63326b3009, eff027bfe6): the four order tests ask `row_of` in both front ends.
+  Over 4,454 programs the old tests and `row_of` disagreed in 28 rows of 13 programs (bound
+  stubs, pass-1 default values), and taking `row_of`'s answer emitted all 13 identically;
+  the move then read IDENTICAL over 3,283 programs.  `control.rs`'s "this body had a first
+  walk" is the reader's own question and stays with `pass2_bodies` until X2.
 
 ### R2 — every other read, counted  ·  S
 
@@ -622,6 +633,11 @@ read of the body's OWN row.
   instance's code has no hook in the port (`25-generics`: Rust 9 lines, the port 0), and the
   port reads an interface default's instance before it counts as walked where Rust does not
   (`lil_diff --channels 'LOFT_TRACE_ROWS'`).
+- **Built** (c29d920af3): the rule lives on `Data` (`src/rows.rs`), ten entry points report a
+  read of a body that is not final, and `scripts/row_reads.py` keeps the ratchet
+  `index/row_reads.tsv` (1,109 reads in 48 of 646 programs, 1,073 at `call_dependencies`);
+  the map is [r2-reads.md](r2-reads.md).  The count reaches zero only with the walks in
+  mention order (O3); the accessor token is not built.
 
 ### R3 — the implicit calls have mention edges  ·  S
 
