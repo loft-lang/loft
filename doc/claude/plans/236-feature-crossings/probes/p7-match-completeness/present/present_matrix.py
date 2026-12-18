@@ -105,6 +105,9 @@ def program(kind, order):
 
 
 def main():
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print(f"usage: {sys.argv[0]} OUT_DIR  -- writes the n_*.loft probes into OUT_DIR")
+        sys.exit(0 if len(sys.argv) == 2 else 2)
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     n = 0
@@ -112,7 +115,7 @@ def main():
         _, count = program(kind, 0)
         for order in range(count):
             src, _ = program(kind, order)
-            with open(os.path.join(out, f"n_{kind}_{order}.loft"), 'w') as f:
+            with open(os.path.join(out, f"n_{kind}_{order}.loft"), 'w', encoding="utf-8") as f:
                 f.write(src)
             n += 1
     print(n)
