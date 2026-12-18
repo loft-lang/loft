@@ -5854,11 +5854,17 @@ impl Definition {
     /// question that reaches them.
     #[must_use]
     pub fn is_loft_defined(&self) -> bool {
-        (self.name.starts_with("n_")
+        self.loft_named() && self.code != Value::Null
+    }
+
+    /// Is this named as a loft function is — `n_`, `t_`, an instance or a free overload —
+    /// whether or not its body has been read?
+    #[must_use]
+    pub fn loft_named(&self) -> bool {
+        self.name.starts_with("n_")
             || self.name.starts_with("t_")
             || self.is_instance()
-            || self.is_free_overload())
-            && self.code != Value::Null
+            || self.is_free_overload()
     }
 
     /// Is this a FREE member of an overload set — keyed `f_<LEN><τ₁#τ₂…>_<name>` (`Disp-Key`,
@@ -6458,6 +6464,11 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: HashSet<u32>,
+    /// @PLN250 — the functions the header sweep read with a loft body.  On the body sweep a
+    /// caller can reach one before its body is read, and asks it as a parsed one
+    /// ([`Data::loft_defined`], [`Data::is_native_callee`]): a body read later in the same
+    /// walk is a body all the same (`@FR-F-Order`).
+    pub bodied_ahead: HashSet<u32>,
     /// @PLN249 B10d — the files this program placed from their headers: their header is the
     /// one it read, never one it writes, as the facts of their bodies are not here.
     pub placed_sources: HashSet<u16>,
@@ -7639,6 +7650,7 @@ impl Data {
             open_world: false,
             per_file: false,
             bodied_elsewhere: HashSet::new(),
+            bodied_ahead: HashSet::new(),
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
             returns_elsewhere: HashMap::new(),
@@ -15893,7 +15905,9 @@ impl Data {
     /// (`use_analysis::callee_written_params`).
     #[must_use]
     pub fn is_native_callee(&self, d: u32) -> bool {
-        *self.def(d).code() == Value::Null && !self.bodied_elsewhere.contains(&d)
+        *self.def(d).code() == Value::Null
+            && !self.bodied_elsewhere.contains(&d)
+            && !self.bodied_ahead.contains(&d)
     }
 
     /// [`Definition::is_loft_defined`] asked by a CALLER: a function placed from a header with a
@@ -15901,7 +15915,9 @@ impl Data {
     /// walks the callee's body still asks the definition itself.
     #[must_use]
     pub fn loft_defined(&self, d: u32) -> bool {
-        self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
+        self.def(d).is_loft_defined()
+            || self.bodied_elsewhere.contains(&d)
+            || (self.bodied_ahead.contains(&d) && self.def(d).loft_named())
     }
 
     /// A placed function's parameter fact of `kind` ([`PARAMS_REASSIGNS`], …) as a vector of
@@ -15927,7 +15943,9 @@ impl Data {
         let def = self.def(d);
         def.def_type() == DefType::Function
             && def.rust().is_empty()
-            && (*def.code() != Value::Null || self.bodied_elsewhere.contains(&d))
+            && (*def.code() != Value::Null
+                || self.bodied_elsewhere.contains(&d)
+                || self.bodied_ahead.contains(&d))
     }
 
     pub(crate) fn passes_on(&self, d_nr: u32) -> bool {

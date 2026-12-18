@@ -93,6 +93,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   if !e.default && env_variable("LOFT_NO_HEADER_SWEEP") == null {
     e.header_sweep = 1;
     e.swept_fns = [];
+    e.bodied_ahead = [];
     elab_file(e, tree);
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
@@ -3284,6 +3285,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // `@FR-F-Order` — the header sweep reads the signature and steps over the body (`skip_body`,
   // `end_swept_header`); its return buffer is a fact of the signature, there before any body.
   if e.header_sweep == 1 && body != null && !made {
+    e.bodied_ahead += [e.context];
     if takes_buffer {
       a = el::attribute("__retbuf", el_types::without_deps(rp));
       a.hidden = true;

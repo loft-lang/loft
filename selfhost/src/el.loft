@@ -622,6 +622,10 @@ pub struct El {
   pub deferred_imports: vector<PendingImport>,
   pub qualifier_reach: vector<QualNote>,
   pub importer_types: vector<ImporterType>,
+  // @PLN250 `Data::bodied_ahead`: the functions the header sweep read with a loft body.  A
+  // caller on the body sweep can reach one before its body is read, and asks it as a parsed
+  // one (`bodied`).
+  pub bodied_ahead: vector<integer>,
   pub loading: vector<integer>,
   // @C140 the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
@@ -824,6 +828,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     deferred_imports: [],
     qualifier_reach: [],
     importer_types: [],
+    bodied_ahead: [],
     loading: [],
     name_only: [],
     ambiguous: [],
@@ -2225,3 +2230,8 @@ pub fn interface_extends(e: El, sub: integer, sup: integer) -> boolean {
   sub == sup || expand_interface_bounds(e, [sub]).contains(sup)
 }
 
+// `Data::loft_defined`'s body half, asked by a CALLER: callee `d` has a loft body here, or the
+// header sweep read one the body sweep has not reached yet (`@FR-F-Order`).
+pub fn bodied(el: El, d: integer) -> boolean {
+  !((def(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
+}

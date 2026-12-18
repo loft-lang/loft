@@ -111,6 +111,7 @@ impl Parser {
             return;
         }
         self.header_sweep = 1;
+        self.data.bodied_ahead.clear();
         self.swept_fns.clear();
         self.swept_items.clear();
         self.parse_file();

@@ -4195,6 +4195,7 @@ impl Parser {
             self.vars.mark_declared_parameters(&self.data, self.context);
             // `@FR-F-Order` — the header sweep declares; the body is read once every header is.
             if self.sweeping_headers() {
+                self.data.bodied_ahead.insert(self.context);
                 self.skip_body();
                 return self.end_swept_header();
             }

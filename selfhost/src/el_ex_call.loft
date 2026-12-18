@@ -3117,7 +3117,7 @@ fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Nod
     return false;
   }
   cd = el::def(e, callee);
-  loft_defined = (starts_with(cd.name, "n_") || starts_with(cd.name, "t_") || cd.instance_of >= 0) && !((cd.code[0] ?? ir::NdNull) is NdNull);
+  loft_defined = (starts_with(cd.name, "n_") || starts_with(cd.name, "t_") || cd.instance_of >= 0) && el::bodied(e, callee);
   if !loft_defined || nr >= len(cd.attributes) || cd.attributes[nr]!.value_const {
     return false;
   }

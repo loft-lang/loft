@@ -88,7 +88,7 @@ pub fn inline_container(e: el::El, vars: el_vars::Vars, x: Ex) -> integer {
   match el_ir::unspan(root!) {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      if !((starts_with(d.name, "n_") || starts_with(d.name, "t_")) && !((d.code[0]) is NdNull)) {
+      if !((starts_with(d.name, "n_") || starts_with(d.name, "t_")) && el::bodied(e, def_nr)) {
         return -1;
       }
       // The result's deps are the callee's attribute numbers (`@FR-O-Deps`): of those, a hidden
@@ -138,7 +138,7 @@ pub fn minting_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
-      !projection_op(d.name) && (starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) && !((d.code[0] ?? ir::NdNull) is NdNull)
+      !projection_op(d.name) && (starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) && el::bodied(e, def_nr)
     },
     _ => false
   }
