@@ -1,0 +1,76 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Order` (@PLN251 R1) — `parser/rows.rs`: the one reader of another body's facts.
+//
+// A walk of one body may read the declarations, its own body, and the facts of other bodies
+// that are FINAL: a body whose walk in this pass has ended, or whose unit was read before this
+// one.  While R1 moves the sites, each site still decides by its own test and `checked` compares
+// that test with `row_of`; `LOFT_ROW_CHECK=1` prints each disagreement as Rust prints it.
+
+use el;
+
+// `Row`, as a number: `Row::Final`, `Row::Group`, `Row::Late`.
+pub const FINAL = 0;
+pub const GROUP = 1;
+pub const LATE = 2;
+
+fn key(first: boolean, d: integer) -> integer {
+  d * 2 + if first { 1 } else { 0 }
+}
+
+// `Parser::row_of`: may the walk of `e.context` read the facts body `d` fills?
+pub fn row_of(e: el::El, d: integer) -> integer {
+  // A body's own row is final once its walk has ended, and `GROUP` while it is walked.
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return LATE;
+  }
+  // (A bound holder's method stub, `Data::is_bound_stub_name`, is a declaration that never gets
+  // a body.)
+  stub = starts_with(el::def(e, d).name, "t_") && el::def(e, d).name.contains("#g");
+  if d < e.unit_first_def || stub || e.walked.contains(key(e.first_pass, d)) || (!e.default && el::def(e, d).source == el::STD_SOURCE) {
+    return FINAL;
+  }
+  if d == e.context { GROUP } else { LATE }
+}
+
+fn row_name(r: integer) -> text {
+  if r == FINAL { "Final" } else if r == GROUP { "Group" } else { "Late" }
+}
+
+// `Parser::row_checked`: `today`, the answer of `site`'s own test to "is `d`'s row final?",
+// returned as it is; under `LOFT_ROW_CHECK=1` a disagreement with `row_of` is printed.
+pub fn checked(e: el::El, site: text, d: integer, today: boolean) -> boolean {
+  if len(env_variable("LOFT_ROW_CHECK")) > 0 {
+    r = row_of(e, d);
+    if (r == FINAL) != today {
+      callee = if d >= 0 && d < len(e.b.data.definitions) { el::def(e, d).name } else { "#{d}" };
+      eprintln("row-check {site} pass={if e.first_pass { 1 } else { 2 }} reader={el::def(e, e.context).name} callee={callee} today={if today { "final" } else { "open" }} row={row_name(r)}");
+    }
+  }
+  if len(env_variable("LOFT_ROW_USE")) > 0 {
+    return row_of(e, d) == FINAL;
+  }
+  today
+}
+
+// `Parser::row_instance`: generic instance `d` was filled from template `g`'s body; its row is
+// final when the template's is.
+pub fn instance(e: el::El, d: integer, g: integer) {
+  if row_of(e, g) == FINAL {
+    k = key(e.first_pass, d);
+    if !e.walked.contains(k) {
+      e.walked += [k];
+    }
+  }
+}
+
+// `Parser::row_walked`: the walk of `e.context` in this pass has ended.
+pub fn walked(e: el::El) {
+  if e.context >= 0 {
+    k = key(e.first_pass, e.context);
+    if !e.walked.contains(k) {
+      e.walked += [k];
+    }
+  }
+}

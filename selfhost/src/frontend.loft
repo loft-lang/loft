@@ -54,6 +54,8 @@ fn elab_source(e: el::El, f: text) -> boolean {
     e.lines += [ln];
   }
   e.first_pass = true;
+  e.walked = [];
+  e.unit_first_def = len(e.b.data.definitions);
   e.line = 0;
   el_definitions::first_pass_walks(e, tree!);
   el_definitions::between_passes(e);

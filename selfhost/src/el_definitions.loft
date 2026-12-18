@@ -18,6 +18,7 @@
 // A file's `use` region and the libraries it loads are `el_def_package`.
 // @F19 — method dispatch via `self`: a function whose first parameter is `self` is a method,
 // keyed by its receiver's type.
+use el_rows;
 use ir;
 use el_vp_census;
 use lex::*;
@@ -3610,6 +3611,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     if !e.first_pass {
       e.bodies2 += [e.context];
     }
+    el_rows::walked(e);
   }
   if e.first_pass {
     for s in el_vars::minted_parameters(vars) {

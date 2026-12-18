@@ -1055,6 +1055,7 @@ impl Parser {
             if !self.first_pass {
                 self.pass2_bodies.insert(self.context);
             }
+            self.row_walked();
             self.data.definitions[self.context as usize].code = v;
         }
         result

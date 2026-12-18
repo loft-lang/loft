@@ -694,8 +694,12 @@ impl Parser {
             // already resolved, so an empty dep there is the truth and must be left
             // alone (the same def_nr ordering test `tret_bind_ok` uses).
             if dp.is_empty()
-                && (d_nr == self.context
-                    || (d_nr > self.context && !self.pass2_bodies.contains(&d_nr)))
+                && !self.row_checked(
+                    "call_args.rs vector_ret_dep",
+                    d_nr,
+                    !(d_nr == self.context
+                        || (d_nr > self.context && !self.pass2_bodies.contains(&d_nr))),
+                )
             {
                 dp = self.caller_vector_retbuf_dep(d_nr, types);
             }

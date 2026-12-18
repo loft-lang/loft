@@ -580,6 +580,10 @@ pub struct El {
   pub type_vars: vector<TypeVar>,
   // `Parser::pass2_bodies`: the generic templates whose second-pass body has been read
   pub bodies2: vector<integer>,
+  // `Parser::walked` (@PLN251 R1): the bodies whose walk has ended, per pass (`el_rows::key`)
+  pub walked: vector<integer>,
+  // `Parser::unit_first_def`: a definition numbered before it is of a unit read before this one
+  pub unit_first_def: integer = 0,
   pub stale: vector<StaleInstance>,
   // `Parser::loop_walks`: the collection walks whose body hands the collection to a call
   pub loop_walks: vector<LoopWalk> = [],
@@ -807,6 +811,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     width32_files: [],
     type_vars: [],
     bodies2: [],
+    walked: [],
     stale: [],
     refused_instances: [],
     captures: [],

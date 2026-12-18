@@ -12429,8 +12429,10 @@ impl Parser {
             // Both depend on the callee's resolved return signature, so they are
             // forward-ref-UNSTABLE — promote ONLY for a backward-ref callee
             // (def_nr precedes this fn's), pass-stable on both passes.
-            return Self::tail_call_op(tail)
-                .is_some_and(|op| self.backward_ref_defnr(op) < self.context);
+            return Self::tail_call_op(tail).is_some_and(|op| {
+                let d = self.backward_ref_defnr(op);
+                self.row_checked("control.rs text_return", d, d < self.context)
+            });
         }
         true
     }

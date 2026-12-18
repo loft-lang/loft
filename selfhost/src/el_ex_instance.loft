@@ -6,6 +6,7 @@
 // `instantiate`), its body filled from the template (`fill_instance`) and the pending sizes,
 // formats and defaults that body left resolved, and what the instance's answer views or
 // borrows of its parameters.  The rewrites of the filled body are `el_ex_instance_rewrite`.
+use el_rows;
 use el_ex_base::*;
 use el_vp_census;
 use ir;
@@ -153,6 +154,7 @@ pub fn fill_all(e: el::El, d: integer, g: integer, hs: vector<integer>, bounds: 
   if !e.first_pass && !e.bodies2.contains(d) {
     e.bodies2 += [d];
   }
+  el_rows::instance(e, d, g);
   true
 }
 
