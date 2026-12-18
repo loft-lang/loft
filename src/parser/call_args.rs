@@ -687,20 +687,11 @@ impl Parser {
             // value owns nothing.  Fall back to the buffer this call site allocated
             // (loft#663).
             let mut dp = Self::resolve_deps(types, d.as_attr_indices());
-            // Only a callee that has NOT finished parsing its pass-2 body can have
-            // lost its dep — that is a SELF (`d_nr == context`) or unparsed FORWARD
-            // (`d_nr > context && !pass2_bodies.contains(&d_nr)`).  A backward-ref
-            // callee or a finished monomorph (`pass2_bodies.contains(&d_nr)`) is
-            // already resolved, so an empty dep there is the truth and must be left
-            // alone (the same def_nr ordering test `tret_bind_ok` uses).
-            if dp.is_empty()
-                && !self.row_checked(
-                    "call_args.rs vector_ret_dep",
-                    d_nr,
-                    !(d_nr == self.context
-                        || (d_nr > self.context && !self.pass2_bodies.contains(&d_nr))),
-                )
-            {
+            // Only a callee whose row is not final for this walk (`row_of`: itself, or a
+            // body walked later in this pass) can have lost its dep.  A callee walked
+            // before, or a monomorph of a final template, is resolved, so an empty dep
+            // there is the truth and must be left alone.
+            if dp.is_empty() && self.row_of(d_nr) != super::rows::Row::Final {
                 dp = self.caller_vector_retbuf_dep(d_nr, types);
             }
             reopt(Type::Vector(to, Deps::frame(dp)))

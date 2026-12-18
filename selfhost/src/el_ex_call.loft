@@ -272,7 +272,7 @@ fn constant_arg_needs_copy(e: el::El, callee: integer, nr: integer, arg: ir::Nod
   if !loft_defined || nr >= len(cd.attributes) || cd.attributes[nr]!.value_const {
     return false;
   }
-  if !el_rows::checked(e, "calls.rs param_writes", callee, callee < e.context) {
+  if el_rows::row_of(e, callee) != el_rows::FINAL {
     return true;
   }
   opt_length::param_writes(e.b, callee, opt_length::new_cache(e.b))[nr] ?? true
@@ -1159,7 +1159,7 @@ pub fn vector_buffer_call(e: el::El, vars: el_vars::Vars, d: integer, list: vect
   }
   // (`caller_vector_retbuf_dep`: a callee not finished parsing this pass — itself, or declared
   // below — whose result names nothing yet borrows the buffer handed it all the same.)
-  unfinished = !el_rows::checked(e, "call_args.rs vector_ret_dep", d, !(d == e.context || (d > e.context && !e.bodies2.contains(d)))) && len(el_types::deps(el_types::base(ret))) == 0;
+  unfinished = el_rows::row_of(e, d) != el_rows::FINAL && len(el_types::deps(el_types::base(ret))) == 0;
   rt = if e.first_pass || pborrow { el_types::with_deps(ret, p1) } else if len(el_types::deps(el_types::base(ret))) > 0 || unfinished { el_types::with_deps(ret, [buf]) } else { ret };
   ex(ir::NdCall { def_nr: d, args: list + [ir::NdVar { n: buf }] }, rt)
 }

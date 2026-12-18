@@ -2928,7 +2928,7 @@ pub fn tret_bind_ok(e: el::El, vars: el_vars::Vars, tail: ir::Node, block: vecto
   v = text_verdict(e, vars, tail, block);
   if v == "UserCall" || v == "ViewOfLocalCall" {
     op = tail_call_op(tail);
-    return op >= 0 && el_rows::checked(e, "control.rs text_return", backward_ref_defnr(e, op), backward_ref_defnr(e, op) < e.context);
+    return op >= 0 && el_rows::row_of(e, backward_ref_defnr(e, op)) == el_rows::FINAL;
   }
   v == "NativeCall" || v == "ViewOfLocal" || v == "FnRefCall"
 }

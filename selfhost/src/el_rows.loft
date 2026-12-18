@@ -5,8 +5,7 @@
 //
 // A walk of one body may read the declarations, its own body, and the facts of other bodies
 // that are FINAL: a body whose walk in this pass has ended, or whose unit was read before this
-// one.  While R1 moves the sites, each site still decides by its own test and `checked` compares
-// that test with `row_of`; `LOFT_ROW_CHECK=1` prints each disagreement as Rust prints it.
+// one.  Every site that reads such a fact asks `row_of` whether it may.
 
 use el;
 
@@ -32,26 +31,6 @@ pub fn row_of(e: el::El, d: integer) -> integer {
     return FINAL;
   }
   if d == e.context { GROUP } else { LATE }
-}
-
-fn row_name(r: integer) -> text {
-  if r == FINAL { "Final" } else if r == GROUP { "Group" } else { "Late" }
-}
-
-// `Parser::row_checked`: `today`, the answer of `site`'s own test to "is `d`'s row final?",
-// returned as it is; under `LOFT_ROW_CHECK=1` a disagreement with `row_of` is printed.
-pub fn checked(e: el::El, site: text, d: integer, today: boolean) -> boolean {
-  if len(env_variable("LOFT_ROW_CHECK")) > 0 {
-    r = row_of(e, d);
-    if (r == FINAL) != today {
-      callee = if d >= 0 && d < len(e.b.data.definitions) { el::def(e, d).name } else { "#{d}" };
-      eprintln("row-check {site} pass={if e.first_pass { 1 } else { 2 }} reader={el::def(e, e.context).name} callee={callee} today={if today { "final" } else { "open" }} row={row_name(r)}");
-    }
-  }
-  if len(env_variable("LOFT_ROW_USE")) > 0 {
-    return row_of(e, d) == FINAL;
-  }
-  today
 }
 
 // `Parser::row_instance`: generic instance `d` was filled from template `g`'s body; its row is

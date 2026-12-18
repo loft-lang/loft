@@ -857,7 +857,7 @@ impl Parser {
         {
             return false;
         }
-        if !self.row_checked("calls.rs param_writes", callee, callee < self.context) {
+        if self.row_of(callee) != super::rows::Row::Final {
             return true;
         }
         let mut cache = crate::fxhash::FxHashMap::default();

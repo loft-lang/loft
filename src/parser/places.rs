@@ -639,11 +639,7 @@ impl Parser {
             let mut rest = Vec::with_capacity(pending.len());
             for f in pending {
                 let def = self.data.def(f);
-                let read = self.row_checked(
-                    "places.rs param_writes_final",
-                    f,
-                    self.pass2_bodies.contains(&f) || (!self.default && def.is_stdlib()),
-                );
+                let read = self.row_of(f) == super::rows::Row::Final;
                 let finals = &self.param_writes_final_keys;
                 let data = &self.data;
                 let open_callee = def.code().any_node(&mut |v| {

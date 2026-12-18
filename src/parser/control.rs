@@ -12426,12 +12426,11 @@ impl Parser {
             verdict,
             TextReturn::Owned(OwnedVia::UserCall | OwnedVia::ViewOfLocalCall)
         ) {
-            // Both depend on the callee's resolved return signature, so they are
-            // forward-ref-UNSTABLE — promote ONLY for a backward-ref callee
-            // (def_nr precedes this fn's), pass-stable on both passes.
+            // Both depend on the callee's resolved return signature: promote ONLY where
+            // that signature is final for this walk (`@FR-F-Order`, `row_of`) — an
+            // instance by its template.
             return Self::tail_call_op(tail).is_some_and(|op| {
-                let d = self.backward_ref_defnr(op);
-                self.row_checked("control.rs text_return", d, d < self.context)
+                self.row_of(self.backward_ref_defnr(op)) == super::rows::Row::Final
             });
         }
         true
