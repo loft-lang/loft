@@ -643,6 +643,7 @@ impl Parser {
     /// per-parse tables are cleared here and nowhere else, so the two cannot drift apart.
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
         self.body_order.clear();
+        self.walk_restart();
         // A repeated final walk starts its row record again (@PLN251 R1).
         self.data.rows.walked.retain(|(first, _)| *first);
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left

@@ -1,18 +1,20 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-F-Order` (@PLN251 O2) — the body sweep reads bodies callee first.
+//! `@FR-F-Order` (@PLN251 O2, O3) — the body sweep and the final walk read bodies callee first.
 //!
-//! Under `LOFT_WALK_ORDER=mention` the body sweep still walks each file from the top, so every
+//! Under `LOFT_WALK_ORDER=mention` each walk still goes through each file from the top, so every
 //! `use`, import and item is met where it stands, but before it reads a function's body it
 //! reads, first, every body of the same file the mention order puts before it.  The order is
 //! the item index's own: an edge from a body to every function a name in its mention set
 //! reaches (`Lexer::mention_of`), the groups of bodies that reach each other walked as one, a
 //! group after every group it reaches, the roots in source order, and the members of a group
 //! in source order (design.md § The order; `scripts/late_reads.py` reads the same graph).  A
-//! body read ahead is stepped over when the walk reaches it.  The final walks (pass 2) keep
-//! source order until O3.  `LOFT_TRACE_WALK=1` prints each body read ahead: `walk <f> before
-//! <g>`.
+//! body read ahead is stepped over when the walk reaches it.  The body sweep (pass 1) and each
+//! final walk (pass 2) read in this order; `LOFT_WALK_ORDER=lookahead` takes the body sweep
+//! alone.  A group's members are read in source order, so a member reads one above it by its
+//! final row, as in source order.  `LOFT_TRACE_WALK=1` prints each body read ahead: `walk <f>
+//! before <g>` on the body sweep, `final <f> before <g>` on a final walk.
 
 use super::Parser;
 use crate::lexer::Position;
@@ -173,9 +175,22 @@ fn group_order(edges: &[Vec<usize>], comp: &[usize]) -> Vec<usize> {
 }
 
 impl Parser {
-    /// Is the body sweep to read in mention order?  `LOFT_WALK_ORDER=mention`.
+    /// Is the body sweep to read in mention order?  `LOFT_WALK_ORDER=mention` or `lookahead`.
     fn walks_in_mention_order() -> bool {
+        crate::env_once!(
+            std::env::var("LOFT_WALK_ORDER").is_ok_and(|v| v == "mention" || v == "lookahead")
+        )
+    }
+
+    /// Are the final walks to read in mention order too?  `LOFT_WALK_ORDER=mention`.
+    fn walks_final_in_mention_order() -> bool {
         crate::env_once!(std::env::var("LOFT_WALK_ORDER").is_ok_and(|v| v == "mention"))
+    }
+
+    /// A final walk starts: no body of it is read yet.
+    pub(super) fn walk_restart(&mut self) {
+        self.walk.read.clear();
+        self.walk.back = None;
     }
 
     /// The header sweep is to start: no function is indexed yet.
@@ -260,7 +275,8 @@ impl Parser {
     /// At the top of the body sweep's item loop: `true` when the cursor moved — over a body
     /// already read ahead, or to the first unread body the walk puts before this one.
     pub(super) fn walk_ahead(&mut self) -> bool {
-        if !self.sweeping_bodies() || self.walk.rank.is_empty() {
+        let final_walk = !self.first_pass && Self::walks_final_in_mention_order();
+        if !(self.sweeping_bodies() || final_walk) || self.walk.rank.is_empty() {
             return false;
         }
         let at = *self.lexer.peek_pos();
@@ -286,7 +302,8 @@ impl Parser {
             {
                 if crate::env_once!(std::env::var_os("LOFT_TRACE_WALK").is_some()) {
                     eprintln!(
-                        "walk {} before {}",
+                        "{} {} before {}",
+                        if final_walk { "final" } else { "walk" },
                         self.data.def(e).name(),
                         self.data.def(d).name()
                     );
