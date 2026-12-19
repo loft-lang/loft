@@ -10,6 +10,10 @@ each one passes:
            (`u8` beside `integer`: `u8` is declared `integer limit(0, 255)`)
   generic  more than one definition with type parameters
 Reads `fn` lines by a pattern, so a first reading.  `--tsv` prints one line per set."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import re, sys, os, collections
 SIG = re.compile(r'^(?:pub\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(<[^>(]*>)?\s*\(([^{;]*?)\)\s*(?:->\s*[^{;]+)?[{;]', re.M | re.S)
 INT = {'u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'i64', 'integer'}; FLT = {'float', 'f64'}
@@ -43,7 +47,7 @@ for root in args:
         if '/.loft' in dp or '/target' in dp or 'native-auto' in dp: continue
         for f in fs:
             if not f.endswith('.loft'): continue
-            p = os.path.join(dp, f); src = re.sub(r'//[^\n]*', '', open(p, errors='replace').read())
+            p = os.path.join(dp, f); src = re.sub(r'//[^\n]*', '', open(p, encoding='utf-8', errors='replace').read())
             by = collections.defaultdict(list)
             for m in SIG.finditer(src): by[m.group(1)].append((bool(m.group(2)), params(m.group(3))))
             for name, ds in by.items():

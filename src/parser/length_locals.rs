@@ -516,4 +516,3 @@ pub(crate) fn assigned_once(code: &Value, v: u16) -> bool {
     });
     count == 1
 }
-

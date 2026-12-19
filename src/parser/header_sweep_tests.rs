@@ -109,7 +109,7 @@ fn declares_alike(swept: &Definition, finished: &Definition) -> bool {
             .iter()
             .filter(|a| !a.hidden && (def.def_type != DefType::EnumValue || a.name != "enum"))
             .filter(|a| {
-                a.name != "__closure" && !matches!(a.typedef, crate::data::Type::Routine(_))
+                a.name != "__closure" && !matches!(a.typedef.base(), crate::data::Type::Routine(_))
             })
             .map(|a| (a.name.clone(), a.typedef.clone(), a.constant))
             .collect()
@@ -134,8 +134,8 @@ fn type_agrees(was: &crate::data::Type, is: &crate::data::Type) -> bool {
     match (was, is) {
         (Type::Unknown(_), _) => true,
         (Type::Rewritten(w), _) => type_agrees(w, is),
-        (Type::Optional(w), Type::Enum(_, true, _))
-            if matches!(**w, Type::Reference(..) | Type::Unknown(_)) =>
+        (Type::Optional(_), Type::Enum(_, true, _))
+            if matches!(was.base(), Type::Reference(..) | Type::Unknown(_)) =>
         {
             true
         }

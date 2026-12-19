@@ -5,6 +5,10 @@
 
 Counts, per file, the names with more than one definition and the pairs of definitions whose
 parameter types differ only by `?`.  Reads `fn` lines by a pattern: a first reading."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import re, sys, os, collections
 SIG = re.compile(r'^(?:pub\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(([^{;]*?)\)\s*(?:->\s*[^{;]+)?[{;]', re.M | re.S)
 def params(p):
@@ -27,7 +31,7 @@ for root in sys.argv[1:]:
         if '/.loft' in dp or '/target' in dp or 'native-auto' in dp: continue
         for f in fs:
             if not f.endswith('.loft'): continue
-            p = os.path.join(dp, f); src = open(p, errors='replace').read()
+            p = os.path.join(dp, f); src = open(p, encoding='utf-8', errors='replace').read()
             src = re.sub(r'//[^\n]*', '', src)
             by = collections.defaultdict(list)
             for m in SIG.finditer(src): by[m.group(1)].append(params(m.group(2)))

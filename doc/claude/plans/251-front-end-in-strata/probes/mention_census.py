@@ -7,6 +7,10 @@ Mention census: per .loft file, the functions it declares, the names each body m
 whether any body mentions a function declared BELOW it, and the groups (SCCs) of the mention graph.
 A reading by NAME inside one file: every overload of a name is one node set, a local named like a
 function is an edge.  So it over-counts edges, as the design's mention order would."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import re, sys, os, collections
 sys.setrecursionlimit(100000)
 TOK = re.compile(r'//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_][A-Za-z0-9_]*|[{}()]|.', re.S)

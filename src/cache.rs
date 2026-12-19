@@ -651,7 +651,10 @@ fn stdlib_fingerprint_at(
     if let Some(parent) = stamp.parent() {
         let _ = crate::file_access::create_dir_all(parent);
     }
-    let tmp = crate::file_access::with_extension(stamp, &format!("tmp{}", crate::file_access::scratch_tag()));
+    let tmp = crate::file_access::with_extension(
+        stamp,
+        &format!("tmp{}", crate::file_access::scratch_tag()),
+    );
     if crate::file_access::write(&tmp, content).is_ok()
         && crate::file_access::rename(&tmp, stamp).is_err()
     {

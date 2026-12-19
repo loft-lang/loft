@@ -12,6 +12,10 @@ so no function moves past a struct or a constant — runs each beside the origin
 `refused` (the twin does not compile and the original does).  `@FR-F-Order` says every row is
 `same`.  A first reading: it compares what a program prints, not how it is lowered, and it
 reads a file by its braces, so a row is a place to look, not a verdict."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 

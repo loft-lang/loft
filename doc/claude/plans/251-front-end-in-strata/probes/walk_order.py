@@ -42,6 +42,10 @@ order.  So today's compiler, which walks bodies in source order, walks them in t
 
 Roots are taken in the base order, a group's members stay in the base order.  The verdict is the
 exit code and the standard output against `h`."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import os, re, subprocess, sys, zlib
 from concurrent.futures import ThreadPoolExecutor
 sys.setrecursionlimit(100000)

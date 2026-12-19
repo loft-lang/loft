@@ -6,7 +6,7 @@
 // before its end releases (`@FR-G-Hold`) and the drop routine each of those locals runs first
 // (`@FR-H-Drop`).  One answer, read by the bytecode writer's image (`bgen_image::gen_shape`),
 // the loft VM's stopped-frame release (`fill_run::install_gen_drops`) and the C writer's
-// (`cgen_gen::abandoned_stores`), as Rust's three readers share `gen_facts.rs`.
+// (`cgen_gen::abandoned_stores`), as Rust's three readers share one answer.
 // Part of the coroutine runtime (`@I84`).
 
 use ir;

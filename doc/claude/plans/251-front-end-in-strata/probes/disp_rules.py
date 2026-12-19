@@ -6,7 +6,11 @@
 Needs a build with `disp_census.patch`.  Per rule directory of the language suite: the calls
 several definitions take that alternatives B, C and D of S4 would not leave where they are.
 `pair`: every position is exact, so only a close pair (S1) is in the way; `rank`: a rank decides."""
-import os, subprocess, sys, collections
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
+import os, pathlib, subprocess, sys, collections
 from concurrent.futures import ThreadPoolExecutor
 loft, root, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 def one(p):
@@ -17,7 +21,7 @@ def one(p):
 with ThreadPoolExecutor(4) as ex: rows = list(ex.map(one, files))
 by = collections.defaultdict(collections.Counter); cells = collections.defaultdict(lambda: collections.defaultdict(set))
 for p, ls in rows:
-    rel = os.path.relpath(p, root); parts = rel.split('/')
+    rel = os.path.relpath(p, root); parts = pathlib.PurePath(rel).parts
     rule = '/'.join(parts[:3]) if parts[0] == 'rules' else parts[0]
     for l, n in collections.Counter(tuple(l) for l in ls).items():
         n = (n + 1) // 2; d = dict(x.split('=', 1) for x in l[2:])

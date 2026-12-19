@@ -3457,7 +3457,9 @@ impl Parser {
         };
         // `@PLN251` H2 — a header is part of its function's text: a parameter default calls
         // (`t = mk(k)`).  The sweep collects what it reads up to the body (`skip_body`).
-        self.lexer.mentions = self.sweeping_headers().then(std::collections::BTreeSet::new);
+        self.lexer.mentions = self
+            .sweeping_headers()
+            .then(std::collections::BTreeSet::new);
         // `@FR-Op-Def` — an `operator` whose name backs no form is refused in the second pass by
         // the name as written; its definition takes a private name so that it collides with
         // nothing first (`operator index(…)` met the stdlib's `index`).

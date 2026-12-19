@@ -51,7 +51,14 @@ impl Data {
 
     /// [`Data::row`], with the walks that have ended counted (`walked`) or not: without them a
     /// body is `Final` only for a reason the walk order cannot change.
-    fn row_after(&self, d: u32, context: u32, first_pass: bool, default: bool, walked: bool) -> Row {
+    fn row_after(
+        &self,
+        d: u32,
+        context: u32,
+        first_pass: bool,
+        default: bool,
+        walked: bool,
+    ) -> Row {
         if (d as usize) >= self.definitions.len() {
             Row::Late
         } else if d < self.rows.unit_first_def

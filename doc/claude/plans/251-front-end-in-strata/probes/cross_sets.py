@@ -10,6 +10,10 @@ closer.  Per file this counts the sets that hold a crossing, and whether a defin
 the meet is written.  "Closer" at a position: a variant against its enum, an integer against
 `float` or `single`, `single` against `float`, `τ` against `τ?`.  Reads `fn` and `enum` lines
 by a pattern, so a first reading; generic definitions are left out."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import re, sys, os, collections
 SIG = re.compile(r'^(?:pub\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(<[^>(]*>)?\s*\(([^{;]*?)\)\s*(?:->\s*[^{;]+)?[{;]', re.M | re.S)
 ENUM = re.compile(r'^(?:pub\s+)?enum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{(.*?)^\}', re.M | re.S)
@@ -58,7 +62,7 @@ for root in args:
         if '/.loft' in dp or '/target' in dp or 'native-auto' in dp: continue
         for f in fs:
             if not f.endswith('.loft'): continue
-            p = os.path.join(dp, f); src = re.sub(r'//[^\n]*', '', open(p, errors='replace').read())
+            p = os.path.join(dp, f); src = re.sub(r'//[^\n]*', '', open(p, encoding='utf-8', errors='replace').read())
             parent = {v.strip(): m.group(1) for m in ENUM.finditer(src) for v in variants(m.group(2))}
             by = collections.defaultdict(list)
             for m in SIG.finditer(src):

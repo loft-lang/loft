@@ -5,6 +5,10 @@
 
 Needs a build with `disp_census.patch`.  Counts the calls that go through an overload set, the
 ones several definitions take, and for those what alternatives B, C and D of S4 would answer."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import os, subprocess, sys, collections
 from concurrent.futures import ThreadPoolExecutor
 loft, files = sys.argv[1], sys.argv[2:]

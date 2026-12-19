@@ -233,7 +233,6 @@ pub fn generate_keyed_summary(spec: &KeyedSpec) -> String {
     s
 }
 
-
 /// Run one generated program in-process. `Ok(())` means it compiled, ran, and
 /// every self-check passed. A compiler panic propagates untouched — the
 /// observer (the F2.1 test / libfuzzer) records it.

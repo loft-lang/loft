@@ -74,7 +74,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "per_file", "placement", "platform", "platform_census", "png_store", "process_run",
         "pure_reuse", "radix_db", "radix_tree", "registry", "registry_advisories",
         "registry_cache", "registry_index", "registry_keys", "registry_signing", "repeat_run",
-        "repl_doc", "resolution", "resolution_scope", "return_field", "rewrite_census",
+        "repl_doc", "resolution", "resolution_scope", "return_field", "rewrite_census", "rows",
         "runtime_error", "rust_spelling", "sandbox", "schema_sidecar", "self_update",
         "shared_call", "ship_tier", "siphash", "slice_text", "slot_alias", "source_name",
         "spatial", "stack_census", "stack_verify", "stdlib_ops", "stdlib_sources", "store",

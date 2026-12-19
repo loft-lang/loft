@@ -64,7 +64,9 @@ fn forms(symbol: &str) -> &'static [&'static str] {
 
 /// A definition's length-prefixed part: `t_4Type_f` gives (`Type`, `f`).
 fn split(name: &str) -> Option<(&str, &str)> {
-    let rest = name.strip_prefix("t_").or_else(|| name.strip_prefix("f_"))?;
+    let rest = name
+        .strip_prefix("t_")
+        .or_else(|| name.strip_prefix("f_"))?;
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     let len: usize = rest[..digits].parse().ok()?;
     let owner = rest.get(digits..digits + len)?;
@@ -289,7 +291,9 @@ impl Parser {
                 for m in self.mentions.get(d).unwrap_or(&empty) {
                     out.extend(by_short.get(m.as_str()).into_iter().flatten());
                     for form in forms(m) {
-                        out.extend((0..nodes.len()).filter(|&i| short(&names[i]).starts_with(form)));
+                        out.extend(
+                            (0..nodes.len()).filter(|&i| short(&names[i]).starts_with(form)),
+                        );
                     }
                     out.extend((0..nodes.len()).filter(|&i| {
                         owner(&names[i]) == Some(m.as_str()) && short(&names[i]).starts_with('#')

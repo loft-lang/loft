@@ -51,7 +51,6 @@ pub(crate) fn stdlib() -> (Data, Stores) {
     (data.clone(), db.clone())
 }
 
-
 /// The clean terminal state a run reached. Every variant is NOT a finding — a
 /// finding is a panic, which never returns an `Outcome` at all. The variants
 /// exist so the seed-corpus replay can assert the pipeline actually *ran*

@@ -711,8 +711,8 @@ static KEYWORDS: &[&str] = &[
 /// the arithmetic and comparison symbols and their assignments, `as` for a conversion and `for`
 /// for an iterator's `next`.
 const MENTION_TOKENS: &[&str] = &[
-    "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "%=", "<", "<=", ">", ">=", "==", "!=",
-    "<=>", "as", "for",
+    "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "%=", "<", "<=", ">", ">=", "==", "!=", "<=>",
+    "as", "for",
 ];
 
 /// True when `word` is one of loft's reserved keywords (the `KEYWORDS` table above).
@@ -3998,13 +3998,22 @@ mod test {
                 if tok.has != LexItem::Token("fn") || !at_top[i] || tok.position.pos != 1 {
                     continue;
                 }
-                assert!(lexer.resume_at(tok.position), "{path}: resume at {:?}", tok.position);
+                assert!(
+                    lexer.resume_at(tok.position),
+                    "{path}: resume at {:?}",
+                    tok.position
+                );
                 let mut got: Vec<LexResult> = vec![lexer.peek().clone()];
                 while got.len() < 40 && lexer.scan() {
                     got.push(lexer.peek().clone());
                 }
                 let want = &seq[i..(i + got.len()).min(seq.len())];
-                assert_eq!(got.as_slice(), want, "{path}: resumed at {:?}", tok.position);
+                assert_eq!(
+                    got.as_slice(),
+                    want,
+                    "{path}: resumed at {:?}",
+                    tok.position
+                );
                 resumed += 1;
             }
         }

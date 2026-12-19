@@ -102,6 +102,15 @@ doc/claude/plans/249-per-file-compile/probes/splitdiff.py	--help
 doc/claude/plans/249-per-file-compile/probes/table_once.py	--help
 doc/claude/plans/249-per-file-compile/probes/unit_alone.py	--help
 doc/claude/plans/249-per-file-compile/probes/use_cycle/run.sh	--help
+doc/claude/plans/251-front-end-in-strata/probes/conv_matrix.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/cross_sets.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/disp_census.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/disp_rules.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/mention_census.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/null_overloads.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/order_twin.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/set_limits.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/walk_order.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
@@ -149,6 +158,7 @@ scripts/install_main_ci.sh	--help
 scripts/interp_gap.py	--help
 scripts/introspect_fn_diff.py	--help
 scripts/join.py	--help
+scripts/late_reads.py	--help
 scripts/lean_build.sh	--help
 scripts/lib-branch-audit.sh	--help
 scripts/lib-overlay.py	--help
@@ -162,6 +172,7 @@ scripts/native_cache_prune.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help
 scripts/op_census.py	--help
+scripts/order_twin.py	--help
 scripts/own_sweep.py	--help
 scripts/parser_state.py	--help
 scripts/pass3_check.py	--help
@@ -192,6 +203,7 @@ scripts/repro-verify.sh	--help
 scripts/return_drift.py	--help
 scripts/return_matrix.py	--help
 scripts/revalidate_libs_local.sh	--help
+scripts/row_reads.py	--help
 scripts/rule_depth.py	--help
 scripts/rule_phases.py	--help
 scripts/run_scratch.py	--help

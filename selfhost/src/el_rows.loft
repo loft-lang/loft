@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `@FR-F-Order` (@PLN251 R1, R2) — `rows.rs` and `parser/rows.rs`: the one reader of another
+// `@FR-F-Order` (@PLN251 R1, R2) — `row_of`: the one reader of another
 // body's facts, and `LOFT_TRACE_ROWS`'s report of a read of a body that is not final yet.
 //
 // A walk of one body may read the declarations, its own body, and the facts of other bodies

@@ -88,9 +88,11 @@ impl Parser {
     pub(super) fn calls_an_unread_text_body(&self, value: &crate::data::Value) -> bool {
         self.sweeping_headers()
             && value.any_node(&mut |v| {
-                matches!(v, crate::data::Value::Call(d, _)
-                    if matches!(self.data.def(*d).returned().base(), crate::data::Type::Text(_))
-                        && self.swept_fns.values().any(|f| f == d))
+                let crate::data::Value::Call(d, _) = v else {
+                    return false;
+                };
+                let ret = self.data.def(*d).returned().base();
+                matches!(ret, crate::data::Type::Text(_)) && self.swept_fns.values().any(|f| f == d)
             })
     }
 

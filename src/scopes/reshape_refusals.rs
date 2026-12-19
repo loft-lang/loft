@@ -356,7 +356,10 @@ fn callee_answers_element_in(
     if cdef.def_type != DefType::Function
         || matches!(cdef.code, Value::Null)
         || !function.is_argument(param)
-        || cdef.attributes().get(usize::from(param)).map(|a| a.name.as_str())
+        || cdef
+            .attributes()
+            .get(usize::from(param))
+            .map(|a| a.name.as_str())
             != Some(function.name(param))
     {
         return None;
@@ -401,8 +404,16 @@ fn callee_answers_element_in(
             let (mut names, mut resolved) = (false, true);
             if followed {
                 trace_plain_call_borrow(
-                    *cd, cargs, place, function, data, &mut queue, &mut seen, &mut names,
-                    &mut resolved, depth + 1,
+                    *cd,
+                    cargs,
+                    place,
+                    function,
+                    data,
+                    &mut queue,
+                    &mut seen,
+                    &mut names,
+                    &mut resolved,
+                    depth + 1,
                 );
             }
             if !followed || names || !resolved || !queue.is_empty() {

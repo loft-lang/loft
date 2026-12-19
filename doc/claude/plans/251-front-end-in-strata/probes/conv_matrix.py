@@ -8,6 +8,10 @@ For each pair of types, stores a value of the first into a slot of the second WI
 vector element and an assignment to a field — each with the slot dense and nullable, and
 prints what each does: the value printed, `refused`, or `warns` with the value.  A pair whose
 row is not one answer is accepted or refused by where it is written."""
+import sys as _sys
+if len(_sys.argv) < 2 or _sys.argv[1] in ("-h", "--help"):
+    print(__doc__)
+    _sys.exit(0)
 import os, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 loft, work = sys.argv[1], sys.argv[2]; mode = '--native' if '--native' in sys.argv else '--interpret'
@@ -39,7 +43,7 @@ def one(job):
     src, dst, pos = job
     p = os.path.join(work, f'{src}_{dst}_{pos}.loft'.replace('?', 'q'))
     if dst.endswith('?') and pos.endswith('?'): return job, '-'
-    open(p, 'w').write(prog(src, dst, pos))
+    open(p, 'w', encoding='utf-8').write(prog(src, dst, pos))
     env = dict(os.environ, LOFT_NO_CACHE='1', LOFT_TIMEOUT='120')
     try: r = subprocess.run([loft, mode, p], capture_output=True, text=True, errors='replace', timeout=200, env=env)
     except subprocess.TimeoutExpired: return job, 'timeout'

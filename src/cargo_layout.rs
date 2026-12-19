@@ -212,7 +212,10 @@ pub fn refresh_runtime_uplift(profile: &std::path::Path) {
 /// a name of this process's own so the rename is the only step a reader can observe.
 fn place(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     let ext = crate::file_access::extension(to).unwrap_or_default();
-    let tmp = crate::file_access::with_extension(to, &format!("{ext}.tmp{}", crate::file_access::scratch_tag()));
+    let tmp = crate::file_access::with_extension(
+        to,
+        &format!("{ext}.tmp{}", crate::file_access::scratch_tag()),
+    );
     let _ = crate::file_access::remove_file(&tmp);
     if crate::file_access::hard_link(from, &tmp).is_err() {
         crate::file_access::copy(from, &tmp)?;

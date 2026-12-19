@@ -1066,8 +1066,10 @@ pub fn save_native_sidecar(
         crate::cache::build_signature(),
         hex32(&built_beside)
     );
-    let tmp =
-        crate::file_access::with_extension(&sidecar, &format!("native.{}.tmp", crate::file_access::scratch_tag()));
+    let tmp = crate::file_access::with_extension(
+        &sidecar,
+        &format!("native.{}.tmp", crate::file_access::scratch_tag()),
+    );
     if crate::file_access::write(&tmp, body.as_bytes()).is_ok() {
         let _ = crate::file_access::rename(&tmp, &sidecar);
     }

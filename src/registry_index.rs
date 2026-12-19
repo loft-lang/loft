@@ -1606,7 +1606,10 @@ fn write_trigger_sidecar_at(sidecar: &std::path::Path, stamp: (u64, u64), maps: 
     if let Some(parent) = sidecar.parent() {
         let _ = file_access::create_dir_all(parent);
     }
-    let tmp = file_access::with_extension(sidecar, &format!("tmp{}", crate::file_access::scratch_tag()));
+    let tmp = file_access::with_extension(
+        sidecar,
+        &format!("tmp{}", crate::file_access::scratch_tag()),
+    );
     if file_access::write(&tmp, crate::json::to_json_string(&doc)).is_ok()
         && file_access::rename(&tmp, sidecar).is_err()
     {

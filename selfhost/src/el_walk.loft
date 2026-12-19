@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// `src/parser/walk_order.rs` (`@FR-F-Order`, @PLN251 O2, O3): under `LOFT_WALK_ORDER=mention`
+// The walk order (`@FR-F-Order`, @PLN251 O2, O3): under `LOFT_WALK_ORDER=mention`
 // the body sweep and each final walk read, before a function's body, every unread body of the
 // same file the mention order puts before it; `lookahead` takes the body sweep alone.  The order is the item index's own: an edge from a body to every
 // function a name of its mention set reaches, the groups of bodies that reach each other walked
