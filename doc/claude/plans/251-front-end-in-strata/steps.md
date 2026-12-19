@@ -864,6 +864,17 @@ self-hosted `lil_test_run`, and the cache key (B8, B11).
 
 - **Compared against:** each driver on a program it can take, against the main driver.
 - **Red on its own:** the T3 cells run through each driver that can take a file.
+- **Built:** every driver that flips to pass 2 itself (`parse_source`, `parse_virtual`,
+  `parse_str`, `parse_snippet`) now calls `begin_walk` there, as `reparse_main` does; without it
+  pass 2 stepped over every body pass 1 had read.  `parse_dir_inner` reads each standard-library
+  file through `parse`, the main driver.  The port's drivers (`lil_test_run`, `frontend`,
+  `run_front`, `lil_elab`) already restart in `el::reset_uses`.  The cache key counts the
+  switch (B11): `INERT_ENV` does not list it, and the standard-library image's key folds the
+  semantic environment in.  Guard `tests/walk_order_drivers.rs` (`parse_str` and `parse_source`
+  under the switch).  The F-Order cells through `loft debug` (`parse_str`) and a plain run answer
+  alike in both orders.  The Rust test suite under the switch fails nothing the same binaries do
+  not fail without it.  Its cold first run exposed a temp-file race of the image cache, fixed
+  apart (`file_access::scratch_tag`).
 
 ### O6 — the default  ·  H  ·  ⚑ one commit, both front ends
 
