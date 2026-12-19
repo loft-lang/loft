@@ -886,6 +886,13 @@ defect closed, and any other change is read.
   equality, the perf portal.
 - **Red on its own:** the T3 cells lose `@EXPECT_FAIL`; `index/order_twin.tsv` reads zero
   `value` rows under both twins; the `Late` count is zero.
+- **Before the flip:** the ratchet's twelve `value` and eight `refused` rows, read under the
+  switch on their ten programs: six programs answer alike once the mention walk is on.  Two
+  rows were the harness (a bytecode position unmasked; a claim above the first function is
+  the file's own), and two were defects of both orders, fixed with a cell each: a default
+  passing a parameter to a function declared below (#2938), a method above its record-variant
+  enum (#2939).  Under the switch the ten programs leave `lowering` rows only.  Still open, the
+  same class as #2939: a method on a variant declared above its enum.
 
 ---
 
