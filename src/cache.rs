@@ -651,7 +651,7 @@ fn stdlib_fingerprint_at(
     if let Some(parent) = stamp.parent() {
         let _ = crate::file_access::create_dir_all(parent);
     }
-    let tmp = crate::file_access::with_extension(stamp, &format!("tmp{}", std::process::id()));
+    let tmp = crate::file_access::with_extension(stamp, &format!("tmp{}", crate::file_access::scratch_tag()));
     if crate::file_access::write(&tmp, content).is_ok()
         && crate::file_access::rename(&tmp, stamp).is_err()
     {
@@ -845,7 +845,7 @@ fn stamped_content_fp(path: &std::path::Path) -> u64 {
     let fp = digest();
     if fp != 0 && crate::file_access::create_dir_all(&dir).is_ok() {
         // Written aside and renamed, so a concurrent run reads a whole stamp or none.
-        let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+        let tmp = dir.join(format!("{name}.{}.tmp", crate::file_access::scratch_tag()));
         if crate::file_access::write(&tmp, format!("{seen} {fp:016x}")).is_ok() {
             let _ = crate::file_access::rename(&tmp, &stamp);
         }

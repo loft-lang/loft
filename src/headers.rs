@@ -2215,7 +2215,7 @@ fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
 /// last: a reader in another process maps a whole header or none (@PLN249 B10d).
 #[cfg(feature = "mmap")]
 fn save_in_place(header: &Header, path: &str) -> std::io::Result<()> {
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     save(header, &tmp)?;
     for ext in [".keys", ".dschema"] {
         let from = format!("{tmp}{ext}");

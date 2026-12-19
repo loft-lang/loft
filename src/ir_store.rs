@@ -1189,7 +1189,7 @@ pub fn save_bundle_identified(
     path: &str,
     facts: &BundleFacts,
 ) -> std::io::Result<String> {
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     match crate::file_access::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -2272,7 +2272,7 @@ pub fn save_run_image(
         u32::MAX => -1,
         d => i64::from(d),
     };
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     match crate::file_access::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

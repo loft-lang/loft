@@ -495,7 +495,7 @@ fn run_job(
 
 fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
     let f = unit_file(units, path);
-    let tmp = with_ext(&f, &format!("{}.tmp", std::process::id()));
+    let tmp = with_ext(&f, &format!("{}.tmp", crate::file_access::scratch_tag()));
     fa::write(&tmp, text).map_err(|e| e.to_string())?;
     fa::rename(&tmp, &f).map_err(|e| e.to_string())
 }

@@ -112,7 +112,7 @@ pub(crate) fn record(dir: &Path, measured: &[(String, Row)]) {
             r.program.clone_from(&m.program);
         }
     }
-    let tmp = dir.join(format!("{FILE}.{}", std::process::id()));
+    let tmp = dir.join(format!("{FILE}.{}", crate::file_access::scratch_tag()));
     if fa::write(&tmp, render(&rows)).is_ok() && fa::rename(&tmp, &path).is_err() {
         let _ = fa::remove_file(&tmp);
     }

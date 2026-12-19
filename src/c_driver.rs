@@ -1367,7 +1367,7 @@ const UNIT_CACHE_KEEP: usize = 4096;
 /// the whole one.  Best-effort: a failure costs a compile later, never a wrong link.
 fn publish_object(built: &std::path::Path, cached: &std::path::Path, dir: &std::path::Path) {
     let leaf = fa::file_name(cached).unwrap_or_default();
-    let staged = dir.join(format!(".{leaf}.{}.tmp", std::process::id()));
+    let staged = dir.join(format!(".{leaf}.{}.tmp", crate::file_access::scratch_tag()));
     if fa::copy(built, &staged).is_ok() {
         let _ = loft::platform::set_permission_bits(&staged, 0o600);
         if fa::rename(&staged, cached).is_err() {

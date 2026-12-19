@@ -561,7 +561,7 @@ pub(crate) fn publish_cached_binary(
 ) {
     let leaf = crate::file_access::file_name(cached_binary).unwrap_or_default();
     // The leading `.` keeps a staged file out of the sweep's `native-` prefix.
-    let staged = cache_dir.join(format!(".{leaf}.{}.tmp", std::process::id()));
+    let staged = cache_dir.join(format!(".{leaf}.{}.tmp", crate::file_access::scratch_tag()));
     if crate::file_access::copy(built, &staged).is_ok() {
         // Tighten before the rename, so the binary is never reachable
         // under its final name with a wider mode.

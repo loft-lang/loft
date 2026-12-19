@@ -1106,10 +1106,8 @@ pub fn index_paths() -> (PathBuf, PathBuf, PathBuf) {
 /// rename fails.  A failed rename removes the temporary rather than leaving it
 /// beside the real file.
 pub fn replace_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(format!(".tmp{}-{n}", std::process::id()));
+    tmp.push(format!(".tmp{}", crate::file_access::scratch_tag()));
     let tmp = std::path::PathBuf::from(tmp);
     file_access::write(&tmp, bytes)?;
     if let Err(e) = file_access::rename(&tmp, path) {
@@ -1608,7 +1606,7 @@ fn write_trigger_sidecar_at(sidecar: &std::path::Path, stamp: (u64, u64), maps: 
     if let Some(parent) = sidecar.parent() {
         let _ = file_access::create_dir_all(parent);
     }
-    let tmp = file_access::with_extension(sidecar, &format!("tmp{}", std::process::id()));
+    let tmp = file_access::with_extension(sidecar, &format!("tmp{}", crate::file_access::scratch_tag()));
     if file_access::write(&tmp, crate::json::to_json_string(&doc)).is_ok()
         && file_access::rename(&tmp, sidecar).is_err()
     {

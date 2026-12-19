@@ -27,7 +27,6 @@ use crate::parser::Parser;
 use crate::scopes;
 use crate::state::State;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The stdlib parsed once and cloned per input, so every run starts from an
 /// identical fresh state (F1.0 site 3 — no cross-input state bleed).
@@ -52,9 +51,6 @@ pub(crate) fn stdlib() -> (Data, Stores) {
     (data.clone(), db.clone())
 }
 
-/// A per-call unique temp-file suffix, so concurrent test threads never share a
-/// path regardless of input content (F1.0 site 1 — no harness-induced flake).
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// The clean terminal state a run reached. Every variant is NOT a finding — a
 /// finding is a panic, which never returns an `Outcome` at all. The variants
@@ -118,9 +114,8 @@ pub fn classify_source_with(src: &[u8], poison: bool) -> Outcome {
     // not, so the file path is the faithful production entry.
     // Site 1: an I/O error is a harness condition, not a language finding.
     let tmp = crate::platform::scratch_dir().join(format!(
-        "loft_f1_{}_{}.loft",
-        std::process::id(),
-        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        "loft_f1_{}.loft",
+        crate::file_access::scratch_tag()
     ));
     if crate::file_access::write(&tmp, text).is_err() {
         return Outcome::IoError;
