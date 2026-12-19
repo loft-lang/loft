@@ -506,6 +506,34 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   }
 }
 
+// `@FR-F-Order` — does the syntax under `n` call, by name, a function no definition holds yet:
+// one declared below?  (`params`: the earlier parameters, which a call by name may also reach.)
+// Rust's first-pass reading of such a default lost the call — a name it could not resolve, or a
+// tree that built nothing — so it hoists the default with every earlier parameter.
+pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f } => {
+      if f != null {
+        match e.p.nodes[f!] {
+          SName { name: cn, member } => {
+            if member == "" && !params.contains(cn) && el::def_nr(e, "n_{cn}") < 0 {
+              return true;
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_undeclared(e, c, params) {
+      return true;
+    }
+  }
+  false
+}
+
 // Does the syntax under `n` spell one of `names` as a bare name?
 pub fn names_any(e: el::El, n: integer, names: vector<text>) -> boolean {
   match e.p.nodes[n] {

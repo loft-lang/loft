@@ -399,6 +399,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A default may pass a parameter to a function declared below it.**  `fn seq(c: integer, at:
+integer = twice(c))` was refused with "Unknown variable 'c'" when `twice` came later in the
+file, and compiled when it came first.  It now compiles in either order, for every earlier
+parameter, a method's `self` included.
+
 **Two parses in one process no longer garble the cached standard library.**  When the cached
 copy of the standard library was missing, two threads of one process that both saved it (the
 language server, a test harness) wrote it through the same temporary file.  One of them then

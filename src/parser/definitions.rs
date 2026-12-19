@@ -5033,7 +5033,8 @@ impl Parser {
                 }
                 let dtype = self.expression(&mut t);
                 self.expected = saved_expected;
-                if matches!(t, Value::Null) && !null_literal {
+                let built_nothing = matches!(t, Value::Null) && !null_literal;
+                if built_nothing {
                     t = Value::Var(arguments.len() as u16);
                 }
                 // Type-check + coerce the default expression against the
@@ -5105,8 +5106,12 @@ impl Parser {
                 // (`@FR-F-Order`).  Lowering it puts the value in a function BODY, and a body
                 // is re-parsed in pass 2, where the name resolves.
                 let dflt_fn = self.default_fn_name(fn_name, arguments, &attr_name);
-                let named_a_forward_reference =
-                    self.first_pass && self.unresolved_names != unresolved_before;
+                // A default that built nothing on pass 1 is a call to a function declared below
+                // as well, though no name went unresolved: what it passes that function is not in
+                // the tree, so the earlier parameters it reads cannot be read off it
+                // (`= twice(c)` minted a function without `c`).
+                let named_a_forward_reference = self.first_pass
+                    && (self.unresolved_names != unresolved_before || built_nothing);
                 // The same collapse reached WITHOUT losing a name.  A call to a function
                 // declared below resolves its name — definitions are recorded before bodies
                 // are parsed — while its RETURN TYPE is not linked yet, so the counter above
