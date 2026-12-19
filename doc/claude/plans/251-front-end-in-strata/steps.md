@@ -891,8 +891,16 @@ defect closed, and any other change is read.
   rows were the harness (a bytecode position unmasked; a claim above the first function is
   the file's own), and two were defects of both orders, fixed with a cell each: a default
   passing a parameter to a function declared below (#2938), a method above its record-variant
-  enum (#2939).  Under the switch the ten programs leave `lowering` rows only.  Still open, the
-  same class as #2939: a method on a variant declared above its enum.
+  enum (#2939), a method on a variant declared above its enum (#2940).  Under the switch the ten
+  programs leave `lowering` rows only.
+- **Files in a `use` cycle:** a cycle's units do not depend on the file the program entered
+  through, and each equals its cut built alone (design.md § The group rule; the guard
+  `tests/per_file_build.rs::the_files_of_a_use_cycle_lower_alike_from_either_entry`, the
+  suite's `three-files-that-use-each-other-*` cells).  Three things made a cycle's lowering
+  follow the entry: a signature the header sweep read before the type it returns was declared
+  (settled at the sweep's end), and two readers of another file's body, `row_of` and
+  `body_unread` (the cycle rule).  A program file a library `use`s back is loaded twice
+  (#2941).
 
 ---
 
