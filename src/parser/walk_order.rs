@@ -190,7 +190,6 @@ impl Parser {
         crate::env_once!(std::env::var("LOFT_WALK_ORDER").is_ok_and(|v| v == "mention"))
     }
 
-    /// A final walk starts: no body of it is read yet.
     /// A final walk starts: with no body of it read, and what it reports after what came
     /// before.  Every driver's pass 2 starts here (`reparse_main`, `parse_source`,
     /// `parse_virtual`, `parse_str`, `parse_snippet`).

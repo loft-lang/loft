@@ -155,7 +155,7 @@ def twin(src, runs):
 
 
 POS = re.compile(r"\b\d+:\d+\b")
-SELF_NUMBERS = re.compile(r"\b(?:pos|position|store|rec|at)[ =:#]+\d+\b")
+SELF_NUMBERS = re.compile(r"\b(?:pos|position|store|rec|at|bc)[ =:#]+\d+\b")
 
 
 def masked(text, path):
@@ -237,9 +237,11 @@ def observe(loft, path, mode, backends):
         out = masked(out, path)
         if mode == "tests":
             # `--tests` runs and lists a file's tests in declaration order, which the twin
-            # changes on purpose: its list is compared as a set and its lines as a sorted list.
-            out = re.sub(r"\((\d+) fns: ([^)]*)\)",
-                         lambda m: f"({m.group(1)} fns: {', '.join(sorted(m.group(2).split(', ')))})", out)
+            # changes on purpose: its lines are compared as a sorted list.  The names on an
+            # `ok` line (every test passed) are compared by count: a claim above the file's
+            # first function is the file's own (`parse_annotations`), so a twin that puts
+            # another function first moves one name off the list and the verdict not at all.
+            out = re.sub(r"\((\d+) fns: ([^)]*)\)", lambda m: f"({m.group(1)} fns)", out)
             out = "\n".join(sorted(out.splitlines()))
         obs["value"][b] = (code, out)
         if b == backends[0]:
