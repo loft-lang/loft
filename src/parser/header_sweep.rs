@@ -62,11 +62,12 @@ impl Parser {
     /// not read yet?  Its signature is declared, but what it returns is not: a caller read
     /// before it meets the return a function declared below met on the single walk, which
     /// is none.  A recursive call is excluded, as it was there: the function's own return
-    /// is the one being read.
+    /// is the one being read.  A body in another file of this one's `use` cycle is unread
+    /// however the walk went (`@FR-F-Order`, [`crate::data::Data::cycle_peer`]).
     pub(super) fn body_unread(&self, d: u32) -> bool {
         self.sweeping_bodies()
             && d != self.context
-            && !self.pass1_ended.contains(&d)
+            && (!self.pass1_ended.contains(&d) || self.data.cycle_peer(d, self.context))
             && self.swept_fns.values().any(|f| *f == d)
     }
 

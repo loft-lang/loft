@@ -88,7 +88,7 @@ impl Data {
     }
 
     /// Is body `d` in another file of the `use` cycle the walk of `context` is in?
-    fn cycle_peer(&self, d: u32, context: u32) -> bool {
+    pub(crate) fn cycle_peer(&self, d: u32, context: u32) -> bool {
         if (context as usize) >= self.definitions.len() {
             return false;
         }
