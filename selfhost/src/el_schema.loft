@@ -282,7 +282,7 @@ fn copy_unknown_fields(e: el::El, d: integer) {
     match el::def(e, d).returned[0] ?? ir::TyVoid {
       TyUnknown { n } => {
         if n != 0 && n != d && el::def(e, n).def_type != el::DT_TYPE_TEMPLATE && el::def(e, n).def_type != el::DT_UNKNOWN {
-          el::set_returned(e, d, el::def(e, n).returned[0] ?? ir::TyUnknown { n: n });
+          el::set_returned(e, d, named_type(e, n));
         }
       },
       // (…and under a `?` or as a vector's element, as an attribute's: `-> X?`, `-> vector<X>`.)
@@ -299,13 +299,24 @@ fn copy_unknown_fields(e: el::El, d: integer) {
 // `t` with a stub `Unknown(n)` (bare, under a `?` or as a vector's element) replaced by what
 // definition `n` answers once adopted; null where `t` names no adopted stub.  Under a `?` a target
 // that is itself nullable keeps its one `?` (`@FR-N-Idem`).
+// `Data::named_type` (`@FR-F-Order`): the type a declaration's name stands for where a type is
+// written — its `returned`, except a record variant, whose name is its own record while its
+// `returned` is its enum.
+pub fn named_type(e: el::El, d: integer) -> ir::TypeT {
+  ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: d };
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && match ret { TyEnum { is_ref } => is_ref, _ => false } {
+    return ir::TyReference { n: d, dep: [] };
+  }
+  ret
+}
+
 fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => {
       if n == 0 || el::def(e, n).def_type == el::DT_UNKNOWN || el::def(e, n).def_type == el::DT_TYPE_TEMPLATE {
         return null;
       }
-      el::def(e, n).returned[0]
+      named_type(e, n)
     },
     TyOptional { inner } => {
       r = resolved_stub(e, inner);

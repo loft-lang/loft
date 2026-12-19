@@ -249,7 +249,7 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
             && was != 0
             && !is_template(was)
         {
-            let resolved = data.def(was).returned.clone();
+            let resolved = data.named_type(was);
             set_attr_type_keeping_optional(data, d, nr, resolved, optional);
         } else if let Type::Vector(content, dep) = &attr_type
             && let Type::Unknown(was) = **content
@@ -375,7 +375,7 @@ pub fn actual_types_deferred(
                     && (!optional || was != 0)
                     && data.def_type(was) != DefType::TypeTemplate
                 {
-                    let resolved = data.def(was).returned.clone();
+                    let resolved = data.named_type(was);
                     if optional {
                         // Only the stub inside the `?` is replaced: `set_returned`'s
                         // "still unknown" check reads the wrapper as already set.

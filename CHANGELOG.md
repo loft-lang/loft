@@ -399,6 +399,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A variant's name means its own record above the enum too.**  `fn area(self: Circle)` written
+above `enum Shape { Circle { … }, … }` was taken as a method on `Shape`, so a call through the
+enum was refused; a field or a return typed `Circle` there was warned about as if it could hold
+another variant.  It now reads as it does below the enum.
+
 **A method may be declared above its enum.**  A method on an enum whose variants hold fields,
 written above the enum, was not found: `vd.take_v(4)` was not read as a call.  It now works in
 either order.

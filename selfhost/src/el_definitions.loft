@@ -350,7 +350,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
   }
   e.forward_generic_sites = [];
   for st in e.adopted {
-    target = el::def(e, st).returned[0] ?? ir::TyUnknown { n: st };
+    target = el_schema::named_type(e, st);
     if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
       continue;
     }
@@ -2017,7 +2017,7 @@ pub fn between_passes(e: el::El) {
 
 // The stubs among `adopted` that resolved to a type: each stub with its target.
 fn adopted_targets(e: el::El, adopted: vector<integer>) -> vector<ir::TypeT> {
-  [for st in adopted { if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE { ir::TyUnknown { n: st } } else { el::def(e, st).returned[0] ?? ir::TyUnknown { n: st } } }]
+  [for st in adopted { if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE { ir::TyUnknown { n: st } } else { el_schema::named_type(e, st) } }]
 }
 
 // `Parser::promote_forward_tuple_returns` (`@FR-F-Order`, @C168): a tuple RETURN naming a type

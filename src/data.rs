@@ -16561,7 +16561,7 @@ impl Data {
     /// outer type is already `Unknown` — we need to patch `Vector<Unknown>`,
     /// `RefVar<Unknown>`, etc., where the outer wrapper is not `Unknown`.
     pub fn rewrite_unknown_refs(&mut self, stub_nr: u32, target_def_nr: u32) {
-        let target_type = self.definitions[target_def_nr as usize].returned.clone();
+        let target_type = self.named_type(target_def_nr);
         for d_nr in 0..self.definitions.len() {
             if let Some(new_ret) =
                 Self::rewrite_type_opt(&self.definitions[d_nr].returned, stub_nr, &target_type)
@@ -16573,6 +16573,22 @@ impl Data {
                     attr.typedef = new_ty;
                 }
             }
+        }
+    }
+
+    /// `@FR-F-Order` — the type a declaration's NAME stands for where a type is written, as
+    /// `parse_type` reads it once the name is declared.  For every definition that is its
+    /// `returned`, except a record variant: its name is the variant's own record
+    /// (`self: Circle`), while its `returned` is the enum it belongs to.  A stub resolved
+    /// through `returned` gave a method on a variant declared above its enum the enum as its
+    /// receiver, and the enum built no dispatcher for it.
+    #[must_use]
+    pub fn named_type(&self, d_nr: u32) -> Type {
+        let d = &self.definitions[d_nr as usize];
+        if d.def_type == DefType::EnumValue && matches!(d.returned.base(), Type::Enum(_, true, _)) {
+            Type::Reference(d_nr, Deps::none())
+        } else {
+            d.returned.clone()
         }
     }
 
