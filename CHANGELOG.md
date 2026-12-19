@@ -399,6 +399,13 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**An element a function found stays usable while another field grows.**  With
+`d = find(w, 7)` answering an element of `w.items`, the call `grow(w, d)` was refused when
+`grow` appended to a different field, `w.log`: the check could not tell which field the
+element came from, and read it as possibly any of them.  It now asks `find` itself, through
+further calls when `find` hands the question on, and refuses only when the field that grows is
+the one the element lies in.
+
 **A slice can be written whole through a `&vector` parameter.**  `fn f(v: &vector<integer>, o:
 vector<integer>) { v = o[1..3]; }` was refused as a change of type to an iterator; it now
 replaces the caller's vector with the slice's elements, and `v = v[1..]` keeps the tail of the
