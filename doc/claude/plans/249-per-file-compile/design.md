@@ -715,7 +715,9 @@ The cure is @PLN250's header sweep (its P1): no body is read before every item's
 declared, so a swept cycle and a placed one reach the body sweep in the same state.  A patch at
 the pass boundary (rebuilding the closure record in the second pass, dropping the unused
 temps) would cure two of the carried artefacts and leave every other read of an undeclared
-type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.
+type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.  It reads
+empty now, in both walk orders (@PLN251 H2's header sweep); a build without the sweep differs in
+three functions (`fill`'s and `sum_in`'s local numbers, `sum_in`'s closure record).
 
 ### B16 — no fact of a callee read from another file's body (M) — the lil gate
 

@@ -23,8 +23,8 @@ Open, in order:
    differences are real, not naming: of the first 54 files measured, 20 differed in code
    and none in names alone.  Classes cured so far are in [design.md](design.md) § B10.  The
    class left in the files of a `use` cycle — a body the first pass read before its partner
-   file declared anything — is @PLN250's (§ B15), so **this gate waits on @PLN250 P1**.
-   Until then the other classes are fixed one by one.
+   file declared anything — is @PLN250's (§ B15); its probe (`probes/use_cycle/run.sh`) reads
+   empty since @PLN251's header sweep.  The gate is to be measured again on that build.
 2. **The gate** over the suite and `lil_check`.
 3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
    `selfhost/bench/scratch.py::cached_tool` included.
