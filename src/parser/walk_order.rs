@@ -42,7 +42,7 @@ pub(crate) struct Walk {
     /// Each item's place in the order the header sweep read the items, by where it starts.
     seq: HashMap<(u16, u32, u32), u32>,
     /// The walk being read, counted from every walk's start and end (O4's diagnostic order).
-    walk_no: u32,
+    number: u32,
 }
 
 /// The operator forms a symbol calls without naming them, by their name's prefix.
@@ -153,8 +153,7 @@ fn group_order(edges: &[Vec<usize>], comp: &[usize]) -> Vec<usize> {
     let mut order = vec![usize::MAX; n];
     let mut seen = vec![false; n];
     let mut next = 0;
-    for v in 0..n {
-        let g = comp[v];
+    for &g in comp {
         if seen[g] {
             continue;
         }
@@ -192,6 +191,14 @@ impl Parser {
     }
 
     /// A final walk starts: no body of it is read yet.
+    /// A final walk starts: with no body of it read, and what it reports after what came
+    /// before.  Every driver's pass 2 starts here (`reparse_main`, `parse_source`,
+    /// `parse_virtual`, `parse_str`, `parse_snippet`).
+    pub(super) fn begin_walk(&mut self) {
+        self.walk_restart();
+        self.walk_boundary();
+    }
+
     pub(super) fn walk_restart(&mut self) {
         self.walk.read.clear();
         self.walk.back = None;
@@ -199,16 +206,16 @@ impl Parser {
 
     /// The header sweep is to start: no function is indexed yet.
     pub(super) fn walk_clear(&mut self) {
-        let walk_no = self.walk.walk_no;
+        let number = self.walk.number;
         self.walk = Walk::default();
-        self.walk.walk_no = walk_no;
+        self.walk.number = number;
     }
 
     /// A walk starts or ends: what is found from here on comes after what was found before
     /// (`Diagnostics::order_by_walk`).
     pub(super) fn walk_boundary(&mut self) {
-        self.walk.walk_no += 1;
-        self.lexer.set_walk_key((self.walk.walk_no, 0));
+        self.walk.number += 1;
+        self.lexer.set_walk_key((self.walk.number, 0));
     }
 
     /// The item loop is about to read the item at `at`: what it finds is that item's.  The
@@ -220,16 +227,17 @@ impl Parser {
             self.walk.seq.entry(key).or_insert(next);
         }
         if let Some(&seq) = self.walk.seq.get(&key) {
-            self.lexer.set_walk_key((self.walk.walk_no, seq));
+            self.lexer.set_walk_key((self.walk.number, seq));
         }
     }
 
-    /// The parse is done: under `LOFT_WALK_ORDER` the diagnostics are put in the order a walk
-    /// in source order finds them (@PLN251 O4).
-    pub(super) fn walk_order_diagnostics(&mut self) {
+    /// The parse is done: its diagnostics go to the parser's, under `LOFT_WALK_ORDER` first put
+    /// in the order a walk in source order finds them (@PLN251 O4).
+    pub(super) fn fill_diagnostics_in_walk_order(&mut self) {
         if Self::walks_in_mention_order() {
             self.lexer.order_diagnostics_by_walk();
         }
+        self.diagnostics.fill(self.lexer.diagnostics());
     }
 
     /// The header sweep declared function `d`; its item's start comes with
@@ -270,9 +278,9 @@ impl Parser {
             .iter()
             .map(|d| self.data.def(*d).name().to_string())
             .collect();
-        let mut named: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut by_short: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, name) in names.iter().enumerate() {
-            named.entry(short(name)).or_default().push(i);
+            by_short.entry(short(name)).or_default().push(i);
         }
         let empty = std::collections::BTreeSet::new();
         let edges: Vec<Vec<usize>> = nodes
@@ -280,7 +288,7 @@ impl Parser {
             .map(|d| {
                 let mut out: Vec<usize> = Vec::new();
                 for m in self.mentions.get(d).unwrap_or(&empty) {
-                    out.extend(named.get(m.as_str()).into_iter().flatten());
+                    out.extend(by_short.get(m.as_str()).into_iter().flatten());
                     for form in forms(m) {
                         out.extend((0..nodes.len()).filter(|&i| short(&names[i]).starts_with(form)));
                     }

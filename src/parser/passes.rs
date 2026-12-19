@@ -304,8 +304,7 @@ impl Parser {
         self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
-        self.walk_order_diagnostics();
-        self.diagnostics.fill(self.lexer.diagnostics());
+        self.fill_diagnostics_in_walk_order();
         self.diagnostics.is_empty()
     }
 
@@ -645,8 +644,7 @@ impl Parser {
     /// per-parse tables are cleared here and nowhere else, so the two cannot drift apart.
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
         self.body_order.clear();
-        self.walk_restart();
-        self.walk_boundary();
+        self.begin_walk();
         // A repeated final walk starts its row record again (@PLN251 R1).
         self.data.rows.walked.retain(|(first, _)| *first);
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
@@ -2332,6 +2330,7 @@ impl Parser {
         if lvl != Level::Error && lvl != Level::Fatal {
             self.first_pass = false;
             crate::diagnostics::set_first_pass(false);
+            self.begin_walk();
             self.applied_imports.clear();
             self.deferred_unknown.clear();
             self.deferred_import_misses.clear();
@@ -2387,6 +2386,7 @@ impl Parser {
         if lvl != Level::Error && lvl != Level::Fatal {
             self.first_pass = false;
             crate::diagnostics::set_first_pass(false);
+            self.begin_walk();
             self.applied_imports.clear();
             self.deferred_unknown.clear();
             self.deferred_import_misses.clear();
@@ -2849,6 +2849,7 @@ impl Parser {
         self.lexer.parse_string(text, filename);
         self.first_pass = false;
         crate::diagnostics::set_first_pass(false);
+        self.begin_walk();
         self.parse_file();
         self.resolve_deferred_unknowns();
         // @PLN35 PC3 — reject a left-recursive sub-rule grammar (see `check_subrule_termination`).
@@ -2916,6 +2917,7 @@ impl Parser {
         self.lexer.parse_string(text, filename);
         self.first_pass = false;
         crate::diagnostics::set_first_pass(false);
+        self.begin_walk();
         self.data.source = source;
         self.parse_file();
         self.resolve_deferred_unknowns();
