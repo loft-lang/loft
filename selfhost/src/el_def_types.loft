@@ -622,6 +622,16 @@ fn header_end(e: el::El, nt: integer) -> integer {
 // field, `enum`, holds the ordinal; its fields follow as a struct's do.  Once every variant is
 // read, a reference enum's variants and attributes all take the enum's type.
 fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
+  // `@FR-F-Order` (`Parser::parse_enum_values`): an enum's variants are its first attributes,
+  // so a method the header sweep registered on it (or on a variant's stub) above its
+  // declaration is set aside here and appended after them, where a method declared below lands.
+  aside: vector<ir::Attribute> = [];
+  aside_variants: vector<integer> = [];
+  aside_of_variants: vector<vector<ir::Attribute>> = [];
+  if e.first_pass {
+    aside = e.b.data.definitions[d].attributes;
+    e.b.data.definitions[d].attributes = [];
+  }
   nr = 0;
   for vn in variants {
     // `@FR-L-Enum`: a plain enum is one byte with 0 and 255 reserved, so the 255th variant is
@@ -645,6 +655,9 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
             e.b.data.definitions[v].def_type = el::DT_ENUM_VALUE;
             e.b.data.definitions[v].position = el::pos_at(e, at + 1);
             e.adopted += [v];
+            aside_variants += [v];
+            aside_of_variants += [e.b.data.definitions[v].attributes];
+            e.b.data.definitions[v].attributes = [];
           } else {
             v = el::add_def(e, name, el::pos_at(e, at + 1), el::DT_ENUM_VALUE);
           }
@@ -687,6 +700,10 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
         }
         e.b.data.definitions[d].attributes[a#index].typedef = [rt];
       }
+    }
+    e.b.data.definitions[d].attributes += aside;
+    for av in aside_variants {
+      e.b.data.definitions[av].attributes += aside_of_variants[av#index];
     }
   }
 }

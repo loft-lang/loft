@@ -399,6 +399,10 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A method may be declared above its enum.**  A method on an enum whose variants hold fields,
+written above the enum, was not found: `vd.take_v(4)` was not read as a call.  It now works in
+either order.
+
 **A default may pass a parameter to a function declared below it.**  `fn seq(c: integer, at:
 integer = twice(c))` was refused with "Unknown variable 'c'" when `twice` came later in the
 file, and compiled when it came first.  It now compiles in either order, for every earlier

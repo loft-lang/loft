@@ -905,8 +905,37 @@ impl Parser {
 
     /// Parse the `{ Value { fields }, Value, ... }` body of an enum definition.
     /// Returns false if a fatal parse error occurred and parsing should stop.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
+    ///
+    /// `@FR-F-Order` — an enum's variants are its first attributes, whatever the file declares
+    /// above it: a variant's number is its place among them, and only a variant is retyped to
+    /// the enum.  The header sweep reads a method's signature where it stands, so a method
+    /// declared above its enum was registered on it first; it is set aside while the variants
+    /// are declared and appended after them, where it lands when it is declared below.  The
+    /// same holds for a variant's own fields, and a method on a variant declared above it.
     pub(crate) fn parse_enum_values(&mut self, d_nr: u32) -> bool {
+        let mut aside = Vec::new();
+        if self.first_pass {
+            aside.push((d_nr, self.data.def(d_nr).attributes.clone()));
+            self.data.clear_attributes(d_nr);
+        }
+        let ok = self.parse_enum_variants(d_nr, &mut aside);
+        for (on, earlier) in aside {
+            for a in earlier {
+                let at = self
+                    .data
+                    .add_attribute(&mut self.lexer, on, &a.name, a.typedef.clone());
+                self.data.definitions[on as usize].attributes[at] = a;
+            }
+        }
+        ok
+    }
+
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    fn parse_enum_variants(
+        &mut self,
+        d_nr: u32,
+        aside: &mut Vec<(u32, Vec<crate::data::Attribute>)>,
+    ) -> bool {
         let mut nr: u8 = 0;
         loop {
             let Some(value_name) = self.lexer.has_identifier() else {
@@ -969,6 +998,8 @@ impl Parser {
                     self.data.definitions[existing as usize].position = *self.lexer.pos();
                     self.data.definitions[existing as usize].def_type = DefType::EnumValue;
                     self.data.note_stub_adopted(existing);
+                    aside.push((existing, self.data.def(existing).attributes.clone()));
+                    self.data.clear_attributes(existing);
                     existing
                 } else {
                     self.data
