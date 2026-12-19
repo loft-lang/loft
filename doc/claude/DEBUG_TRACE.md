@@ -220,12 +220,14 @@ channels (DEBUG_LOFT_IN_LOFT.md § The channels).
   ended first, outside the standard library: every read another walk order could make late.
   `scripts/late_reads.py` holds them against the mention graph's order.
 
-**The order the bodies are walked in.**  `LOFT_WALK_ORDER=mention` makes pass 1's body sweep
-read each function's body after every body of the same file its mention set reaches, groups
-that reach each other walked as one, roots in source order (`src/parser/walk_order.rs`,
-@PLN251 O2); pass 2 keeps source order.  `LOFT_TRACE_WALK=1` prints each body read ahead of
-where the file puts it: `walk <f> before <g>`.  A switch only while the order is compared; the
-default flip removes it.
+**The order the bodies are walked in.**  `LOFT_WALK_ORDER=mention` makes every body walk —
+pass 1's body sweep and pass 2's final walk — read each function's body after every body of the
+same file its mention set reaches, groups that reach each other walked as one, roots in source
+order (`src/parser/walk_order.rs`, `selfhost/src/el_walk.loft`, @PLN251 O2 and O3);
+`LOFT_WALK_ORDER=lookahead` does it for the body sweep alone.  Diagnostics still print in the
+order a source-order walk finds them (O4).  `LOFT_TRACE_WALK=1` prints each body read ahead of
+where the file puts it: `walk <f> before <g>` in the body sweep, `final <f> before <g>` in pass
+2.  A switch only while the order is compared; the default flip removes it.
 
 ## Inspecting a Specific Function
 

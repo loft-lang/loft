@@ -806,14 +806,14 @@ census are the tool's to print again, some ten minutes each on a debug build.
   `check_argument_geometry` run in every build and fire when a final walk needs what its
   lookahead did not make.
 
-- **In progress (Rust):** `src/parser/walk_order.rs` behind `LOFT_WALK_ORDER=mention`, the graph
-  and the group numbering ported from `scripts/late_reads.py`; the body sweep reads ahead with
-  `resume_at` and steps over a body already read.  On the probes each first-pass read of a body
-  declared below disappears (`LOFT_TRACE_ROWS=1`); `hook_order` still answers by declaration
-  order, which is pass 2's (O3).  Still to do: the corpus comparisons above
-  (`scripts/introspect_diff.sh` with a wrapper that sets the switch, every differing program
-  having a `LOFT_TRACE_WALK` line), the two assertions under the switch, and the self-host
-  twin (`el_definitions::first_pass_walks` in the same order).
+- **Built:** `src/parser/walk_order.rs` (`LOFT_WALK_ORDER=lookahead` alone, `mention` with
+  O3) holds the mention graph and its groups, ported from `scripts/late_reads.py`; the body
+  sweep reads ahead with `resume_at`, steps over a body it already read, and saves and restores
+  what the item it goes back to owns (its position, `pub_taken`, the last line marked).  The
+  port is `selfhost/src/el_walk.loft`: `el_walk::ahead` puts the bodies first in the same order.
+  Over the corpus 24 of 3,283 programs give other IR, each with a body read ahead
+  (`LOFT_TRACE_WALK`); outputs equal except two, both fixed (a read ahead past the file's last
+  item, and the `pub` a file's first item had taken).  Probes `walk_last_item`, `walk_first_pub`.
 
 ### O3 — the final walks in mention order, and the group rule  ·  M  ·  behind the switch
 
@@ -823,6 +823,22 @@ census are the tool's to print again, some ten minutes each on a debug build.
 - **Red on its own:** `return_drift.py` under the switch counts zero stale reads outside
   groups; one outside a group is a read that missed `row_of`.  The order twin under the
   switch reads `same` for `hook_order` and `const_arg_below`.
+- **Built (the order; the group rule waits):** under `mention` pass 2's final walk takes the
+  same order (`walks_final_in_mention_order`), and every walk starts from nothing read
+  (`walk_restart`; the port restarts in `el::reset_uses`, the one call every pass driver makes).
+  `hook_order` prints what `hook_order_first` prints.  Over the corpus 167 programs give other
+  IR, 160 with the same output and exit, and 6 whose diagnostics only came in another order (O4
+  puts them back).  `return_drift.py` under the switch: unsettled in 3 programs where source
+  order leaves 19, and every stale read left is inside a group (`r663_a`/`r663_b`,
+  `twin`/`twin_again`) or inside one item (a lambda's return read by the function that holds
+  it).  The group rule itself stays out until the drift census reads zero inside groups (O0).
+  Found on the way, both fixed in both front ends: an item read after a body read ahead lost its
+  line marks (probe `walk_line_marks`), and the reshape refusal read a call's answer as any
+  field of the record handed to it (`B-Disturb` cell
+  `a-growth-of-one-field-leaves-an-element-a-callee-found-in-another`); source order had hidden
+  the second only through a stale return read.  With them `lil_check` builds every tool under
+  the switch and answers as without it (56 of 63 on the sample and the probes, the known
+  failures).
 
 ### O4 — diagnostics in source order  ·  S
 
@@ -832,6 +848,14 @@ Printed sorted by (stratum, source, position) (design.md § Diagnostics).
   list AND as printed: for a program with no forward mention they are the same bytes.
 - **Red on its own:** a cell with a warning in a callee declared below its caller prints the
   caller's warning first.
+- **Built:** each diagnostic carries the walk it came from and the place of the item that walk
+  was reading, numbered by the header sweep; `Diagnostics::order_by_walk` sorts them stably at
+  the end of `parse_main`, and the port's `compact_lines` reads its entries in the same order.
+  The design's key (stratum, source, position) was not today's order — one function's
+  diagnostics are not in position order, and a library's items are read in the middle of the
+  main file — so the key is the walk's own.  Under the switch, `--check` over the corpus prints
+  the same bytes and exit as without it for all 3,275 programs, the 213 with a body read ahead
+  among them.  Probe `walk_diag_order`.
 
 ### O5 — the other drivers  ·  S
 
