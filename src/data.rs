@@ -12768,10 +12768,22 @@ impl Data {
     }
 
     pub fn resolve_adopted_stubs(&mut self, lexer: &mut Lexer) -> Vec<(u32, Type)> {
+        let adopted = self.rewrite_adopted_stubs(lexer);
+        self.adopted_stubs.clear();
+        adopted
+    }
+
+    /// `@FR-F-Order` — [`Data::resolve_adopted_stubs`]'s rewrite with the adoptions kept, for
+    /// the end of the header sweep: a type declared there after a signature named it (its
+    /// file is later in a `use` cycle) is the type that signature means before any body is
+    /// read.  Between the passes the same rewrite finds nothing left and hands the list on.
+    pub fn rewrite_adopted_stubs(&mut self, lexer: &mut Lexer) -> Vec<(u32, Type)> {
         // Not a stub a GENERIC struct adopted: its target would be the bare template, where
         // each use names an instance whose arguments the paths that read them resolve
         // (@PLN165 D7).
-        let adopted: Vec<(u32, Type)> = std::mem::take(&mut self.adopted_stubs)
+        let adopted: Vec<(u32, Type)> = self
+            .adopted_stubs
+            .clone()
             .into_iter()
             .filter(|d| self.definitions[*d as usize].def_type != DefType::TypeTemplate)
             .map(|d| (d, self.definitions[d as usize].returned.clone()))

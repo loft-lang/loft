@@ -6,7 +6,10 @@
 //
 // A walk of one body may read the declarations, its own body, and the facts of other bodies
 // that are FINAL: a body whose walk in this pass has ended, or whose unit was read before this
-// one.  Every site that reads such a fact asks `row_of` whether it may.
+// one.  A body in another file of the reader's `use` cycle is never final for it: the files of a
+// cycle are one group to each other, so each file's unit is the same from every entry and built
+// alone (@PLN249's gate).  Every site that reads such a fact asks `row_of` whether
+// it may.
 
 use el;
 
@@ -43,10 +46,68 @@ fn row_after(e: el::El, d: integer, walked: boolean) -> integer {
   stub = starts_with(el::def(e, d).name, "t_") && el::def(e, d).name.contains("#g");
   // (An operator or a `#rust` function never gets a loft body, so it has no row to fill:
   // `Data::is_native_callee`, which counts a body still ahead of this walk as one.)
-  if d < e.unit_first_def || stub || !el::bodied(e, d) || (walked && e.walked.contains(key(e.first_pass, d))) || (!e.default && el::def(e, d).source == el::STD_SOURCE) {
+  if stub || !el::bodied(e, d) || (!e.default && el::def(e, d).source == el::STD_SOURCE) || (!cycle_peer(e, d) && (d < e.unit_first_def || (walked && e.walked.contains(key(e.first_pass, d))))) {
     return FINAL;
   }
   if d == e.context { GROUP } else { LATE }
+}
+
+// `Data::cycle_peer`: is body `d` in another file of the `use` cycle the walk of `e.context` is in?
+fn cycle_peer(e: el::El, d: integer) -> boolean {
+  if e.context < 0 || e.context >= len(e.b.data.definitions) {
+    return false;
+  }
+  a = el::def(e, d).source;
+  b = el::def(e, e.context).source;
+  ca = e.cycle[a] ?? -1;
+  a != b && ca >= 0 && ca == (e.cycle[b] ?? -1)
+}
+
+// `Data::settle_use_cycles`: the header sweep has read every file's `use`s — note each source in a
+// cycle of two or more files that use each other, with the cycle's smallest source.
+pub fn settle_use_cycles(e: el::El) {
+  n = 0;
+  for df in e.b.data.definitions {
+    if df.source + 1 > n {
+      n = df.source + 1;
+    }
+  }
+  has: vector<boolean> = [for _s in 0..n { false }];
+  for df in e.b.data.definitions {
+    has[df.source] = true;
+  }
+  reached: vector<boolean> = [for _r in 0..n * n { false }];
+  for from in 0..n {
+    if !has[from] {
+      continue;
+    }
+    todo = [from];
+    qi = 0;
+    while qi < len(todo) {
+      s = todo[qi] ?? -1;
+      qi += 1;
+      for pi in e.applied_imports {
+        lib = pi.lib_source;
+        if pi.for_source == s && lib != el::STD_SOURCE && lib != s && lib >= 0 && lib < n && !reached[from * n + lib] {
+          reached[from * n + lib] = true;
+          todo += [lib];
+        }
+      }
+    }
+  }
+  e.cycle = [for s in 0..n { least_peer(has, reached, n, s) }];
+}
+
+fn least_peer(has: vector<boolean>, reached: vector<boolean>, n: integer, s: integer) -> integer {
+  least = -1;
+  if has[s] {
+    for t in 0..n {
+      if t != s && has[t] && reached[s * n + t] && reached[t * n + s] && (least < 0 || t < least) {
+        least = t;
+      }
+    }
+  }
+  if least < 0 { -1 } else if s < least { s } else { least }
 }
 
 // `Parser::row_instance`: generic instance `d` was filled from template `g`'s body; its row is

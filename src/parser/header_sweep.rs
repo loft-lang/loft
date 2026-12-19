@@ -124,6 +124,10 @@ impl Parser {
         self.walk_boundary();
         self.trace_mentions();
         self.walk_rank();
+        self.resolve_deferred_unknowns();
+        self.data.rewrite_adopted_stubs(&mut self.lexer);
+        self.settle_swept_returns();
+        self.data.settle_use_cycles();
         #[cfg(test)]
         {
             self.swept_declarations = (0..self.data.definitions())
@@ -146,6 +150,56 @@ impl Parser {
             self.lexer.drop_repeated_diagnostics(mark);
         }
         self.header_sweep = 0;
+    }
+
+    /// `@FR-F-Order` — a signature the header sweep read before a type it returns was declared
+    /// (the type's file comes later in a `use` cycle) holds that name's stub.  When the sweep
+    /// ends every type is declared, so the return is the type the name stands for, and the
+    /// function takes the hidden return buffer its signature takes when the type is declared
+    /// first (`parse_function`'s `__retbuf`).  Settled before any body reads the signature, a
+    /// call lowers alike whichever file of the cycle the program entered first.
+    fn settle_swept_returns(&mut self) {
+        use crate::data::{DefType, Type};
+        let mut fns: Vec<u32> = self.swept_fns.values().copied().collect();
+        fns.sort_unstable();
+        fns.dedup();
+        for d in fns {
+            let (stub, optional) = match self.data.def(d).returned() {
+                Type::Unknown(s) => (*s, false),
+                Type::Optional(inner) => match **inner {
+                    Type::Unknown(s) => (s, true),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if stub == 0
+                || matches!(
+                    self.data.def_type(stub),
+                    DefType::Unknown | DefType::TypeTemplate
+                )
+            {
+                continue;
+            }
+            let named = self.data.named_type(stub);
+            if matches!(named, Type::Unknown(_)) {
+                continue;
+            }
+            let ret = if optional { Type::optional(named) } else { named };
+            self.data.definitions[d as usize].returned = ret.clone();
+            let def = self.data.def(d);
+            if def.def_type != DefType::Function
+                || !def.rust().is_empty()
+                || def.returned_ref
+                || !ret.takes_ret_buffer()
+                || self.data.attr(d, "__retbuf") != usize::MAX
+            {
+                continue;
+            }
+            let buf = ret.ret_promo_base().clone();
+            let a = self.data.add_attribute(&mut self.lexer, d, "__retbuf", buf);
+            self.data.definitions[d as usize].attributes[a].hidden = true;
+            self.data.definitions[d as usize].attributes[a].name_made = true;
+        }
     }
 
     /// The header sweep has declared a function and stepped over its body: what follows the

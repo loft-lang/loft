@@ -50,10 +50,6 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
       if !el_diag::undefined_type(e, d) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
-    } else if df.source != e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      // loft#826 (@C98): a stub a file of a `use` cycle left while its partner was still
-      // loading is judged once every file is in — only the boundary note, which is certain.
-      _ = el_diag::boundary_stub(e, d);
     }
     if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);

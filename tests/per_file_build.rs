@@ -256,3 +256,105 @@ fn a_file_built_with_the_files_its_methods_come_from() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// The C unit of each file of `out`, by the file's name without its directory: a file reached
+/// through another `use` is named by its path as that `use` found it.
+fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {
+    let text = fa::read_to_string(out).expect("read the emitted C");
+    text.split("/*@LOFT_UNIT ")
+        .filter_map(|part| {
+            let (head, body) = part.split_once("*/\n")?;
+            let file = head.strip_prefix("file ")?.replace('\\', "/");
+            let name = file.rsplit('/').next()?.trim_end_matches(".loft").to_string();
+            Some((name, body.to_string()))
+        })
+        .collect()
+}
+
+/// `@FR-F-Order` (@PLN251 rows, @PLN249's gate) — the files of a `use` cycle are one group to
+/// each other: a body never reads the facts of a body in another file of its cycle, so each
+/// file's unit is the same whichever file of the cycle the program reached first.  Here `opx`
+/// returns what `basex::ex` returns, which `op` lowered into `ex`'s buffer when `basex`'s
+/// bodies happened to be walked first and into its own when not.  Every type of the cycle is
+/// declared in `basex`, which the other two reach while it is still being read.
+#[test]
+fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let body = "fn main() {\n  e = basex::ex(5, 6);\n  \
+                println(\"s|{cmpx::elem(3)}|{basex::twice(4)}|{cmpx::peek(e)}|\
+                {cmpx::keep(e, 1).code}|{cmpx::keep(e, 0).code}\");\n}\n";
+    let files = [
+        (
+            "lib/basex.loft",
+            "use opx;\nuse cmpx;\n\npub struct Ex { pub code: integer, pub tp: integer }\n\n\
+             pub fn ex(code: integer, tp: integer) -> Ex {\n  Ex { code: code, tp: tp }\n}\n\n\
+             pub fn twice(i: integer) -> integer {\n  \
+             cmpx::elem(i) * 2 + opx::op(ex(1, 0), ex(0, 0)).code\n}\n"
+                .to_string(),
+        ),
+        (
+            "lib/opx.loft",
+            "use basex::*;\nuse cmpx;\n\n\
+             pub fn op(a: Ex, b: Ex, spelled: text = \"\") -> Ex {\n  \
+             ex(a.code * 10 + b.code, len(spelled))\n}\n"
+                .to_string(),
+        ),
+        (
+            "lib/cmpx.loft",
+            "use basex::*;\nuse opx;\n\n\
+             pub fn elem(i: integer) -> integer {\n  opx::op(ex(i, 1), ex(2, 1)).code\n}\n\n\
+             pub fn peek(x: Ex) -> integer {\n  x.code + x.tp\n}\n\n\
+             pub fn keep(x: Ex, k: integer) -> Ex {\n  if k > 0 { x } else { ex(k, k) }\n}\n"
+                .to_string(),
+        ),
+        ("by_cmpx.loft", format!("use cmpx;\nuse basex;\n\n{body}")),
+        ("by_opx.loft", format!("use opx;\nuse cmpx;\nuse basex;\n\n{body}")),
+    ];
+    for (name, text) in &files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let mut emitted = Vec::new();
+    for entry in ["by_cmpx", "by_opx"] {
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_NO_CACHE", "1")
+            .args(["--lib", "lib", &format!("{entry}.loft")])
+            .output()
+            .expect("run loft");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "s|32|94|11|5|0",
+            "{entry}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let out = dir.join(format!("{entry}.c"));
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_C_UNITS", "1")
+            .env("LOFT_WRITE_HEADERS", dir.join(format!("hdr_{entry}")))
+            .args(["--lib", "lib", "--native-emit"])
+            .arg(&out)
+            .arg(format!("{entry}.loft"))
+            .output()
+            .expect("run loft --native-emit");
+        assert!(
+            run.status.success(),
+            "{entry}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        emitted.push(file_units(&out));
+    }
+    for file in ["basex", "opx", "cmpx"] {
+        let (a, b) = (&emitted[0][file], &emitted[1][file]);
+        let first = a.lines().zip(b.lines()).find(|(x, y)| x != y);
+        assert!(
+            a == b,
+            "{file}'s unit differs between the two entries, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

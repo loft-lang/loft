@@ -247,6 +247,15 @@ can be read off: each member lowers as it does today in the program where it is 
 in its group.  `cycle_order` gives `ev`'s expected lowering and `cycle_order_swapped` gives
 `od`'s.
 
+**Files that `use` each other are one group to each other.**  Mention order is per file:
+which file of a `use` cycle is walked first depends on which one the program reached first, and
+a build of one file alone places the others from their headers, as final.  So a body never
+reads the facts of a body in another file of its cycle (`Data::cycle_peer`), in any build, and
+each file's unit is the same from every entry and alone (@PLN249's gate).  The price is the
+lowering a caller could take from a callee walked before it — a callee's result buffer, a
+parameter it never writes — across the files of a cycle only.  Walking the bodies of a whole
+cycle in one mention order would keep that, and needs a walk that moves between files.
+
 What a group still risks is what every caller above its callee risks today: a member whose
 final walk does not keep the return its lookahead fixed.  The drift census counts those
 (`return_drift.py`), and after the plan it counts them inside groups only.  Each is a defect of

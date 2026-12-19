@@ -118,6 +118,11 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
       }
     }
     el_walk::rank(e);
+    finish_deferred_imports(e);
+    judge_cycle_stubs(e);
+    rewrite_adopted_stubs(e);
+    settle_swept_returns(e);
+    el_rows::settle_use_cycles(e);
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
@@ -128,6 +133,37 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   elab_file(e, tree);
   el_walk::boundary(e);
   e.header_sweep = 0;
+}
+
+// `Parser::settle_swept_returns` (`@FR-F-Order`): a signature the header sweep read before a
+// type it returns was declared (the type's file comes later in a `use` cycle) holds that name's
+// stub.  When the sweep ends every type is declared, so the return is the type the name stands
+// for, and the function takes the hidden return buffer its signature takes when the type is
+// declared first.  Settled before any body reads the signature, a call lowers alike whichever
+// file of the cycle the program entered first.
+fn settle_swept_returns(e: el::El) {
+  for sf in e.swept_fns {
+    d = sf.def;
+    ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+    stub = match ret { TyUnknown { n } => n, TyOptional { inner } => match inner { TyUnknown { n } => n, _ => -1 }, _ => -1 };
+    if stub <= 0 || el::def(e, stub).def_type == el::DT_UNKNOWN || el::def(e, stub).def_type == el::DT_TYPE_TEMPLATE {
+      continue;
+    }
+    named = el_schema::named_type(e, stub);
+    if named is TyUnknown {
+      continue;
+    }
+    nt = if ret is TyOptional { ir::TyOptional { inner: named } } else { named };
+    el::set_returned(e, d, nt);
+    df = el::def(e, d);
+    if df.def_type != el::DT_FUNCTION || df.rust != "" || df.returned_ref || !takes_ret_buffer(e, named) || el_ex_base::attr_nr(df, "__retbuf") >= 0 {
+      continue;
+    }
+    a = el::attribute("__retbuf", el_types::without_deps(named));
+    a.hidden = true;
+    a.name_made = true;
+    e.b.data.definitions[d].attributes += [a];
+  }
 }
 
 // The `swept_fns` key of the `fn` node `at` of the file being read: by source, not by path —
@@ -321,6 +357,7 @@ pub fn finish_deferred_imports(e: el::El) {
 
 pub fn resolve_adopted_stubs(e: el::El) {
   finish_deferred_imports(e);
+  judge_cycle_stubs(e);
   for fgs in e.forward_generic_sites {
     if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
       inst = el_types::instance_def(e, fgs.stub, fgs.args);
@@ -349,35 +386,45 @@ pub fn resolve_adopted_stubs(e: el::El) {
     }
   }
   e.forward_generic_sites = [];
+  rewrite_adopted_stubs(e);
+  e.adopted = [];
+  record_deferred_lambda_fields(e);
+  lay_out_deferred(e);
+}
+
+// `Parser::resolve_deferred_unknowns`' cases (b) and (c) for another file's stub (loft#826,
+// @C98): a stub a file of a `use` cycle left while its partner was still loading is judged once
+// every import is applied again — one its file's imports now bind to a declared type is no
+// error, and the rest get only the boundary note, which is certain.
+fn judge_cycle_stubs(e: el::El) {
+  if e.default {
+    return;
+  }
+  for d in 0..len(e.b.data.definitions) {
+    df = el::def(e, d);
+    if df.def_type != el::DT_UNKNOWN || df.source == e.source || e.speculative.contains(d) {
+      continue;
+    }
+    bound = el::source_nr(e, df.source, df.name);
+    if bound >= 0 && bound != d && el::def(e, bound).def_type != el::DT_UNKNOWN {
+      rewrite_unknown_refs(e, d, bound);
+      continue;
+    }
+    _ = el_diag::boundary_stub(e, d);
+  }
+}
+
+// `Data::rewrite_adopted_stubs` (`@FR-F-Order`): every adopted forward-reference stub rewritten
+// in attributes, variable tables and returns, the adoptions kept — the end of the header sweep
+// runs it so a type declared after a signature named it is that signature's type before any
+// body is read; between the passes it runs again inside `resolve_adopted_stubs`.
+fn rewrite_adopted_stubs(e: el::El) {
   for st in e.adopted {
     target = el_schema::named_type(e, st);
     if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
       continue;
     }
-    for d in 0..len(e.b.data.definitions) {
-      for a in 0..len(el::def(e, d).attributes) {
-        r = rewrite_unknown(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, st, target);
-        if r != null {
-          e.b.data.definitions[d].attributes[a].typedef = [r!];
-        }
-      }
-      for v in 0..len(el::def(e, d).variables.variables) {
-        r = rewrite_unknown(el::def(e, d).variables.variables[v]!.type_def[0] ?? ir::TyVoid, st, target);
-        if r != null {
-          e.b.data.definitions[d].variables.variables[v].type_def = [r!];
-        }
-      }
-      if el::def(e, d).def_type == el::DT_FUNCTION {
-        ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
-        rb0 = el_types::base(ret0);
-        if (!(rb0 is TyUnknown) || el::def(e, d).synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
-          rr = rewrite_unknown(ret0, st, target);
-          if rr != null {
-            e.b.data.definitions[d].returned = [rr!];
-          }
-        }
-      }
-    }
+    rewrite_stub(e, st, target);
   }
   // (`Data::resolve_adopted_stubs`' last step: a tuple whose member was a stub could not register
   // its `__tuple<…>` record — a struct field above all, `struct W { t: (integer, Q) }`, which
@@ -390,8 +437,57 @@ pub fn resolve_adopted_stubs(e: el::El) {
       }
     }
   }
-  e.adopted = [];
-  record_deferred_lambda_fields(e);
+}
+
+// `Data::rewrite_unknown_refs`: every `Unknown(st)` in an attribute, a variable or a return
+// becomes `target`.
+fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
+  for d in 0..len(e.b.data.definitions) {
+    for a in 0..len(el::def(e, d).attributes) {
+      r = rewrite_unknown(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, st, target);
+      if r != null {
+        e.b.data.definitions[d].attributes[a].typedef = [r!];
+      }
+    }
+    for v in 0..len(el::def(e, d).variables.variables) {
+      r = rewrite_unknown(el::def(e, d).variables.variables[v]!.type_def[0] ?? ir::TyVoid, st, target);
+      if r != null {
+        e.b.data.definitions[d].variables.variables[v].type_def = [r!];
+      }
+    }
+    if el::def(e, d).def_type == el::DT_FUNCTION {
+      ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
+      rb0 = el_types::base(ret0);
+      if (!(rb0 is TyUnknown) || el::def(e, d).synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
+        rr = rewrite_unknown(ret0, st, target);
+        if rr != null {
+          e.b.data.definitions[d].returned = [rr!];
+        }
+      }
+    }
+  }
+}
+
+// `Data::rewrite_unknown_refs`: every `Unknown(stub)` in a return or an attribute becomes the
+// type `target`'s name stands for.
+fn rewrite_unknown_refs(e: el::El, stub: integer, target: integer) {
+  tt = el_schema::named_type(e, target);
+  for d in 0..len(e.b.data.definitions) {
+    rr = rewrite_unknown(el::def(e, d).returned[0] ?? ir::TyVoid, stub, tt);
+    if rr != null {
+      e.b.data.definitions[d].returned = [rr!];
+    }
+    for a in 0..len(el::def(e, d).attributes) {
+      r = rewrite_unknown(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid, stub, tt);
+      if r != null {
+        e.b.data.definitions[d].attributes[a].typedef = [r!];
+      }
+    }
+  }
+}
+
+// The field exits and the layouts the first pass deferred, once every stub is resolved.
+fn lay_out_deferred(e: el::El) {
   el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;
