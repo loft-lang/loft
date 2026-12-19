@@ -20,7 +20,7 @@ fn signature(def: &Definition) -> String {
         .iter()
         // A struct-enum's unit variant gets its discriminant field from `typedef::fill_all`,
         // after pass 1, out of the enum's own declaration: in both orders alike.
-        .filter(|a| !a.hidden && !(def.def_type == DefType::EnumValue && a.name == "enum"))
+        .filter(|a| !a.hidden && (def.def_type != DefType::EnumValue || a.name != "enum"))
         .map(|a| {
             format!(
                 "{}: {:?}{}{}",
@@ -107,7 +107,7 @@ fn declares_alike(swept: &Definition, finished: &Definition) -> bool {
     let own = |def: &Definition| -> Vec<(String, crate::data::Type, bool)> {
         def.attributes
             .iter()
-            .filter(|a| !a.hidden && !(def.def_type == DefType::EnumValue && a.name == "enum"))
+            .filter(|a| !a.hidden && (def.def_type != DefType::EnumValue || a.name != "enum"))
             .filter(|a| {
                 a.name != "__closure" && !matches!(a.typedef, crate::data::Type::Routine(_))
             })
@@ -210,17 +210,17 @@ fn corpus() -> Vec<(String, Vec<String>)> {
     let mut walk = |dir: &std::path::Path, root: &std::path::Path, extra: &[String]| {
         let mut todo = vec![dir.to_path_buf()];
         while let Some(d) = todo.pop() {
-            let Ok(entries) = std::fs::read_dir(&d) else {
+            let Ok(entries) = crate::file_access::read_dir(&d) else {
                 continue;
             };
-            for e in entries.flatten() {
-                let path = e.path();
-                if path.is_dir() {
+            for e in entries {
+                let path = std::path::PathBuf::from(e.native());
+                if crate::file_access::is_dir(&e) {
                     todo.push(path);
-                } else if path.extension().is_some_and(|x| x == "loft")
+                } else if crate::file_access::extension(&e).as_deref() == Some("loft")
                     && !path.to_string_lossy().ends_with("_lib.loft")
                 {
-                    let text = std::fs::read_to_string(&path).unwrap_or_default();
+                    let text = crate::file_access::read_to_string(&e).unwrap_or_default();
                     if text.contains("@EXPECT_ERROR") || text.contains("@EXPECT_FAIL") {
                         continue; // refused on purpose: its declarations are not finished
                     }
@@ -234,7 +234,7 @@ fn corpus() -> Vec<(String, Vec<String>)> {
     walk(&repo.join("tests/scripts"), repo, &[fixtures]);
     let suite =
         std::env::var("LOFT_SUITE_DIR").map_or_else(|_| repo.join("../loft-suite"), Into::into);
-    if suite.join("rules").is_dir() {
+    if crate::file_access::is_dir(suite.join("rules")) {
         walk(&suite.join("rules"), &suite, &[]);
     }
     out.sort();

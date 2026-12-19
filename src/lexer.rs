@@ -3967,17 +3967,14 @@ mod test {
     #[test]
     fn a_read_resumed_at_a_function_reads_what_the_sequential_read_did() {
         let root = env!("CARGO_MANIFEST_DIR");
-        let mut files: Vec<std::path::PathBuf> = Vec::new();
-        for dir in ["default"].iter().map(|d| format!("{root}/{d}")).chain(
-            std::fs::read_dir(format!("{root}/lib"))
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| format!("{}/src", e.path().display())),
-        ) {
-            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-                if entry.path().extension().is_some_and(|x| x == "loft") {
-                    files.push(entry.path());
+        let mut files: Vec<String> = Vec::new();
+        let libs = crate::file_access::read_dir(format!("{root}/lib")).unwrap_or_default();
+        for dir in std::iter::once(format!("{root}/default"))
+            .chain(libs.iter().map(|e| format!("{}/src", e.native())))
+        {
+            for entry in crate::file_access::read_dir(&dir).unwrap_or_default() {
+                if crate::file_access::extension(&entry).as_deref() == Some("loft") {
+                    files.push(entry.native());
                 }
             }
         }
@@ -3985,10 +3982,9 @@ mod test {
         assert!(files.len() > 10, "the corpus was found: {}", files.len());
         let mut resumed = 0;
         for path in &files {
-            let path = path.to_string_lossy().to_string();
             let mut lexer = Lexer::default();
             lexer.begin_parse();
-            lexer.switch(&path);
+            lexer.switch(path);
             // A bare scan does not drive the format-string modes as the parser does, so it
             // can drift out of code mode; an item is compared only where it read in code.
             let top = |l: &Lexer| l.mode == Mode::Code && l.open_strings.is_empty();
