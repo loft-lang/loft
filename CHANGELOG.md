@@ -399,6 +399,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**Two parses in one process no longer garble the cached standard library.**  When the cached
+copy of the standard library was missing, two threads of one process that both saved it (the
+language server, a test harness) wrote it through the same temporary file.  One of them then
+stopped with an internal assertion, or the other read a damaged copy.  Each file written aside
+and renamed into place now has a name of its own.
+
 **An element a function found stays usable while another field grows.**  With
 `d = find(w, 7)` answering an element of `w.items`, the call `grow(w, d)` was refused when
 `grow` appended to a different field, `w.log`: the check could not tell which field the
