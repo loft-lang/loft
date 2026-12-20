@@ -125,6 +125,14 @@ pub struct WalkFn {
   pub node: integer
 }
 
+// A `use` name the header sweep bound (`Walk::uses`): its own element type, so the walk's copy
+// does not join `use_names` in one record set (`@FR-Col-Group`) — a reset of the names between
+// the passes would reach it.
+pub struct WalkUse {
+  pub name: text,
+  pub source: integer
+}
+
 // A file as the header sweep read it: a body the walk reads ahead in another file is read from
 // it, its file's name and lines with it.
 pub struct WalkFile {
@@ -649,7 +657,7 @@ pub struct El {
   pub walk_edges: vector<vector<integer>>,
   pub walk_read: hash<WalkRead[def]>,
   pub walk_files: vector<WalkFile>,
-  pub walk_uses: vector<UseSource>,
+  pub walk_uses: vector<WalkUse>,
   pub walk_lent: vector<text>,
   // the items' places for O4's diagnostic order, and the walk being read (`Walk::seq`, `walk_no`)
   pub walk_seq: hash<WalkSeq[key]>,

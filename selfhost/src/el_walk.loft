@@ -413,7 +413,7 @@ pub fn rank(e: el::El) {
       e.walk_order += [d];
     }
   }
-  e.walk_uses = [for u in e.use_names { el::UseSource { name: u.name, source: u.source } }];
+  e.walk_uses = [for u in e.use_names { el::WalkUse { name: u.name, source: u.source } }];
 }
 
 // Does function `a`'s item start after function `b`'s (`Walk::rank`'s line and position)?
