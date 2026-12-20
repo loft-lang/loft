@@ -224,6 +224,7 @@ fn load_library(e: el::El, id: text, alias: text, f: text) {
   e.loading += [keep_source];
   el::use_add(e, id);
   el::note_source_file(e, e.source, f);
+  el::key_source(e, e.source, package_key(f));
   if alias != "" {
     el::use_alias(e, alias, e.source);
   }
@@ -958,6 +959,43 @@ pub fn package_root(f: text) -> text {
   while d != "" {
     if exists("{d}/loft.toml") {
       return d;
+    }
+    d = script_dir(d);
+  }
+  ""
+}
+
+// `headers::package_key`: file `f`'s package name and its path inside the package's source
+// directory (the directory of the manifest's `entry`), `::`-joined without `.loft`; the entry
+// file itself is the package's name alone.  "" with no `loft.toml` in the eight directories
+// above it, or a manifest without a name, or a file outside that source directory.
+pub fn package_key(f: text) -> text {
+  d = script_dir(f);
+  #ends "at most eight directories up"
+  for _ in 0..8 {
+    if d == "" {
+      return "";
+    }
+    if exists("{d}/loft.toml") {
+      name = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "name"));
+      if name == "" {
+        return "";
+      }
+      entry = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "entry"));
+      if entry == "" {
+        entry = "src/{name}.loft";
+      }
+      sub_dir = script_dir(entry);
+      base = if sub_dir == "" { d } else { "{d}/{sub_dir}" };
+      if !f.starts_with("{base}/") {
+        return "";
+      }
+      rel = f[size(base) + 1..];
+      if rel.ends_with(".loft") {
+        rel = rel[..size(rel) - 5];
+      }
+      tail = rel.replace("/", "::");
+      return if tail == name { name } else { "{name}::{tail}" };
     }
     d = script_dir(d);
   }

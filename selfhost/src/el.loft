@@ -1432,6 +1432,22 @@ pub fn source_label(el: El, source: integer) -> text {
   "src{source}"
 }
 
+// `Data::key_source` (@PLN249 B10b): label library `source` by its file key `key` (the package's
+// name and the file's path inside) when its file is in a package, so one file is one label
+// whichever way the program reached it first; a label spells an instance's key.
+pub fn key_source(el: El, source: integer, key: text) {
+  if source == STD_SOURCE || source == MAIN_SOURCE || key == "" {
+    return;
+  }
+  for l in el.labels {
+    if l.source == source {
+      l.name = key;
+      return;
+    }
+  }
+  el.labels += [SourceLabel { name: key, source: source }];
+}
+
 // `Data::note_source_file`: the file a source is read from, the first time it imports.
 pub fn note_source_file(el: El, source: integer, file: text) {
   for f in el.source_files {

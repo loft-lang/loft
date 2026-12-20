@@ -1070,6 +1070,8 @@ impl Parser {
                 .copied()
         };
         self.data.use_add_as(id, at);
+        let source = self.data.source;
+        self.data.key_source(source, f);
     }
 
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {

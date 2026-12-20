@@ -8292,7 +8292,9 @@ impl Data {
     }
 
     /// @PLN199 G0b-2 — the program-independent name of `source`: `std` for the standard
-    /// library, `main` for the program, and a library's name as its `use` loaded it.
+    /// library, `main` for the program, a library file in a package by its file key (the
+    /// package's name and its path inside, [`Data::key_source`]), and any other library by the
+    /// name its `use` loaded it under.
     #[must_use]
     pub fn source_label(&self, source: u16) -> String {
         match source {
@@ -8303,6 +8305,20 @@ impl Data {
                 .get(&s)
                 .cloned()
                 .unwrap_or_else(|| format!("#{s}")),
+        }
+    }
+
+    /// @PLN249 B10b — label library `source`, read from `file`, by its file key when the file is
+    /// in a package: one file reached through its package (`loft_opt::opt_names`) and through
+    /// a `--lib` directory (`opt_names`) is one label, whichever way the program reached it
+    /// first.  A label spells an instance's key (`declared_identity`), so a file's units name
+    /// their instances alike in every build the file is in.
+    pub fn key_source(&mut self, source: u16, file: &str) {
+        if matches!(source, STD_SOURCE | MAIN_SOURCE) {
+            return;
+        }
+        if let Some(key) = crate::manifest::package_key(file) {
+            self.source_labels.insert(source, key);
         }
     }
 

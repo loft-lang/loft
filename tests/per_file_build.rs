@@ -458,6 +458,22 @@ fn unit_alone(
     file: &str,
     env: &[(&str, &str)],
 ) -> (String, String) {
+    unit_built_with(loft, dir, program, "lib", &[(file, file)], file, env)
+}
+
+/// The unit of `unit` when the files `members` — each its `use` name and its header's name
+/// without `.hdr` — are built together from a root that uses them all, every other file placed
+/// from the header the whole build of `program` wrote (the driver's job for files that use each
+/// other), and its cut of the whole build: `(cut, alone)`.
+fn unit_built_with(
+    loft: &str,
+    dir: &Path,
+    program: &str,
+    lib: &str,
+    members: &[(&str, &str)],
+    unit: &str,
+    env: &[(&str, &str)],
+) -> (String, String) {
     let emit = |root: &str, out: &str, headers: (&str, &Path)| {
         let c = dir.join(out);
         let run = loft::platform::process::harness_command(loft)
@@ -466,7 +482,7 @@ fn unit_alone(
             .env("LOFT_C_UNITS", "1")
             .env(headers.0, headers.1)
             .envs(env.iter().copied())
-            .args(["--lib", "lib", "--native-emit"])
+            .args(["--lib", lib, "--native-emit"])
             .arg(&c)
             .arg(root)
             .output()
@@ -476,10 +492,10 @@ fn unit_alone(
             "{out}: {}",
             String::from_utf8_lossy(&run.stderr)
         );
-        file_units(&c).get(file).cloned().unwrap_or_default()
+        file_units(&c).get(unit).cloned().unwrap_or_default()
     };
     let hdr = dir.join("hdr");
-    let held = dir.join(format!("held_{file}"));
+    let held = dir.join(format!("held_{unit}"));
     let _ = fa::remove_dir_all(&hdr);
     let _ = fa::remove_dir_all(&held);
     fa::create_dir_all(&hdr).expect("header dir");
@@ -487,16 +503,16 @@ fn unit_alone(
     let cut = emit(program, "whole.c", ("LOFT_WRITE_HEADERS", &hdr));
     for entry in fa::read_dir(&hdr).expect("read the headers") {
         let name = entry.file_name().unwrap_or_default().to_string();
-        if !name.starts_with(&format!("{file}.hdr")) {
+        if !members
+            .iter()
+            .any(|(_, header)| name.starts_with(&format!("{header}.hdr")))
+        {
             fa::copy(hdr.join(&name), held.join(&name)).expect("copy a header");
         }
     }
-    let root = format!("alone_{file}.loft");
-    fa::write(
-        dir.join(&root),
-        format!("use {file};\n\nfn main() {{\n}}\n"),
-    )
-    .expect("write the root");
+    let root = format!("alone_{unit}.loft");
+    let uses: String = members.iter().map(|(u, _)| format!("use {u};\n")).collect();
+    fa::write(dir.join(&root), format!("{uses}\nfn main() {{\n}}\n")).expect("write the root");
     let alone = emit(&root, "alone.c", ("LOFT_HEADERS", &held));
     (cut, alone)
 }
@@ -645,6 +661,98 @@ fn a_unit_writes_its_functions_in_source_order() {
         &[("LOFT_WALK_ORDER", "mention")],
     );
     assert!(cut.contains("lambda_sum"), "the whole build has `x`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 B10b (the gate) — a library file in a package is labelled by its file key, whichever
+/// way the program reached it first: the program reaches `b` through a `--lib` directory as `b`,
+/// while built with `a`, which uses each other with it, `b` is reached from inside the package
+/// as `pk::b`.  The label spells the key of the `sort_by` instance over `b`'s own struct, so
+/// `b`'s unit named it apart in the two builds.  Under the mention walk until it is the
+/// default.
+#[test]
+fn a_file_in_a_package_has_one_label_however_it_is_reached() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("package_label");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/pk/src")).expect("lib dir");
+    let files = [
+        (
+            "lib/pk/loft.toml",
+            "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n",
+        ),
+        ("lib/pk/src/pk.loft", "pub fn hello() -> integer { 1 }\n"),
+        (
+            "lib/pk/src/a.loft",
+            "use b;\npub fn total(v: vector<integer>) -> integer { b::order(v) + 1 }\n\
+             pub fn tick() -> integer { 2 }\n",
+        ),
+        (
+            "lib/pk/src/b.loft",
+            "use a;\nstruct Placed { key: text, def: integer }\n\
+             pub fn order(v: vector<integer>) -> integer {\n  rest: vector<Placed> = [];\n  \
+             for x in v { rest += [Placed { key: \"{x:04}\", def: x }]; }\n  \
+             rest.sort_by(fn(k: Placed) -> text { k.key });\n  rest[0]!.def + a::tick()\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use b;\nuse a;\nfn main() { println(\"{a::total([30, 4, 12])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib/pk/src",
+        &[("a", "pk.a"), ("b", "pk.b")],
+        "b",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("sort_by"), "the whole build has `b`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`b`'s unit built with `a` differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-H-TextReplace` (@PLN249's gate) — in a per-file build a text field assigned through a
+/// parameter of a function another file can call releases nothing it replaces, in every build:
+/// whether the old text is still borrowed is a fact of the callers, and those are compiled
+/// apart from it.  The whole program saw `main`'s call, released, and wrote another unit for `x`
+/// than `x` built alone.
+#[test]
+fn a_function_another_file_calls_decides_a_text_release_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("text_release");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "pub struct R { pub a: text, pub n: integer }\n\
+             pub fn put(r: R, s: text) {\n  r.a = s;\n  r.n += 1;\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use x;\nfn main() {\n  r = x::R { a: \"one\", n: 0 };\n  x::put(r, \"two\");\n  \
+             x::put(r, \"three\");\n  println(\"{r.a} {r.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "x", &[]);
+    assert!(cut.contains("n_put"), "the whole build has `x`'s unit");
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
     assert!(
         cut == alone,

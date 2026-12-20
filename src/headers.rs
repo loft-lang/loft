@@ -367,7 +367,9 @@ impl FileKeys {
     pub fn new(data: &Data) -> Self {
         let mut keys = HashMap::new();
         for (source, label) in files_of(data) {
-            let key = file_of(data, source).and_then(package_key).unwrap_or(label);
+            let key = file_of(data, source)
+                .and_then(crate::manifest::package_key)
+                .unwrap_or(label);
             keys.insert(source, key);
         }
         FileKeys { keys }
@@ -420,38 +422,8 @@ fn file_of(data: &Data, source: u16) -> Option<&str> {
 /// ([`FileKeys`]) with `::` as `.`, then `.hdr` — the name [`check_all`] writes it under.
 #[must_use]
 pub fn header_path(dir: &str, file: &str, id: &str) -> String {
-    let key = package_key(file).unwrap_or_else(|| id.to_string());
+    let key = crate::manifest::package_key(file).unwrap_or_else(|| id.to_string());
     format!("{dir}/{}.hdr", key.replace("::", "."))
-}
-
-/// `file`'s package name and its path inside the package's source directory (the directory
-/// of the manifest's `entry`), `::`-joined without `.loft`; the entry file itself is the
-/// package's name alone.  `None` with no `loft.toml` in the eight directories above it.
-fn package_key(file: &str) -> Option<String> {
-    let path = std::path::Path::new(file);
-    let mut dir = path.parent()?;
-    for _ in 0..8 {
-        let manifest = dir.join("loft.toml");
-        if crate::file_access::is_file(&manifest) {
-            let m = crate::manifest::read_manifest(&manifest.to_string_lossy())?;
-            let name = m.name?;
-            let entry = m.entry.unwrap_or_else(|| format!("src/{name}.loft"));
-            let base = dir.join(std::path::Path::new(&entry).parent()?);
-            let rel = crate::file_access::with_extension(path.strip_prefix(&base).ok()?, "");
-            let tail: Vec<String> = rel
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect();
-            let tail = tail.join("::");
-            return Some(if tail == name {
-                name
-            } else {
-                format!("{name}::{tail}")
-            });
-        }
-        dir = dir.parent()?;
-    }
-    None
 }
 
 /// A definition spelled from other types (`vector<Layout>`, `__nullable<LoopVar>`): minted by
@@ -1952,6 +1924,7 @@ pub fn place_group(
         let source = data.source;
         data.source = parsing;
         data.note_source_file(source, crate::lexer::intern_file(file));
+        data.key_source(source, file);
         for mut d in decls {
             d.source = source;
             data.definitions.push(d);
