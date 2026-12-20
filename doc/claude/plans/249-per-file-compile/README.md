@@ -354,11 +354,17 @@ bodies are 95 % of a used file — so the plan does not count on it.
     feeds the bytecode compile before the C writer, and a program may run partly
     interpreted, so a C-only zero count is not safe.  Open, the owner's call:
     - a count that depends on the signature alone, a function value of a wider function made
-      through a thunk that takes the fixed count (recommended: decided by the compiler);
+      through a thunk that takes the fixed count.  No one site makes a function value (a
+      `Value::Int` typed `Function`, minted at many parser sites, and the lambdas), so the
+      thunk is a pass after the bodies are read; and a thunk `fn t(x) -> text { f(x) }`
+      returns `f`'s text, which the promotions build in its caller's buffers, so it takes
+      `f`'s buffers back unless they are kept from it;
     - the same count, the interpreter supplying what a wider target takes beyond it at the
       call;
     - the buffers left out of the IR and reserved by the bytecode compile, which sees the
-      whole program;
+      whole program: the parser mints none, the C writer then writes none, and the bytecode
+      call pushes the texts below its arguments and frees them after (Rust's bytecode writer
+      and its loft twin);
     - the IR kept, and the C writer writing no buffer it never passes and numbering its
       locals without them: no call changes, but a C local `v<n>_…` then no longer names IR
       variable `n`, which the native debugging and the variable-table tools read, and the
