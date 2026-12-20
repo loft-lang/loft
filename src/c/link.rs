@@ -25,6 +25,8 @@ pub(crate) struct Seed {
     /// The codes of the dispatchers the units call (`loft_call_<code>`, `b` behind one that takes
     /// the caller's record buffer).
     pub(crate) calls: Vec<String>,
+    /// The suffixes of the sidecars the units' loads and persists name (`loft_sidecar<suffix>`).
+    pub(crate) sidecars: Vec<String>,
 }
 
 /// The `extern const` lines of `text`, sorted into the types and the function values they name.
@@ -36,6 +38,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.types.push(rest.trim_end_matches(';').to_string());
         } else if let Some(rest) = line.strip_prefix("extern const int64_t loft_fnid_") {
             seed.fns.push(rest.trim_end_matches(';').to_string());
+        } else if let Some(rest) = line.strip_prefix("extern const loft_sidecar loft_sidecar") {
+            seed.sidecars.push(rest.trim_end_matches(';').to_string());
         } else if let Some(code) = dispatcher_code(line) {
             seed.calls.push(code.to_string());
         }
@@ -46,6 +50,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
     seed.types.dedup();
     seed.fns.sort();
     seed.fns.dedup();
+    seed.sidecars.sort();
+    seed.sidecars.dedup();
     seed
 }
 
@@ -78,6 +84,17 @@ fn seed() -> &'static Seed {
     })
 }
 
+/// The C names of the sidecars the seed names: kept in the link unit, which the units that
+/// load or persist such a store are spliced beside only after it is written.
+#[must_use]
+pub(crate) fn seeded_sidecars() -> Vec<String> {
+    seed()
+        .sidecars
+        .iter()
+        .map(|s| format!("loft_sidecar{s}"))
+        .collect()
+}
+
 /// The functions the seed names as values, by definition number: roots of the link build, so
 /// each is declared where its dispatcher arm calls it.
 #[must_use]
@@ -96,12 +113,25 @@ pub(crate) fn seeded_functions(data: &Data) -> Vec<u32> {
         .collect()
 }
 
+/// A sidecar a unit's load or persist names, written as either arm writes it (`store_native`):
+/// the type described and copied, and its converter.  The converter is read by a load, and by a
+/// write only of a type that holds references, where the write arm makes it too; so one sidecar
+/// serves both.
+fn seed_sidecar(cx: &Cx, tp: u16) {
+    cx.name_types();
+    cx.describe_type(tp);
+    let _ = cx.copy_type(tp);
+    cx.name_types();
+    cx.upgrade_of(tp);
+    let _ = cx.sidecar_of(tp);
+}
+
 /// Define in this unit what the seed names: each type's constant and each function value's
 /// number and dispatcher arm.  A name this build does not know is left out; the link then
 /// fails on it, naming it.
 pub(crate) fn seed_link(cx: &Cx) {
     let s = seed();
-    if s.types.is_empty() && s.fns.is_empty() && s.calls.is_empty() {
+    if s.types.is_empty() && s.fns.is_empty() && s.calls.is_empty() && s.sidecars.is_empty() {
         return;
     }
     let types = u16::try_from(cx.stores.types.len()).unwrap_or(u16::MAX);
@@ -117,6 +147,15 @@ pub(crate) fn seed_link(cx: &Cx) {
     }
     for d in seeded_functions(cx.data) {
         cx.fn_value(d);
+    }
+    if !s.sidecars.is_empty() {
+        let by_suffix: HashMap<String, u16> =
+            (0..types).map(|tp| (cx.table_suffix(tp), tp)).collect();
+        for suffix in &s.sidecars {
+            if let Some(&tp) = by_suffix.get(suffix) {
+                seed_sidecar(cx, tp);
+            }
+        }
     }
     for code in &s.calls {
         // The result is one shape, so a `b` behind it is the buffer variant's mark (`0l_b`

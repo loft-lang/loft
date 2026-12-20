@@ -781,7 +781,10 @@ fn a_return_read_before_its_type_takes_the_buffer_however_the_cycle_is_entered()
              pub fn h(n: integer) -> integer { f(n).v }\n\
              pub fn f(n: integer) -> P {\n  if n > 0 { y::g(n - 1) } else { P { v: 7 } }\n}\n",
         ),
-        ("lib/y.loft", "use x;\npub fn g(n: integer) -> x::P { x::f(n) }\n"),
+        (
+            "lib/y.loft",
+            "use x;\npub fn g(n: integer) -> x::P { x::f(n) }\n",
+        ),
         (
             "whole.loft",
             "use y;\nuse x;\nfn main() { println(\"{x::h(3)} {y::g(2).v}\"); }\n",
@@ -800,7 +803,10 @@ fn a_return_read_before_its_type_takes_the_buffer_however_the_cycle_is_entered()
             unit,
             &[("LOFT_WALK_ORDER", "mention")],
         );
-        assert!(cut.contains("n_f_") || cut.contains("n_g_"), "the whole build has `{unit}`'s unit");
+        assert!(
+            cut.contains("n_f_") || cut.contains("n_g_"),
+            "the whole build has `{unit}`'s unit"
+        );
         let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
         assert!(
             cut == alone,
@@ -852,7 +858,10 @@ fn a_default_takes_the_parameters_it_names_however_the_cycle_is_entered() {
             unit,
             &[("LOFT_WALK_ORDER", "mention")],
         );
-        assert!(cut.contains("n_go_") || cut.contains("n_lit_"), "the whole build has `{unit}`'s unit");
+        assert!(
+            cut.contains("n_go_") || cut.contains("n_lit_"),
+            "the whole build has `{unit}`'s unit"
+        );
         let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
         assert!(
             cut == alone,
@@ -906,11 +915,81 @@ fn a_pub_function_read_ahead_publishes_what_its_body_makes() {
         "b",
         &[("LOFT_WALK_ORDER", "mention")],
     );
-    assert!(cut.contains("lambda_order"), "the whole build has `b`'s unit");
+    assert!(
+        cut.contains("lambda_order"),
+        "the whole build has `b`'s unit"
+    );
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
     assert!(
         cut == alone,
         "`b`'s unit built with the cycle differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A store's upgrade drain and the sidecar of each type a file loads are facts of the whole
+/// program: the link unit defines them (@PLN249 B9).  `l` loads an image of `s::Rec` written
+/// before `Rec` had `b`; the load converts it, the drain calling `b`'s fill (`twice(4)`, 8).
+/// Once `l` is placed from its header, nothing the link build reads calls the drain or names
+/// the sidecar: the build that links it must still define both.  An edit to `t`, a file `l`
+/// does not use, places `l` and every other library.
+/// Answers by hand: `a` is 3 from the image, `b` is `twice(4)` = 8, `o.y` is `mul(5)` = 15.
+/// @falsified-at 29983677d0 (and main 4f8ea80fb8): the converting load's build fails to link,
+/// `loft_sidecar__s_3a_3aRec` undefined; with the drain in the link unit but not rooted there,
+/// `n___upgrade_drain` is undefined as well.
+#[test]
+fn a_placed_file_that_loads_a_store_links_its_drain_and_sidecar() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("drain");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/s.loft",
+            "pub struct Rec { pub a: integer }\npub fn twice(x: integer) -> integer { x * 2 }\n",
+        ),
+        (
+            "lib/l.loft",
+            "use s;\n\npub fn fetch(r: s::Rec, path: text) -> boolean {\n  store_load(r, path)\n}\n",
+        ),
+        (
+            "lib/t.loft",
+            "pub struct Other { pub x: integer, pub y: integer = mul(5) }\n\
+             pub fn mul(v: integer) -> integer { v * 3 }\n",
+        ),
+        (
+            "main.loft",
+            "use s;\nuse l;\nuse t;\n\nfn main() {\n  r = s::Rec { a: 3 };\n  \
+             println(\"{store_persist_copy(r, \\\"rec.store\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "true", "the image is written");
+    edit(
+        &dir,
+        "lib/s.loft",
+        "pub struct Rec { pub a: integer }",
+        "pub struct Rec { pub a: integer, pub b: integer = twice(4) }",
+    );
+    edit(
+        &dir,
+        "main.loft",
+        "  r = s::Rec { a: 3 };\n  println(\"{store_persist_copy(r, \\\"rec.store\\\")}\");",
+        "  r = s::Rec { a: 0 };\n  o = t::Other { x: 1 };\n  ok = l::fetch(r, \"rec.store\");\n  \
+         println(\"{ok} {r.a} {r.b} {o.y}\");",
+    );
+    assert_eq!(
+        build(loft, &dir).answer,
+        "true 3 8 15",
+        "the converting load"
+    );
+    edit(&dir, "lib/t.loft", "v * 3", "v * 3 + 0");
+    assert_eq!(
+        build(loft, &dir).answer,
+        "true 3 8 15",
+        "every library placed"
     );
     let _ = fa::remove_dir_all(&dir);
 }

@@ -2764,12 +2764,11 @@ fn emit_unit_with(
                 why,
             })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
-        if split {
+        if split && let Some(file) = split_file(data, d) {
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
             let _ = write!(
                 bodies,
-                "\n{SPLIT_FN}{}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n",
-                split_file(data, d)
+                "\n{SPLIT_FN}{file}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n"
             );
         } else {
             let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
@@ -2961,12 +2960,18 @@ pub(crate) const SPLIT_COPY: &str = "@copy";
 /// one file owns — a standard-library function, a generic's instance — is copied into each unit
 /// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
 /// function cannot be one other unit's.
-fn split_file(data: &Data, d: u32) -> &str {
+///
+/// A function the program makes from every file — the upgrade drain, which calls each file's
+/// fills, and the register of its upgrade routines — is a fact of the whole program: its body
+/// goes to the link unit (`None`, B9), and each unit that calls it declares it.
+fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
-    if data.per_file && (def.is_stdlib() || def.is_instance()) {
-        SPLIT_COPY
+    if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
+        None
+    } else if data.per_file && (def.is_stdlib() || def.is_instance()) {
+        Some(SPLIT_COPY)
     } else {
-        def.position.file.as_str()
+        Some(def.position.file.as_str())
     }
 }
 /// The line each unit of a split build starts with, as the C driver reads it (`c_driver`).
@@ -3925,8 +3930,10 @@ fn emit_program_counted(
         let callable = per_file_roots(data, main);
         keep.extend(callable.iter().map(|&d| c_name(data, d)));
         roots.extend(callable);
-        // @PLN249 B9 — the function values the other units of the link name.
+        // @PLN249 B9 — the function values the other units of the link name, and the
+        // sidecars: nothing this build writes names one a placed file's load reads.
         roots.extend(link::seeded_functions(data));
+        keep.extend(link::seeded_sidecars());
     }
     let mut out = emit_unit_shaped(data, stores, &roots, shape)?;
     let ledger = ledger_table(data, &mut out);
@@ -3949,11 +3956,17 @@ fn emit_program_counted(
 /// A generic's template is no function until it is instantiated, and an instance or a
 /// standard-library function belongs to no one file, so neither roots a unit.  An upgrade fill
 /// or routine wrapper roots its declaring file: the program's drain calls it, whichever files
-/// load a store.
+/// load a store.  The drain and the register of the upgrade routines root the build that made
+/// them: the link build places the files that load, so no body there calls the drain its unit
+/// holds (`split_file`).
 fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
     let fills: std::collections::HashSet<u32> = crate::parser::Parser::upgrade_fill_defs(data)
         .into_iter()
         .collect();
+    let program_wide = ["n___upgrade_drain", "n___upgrade_register"]
+        .map(|n| data.made_nr(n))
+        .into_iter()
+        .filter(|&d| d < data.definitions() && data.def(d).code != Value::Null);
     (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
@@ -3966,6 +3979,7 @@ fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
                 && !def.is_stdlib()
                 && (data.callable_elsewhere(d) || fills.contains(&d))
         })
+        .chain(program_wide)
         .collect()
 }
 
@@ -6358,12 +6372,13 @@ fn framed(
         ),
         None => whole,
     };
-    if cx.split_units.get() {
+    if cx.split_units.get()
+        && let Some(file) = split_file(cx.data, d)
+    {
         // @PLN229 B1: the body goes to its function's unit, beside the frame wrapper.
         let _ = write!(
             cx.gen_bodies.borrow_mut(),
-            "\n{SPLIT_FN}{}*/\n{text}{SPLIT_FN_END}\n",
-            split_file(cx.data, d)
+            "\n{SPLIT_FN}{file}*/\n{text}{SPLIT_FN_END}\n"
         );
     } else {
         let _ = write!(cx.gen_bodies.borrow_mut(), "\n{text}");
