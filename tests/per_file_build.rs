@@ -1446,3 +1446,50 @@ fn a_placed_callee_answers_what_it_moves_under_a_walk() {
         let _ = fa::remove_dir_all(&dir);
     }
 }
+
+/// `(R-Place)` (@PLN249 B10) — a callee placed from its header answers whether it may be
+/// handed its caller's place as its return buffer, as its body did: `user::refill` fills
+/// `h.v` straight from `fill::evens`, in a file built apart as in the whole program.
+/// Answers by hand: 0, 2, 4 and 6, the field's old `[9, 9]` cleared, the tag untouched.
+/// @falsified-at ce7ea7427c: `user`'s unit differs from its cut by 26 lines, the build
+/// alone binding the result to a temporary and copying it in.
+#[test]
+fn a_placed_callee_answers_whether_it_fills_its_buffer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("buffer_exits");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/fill.loft",
+            "pub fn evens(n: integer) -> vector<integer> {\n  r: vector<integer> = [];\n  \
+             for i in 0..n {\n    r += [i * 2];\n  }\n  r\n}\n",
+        ),
+        (
+            "lib/user.loft",
+            "use fill;\n\npub struct Holder { pub v: vector<integer>, pub tag: text }\n\n\
+             pub fn refill(h: Holder, n: integer) {\n  h.v = fill::evens(n);\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use user;\nuse fill;\n\nfn main() {\n  h = user::Holder { v: [9, 9], tag: \"t\" };\n  \
+             user::refill(h, 4);\n  println(\"{h.v} {h.tag}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "[0,2,4,6] t");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "user", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`user`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

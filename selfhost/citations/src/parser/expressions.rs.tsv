@@ -90,3 +90,4 @@ registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/bi
 registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#1961	the port owes it: a body deeper than half the tree-depth limit is refused
+registered	@PLN249	the port places no callee from a header: every callee body is in hand, so `buffer_exits` reads the body	selfhost/src/el_buffer_exits.loft

@@ -87,6 +87,10 @@ pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
 /// What a function reorders, moves and grows through its parameters, for the walks of its
 /// callers (`parser::walk_position`, `@FR-R-WalkPlain`).
 pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
+/// Whether a function may be handed its caller's place as its return buffer, for `(R-Place)`
+/// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
+/// answers a store the caller never owns; absent when it may not be placed.
+pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
 
 /// The hidden return buffer of `d` for which `answer` holds, as a list.
 fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> Option<String> {
@@ -273,6 +277,16 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_WALK_EFFECTS,
         compute: Compute::One(|cx, d| cx.data.walk_effects.get(&d).cloned()),
+    },
+    Fact {
+        name: FACT_BUFFER_EXITS,
+        compute: Compute::One(|cx, d| {
+            match crate::parser::expressions::buffer_exits(cx.data, cx.stores, d, &mut Vec::new()) {
+                Some(false) => Some("fills".to_string()),
+                Some(true) => Some("exits".to_string()),
+                None => None,
+            }
+        }),
     },
     Fact {
         name: FACT_RETURNS_NON_SENTINEL,

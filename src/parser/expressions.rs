@@ -15960,6 +15960,14 @@ pub(crate) fn buffer_exits(
     if active.contains(&d_nr) {
         return None;
     }
+    // A callee placed from its header answers as its body did (@PLN249 B10).
+    if let Some(answer) = crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_BUFFER_EXITS) {
+        return match answer {
+            Some("fills") => Some(false),
+            Some("exits") => Some(true),
+            _ => None,
+        };
+    }
     let callee = data.def(d_nr);
     let cvars = &callee.variables;
     let mint = data.def_nr("OpDatabase");
