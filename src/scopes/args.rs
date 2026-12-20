@@ -222,10 +222,8 @@ fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth
                         && def.attributes.get(k).is_none_or(|p| {
                             !p.constant
                                 && (matches!(p.typedef.base(), Type::RefVar(_))
-                                    || matches!(def.code(), Value::Null)
-                                    || depth >= WRITES_DEPTH
                                     || u16::try_from(k).map_or(true, |kv| {
-                                        writes_vector_at(def.code(), kv, None, data, depth + 1)
+                                        callee_writes_vector(data, *d, kv, depth + 1)
                                     }))
                         })
                 })
@@ -233,6 +231,49 @@ fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth
         }
         _ => false,
     })
+}
+
+/// Does callee `d` write the vector its parameter `k` holds, asked `depth` calls down from the
+/// append?  Past [`WRITES_DEPTH`], and for a callee with no body, it may.  A callee placed from
+/// its header answers as its body did where it was compiled (`FACT_VECTOR_WRITES`, @PLN249
+/// B10), at the same depth: the walk below it stops at the same bound.
+fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
+    if depth > WRITES_DEPTH {
+        return true;
+    }
+    if let Some(answer) = crate::scopes::placed_fact(data, d, crate::scopes::FACT_VECTOR_WRITES) {
+        let want = format!("{k}:");
+        return answer.is_some_and(|a| {
+            a.split(' ').any(|t| {
+                t.strip_prefix(want.as_str())
+                    .is_some_and(|ds| ds.bytes().any(|b| b == b'0' + depth))
+            })
+        });
+    }
+    let code = data.def(d).code();
+    matches!(code, Value::Null) || writes_vector_at(code, k, None, data, depth)
+}
+
+/// The answer a header carries for `d` (`FACT_VECTOR_WRITES`): each parameter `k` the body
+/// writes the vector of at some depth, as `k:<depths>`, each depth from 1 to [`WRITES_DEPTH`]
+/// at which [`callee_writes_vector`] answers yes.
+pub(crate) fn vector_writes_fact(data: &Data, d: u32) -> Option<String> {
+    let code = data.def(d).code();
+    if matches!(code, Value::Null) {
+        return None;
+    }
+    let n = u16::try_from(data.def(d).attributes.len()).unwrap_or(0);
+    let mut out = Vec::new();
+    for k in 0..n {
+        let depths: String = (1..=WRITES_DEPTH)
+            .filter(|&t| writes_vector_at(code, k, None, data, t))
+            .map(|t| char::from(b'0' + t))
+            .collect();
+        if !depths.is_empty() {
+            out.push(format!("{k}:{depths}"));
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
 }
 
 /// The element calls a write can take as its PLACE, and that pass the place on to their first

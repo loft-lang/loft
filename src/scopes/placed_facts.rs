@@ -78,6 +78,9 @@ pub(crate) const FACT_RETURNS_NON_SENTINEL: &str = "returns_non_sentinel";
 /// What `@FR-R-HostStore` reads of a callee: which of its parameters, or its hidden buffer
 /// alone, every answer names, and which of those it rebinds (`host_store::host_answers_fact`).
 pub(crate) const FACT_HOST_ANSWERS: &str = "host_answers";
+/// The parameters whose vector a body writes, and at which depths of the walk below an append
+/// (`args::vector_writes_fact`): `<parameter>:<depths>`.
+pub(crate) const FACT_VECTOR_WRITES: &str = "vector_writes";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
@@ -259,6 +262,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_HOST_ANSWERS,
         compute: Compute::One(|cx, d| crate::host_store::host_answers_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_VECTOR_WRITES,
+        compute: Compute::One(|cx, d| super::args::vector_writes_fact(cx.data, d)),
     },
     Fact {
         name: FACT_RETURNS_NON_SENTINEL,

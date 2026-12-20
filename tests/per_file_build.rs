@@ -1187,3 +1187,64 @@ fn a_caller_reads_its_callee_after_the_callee_is_scoped() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-E-Asgn-Compound` (@PLN249 B10) — `place += [f(root, …)]` appends through a copy of the
+/// place when `f` may write the vector its root holds, which the rewrite reads of `f`'s body
+/// down to a fixed depth (`writes_vector_place`).  A callee placed from its header answers as
+/// its body did, per depth (`vector_writes`): built alone, every placed callee read as writing,
+/// and `obj`'s appends through `el::peek`, which writes nothing, took a copy the whole build
+/// does not.  Answers by hand: `pos_at` is line `at + len(defs)`, column 40; `add_def` answers
+/// `100 * len(defs) + line` before it appends; `peek` answers `len(defs) + len(name) + 40`.
+/// @falsified-at d8e9225f31: `obj`'s unit differs from its cut by 72 lines, the first
+/// `int64_t v13___ret_1`.
+#[test]
+fn a_placed_callee_answers_which_vectors_it_writes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("vector_writes");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/el.loft",
+            "pub struct Position { pub line: integer, pub col: integer }\n\n\
+             pub struct El { pub speculative: vector<integer>, pub defs: vector<text>, pub n: integer }\n\n\
+             pub fn pos_at(el: El, at: integer) -> Position {\n  \
+             Position { line: at + len(el.defs), col: el.n }\n}\n\n\
+             pub fn add_def(el: El, name: text, p: Position) -> integer {\n  \
+             rec = len(el.defs) * 100 + p.line;\n  el.defs += [name];\n  rec\n}\n\n\
+             pub fn peek(el: El, name: text, p: Position) -> integer {\n  \
+             len(el.defs) + len(name) + p.col\n}\n",
+        ),
+        (
+            "lib/obj.loft",
+            "use el;\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
+             if name != \"\" {\n    e.speculative += [el::add_def(e, name, el::pos_at(e, at))];\n    \
+             e.speculative += [el::peek(e, name, el::pos_at(e, at))];\n  }\n  len(e.speculative)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use obj;\nuse el;\n\nfn main() {\n  e = el::El { speculative: [7], defs: [], n: 40 };\n  \
+             a = obj::fwd(e, \"ab\", 5);\n  b = obj::fwd(e, \"cde\", 9);\n  \
+             println(\"{a} {b} {e.speculative} {e.defs}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = std::process::Command::new(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "3 5 [7,5,43,110,45] [\"ab\",\"cde\"]"
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "obj", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`obj`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
