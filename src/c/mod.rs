@@ -1706,19 +1706,30 @@ impl<'a> Cx<'a> {
                 names.join(", ")
             );
         }
-        for (tp, bytes) in self.defaults.borrow().iter() {
-            let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
-            let _ = writeln!(
-                out,
-                "static const uint8_t loft_dflt_{}[{}] = {{ {} }};",
-                self.type_ident(*tp),
-                bytes.len().max(1),
-                if list.is_empty() {
-                    "0".to_string()
-                } else {
-                    list.join(", ")
-                }
-            );
+        // In the order of the lines, not of the type numbers: a type's number follows the
+        // order the build met it in, and a file built alone meets its types in another order
+        // than the whole program (@PLN249's gate, REPRODUCIBLE_OUTPUT.md).
+        let mut defaults: Vec<String> = self
+            .defaults
+            .borrow()
+            .iter()
+            .map(|(tp, bytes)| {
+                let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                format!(
+                    "static const uint8_t loft_dflt_{}[{}] = {{ {} }};",
+                    self.type_ident(*tp),
+                    bytes.len().max(1),
+                    if list.is_empty() {
+                        "0".to_string()
+                    } else {
+                        list.join(", ")
+                    }
+                )
+            })
+            .collect();
+        defaults.sort();
+        for line in defaults {
+            let _ = writeln!(out, "{line}");
         }
         // `@FR-R-Apart` instance 2: each record of fixed-length float vectors as its value.
         if let Some(ap2) = self.ap2.get() {
