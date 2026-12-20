@@ -1095,7 +1095,10 @@ impl<'a> FnWriter<'a> {
             wr_call: None,
             cold_on: false,
             cold_arms: std::collections::HashMap::new(),
-            undeclared: unused_texts(def),
+            undeclared: unused_texts(def)
+                .into_iter()
+                .chain(fnref_only_texts(def, cx.data))
+                .collect(),
             cold_pending: Vec::new(),
             chain_guards: 0,
             rec_ptrs: Vec::new(),
@@ -1193,6 +1196,84 @@ fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16>
                 && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
                 && !named.contains(&v)
         })
+        .collect()
+}
+
+/// How many of a call's arguments a call through a function value of parameter types
+/// `params` hands its target: the visible parameters, then a `&boolean` flag for each one the
+/// type writes `#break` (`@FR-I-Break`).  The arguments after them — the hidden `&text` work
+/// buffers the IR mints for the widest function of the signature — are not written.
+fn call_ref_kept(params: &[crate::data::Type]) -> usize {
+    params.len() + params.iter().filter(|p| p.declares_break()).count()
+}
+
+/// `@FR-R-WorkBuffer`'s function-value clause, on `--native`: the work texts of `def` that
+/// exist only for the hidden tail of its calls through a function value: every mention is in an argument after [`call_ref_kept`], a clear to `""`, or an
+/// `OpFreeText`.  The C call hands only the kept arguments, so such a text is never read and
+/// is not declared, held, cleared or parked — the `undeclared` path [`unused_texts`] takes.
+/// Its count follows the widest function of the signature in the whole program
+/// (`Data::fnref_text_buffers`), so leaving it out also keeps a file's C the same whether it is
+/// built alone or with the whole program (@PLN249 Q14).  A tail that holds a call through a
+/// function value of its own declines the function.  `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
+fn fnref_only_texts(
+    def: &crate::data::Definition,
+    data: &crate::data::Data,
+) -> std::collections::HashSet<u16> {
+    use std::collections::HashMap;
+    if crate::env_once!(std::env::var("LOFT_NO_FNREF_TEXT_DROP").is_ok_and(|v| v != "0")) {
+        return std::collections::HashSet::new();
+    }
+    let vars = def.variables();
+    // Every mention, the inert ones (a clear, a free) and the ones in a dropped tail.
+    let count = |n: &Value, all: &mut HashMap<u16, usize>, inert: &mut HashMap<u16, usize>| {
+        n.walk(&mut |m| {
+            match m {
+                Value::Var(x) => *all.entry(*x).or_default() += 1,
+                Value::Set(x, val) => {
+                    *all.entry(*x).or_default() += 1;
+                    if matches!(val.unspan(), Value::Text(t) if t.is_empty()) {
+                        *inert.entry(*x).or_default() += 1;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(w) = cold::text_free(m, data) {
+                *inert.entry(w).or_default() += 1;
+            }
+        });
+    };
+    let mut all = HashMap::new();
+    let mut inert = HashMap::new();
+    count(def.code(), &mut all, &mut inert);
+    let mut tails: Vec<&Value> = Vec::new();
+    def.code().walk(&mut |n| {
+        if let Value::CallRef(fv, args) = n
+            && let crate::data::Type::Function(params, ..) = vars.tp(*fv).base()
+        {
+            tails.extend(args.iter().skip(call_ref_kept(params)));
+        }
+    });
+    let mut in_tail = HashMap::new();
+    let mut inert_in_tail = HashMap::new();
+    let mut nested = false;
+    for t in &tails {
+        count(t, &mut in_tail, &mut inert_in_tail);
+        t.walk(&mut |n| nested |= matches!(n, Value::CallRef(..)));
+    }
+    if nested {
+        return std::collections::HashSet::new();
+    }
+    in_tail
+        .iter()
+        .filter(|&(&v, &tail)| {
+            let outside_inert =
+                inert.get(&v).copied().unwrap_or(0) - inert_in_tail.get(&v).copied().unwrap_or(0);
+            !vars.is_argument(v)
+                && vars.name(v).starts_with("__work")
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
+                && all.get(&v).copied().unwrap_or(0) == tail + outside_inert
+        })
+        .map(|(&v, _)| v)
         .collect()
 }
 
@@ -9989,6 +10070,7 @@ impl FnWriter<'_> {
                 .map(|_| (CType::Bool, true)),
         );
         let shapes: Vec<CType> = sig_params.iter().map(|(c, _)| *c).collect();
+        debug_assert_eq!(shapes.len(), call_ref_kept(&params));
         if args.len() < shapes.len() {
             return Err("a call through a function value with arguments left out".into());
         }

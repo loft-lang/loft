@@ -780,6 +780,12 @@ when the frame ends.  The first bisect step for a stale or shared scratch vector
 function reached through a function value.  Either way a work buffer is never handed the
 return buffer's store.
 
+**`LOFT_NO_FNREF_TEXT_DROP=1`** (`@FR-R-WorkBuffer`'s function-value clause, default-ON,
+generation time, `--native` only) writes the hidden `&text` buffers a call through a function
+value mints in the IR, which the C call never hands its target: declared, held, cleared and
+parked in every function that makes such a call.  The first bisect step for a C compile error
+naming an undeclared `__work` text, or a unit that differs built alone and whole.
+
 ## Null-discharge buffers and filling loops
 
 **A null-discharge buffer does not block the hoist (@PLN157 § V-ad, `--native`, generation

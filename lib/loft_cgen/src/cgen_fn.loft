@@ -195,6 +195,106 @@ fn unused_texts(d: ir::Definition) -> vector<boolean> {
   }]
 }
 
+// The texts either set leaves undeclared.
+fn either_texts(a: vector<boolean>, c: vector<boolean>) -> vector<boolean> {
+  [for f in a { f || (c[f#index] ?? false) }]
+}
+
+// How many of a call's arguments a call through a function value of parameter types `ps` hands
+// its target: the visible parameters, then a `&boolean` flag for each one the type writes
+// `#break` (`@FR-I-Break`).  The arguments after them, the hidden `&text` work buffers the IR
+// mints for the widest function of the signature, are not written (`call_ref`).
+fn call_ref_kept(ps: vector<ir::TypeT>) -> integer {
+  n = len(ps);
+  for p in ps {
+    if (match cgen_types::base(opt_names::peel_link(p)) { TyIterator { step: _, inner: _, keeps } => (keeps & 4) != 0, _ => false }) {
+      n += 1;
+    }
+  }
+  n
+}
+
+// Count, per variable, every mention in `v` (`all`) and the inert ones: a clear to `""` and an
+// `OpFreeText` (`inert`).
+fn count_mentions(b: ir::Bundle, v: ir::Node, all: vector<integer>, inert: vector<integer>) {
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdVar { n: y } => { all[y] += 1; },
+      NdSet { var: y, inner } => {
+        all[y] += 1;
+        if (match loop_shape::unspan(inner) { NdText { s } => s == "", _ => false }) {
+          inert[y] += 1;
+        }
+      },
+      _ => {},
+    }
+    freed = cgen_cold::text_free(b, n);
+    if freed >= 0 {
+      inert[freed] += 1;
+    }
+  });
+}
+
+// `@FR-R-WorkBuffer`'s function-value clause, on `--native`: the work texts of `d` that exist
+// only for the hidden tail of its calls through a function value: every mention is in an argument after `call_ref_kept`, a clear to `""`, or an
+// `OpFreeText`.  The C call hands only the kept arguments, so such a text is never read and is
+// not declared, held, cleared or parked, as `unused_texts` leaves its texts.  Its count follows
+// the widest function of the signature in the whole program, so leaving it out also keeps a
+// file's C the same built alone or with the whole program (@PLN249 Q14).  A tail that holds a
+// call through a function value of its own declines the function.
+// `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
+fn fnref_only_texts(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
+  count = len(d.variables.variables);
+  none = [for _ in 0..count { false }];
+  if (env_variable("LOFT_NO_FNREF_TEXT_DROP") ?? "0") != "0" {
+    return none;
+  }
+  all = [for _ in 0..count { 0 }];
+  inert = [for _ in 0..count { 0 }];
+  count_mentions(b, d.code[0]!, all, inert);
+  tails: vector<ir::Node> = [];
+  opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
+    match n {
+      NdCallRef { var: fv, args } => {
+        match cgen_types::base(d.variables.variables[fv]!.type_def[0] ?? ir::TyVoid) {
+          TyFunction { args: ps, result: _, dep: _, consts: _ } => {
+            kept = call_ref_kept(ps);
+            for a in args {
+              if a#index >= kept {
+                tails += [a];
+              }
+            }
+          },
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  });
+  in_tail = [for _ in 0..count { 0 }];
+  inert_in_tail = [for _ in 0..count { 0 }];
+  nested = [false];
+  for t in tails {
+    count_mentions(b, t, in_tail, inert_in_tail);
+    opt_non_sentinel::walk(t, fn(n: ir::Node) {
+      match n {
+        NdCallRef { var: _, args: _ } => { nested[0] = true; },
+        _ => {},
+      }
+    });
+  }
+  if nested[0]! {
+    return none;
+  }
+  [for v in d.variables.variables {
+    i = v#index;
+    tail = in_tail[i]!;
+    tail > 0 && !v.argument && starts_with(v.name, "__work")
+      && cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyText
+      && all[i]! == tail + inert[i]! - inert_in_tail[i]!
+  }]
+}
+
 // Does `v` name variable `x` — read it, assign it — or call through a function value?
 fn names_var(v: ir::Node, x: integer) -> boolean {
   hit = [false];
@@ -4378,7 +4478,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: unused_texts(d),
+    undeclared: either_texts(unused_texts(d), fnref_only_texts(x.b, d)),
     frees_old_tuple: false,
     rec_ptrs: [],
     headers: [],

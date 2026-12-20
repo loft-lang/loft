@@ -1045,6 +1045,84 @@ fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-WorkBuffer`'s function-value clause (@PLN249 Q14) — a call through a function value
+/// that answers text mints, in the IR, the hidden `&text` buffers the WIDEST function of that
+/// signature in the whole program takes, and the C call hands none of them.  Built alone,
+/// `apply` sees only `plain` (one buffer) and the whole build also `wide::three` (three), so the
+/// C writer must leave every such buffer out of the unit — not declared, held, cleared or parked
+/// — or the unit depends on files it does not use.  Answers by hand: `plain(4)` is `4p`,
+/// `three(7)` `7big`, `three(2)` `2mid`.
+/// @falsified-at: none — the receipt is the switch the test runs itself:
+///   `LOFT_NO_FNREF_TEXT_DROP=1` writes the buffers again and `apply`'s unit differs from its
+///   cut.  CHANNEL: the emitted C.  HOLDS: the program's answer on both backends.
+#[test]
+fn a_call_through_a_function_value_writes_no_buffer_the_program_widens() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("fnref_text_buffers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/apply.loft",
+            "pub fn apply(f: fn(integer) -> text, x: integer) -> text {\n  \"[{f(x)}]\"\n}\n\n\
+             pub fn plain(x: integer) -> text {\n  \"{x}p\"\n}\n",
+        ),
+        (
+            "lib/wide.loft",
+            "pub fn three(x: integer) -> text {\n  t = \"{x}\";\n  if x > 5 {\n    \
+             return \"{t}big\";\n  }\n  if x > 1 {\n    return \"{t}mid\";\n  }\n  \
+             \"{t}low\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use apply;\nuse wide;\n\nfn main() {\n  println(\"{apply::apply(apply::plain, 4)} \
+             {apply::apply(wide::three, 7)} {apply::apply(wide::three, 2)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for native in [false, true] {
+        let mut run = loft::platform::process::harness_command(loft);
+        run.current_dir(&dir).env("LOFT_NO_CACHE", "1");
+        if native {
+            run.arg("--native");
+        }
+        let out = run
+            .args(["--lib", "lib", "whole.loft"])
+            .output()
+            .expect("run the program");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "[4p] [7big] [2mid]",
+            "native {native}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "apply",
+        &[("LOFT_NO_FNREF_TEXT_DROP", "1")],
+    );
+    assert!(
+        cut != alone && cut.contains("loft_wp_n_apply"),
+        "with the buffers written, the whole build parks three in `apply` and the build alone one"
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "apply", &[]);
+    assert!(
+        !cut.contains("loft_wp_n_apply"),
+        "the whole build parks no buffer in `apply`"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`apply`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-R-HostStore` (@PLN249 B10) — what the rewrite reads of a callee's body is carried in
 /// its header (`host_answers`), so a call to a placed callee is rewritten as in the whole build.
 /// The literal clause: `ir::NdSpan { inner: ir::cl(…) }` builds `cl`'s answer in the node's

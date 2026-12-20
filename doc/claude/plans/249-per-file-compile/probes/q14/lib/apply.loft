@@ -5,3 +5,14 @@ pub fn apply(f: fn(integer) -> text, x: integer) -> text {
 pub fn plain(x: integer) -> text {
   "{x}p"
 }
+
+// A local after the call: a later pass names it by its number (`__walk_len_<n>`), so it moves
+// with the count of buffers the call minted.
+pub fn total(f: fn(integer) -> text, xs: vector<integer>) -> integer {
+  first = f(xs[0]);
+  n = len(first);
+  for x in xs {
+    n += x;
+  }
+  n
+}
