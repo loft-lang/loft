@@ -934,7 +934,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // inside a method may be a method too, made under the key `fn_key` gives it.)
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
           minted = !e.first_pass && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
-          param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
+          param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
               pvars = el_vars::new_vars(name, e.file);

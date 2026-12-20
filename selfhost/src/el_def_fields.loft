@@ -602,6 +602,26 @@ pub fn builds_value(e: el::El, n: integer) -> boolean {
   false
 }
 
+// `@FR-F-Default` — does the syntax under `n` read a field (`t.k`; a tuple's `.0` is no field)?
+// A call site replays the first pass's reading of a parameter default, where no struct is laid
+// out, so Rust lowers one that read a field (`Parser::unplaced_fields`).
+pub fn reads_field(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SMember { name: fname, call } => {
+      if !call && fname != "" && !is_numeric(fname[0..1]) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if reads_field(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 fn has_coalesce(e: el::El, n: integer) -> boolean {
   match e.p.nodes[n] {
     SBin { op: cop } => { if cop == "??" { return true; } },
