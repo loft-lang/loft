@@ -356,12 +356,19 @@ bodies are 95 % of a used file — so the plan does not count on it.
     Each cure changes how a function's variables are numbered or how the call is compiled —
     the owner's call:
     - the buffers left out of the IR and reserved by the bytecode compile, which sees the
-      whole program: the parser mints none, and the bytecode call pushes the texts below its
-      arguments and frees them after (Rust's bytecode writer and its loft twin);
+      whole program: the parser mints none (`fnref_text_buffer_vars`' five sites and the
+      selfhost parser), and codegen, on its own copy of the variable table
+      (`Stack::function`), finds every text call through a function value before it writes
+      the head, defines that call's buffers there (a call per statement its own, as the
+      parser's counter gives them today: an argument's answer is a view of its buffer), and
+      frees them at every exit, the work the scope pass does for them now; `fn_call_ref`'s
+      trim is unchanged.  The same in `loft_bgen`.  Slots are assigned before codegen
+      (`assign_slots`), so the buffers take slots past them;
     - the buffers minted by a last IR pass, after every pass that adds a local: it does the
       scope pass's work for them (the clear at entry, the frees at each exit, a function
       answering its target's text as its own), or a renumbering moves the parser's buffers to
-      the end and the late passes name their locals without their number;
+      the end and the late passes name their locals without their number — 59 fields of the
+      variable table hold variable numbers, so a renumbering that misses one answers wrong;
     - a count that depends on the signature alone, a function value of a wider function made
       through a thunk that takes the fixed count.  No one site makes a function value, and a
       thunk returning `f`'s text takes `f`'s buffers back through the promotions.
