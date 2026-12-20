@@ -195,6 +195,23 @@ fn unused_texts(d: ir::Definition) -> vector<boolean> {
   }]
 }
 
+// Each variable's rank among the variables of definition `d` C writes, -1 for a work text it
+// never writes (`fnref_only_texts`): the one numbering every C name of a variable takes
+// (`Cx::c_rank`, `var_name`).
+pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  next = 0;
+  for s in fnref_only_texts(x.b, x.b.data.definitions[d]!) {
+    if s {
+      out += [-1];
+    } else {
+      out += [next];
+      next += 1;
+    }
+  }
+  out
+}
+
 // The texts either set leaves undeclared.
 fn either_texts(a: vector<boolean>, c: vector<boolean>) -> vector<boolean> {
   [for f in a { f || (c[f#index] ?? false) }]
@@ -2128,7 +2145,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   enter = "";
   leave = "";
   if dv_root >= 0 {
-    frame = var_name(def.variables.variables[dv_root]!.name, dv_root);
+    frame = var_name(def.variables.variables[dv_root]!.name, dv_root, c_ranks(x, d)[dv_root]!);
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
@@ -4354,6 +4371,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // `@FR-R-Apart` instance 2: an `__apv` twin's record parameters arrive as values.
   apv_roles = if twin.apv { cgen_apart::twin_value_roles(x, index) } else { opt_apart_value::no_roles() };
   ordinal = 0;
+  ranks = c_ranks(x, index);
   for v in d.variables.variables {
     shape = shapes[v#index]!;
     if held(shape) == "" || shape == "void" {
@@ -4372,7 +4390,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     if shape == "ref" && !plain_rules() {
       return Written { text: "", refused: "a variable of shape ref" };
     }
-    own = var_name(v.name, v#index);
+    own = var_name(v.name, v#index, ranks[v#index]!);
     raw += [own];
     // @PLN219 — a `&S` whose `S` is held out of line points at a slot cell, which may name a
     // field: read through the test.
@@ -4479,6 +4497,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     filed_next_path: "",
     cold: [],
     undeclared: either_texts(unused_texts(d), fnref_only_texts(x.b, d)),
+    ranks: ranks,
     frees_old_tuple: false,
     rec_ptrs: [],
     headers: [],
@@ -4765,9 +4784,9 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
       } else if w.links[v#index]! {
         out += "    {held(shape)} *{w.raw[v#index]!} = 0;\n";
       } else if shape == "text" && w.borrowed[v#index]! {
-        out += "    loft_str {var_name(v.name, v#index)} = {{ 0, 0 }};\n";
+        out += "    loft_str {var_name(v.name, v#index, w.ranks[v#index]!)} = {{ 0, 0 }};\n";
       } else {
-        out += "    {held(shape)} {var_name(v.name, v#index)} = {initial(shape)};\n";
+        out += "    {held(shape)} {var_name(v.name, v#index, w.ranks[v#index]!)} = {initial(shape)};\n";
       }
     }
   }

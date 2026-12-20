@@ -4434,9 +4434,11 @@ text carries, in the IR, the hidden `&text` buffers the WIDEST function of its s
 whole program takes (`Data::fnref_text_buffers`); the interpreter trims the frame to what the
 target declares.  The C call hands the visible arguments only, so a work text whose every
 mention is in that hidden tail, a clear to `""` or an `OpFreeText` is never read, and the C
-writer writes none of it — not declared, held, cleared or parked.  Its count depends on files
-the function does not use, so writing it made a file's C differ built alone and with the whole
-program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/body.rs`, its twin in
+writer writes none of it — not declared, held, cleared or parked — and names every other
+variable by its rank among the ones it writes (`Cx::c_rank`, `var_name`), a name a pass gave its
+own number renumbered with it.  The count depends on files the function does not use, so
+writing the buffers, or numbering past them, made a file's C differ built alone and with the
+whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/body.rs`, its twin in
 `lib/loft_cgen/src/cgen_fn.loft`).  Guard `tests/per_file_build.rs`
 `a_call_through_a_function_value_writes_no_buffer_the_program_widens`.
 

@@ -6,13 +6,17 @@ pub fn plain(x: integer) -> text {
   "{x}p"
 }
 
-// A local after the call: a later pass names it by its number (`__walk_len_<n>`), so it moves
-// with the count of buffers the call minted.
-pub fn total(f: fn(integer) -> text, xs: vector<integer>) -> integer {
-  first = f(xs[0]);
-  n = len(first);
-  for x in xs {
-    n += x;
+// Locals after the call: C names them by their rank among the variables it writes, so the
+// buffers it never writes move no name.
+pub fn keyed(f: fn(integer) -> text, n: integer) -> integer {
+  first = "{f(n)}!";
+  xs: vector<integer> = [];
+  for i in 0..n {
+    xs += [i * 3];
   }
-  n
+  total = len(first);
+  for x in xs {
+    total += x;
+  }
+  total
 }

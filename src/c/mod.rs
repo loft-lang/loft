@@ -307,6 +307,8 @@ pub(crate) struct Cx<'a> {
     /// `@FR-R-FnRefBuffer`: the signatures a call asked for with the caller's record buffer —
     /// each gets a `loft_call_<code>b` dispatcher beside `loft_call_<code>`.
     pub(crate) fn_sigs_buf: std::cell::RefCell<std::collections::BTreeSet<usize>>,
+    /// Per definition, each variable's rank among the variables C writes (`Cx::c_rank`).
+    c_ranks: std::cell::RefCell<std::collections::HashMap<u32, Vec<Option<u16>>>>,
     /// Every function the unit uses as a value, by definition number.
     fn_values: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// @PLN249 B8: the functions a split build's units name as values by a constant the shared
@@ -562,6 +564,7 @@ impl<'a> Cx<'a> {
             consts: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_sigs: std::cell::RefCell::new(Vec::new()),
             fn_sigs_buf: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            c_ranks: std::cell::RefCell::new(std::collections::HashMap::new()),
             fn_values: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             tp_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -1994,6 +1997,46 @@ pub(crate) fn spell_twin(data: &Data, key: &crate::twins::TwinKey) -> String {
 }
 
 impl Cx<'_> {
+    /// `v`'s rank among the variables of `d` the C writer writes: its number with every work
+    /// text C never writes ([`body::fnref_only_texts`]) below it taken out, or `None` for one
+    /// of those.  The one numbering every C name of a variable takes ([`body::var_name`]).
+    pub(crate) fn c_rank(&self, d: u32, v: u16) -> Option<u16> {
+        if let Some(r) = self.c_ranks.borrow().get(&d) {
+            return r.get(v as usize).copied().unwrap_or(Some(v));
+        }
+        let def = self.data.def(d);
+        let skip = body::fnref_only_texts(def, self.data);
+        let mut next = 0u16;
+        let ranks: Vec<Option<u16>> = (0..def.variables().count())
+            .map(|u| {
+                if skip.contains(&u) {
+                    None
+                } else {
+                    next += 1;
+                    Some(next - 1)
+                }
+            })
+            .collect();
+        let r = ranks.get(v as usize).copied().unwrap_or(Some(v));
+        self.c_ranks.borrow_mut().insert(d, ranks);
+        r
+    }
+
+    /// The work texts of `d` C never writes: those [`Self::c_rank`] gives no rank.
+    pub(crate) fn c_unwritten(&self, d: u32) -> Vec<u16> {
+        let _ = self.c_rank(d, 0);
+        self.c_ranks
+            .borrow()
+            .get(&d)
+            .map(|r| {
+                (0..r.len())
+                    .filter(|&u| r[u].is_none())
+                    .map(|u| u as u16)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// `d`'s invariant inputs (`@FR-R-Inputs`, `hoist::callee_inputs`): the vectors it indexes
     /// that a caller holding their headers may hand it.  `None` when it has none, under
     /// `LOFT_NO_CALLEE_INPUTS=1` / `LOFT_NO_VECTOR_HOIST=1`, or when it is not a loft body.
@@ -4502,7 +4545,7 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
         .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
     let mut params = vec!["loft_cx *cx".to_string()];
     for (i, attr) in def.attributes().iter().enumerate() {
-        let name = body::var_name(
+        let name = body::param_name(
             &attr.name,
             u16::try_from(i).map_err(|_| "a parameter out of range")?,
         );
@@ -4682,7 +4725,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         .filter(|(i, _)| apv.as_ref().is_none_or(|(_, _, rb)| *rb != Some(*i)))
         .map(|(i, &a)| {
             let c = shapes[a as usize];
-            let name = body::var_name(vars.name(a), a);
+            let name = body::var_name(cx, d, a);
             let apv_rec = apv.as_ref().and_then(|(_, roles, _)| roles.apart.get(&a));
             let decl = if let Some(t) = apv_rec.and_then(|r| cx.ap2_ctype(*r)) {
                 format!("const {t} *loft_avp{a}")
@@ -4896,7 +4939,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         .roots
         .get(&d)
         .filter(|_| !has_dv)
-        .map(|&b| body::var_name(vars.name(b), b));
+        .map(|&b| body::var_name(cx, d, b));
     Ok((
         sig,
         framed(

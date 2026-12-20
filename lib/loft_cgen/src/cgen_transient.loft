@@ -1159,9 +1159,10 @@ fn write_twin(x: Cx, d: integer, params: integer, result: boolean, name: text, w
   // halt (`LOFT_HOLD`) gives them back on its way out.
   inner_name = "{name}__in";
   names: vector<text> = [];
+  ranks = cgen_fn::c_ranks(x, d);
   for a in args {
     if a != tf.phantom {
-      names += [var_name(def.variables.variables[a]!.name, a)];
+      names += [var_name(def.variables.variables[a]!.name, a, ranks[a]!)];
     }
   }
   call = "{inner_name}({cx_args(names)})";

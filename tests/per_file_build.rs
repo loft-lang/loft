@@ -1050,11 +1050,16 @@ fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
 /// signature in the whole program takes, and the C call hands none of them.  Built alone,
 /// `apply` sees only `plain` (one buffer) and the whole build also `wide::three` (three), so the
 /// C writer must leave every such buffer out of the unit — not declared, held, cleared or parked
-/// — or the unit depends on files it does not use.  Answers by hand: `plain(4)` is `4p`,
-/// `three(7)` `7big`, `three(2)` `2mid`.
+/// — and name every later local by its rank among the variables it writes (`Cx::c_rank`), or
+/// the unit depends on files it does not use: `keyed`'s `__vdb_1` and `__ref_1` come after the
+/// buffers.  Answers by hand: `plain(4)` is `4p`, `three(7)` `7big`, `three(2)` `2mid`;
+/// `keyed(plain, 4)` is `len("4p!")` + 0 + 3 + 6 + 9 = 21, `keyed(three, 7)` `len("7big!")` +
+/// 3·(0 + … + 6) = 68.
 /// @falsified-at: none — the receipt is the switch the test runs itself:
 ///   `LOFT_NO_FNREF_TEXT_DROP=1` writes the buffers again and `apply`'s unit differs from its
 ///   cut.  CHANNEL: the emitted C.  HOLDS: the program's answer on both backends.
+/// @falsified-at 0b17fa8bae: the buffers dropped but `keyed`'s locals numbered after them,
+///   `apply`'s unit differs from its cut by 18 lines, the first `loft_ref v16___vdb_1`.
 #[test]
 fn a_call_through_a_function_value_writes_no_buffer_the_program_widens() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -1065,7 +1070,11 @@ fn a_call_through_a_function_value_writes_no_buffer_the_program_widens() {
         (
             "lib/apply.loft",
             "pub fn apply(f: fn(integer) -> text, x: integer) -> text {\n  \"[{f(x)}]\"\n}\n\n\
-             pub fn plain(x: integer) -> text {\n  \"{x}p\"\n}\n",
+             pub fn plain(x: integer) -> text {\n  \"{x}p\"\n}\n\n\
+             pub fn keyed(f: fn(integer) -> text, n: integer) -> integer {\n  \
+             first = \"{f(n)}!\";\n  xs: vector<integer> = [];\n  for i in 0..n {\n    \
+             xs += [i * 3];\n  }\n  total = len(first);\n  for x in xs {\n    total += x;\n  \
+             }\n  total\n}\n",
         ),
         (
             "lib/wide.loft",
@@ -1076,7 +1085,8 @@ fn a_call_through_a_function_value_writes_no_buffer_the_program_widens() {
         (
             "whole.loft",
             "use apply;\nuse wide;\n\nfn main() {\n  println(\"{apply::apply(apply::plain, 4)} \
-             {apply::apply(wide::three, 7)} {apply::apply(wide::three, 2)}\");\n}\n",
+             {apply::apply(wide::three, 7)} {apply::apply(wide::three, 2)} \
+             {apply::keyed(apply::plain, 4)} {apply::keyed(wide::three, 7)}\");\n}\n",
         ),
     ];
     for (name, text) in files {
@@ -1094,7 +1104,7 @@ fn a_call_through_a_function_value_writes_no_buffer_the_program_widens() {
             .expect("run the program");
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).trim(),
-            "[4p] [7big] [2mid]",
+            "[4p] [7big] [2mid] 21 68",
             "native {native}: {}",
             String::from_utf8_lossy(&out.stderr)
         );

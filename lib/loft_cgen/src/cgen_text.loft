@@ -754,7 +754,7 @@ pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> tex
     }
     // Named from the function's own C name, never its definition number, which moves when a
     // definition is added before it; unique at file scope, where the C splitter may move it.
-    slot = "loft_wp_{c_name}_{v}";
+    slot = "loft_wp_{c_name}_{w.ranks[v] ?? v}";
     at = out.find(decl) ?? continue;
     out = "{out[0..at]}    static loft_text {slot} = {{ 0, 0, 0 }};\n    loft_text {name} = loft_wpark_take(cx, &{slot});\n{out[at + decl.size()..out.size()]}";
     out = out.replace("loft_text_free(cx, &{name});", "loft_wpark_put(cx, &{slot}, &{name});");
