@@ -371,14 +371,16 @@ impl Parser {
                 return Some(m);
             }
         }
-        let place = |m: u32| {
+        // By file, then line and column, as the members are kept: a group can span files that use
+        // each other, and a line of one file says nothing of where a line of another stands.
+        let start = |m: u32| {
             let at = &self.walk.items[&m].1;
-            (at.line, at.pos)
+            (at.file.to_string(), at.line, at.pos)
         };
         self.walk.members[own]
             .iter()
             .copied()
-            .find(|m| *m != d && !self.walk.read.contains(m) && place(*m) < place(d))
+            .find(|m| *m != d && !self.walk.read.contains(m) && start(*m) < start(d))
     }
 
     /// At the top of the body sweep's item loop: `true` when the cursor moved — over a body

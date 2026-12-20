@@ -463,10 +463,9 @@ fn first_needed(e: el::El, d: integer) -> integer {
       }
     }
   }
-  fd = e.walk_fns[d]!;
+  // By file, then line and column (`start_before`): a group can span files that use each other.
   for m in e.walk_members[own]! {
-    fm = e.walk_fns[m]!;
-    if m != d && e.walk_read[m] == null && (fm.line < fd.line || (fm.line == fd.line && fm.col < fd.col)) {
+    if m != d && e.walk_read[m] == null && start_before(e, m, d) {
       return m;
     }
   }
