@@ -27,8 +27,9 @@ Open, in order:
 2. **The gate** over the suite and `lil_check`.  lil's three stage tools and its C generator,
    each built per file (`LOFT_PER_FILE=1 loft --native-c --out <dir>`), answer the whole
    `lil_check` corpus as the whole-built tools do (`LOFT_LIL_STAGES=<dir>`,
-   `LOFT_LIL_CGEN=<exe>`): every program passes or fails alike, 3116 of 3180 passing.  What is
-   left is the suite under the per-file build, which a one-file cell does not exercise.
+   `LOFT_LIL_CGEN=<exe>`): every program passes or fails alike, 3116 of 3180 passing.  A test file
+   builds per file too (`loft --tests --native-c`), and the language suite passes on the C
+   backend under `LOFT_PER_FILE=1`: every cell, the ones that load other files built apart.
 3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
    `selfhost/bench/scratch.py::cached_tool` included.
 4. **The header image** — mapped, a sidecar in the image, decoded lazily.

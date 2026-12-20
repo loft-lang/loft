@@ -1589,3 +1589,72 @@ fn a_program_written_out_is_built_per_file() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `(@PLN249)` — a test file on the C backend (`loft --tests --native-c`) is built file by file
+/// as a program is: its library file gets a unit of its own, and an edit of that library's
+/// body runs one front end, for that file, and compiles its unit and the shared one only.  A test file has no `main`
+/// to name the program's files from, so its process names them from the roots its library
+/// processes are handed; else the edited library's unit names a function apart from the test
+/// file's call.  Answers by hand: 6 * 7 + 1 is 43, the same before and after the edit.
+/// @falsified-at 8b65def8a4: `--tests` builds the file as one unit, no file built apart.
+#[test]
+fn a_test_file_is_built_per_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("test_file");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/times.loft"),
+        "pub fn times(a: integer, b: integer) -> integer {\n  a * b + 1\n}\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("t.loft"),
+        "use times;\n\nfn test_times() {\n  assert(times::times(6, 7) == 43, \"times: {times::times(6, 7)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = || {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--tests", "--native-c", "--lib", "lib", "t.loft"])
+            .output()
+            .expect("run loft --tests --native-c");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "the test run failed: {text}");
+        let named = |prefix: &str| -> Vec<String> {
+            text.lines()
+                .filter_map(|l| l.strip_prefix(prefix))
+                .filter_map(|l| l.rsplit(['/', '\\']).next())
+                .map(str::to_string)
+                .collect()
+        };
+        (named("per-file: front end "), named("per-file: compile "))
+    };
+    let (_, compiled) = run();
+    assert!(
+        compiled.contains(&"times.loft".to_string()),
+        "the cold build compiled no unit of its own for `times`: {compiled:?}"
+    );
+    edit(
+        &dir,
+        "lib/times.loft",
+        "  a * b + 1\n",
+        "  p = a * b;\n  p + 1\n",
+    );
+    let (fronts, compiled) = run();
+    assert_eq!(fronts, ["times.loft"], "the front ends after a body edit");
+    assert!(
+        compiled.contains(&"times.loft".to_string())
+            && compiled.iter().all(|u| u == "times.loft" || u == "shared"),
+        "the units compiled after a body edit: {compiled:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

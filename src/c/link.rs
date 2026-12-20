@@ -69,19 +69,20 @@ pub fn dispatcher_code(line: &str) -> Option<&str> {
     rest.split_once("(loft_cx *cx").map(|(code, _)| code)
 }
 
-/// The seed this build was handed, read once.
-fn seed() -> &'static Seed {
-    crate::env_once!(@value Seed, {
-        crate::per_file::config()
-            .map(|c| c.seed.clone())
-            .or_else(|| {
+/// The seed this build was handed: the per-file build's ([`crate::per_file::seed`]), else the
+/// file `LOFT_C_LINK_SEED` names, read once.
+fn seed() -> Seed {
+    crate::per_file::seed()
+        .or_else(|| {
+            crate::env_once!(@value Option<String>, {
                 std::env::var("LOFT_C_LINK_SEED")
                     .ok()
                     .and_then(|p| crate::file_access::read_to_string(p.as_str()).ok())
             })
-            .map(|t| seed_of(&t))
-            .unwrap_or_default()
-    })
+            .clone()
+        })
+        .map(|t| seed_of(&t))
+        .unwrap_or_default()
 }
 
 /// The C names of the sidecars the seed names: kept in the link unit, which the units that

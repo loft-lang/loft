@@ -889,6 +889,7 @@ pub(crate) fn run_tests(
         abs_file: &str,
         leak_check: bool,
         expected: &dyn Fn(&str) -> Vec<String>,
+        per_file: Option<&crate::per_file_build::Prepared>,
     ) -> Vec<(String, Result<(), String>)> {
         let all = |msg: String| -> Vec<(String, Result<(), String>)> {
             fns.iter()
@@ -905,6 +906,12 @@ pub(crate) fn run_tests(
         let c = match unit {
             Ok(c) => c,
             Err(r) => return all(format!("the C backend does not carry this test yet: {r}")),
+        };
+        // A file built file by file links its unit beside its library files' stored units.
+        let c = match per_file.map(|pf| crate::per_file_build::splice(&c, data, pf, abs_file)) {
+            None => c,
+            Some(Ok(c)) => c,
+            Some(Err(why)) => return all(why),
         };
         let dir = std::path::Path::new(abs_file)
             .parent()
@@ -1250,27 +1257,67 @@ pub(crate) fn run_tests(
             let mut sandbox_counted_for_file = false;
             let file_short_name = file_name_of(&abs_file);
             let mut final_round: Option<(Parser, u32, bool)> = None;
+            // The directories this file's libraries are found in: the run's, the project's and
+            // the ones its annotations add.
+            let mut file_lib_dirs = lib_dirs.to_vec();
+            if let Some(ref pl) = project_lib {
+                file_lib_dirs.insert(0, pl.clone());
+            }
+            for extra in &ann.extra_lib_dirs {
+                file_lib_dirs.push(extra.clone());
+            }
+            if let Some(ref proj) = ann.project {
+                file_lib_dirs.insert(
+                    0,
+                    std::path::Path::new(proj)
+                        .join("lib")
+                        .to_str()
+                        .unwrap_or("")
+                        .to_string(),
+                );
+            }
+            // @PLN249 — on the C backend a test file is built file by file as a program is
+            // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
+            // first, then the file is parsed with them placed and its unit linked beside theirs.
+            let per_file = if native_c && loft::per_file::asked() {
+                match crate::per_file_build::prepare(
+                    &abs_file,
+                    &file_lib_dirs,
+                    &stdlib_dir_of(default_dir),
+                ) {
+                    Ok(prepared) => Some(prepared),
+                    Err(why) => {
+                        println!("  FAIL  {display_name}  ({why})");
+                        dir_fail += 1;
+                        total_files += 1;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            match &per_file {
+                // A test file has no `main` to name the program's files from: they are named
+                // from the roots its library processes are handed, so a function's C name is
+                // the same in its own unit and in this file's.
+                Some(prepared) => {
+                    loft::per_file::set(
+                        prepared.hdr.to_string_lossy().to_string(),
+                        crate::per_file_build::link_seed(prepared),
+                    );
+                    loft::source_name::set_program_roots(prepared.roots());
+                }
+                None => loft::per_file::clear(),
+            }
 
             for depth in 0..=MAX_PEEL {
                 let mut p = Parser::new();
-                p.lib_dirs = lib_dirs.to_vec();
+                p.lib_dirs.clone_from(&file_lib_dirs);
                 // `@C173` — a `--lib` given to `loft test` outranks a pin, as in a run.
                 p.flag_lib_dirs = flag_lib_dirs.to_vec();
-                if let Some(ref pl) = project_lib {
-                    p.lib_dirs.insert(0, pl.clone());
-                }
-                for extra in &ann.extra_lib_dirs {
-                    p.lib_dirs.push(extra.clone());
-                }
-                if let Some(ref proj) = ann.project {
-                    p.lib_dirs.insert(
-                        0,
-                        std::path::Path::new(proj)
-                            .join("lib")
-                            .to_str()
-                            .unwrap_or("")
-                            .to_string(),
-                    );
+                if let Some(prepared) = &per_file {
+                    p.headers_dir = Some(prepared.hdr.to_string_lossy().to_string());
+                    p.data.per_file = true;
                 }
                 // @PLN86 / #631 — apply the package's `[sandbox]` policy so admission runs
                 // here too.
@@ -1288,6 +1335,7 @@ pub(crate) fn run_tests(
                 let active_text = current_src.as_deref().unwrap_or(&source);
                 if !no_base
                     && !sandboxed
+                    && per_file.is_none()
                     && let Some(region) = leading_use_region(active_text)
                 {
                     let key = (p.lib_dirs.clone(), region);
@@ -1877,6 +1925,11 @@ pub(crate) fn run_tests(
                 // ── Native mode: generate Rust, compile, run ──────────────
                 // Native codegen requires byte_code compilation first.
                 let mut native_data = clean_data.clone();
+                // A file built file by file has library files placed from their headers, whose
+                // bodies no rewrite here can see: the program is open, as a `--native` run's is.
+                if per_file.is_some() {
+                    native_data.open_world = true;
+                }
                 let mut native_state = State::new(clean_db.clone());
                 compile::byte_code(&mut native_state, &mut native_data);
                 // loft#907 — a `#native` symbol its library implements under
@@ -1934,6 +1987,7 @@ pub(crate) fn run_tests(
                         &abs_file,
                         leak_check,
                         &expected,
+                        per_file.as_ref(),
                     ) {
                         // A test expected to fail also passes when the C backend refuses to
                         // build it with one of its expected messages: the refusal is its failure.

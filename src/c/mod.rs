@@ -2950,7 +2950,7 @@ fn emit_unit_with(
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
         && !crate::ship_tier::shipped_units()
-        && (crate::per_file::config().is_some()
+        && (crate::per_file::active()
             || crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0")))
 }
 
@@ -6591,9 +6591,24 @@ fn emit_tests_shaped(
     // The selector in `argv[1]` stands where a program's path stands: it is taken out before
     // `loft_start`, so `arguments()` lists only what follows it — `[]` from the runner, as on
     // the interpreter — and `argv[0]` stays the executable (loft#2905).
+    // A per-file build roots what another file can call and what the link names, as a
+    // program's build does (`emit_program_counted`).
+    let mut roots = tests.to_vec();
+    let mut keep = std::collections::HashSet::new();
+    if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
+        let callable = per_file_roots(data, u32::MAX);
+        keep.extend(callable.iter().map(|&d| c_name(data, d)));
+        roots.extend(callable.into_iter().filter(|d| !tests.contains(d)));
+        roots.extend(
+            link::seeded_functions(data)
+                .into_iter()
+                .filter(|d| !tests.contains(d)),
+        );
+        keep.extend(link::seeded_sidecars());
+    }
     let mut out = format!(
         "#define LOFT_HALT_RELEASE 1\n{}",
-        emit_unit_shaped(data, stores, tests, shape)?
+        emit_unit_shaped(data, stores, &roots, shape)?
     );
     let _ = write!(
         out,
@@ -6662,8 +6677,8 @@ fn emit_tests_shaped(
         .unwrap_or(out.len());
     out.insert_str(at, &format!("\n{wrappers}"));
     // What nothing names is not written; then the split build's units, cut last (B1).
-    let out = tidy::drop_unnamed(&out, RUNTIME_END);
-    Ok(units::into_units(&out, RUNTIME_END))
+    let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
+    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
 
 /// Does a value of type `tp` hold, at some depth, another value of its own type?  Such data

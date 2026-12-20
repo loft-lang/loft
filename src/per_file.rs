@@ -8,33 +8,53 @@
 //! program's own process: it builds each changed library file in a process of its own first
 //! (`per_file_build` in the binary), then parses the program's file with every library placed
 //! from its header and links the units.  The settings that process holds for itself are set
-//! here once, before the parse, rather than through the environment: the header directory the
+//! here, before the parse, rather than through the environment: the header directory the
 //! build writes into and the extern lines of the other units, which the link unit defines.
-//! A library file's own process reads them from its environment, as any build does.
+//! A run builds one program and sets them once; the test runner builds one program per test
+//! file and sets them for each.  A library file's own process reads them from its environment,
+//! as any build does.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{PoisonError, RwLock};
 
-/// What the program's process of a per-file build set for itself.
-pub struct Config {
+/// What the program's process of a per-file build set for the program it builds.
+struct Config {
     /// The directory the program's headers are read from and written to.
-    pub headers: String,
+    headers: String,
     /// The `extern const` lines of the units the program's build does not write
     /// (`c::link`, @PLN249 B9).
-    pub seed: String,
+    seed: String,
 }
 
-static CONFIG: OnceLock<Config> = OnceLock::new();
+static CONFIG: RwLock<Option<Config>> = RwLock::new(None);
 
-/// Set this process's per-file settings; the first call wins.
+/// Set the per-file settings of the program this process builds next.
 pub fn set(headers: String, seed: String) {
-    let _ = CONFIG.set(Config { headers, seed });
+    *CONFIG.write().unwrap_or_else(PoisonError::into_inner) = Some(Config { headers, seed });
 }
 
-/// This process's per-file settings, when it drives a per-file build.
+/// Leave the per-file build: the next program this process builds is built whole.
+pub fn clear() {
+    *CONFIG.write().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// Does this process drive a per-file build of the program it builds now?
 #[must_use]
-pub fn config() -> Option<&'static Config> {
-    CONFIG.get()
+pub fn active() -> bool {
+    CONFIG
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
+
+/// The extern lines this process's per-file build was handed ([`set`]).
+#[must_use]
+pub fn seed() -> Option<String> {
+    CONFIG
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|c| c.seed.clone())
 }
 
 /// `LOFT_PER_FILE`: build a native program file by file (set and not `0`).
@@ -47,7 +67,10 @@ pub fn asked() -> bool {
 /// build's, else `LOFT_WRITE_HEADERS`.
 #[must_use]
 pub fn write_dir() -> Option<String> {
-    config()
+    CONFIG
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
         .map(|c| c.headers.clone())
         .or_else(|| std::env::var("LOFT_WRITE_HEADERS").ok())
 }

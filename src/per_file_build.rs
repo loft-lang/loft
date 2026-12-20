@@ -126,6 +126,18 @@ fn state_dir(abs_file: &str) -> PathBuf {
         .join(stem)
 }
 
+impl Prepared {
+    /// The program's roots, as its library processes are handed them: the process that links
+    /// the program names its files from them too, so every process names a file alike.
+    pub(crate) fn roots(&self) -> loft::source_name::Roots {
+        let (main_dir, std_dir) = self.roots.split_once('\n').unwrap_or((&self.roots, ""));
+        loft::source_name::Roots {
+            main_dir: main_dir.to_string(),
+            std_dir: std_dir.to_string(),
+        }
+    }
+}
+
 /// Bring the library files' headers and units of program `abs_file` up to date, building each
 /// moved file in a process of its own; `lib_flags` are the program's `--lib` directories.
 ///
