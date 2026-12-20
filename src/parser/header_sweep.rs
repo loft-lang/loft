@@ -124,9 +124,10 @@ impl Parser {
         self.walk_boundary();
         self.trace_mentions();
         self.walk_rank();
+        let stubbed = self.stub_returns();
         self.resolve_deferred_unknowns();
         self.data.rewrite_adopted_stubs(&mut self.lexer);
-        self.settle_swept_returns();
+        self.settle_swept_returns(&stubbed);
         #[cfg(test)]
         {
             self.swept_declarations = (0..self.data.definitions())
@@ -151,39 +152,61 @@ impl Parser {
         self.header_sweep = 0;
     }
 
-    /// `@FR-F-Order` — a signature the header sweep read before a type it returns was declared
-    /// (the type's file comes later in a `use` cycle) holds that name's stub.  When the sweep
-    /// ends every type is declared, so the return is the type the name stands for, and the
-    /// function takes the hidden return buffer its signature takes when the type is declared
-    /// first (`parse_function`'s `__retbuf`).  Settled before any body reads the signature, a
-    /// call lowers alike whichever file of the cycle the program entered first.
-    fn settle_swept_returns(&mut self) {
-        use crate::data::{DefType, Type};
-        let mut fns: Vec<u32> = self.swept_fns.values().copied().collect();
+    /// The functions the header sweep declared whose return is a type's stub: their signature
+    /// was read before that type was declared.
+    fn stub_returns(&self) -> Vec<u32> {
+        use crate::data::Type;
+        let mut fns: Vec<u32> = self
+            .swept_fns
+            .values()
+            .copied()
+            .filter(|d| match self.data.def(*d).returned() {
+                Type::Unknown(_) => true,
+                Type::Optional(inner) => matches!(**inner, Type::Unknown(_)),
+                _ => false,
+            })
+            .collect();
         fns.sort_unstable();
         fns.dedup();
-        for d in fns {
-            let (stub, optional) = match self.data.def(d).returned() {
-                Type::Unknown(s) => (*s, false),
+        fns
+    }
+
+    /// `@FR-F-Order` — a signature the header sweep read before a type it returns was declared
+    /// (the type's file comes later in a `use` cycle) holds that name's stub (`stubbed`, taken
+    /// before the stubs resolve).  When the sweep ends every type is declared, so the return
+    /// is the type the name stands for, and the function takes the hidden return buffer its
+    /// signature takes when the type is declared first (`parse_function`'s `__retbuf`) — the
+    /// return the stubs' own resolution rewrote as well as one still naming its stub.  Settled
+    /// before any body reads the signature, a call lowers alike whichever file of the cycle
+    /// the program entered first.
+    fn settle_swept_returns(&mut self, stubbed: &[u32]) {
+        use crate::data::{DefType, Type};
+        for &d in stubbed {
+            let stub = match self.data.def(d).returned() {
+                Type::Unknown(s) => Some((*s, false)),
                 Type::Optional(inner) => match **inner {
-                    Type::Unknown(s) => (s, true),
-                    _ => continue,
+                    Type::Unknown(s) => Some((s, true)),
+                    _ => None,
                 },
-                _ => continue,
+                _ => None,
             };
-            if stub == 0
-                || matches!(
-                    self.data.def_type(stub),
-                    DefType::Unknown | DefType::TypeTemplate
-                )
-            {
-                continue;
-            }
-            let named = self.data.named_type(stub);
-            if matches!(named, Type::Unknown(_)) {
-                continue;
-            }
-            let ret = if optional { Type::optional(named) } else { named };
+            let ret = if let Some((stub, optional)) = stub {
+                if stub == 0
+                    || matches!(
+                        self.data.def_type(stub),
+                        DefType::Unknown | DefType::TypeTemplate
+                    )
+                {
+                    continue;
+                }
+                let named = self.data.named_type(stub);
+                if matches!(named, Type::Unknown(_)) {
+                    continue;
+                }
+                if optional { Type::optional(named) } else { named }
+            } else {
+                self.data.def(d).returned().clone()
+            };
             self.data.definitions[d as usize].returned = ret.clone();
             let def = self.data.def(d);
             if def.def_type != DefType::Function

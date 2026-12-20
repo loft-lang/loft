@@ -120,10 +120,11 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
       }
     }
     el_walk::rank(e);
+    stubbed = stub_returns(e);
     finish_deferred_imports(e);
     judge_cycle_stubs(e);
     rewrite_adopted_stubs(e);
-    settle_swept_returns(e);
+    settle_swept_returns(e, stubbed);
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
@@ -136,26 +137,48 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   e.header_sweep = 0;
 }
 
+// The stub a return names, or -1 (`Parser::stub_returns`).
+fn returned_stub(ret: ir::TypeT) -> integer {
+  match ret { TyUnknown { n } => n, TyOptional { inner } => match inner { TyUnknown { n } => n, _ => -1 }, _ => -1 }
+}
+
+// The functions the header sweep declared whose return is a type's stub: their signature was
+// read before that type was declared (`Parser::stub_returns`).
+fn stub_returns(e: el::El) -> vector<integer> {
+  fns: vector<integer> = [];
+  for sf in e.swept_fns {
+    if returned_stub(el::def(e, sf.def).returned[0] ?? ir::TyVoid) >= 0 {
+      fns += [sf.def];
+    }
+  }
+  fns
+}
+
 // `Parser::settle_swept_returns` (`@FR-F-Order`): a signature the header sweep read before a
 // type it returns was declared (the type's file comes later in a `use` cycle) holds that name's
-// stub.  When the sweep ends every type is declared, so the return is the type the name stands
-// for, and the function takes the hidden return buffer its signature takes when the type is
-// declared first.  Settled before any body reads the signature, a call lowers alike whichever
-// file of the cycle the program entered first.
-fn settle_swept_returns(e: el::El) {
-  for sf in e.swept_fns {
-    d = sf.def;
+// stub (`stubbed`, taken before the stubs resolve).  When the sweep ends every type is declared,
+// so the return is the type the name stands for, and the function takes the hidden return
+// buffer its signature takes when the type is declared first — the return the stubs' own
+// resolution rewrote as well as one still naming its stub.  Settled before any body reads the
+// signature, a call lowers alike whichever file of the cycle the program entered first.
+fn settle_swept_returns(e: el::El, stubbed: vector<integer>) {
+  for d in stubbed {
     ret = el::def(e, d).returned[0] ?? ir::TyVoid;
-    stub = match ret { TyUnknown { n } => n, TyOptional { inner } => match inner { TyUnknown { n } => n, _ => -1 }, _ => -1 };
-    if stub <= 0 || el::def(e, stub).def_type == el::DT_UNKNOWN || el::def(e, stub).def_type == el::DT_TYPE_TEMPLATE {
-      continue;
+    stub = returned_stub(ret);
+    named = ret;
+    if stub >= 0 {
+      if stub == 0 || el::def(e, stub).def_type == el::DT_UNKNOWN || el::def(e, stub).def_type == el::DT_TYPE_TEMPLATE {
+        continue;
+      }
+      named = el_schema::named_type(e, stub);
+      if named is TyUnknown {
+        continue;
+      }
+      nt = if ret is TyOptional { ir::TyOptional { inner: named } } else { named };
+      el::set_returned(e, d, nt);
+    } else if ret is TyOptional {
+      named = match ret { TyOptional { inner } => inner, _ => ret };
     }
-    named = el_schema::named_type(e, stub);
-    if named is TyUnknown {
-      continue;
-    }
-    nt = if ret is TyOptional { ir::TyOptional { inner: named } } else { named };
-    el::set_returned(e, d, nt);
     df = el::def(e, d);
     if df.def_type != el::DT_FUNCTION || df.rust != "" || df.returned_ref || !takes_ret_buffer(e, named) || el_ex_base::attr_nr(df, "__retbuf") >= 0 {
       continue;

@@ -760,3 +760,52 @@ fn a_function_another_file_calls_decides_a_text_release_alone() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN251 (`@FR-F-Order`) — a function whose signature the header sweep read before the type it
+/// returns was declared takes the hidden return buffer all the same, so a call to it lowers
+/// alike whichever file of the cycle was read first.  `g` returns `x::P` and `y` is read inside
+/// `x`'s `use y;`, before `P` is declared; the stub's own resolution rewrote the return before
+/// the sweep settled it, and `g` kept no buffer — but only where the program entered through
+/// `x`.  `f`'s call to `g` then lowered without one in the build of the cycle alone, with one in
+/// the program that reached `y` first.  Under the mention walk until it is the default.
+#[test]
+fn a_return_read_before_its_type_takes_the_buffer_however_the_cycle_is_entered() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("stub_return");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "use y;\npub struct P { pub v: integer }\n\
+             pub fn h(n: integer) -> integer { f(n).v }\n\
+             pub fn f(n: integer) -> P {\n  if n > 0 { y::g(n - 1) } else { P { v: 7 } }\n}\n",
+        ),
+        ("lib/y.loft", "use x;\npub fn g(n: integer) -> x::P { x::f(n) }\n"),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{x::h(3)} {y::g(2).v}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for unit in ["x", "y"] {
+        let (cut, alone) = unit_built_with(
+            loft,
+            &dir,
+            "whole.loft",
+            "lib",
+            &[("x", "x"), ("y", "y")],
+            unit,
+            &[("LOFT_WALK_ORDER", "mention")],
+        );
+        assert!(cut.contains("n_f_") || cut.contains("n_g_"), "the whole build has `{unit}`'s unit");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{unit}`'s unit built with the cycle differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
