@@ -8071,6 +8071,20 @@ impl Data {
         self.use_names = pairs.into_iter().collect();
     }
 
+    /// Bind `use` name `name` to `source` when this pass has not bound it yet: whether it did.
+    pub(crate) fn lend_use_name(&mut self, name: &str, source: u16) -> bool {
+        if self.use_names.contains_key(name) {
+            return false;
+        }
+        self.use_names.insert(name.to_string(), source);
+        true
+    }
+
+    /// Take back a name [`Data::lend_use_name`] bound.
+    pub(crate) fn take_back_use_name(&mut self, name: &str) {
+        self.use_names.remove(name);
+    }
+
     /// Every library source with the name it was loaded under ([`Data::source_label`]),
     /// sorted by source.
     #[must_use]

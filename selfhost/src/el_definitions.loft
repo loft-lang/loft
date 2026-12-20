@@ -122,7 +122,6 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     judge_cycle_stubs(e);
     rewrite_adopted_stubs(e);
     settle_swept_returns(e);
-    el_rows::settle_use_cycles(e);
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;

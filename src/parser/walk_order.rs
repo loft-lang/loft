@@ -14,7 +14,8 @@
 //! final walk (pass 2) read in this order; `LOFT_WALK_ORDER=lookahead` takes the body sweep
 //! alone.  A group's members are read in source order, so a member reads one above it by its
 //! final row, as in source order.  `LOFT_TRACE_WALK=1` prints each body read ahead: `walk <f>
-//! before <g>` on the body sweep, `final <f> before <g>` on a final walk.
+//! before <g>` on the body sweep, `final <f> before <g>` on a final walk, each name followed by
+//! its file when the body read ahead is in another file.
 
 use super::Parser;
 use crate::lexer::Position;
@@ -28,19 +29,30 @@ pub(crate) struct Walk {
     items: HashMap<u32, (u16, Position, (u32, u32))>,
     /// The function whose item starts at a place.
     at: HashMap<(u16, u32, u32), u32>,
-    /// Each file's functions in walk order.
-    queue: HashMap<u16, Vec<u32>>,
+    /// Every file's functions in walk order.
+    order: Vec<u32>,
+    /// The functions each function's mention set reaches: the edges of the mention graph.
+    edges: HashMap<u32, Vec<u32>>,
     /// Each function's place in the walk: its group's number, then its line and column.
     rank: HashMap<u32, (usize, u32, u32)>,
     /// The bodies this sweep has read.
     read: HashSet<u32>,
-    /// Where the sweep goes back to after a body it read ahead, and whether the `pub` of the
-    /// item there was already read (`Parser::pub_taken`: a file's first definition).
-    back: Option<(Position, bool, u32)>,
+    /// Where the sweep goes back to after a body it read ahead, whether the `pub` of the
+    /// item there was already read (`Parser::pub_taken`: a file's first definition), the line
+    /// last marked, and the file's source.
+    back: Option<(Position, bool, u32, u16)>,
     /// The function the header sweep just declared, waiting for its item's start.
     last: Option<u32>,
     /// Each item's place in the order the header sweep read the items, by where it starts.
     seq: HashMap<(u16, u32, u32), u32>,
+    /// Every `use` name the header sweep bound, with its library's source: a body read ahead
+    /// in a file whose `use`s this pass has not reached yet resolves its qualifiers by them.
+    uses: Vec<(String, u16)>,
+    /// The `use` names lent to the body read ahead, taken back when the sweep goes back.
+    lent: Vec<String>,
+    /// The items whose `pub` the `use` region took (`Parser::pub_taken`: a file's first
+    /// definition), by where they start: a walk that resumes at one takes the `pub` again.
+    pub_taken: HashSet<(u16, u32, u32)>,
     /// The walk being read, counted from every walk's start and end (O4's diagnostic order).
     number: u32,
 }
@@ -226,6 +238,9 @@ impl Parser {
         if self.sweeping_headers() {
             let next = u32::try_from(self.walk.seq.len()).unwrap_or(u32::MAX) + 1;
             self.walk.seq.entry(key).or_insert(next);
+            if self.pub_taken {
+                self.walk.pub_taken.insert(key);
+            }
         }
         if let Some(&seq) = self.walk.seq.get(&key) {
             self.lexer.set_walk_key((self.walk.number, seq));
@@ -269,6 +284,7 @@ impl Parser {
         if !Self::walks_in_mention_order() {
             return;
         }
+        self.walk.uses = self.data.use_name_pairs();
         let mut nodes: Vec<u32> = self.walk.items.keys().copied().collect();
         nodes.sort_by_key(|d| {
             let (source, at, _) = self.walk.items[d];
@@ -307,14 +323,31 @@ impl Parser {
         let comp = groups(&edges);
         let order = group_order(&edges, &comp);
         for (i, d) in nodes.iter().enumerate() {
-            let (source, at, _) = self.walk.items[d];
+            let (_, at, _) = self.walk.items[d];
             self.walk.rank.insert(*d, (order[comp[i]], at.line, at.pos));
-            self.walk.queue.entry(source).or_default().push(*d);
+            self.walk
+                .edges
+                .insert(*d, edges[i].iter().map(|&j| nodes[j]).collect());
         }
-        for queue in self.walk.queue.values_mut() {
-            let rank = &self.walk.rank;
-            queue.sort_by_key(|d| (rank[d], place[d]));
+        let rank = &self.walk.rank;
+        let mut all = nodes.clone();
+        all.sort_by_key(|d| (rank[d], place[d]));
+        self.walk.order = all;
+    }
+
+    /// The unread functions body `d` reaches through its mention set, in any file: a body in
+    /// another file is read ahead only when `d` needs what it fills.
+    fn walk_reach(&self, d: u32) -> HashSet<u32> {
+        let mut seen = HashSet::new();
+        let mut todo = vec![d];
+        while let Some(f) = todo.pop() {
+            for &g in self.walk.edges.get(&f).into_iter().flatten() {
+                if !self.walk.read.contains(&g) && seen.insert(g) {
+                    todo.push(g);
+                }
+            }
         }
+        seen
     }
 
     /// At the top of the body sweep's item loop: `true` when the cursor moved — over a body
@@ -333,23 +366,41 @@ impl Parser {
             // What is found after it sorts after what its own read found, as in source order.
             self.walk_item_key(at);
             // Stepped over as the body sweep steps over any other item: the end is where the
-            // next token starts, or the end of the file, which is no token to resume at.
+            // next token starts, or the end of the file, which is no token to resume at.  A
+            // `pub` the `use` region took was this item's, never the next one's.
+            self.pub_taken = false;
             self.skip_tokens(Some(end), None);
             return true;
         }
         if self.walk.back.is_none() {
-            let first = self.walk.queue.get(&source).and_then(|q| {
-                q.iter()
-                    .copied()
-                    .find(|e| !self.walk.read.contains(e) && *e != d)
+            // The first unread body before `d` in the walk order: of `d`'s own file, or of
+            // another file when `d` reaches it — a file that `use`s this one may be walked
+            // after it, while a body of it is what `d` calls (`@FR-F-Order`).
+            let reach = self.walk_reach(d);
+            let first = self.walk.order.iter().copied().find(|e| {
+                !self.walk.read.contains(e)
+                    && *e != d
+                    && (self.walk.items[e].0 == source || reach.contains(e))
             });
             if let Some(e) = first
                 && self.walk.rank[&e] < self.walk.rank[&d]
                 && self.lexer.resume_at(self.walk.items[&e].1)
             {
                 if crate::env_once!(std::env::var_os("LOFT_TRACE_WALK").is_some()) {
+                    // A body of another file names both files: `walk <f> (<file>) before <g>
+                    // (<file>)`.
+                    let file = |d: u32| {
+                        let at = &self.walk.items[&d].1;
+                        at.file.rsplit('/').next().unwrap_or(&at.file).to_string()
+                    };
+                    let (fe, fd) = (file(e), file(d));
+                    let (in_e, in_d) = if self.walk.items[&e].0 == self.walk.items[&d].0 {
+                        (String::new(), String::new())
+                    } else {
+                        (format!(" ({fe})"), format!(" ({fd})"))
+                    };
                     eprintln!(
-                        "{} {} before {}",
+                        "{} {}{in_e} before {}{in_d}",
                         if final_walk { "final" } else { "walk" },
                         self.data.def(e).name(),
                         self.data.def(d).name()
@@ -359,7 +410,35 @@ impl Parser {
                 // body read ahead.
                 // So is the last line a marker was written for: the item the sweep goes back
                 // to stands above the body read ahead, and its statements are marked again.
-                self.walk.back = Some((at, std::mem::take(&mut self.pub_taken), self.line));
+                self.walk.back = Some((
+                    at,
+                    std::mem::take(&mut self.pub_taken),
+                    self.line,
+                    self.data.source,
+                ));
+                let (e_source, e_at, _) = self.walk.items[&e];
+                // Another file's lines are numbered from its own start: no line of it is
+                // marked yet (`parse_file` starts each file at 0).
+                if e_source != self.data.source {
+                    self.line = 0;
+                    // Its `use`s may lie below the one this pass stopped that file at, or the
+                    // pass may not have reached the file at all: its qualifiers resolve by
+                    // the header sweep's names.  Whether the file REACHES each library it
+                    // names is checked after the pass (`@FR-F-Reach`).  The names are taken
+                    // back on the way back, so that the file's own `use`, once the pass
+                    // reaches it, still loads the library.
+                    for (name, source) in &self.walk.uses {
+                        if self.data.lend_use_name(name, *source) {
+                            self.walk.lent.push(name.clone());
+                        }
+                    }
+                }
+                self.data.source = e_source;
+                // A file's first definition starts after the `pub` its `use` region took:
+                // `resume_at` is at the start of its line, before that `pub`.
+                if self.walk.pub_taken.contains(&(e_source, e_at.line, e_at.pos)) {
+                    self.pub_taken = self.lexer.has_token("pub");
+                }
                 return true;
             }
         }
@@ -370,10 +449,14 @@ impl Parser {
     /// At the end of the body sweep's item loop: back to where the sweep was, after a body
     /// read ahead.
     pub(super) fn walk_back(&mut self) {
-        if let Some((back, pub_taken, line)) = self.walk.back.take() {
+        if let Some((back, pub_taken, line, source)) = self.walk.back.take() {
             self.lexer.resume_at(back);
             self.pub_taken = pub_taken;
             self.line = line;
+            self.data.source = source;
+            for name in std::mem::take(&mut self.walk.lent) {
+                self.data.take_back_use_name(&name);
+            }
         }
     }
 }

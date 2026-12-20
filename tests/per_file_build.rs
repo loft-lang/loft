@@ -271,12 +271,13 @@ fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
-/// `@FR-F-Order` (@PLN251 rows, @PLN249's gate) — the files of a `use` cycle are one group to
-/// each other: a body never reads the facts of a body in another file of its cycle, so each
-/// file's unit is the same whichever file of the cycle the program reached first.  Here `opx`
-/// returns what `basex::ex` returns, which `op` lowered into `ex`'s buffer when `basex`'s
-/// bodies happened to be walked first and into its own when not.  Every type of the cycle is
-/// declared in `basex`, which the other two reach while it is still being read.
+/// `@FR-F-Order` (@PLN251 rows, @PLN249's gate) — every body is walked after the bodies it
+/// calls, in whatever file of a `use` cycle they are, so each file's unit is the same whichever
+/// file of the cycle the program reached first.  Here `opx` returns what `basex::ex` returns,
+/// which `op` lowers into `ex`'s buffer once `ex` was walked: the walk reads `ex` in `basex`
+/// first even while `basex` is stopped at its `use opx`.  Every type of the cycle is declared in
+/// `basex`, which the other two reach while it is still being read.  Under the mention walk
+/// (`LOFT_WALK_ORDER=mention`) until it is the default.
 #[test]
 fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -321,6 +322,7 @@ fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
         let run = loft::platform::process::harness_command(loft)
             .current_dir(&dir)
             .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_WALK_ORDER", "mention")
             .args(["--lib", "lib", &format!("{entry}.loft")])
             .output()
             .expect("run loft");
@@ -334,6 +336,7 @@ fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
         let run = loft::platform::process::harness_command(loft)
             .current_dir(&dir)
             .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_WALK_ORDER", "mention")
             .env("LOFT_C_UNITS", "1")
             .env("LOFT_WRITE_HEADERS", dir.join(format!("hdr_{entry}")))
             .args(["--lib", "lib", "--native-emit"])

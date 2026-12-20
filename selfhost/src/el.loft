@@ -618,9 +618,6 @@ pub struct El {
   pub walked: vector<integer>,
   // `Parser::unit_first_def`: a definition numbered before it is of a unit read before this one
   pub unit_first_def: integer = 0,
-  // `Rows::cycle` (@PLN251): per source, the smallest source of the `use` cycle of two or more
-  // files it is in, -1 for none (`el_rows::settle_use_cycles`)
-  pub cycle: vector<integer>,
   // `Rows::reading` (@PLN251 R2): the body whose walk is open, for `LOFT_TRACE_ROWS` (-1: none)
   pub reading: integer = -1,
   // `Rows::found`: the reads `el_rows::trace_read` found since the outermost walk opened
@@ -876,7 +873,6 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     type_vars: [],
     bodies2: [],
     walked: [],
-    cycle: [],
     rows_found: [],
     mention_defs: [],
     mentions: [],
