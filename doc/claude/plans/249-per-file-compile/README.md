@@ -336,6 +336,21 @@ bodies are 95 % of a used file — so the plan does not count on it.
     makes a rebuild after an edit cheap; it does not remove the first build.  Answered by
     design.md B14 (loft#2903): the test runner interprets the libraries and builds nothing,
     and an interpreted run does the same unless a fresh unit is in the cache.
+14. **`Q14` — a call through a function value pushes the program's widest text buffers.**  A
+    text-returning call through a function value cannot know its target, so it pushes as many
+    hidden `&text` work buffers as the widest function of that signature in the program takes
+    (`Data::fnref_text_buffers`, loft#1116), and the interpreter trims the excess at the call
+    (`State::fn_call_ref`).  A file built apart sees only the functions of the files it uses,
+    so it can push fewer: lil's `opt_names` builds `sort_by<Placed, text>` with three buffers
+    where the whole program has four, and every later variable of the instance is renumbered.
+    The C backend never passes these buffers (`c::body::call_ref` hands the visible
+    arguments), so the difference is dead variables in a C unit; but the same IR feeds the
+    bytecode compile before the C writer, and a program may run partly interpreted, so a
+    C-only zero count is not safe.  Open: a count that depends on the signature alone — the
+    interpreter supplying what a wider target takes beyond it at the call, or a function
+    value of a wider function made through a thunk that takes the fixed count — or the
+    buffers left out of the IR and reserved by the bytecode compile, which sees the whole
+    program.
 
 ## Cross-arc dependencies
 
