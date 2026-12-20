@@ -549,3 +549,56 @@ fn a_name_reaches_no_function_of_a_file_that_only_uses_this_one() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order` (@PLN249's gate) — what the walk reads before a body follows from that body's
+/// own file and the files it reaches, never from another file of the program: here nothing in
+/// `x` needs a body read ahead, so `x` is read top down in every build.  A walk order over the
+/// whole program put `second` before `first` once `y`, which only uses `x`, reached `second`
+/// first; the lambdas are made in the order their bodies are read, so `x`'s unit built alone
+/// differed from its cut.  Under the mention walk (`LOFT_WALK_ORDER=mention`) until it is the
+/// default.
+#[test]
+fn a_file_that_uses_this_one_does_not_order_its_bodies() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("use_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "fn each(v: vector<integer>, f: fn(integer)) {\n  for e in v { f(e); }\n}\n\
+             pub fn first(v: vector<integer>) -> integer {\n  hit = [0];\n  \
+             each(v, fn(e: integer) { hit[0] += e; });\n  hit[0]!\n}\n\
+             pub fn second(v: vector<integer>) -> integer {\n  hit = [1];\n  \
+             each(v, fn(e: integer) { hit[0] *= e; });\n  hit[0]!\n}\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn top() -> integer { x::second([2, 3]) }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{y::top()} {x::first([4, 5])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "x",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(
+        cut.contains("lambda_first"),
+        "the whole build has `x`'s unit"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

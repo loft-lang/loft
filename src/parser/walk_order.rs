@@ -5,12 +5,16 @@
 //!
 //! Under `LOFT_WALK_ORDER=mention` each walk still goes through each file from the top, so every
 //! `use`, import and item is met where it stands, but before it reads a function's body it
-//! reads, first, every body of the same file the mention order puts before it.  The order is
+//! reads, first, every unread body that body needs, in this file or another.  The graph is
 //! the item index's own: an edge from a body to every function a name in its mention set
-//! reaches (`Lexer::mention_of`), the groups of bodies that reach each other walked as one, a
-//! group after every group it reaches, the roots in source order, and the members of a group
-//! in source order (design.md § The order; `scripts/late_reads.py` reads the same graph).  A
-//! body read ahead is stepped over when the walk reaches it.  The body sweep (pass 1) and each
+//! reaches (`Lexer::mention_of`) in its own file or a file it reaches, and the groups of bodies
+//! that reach each other walked as one (design.md § The order; `scripts/late_reads.py` reads
+//! the same graph).  Before body `d`: the groups `d`'s group reaches, each after the groups it
+//! reaches (depth first, the groups a group reaches taken by where their first member starts),
+//! each group's members in source order; then the members of `d`'s own group above `d`.  What
+//! a body reads first follows from its own file and the files it reaches alone, so a file's
+//! walk is the same in every build it is in (@PLN249's gate).  A body read ahead is stepped
+//! over when the walk reaches it.  The body sweep (pass 1) and each
 //! final walk (pass 2) read in this order; `LOFT_WALK_ORDER=lookahead` takes the body sweep
 //! alone.  A group's members are read in source order, so a member reads one above it by its
 //! final row, as in source order.  `LOFT_TRACE_WALK=1` prints each body read ahead: `walk <f>
@@ -29,12 +33,12 @@ pub(crate) struct Walk {
     items: HashMap<u32, (u16, Position, (u32, u32))>,
     /// The function whose item starts at a place.
     at: HashMap<(u16, u32, u32), u32>,
-    /// Every file's functions in walk order.
-    order: Vec<u32>,
-    /// The functions each function's mention set reaches: the edges of the mention graph.
-    edges: HashMap<u32, Vec<u32>>,
-    /// Each function's place in the walk: its group's number, then its line and column.
-    rank: HashMap<u32, (usize, u32, u32)>,
+    /// Each function's group.
+    group: HashMap<u32, usize>,
+    /// Each group's members, by where they start.
+    members: Vec<Vec<u32>>,
+    /// The groups each group reaches, by where their first member starts.
+    succ: Vec<Vec<usize>>,
     /// The bodies this sweep has read.
     read: HashSet<u32>,
     /// Where the sweep goes back to after a body it read ahead, whether the `pub` of the
@@ -152,45 +156,6 @@ fn groups(edges: &[Vec<usize>]) -> Vec<usize> {
     comp
 }
 
-/// Each group's place in the walk: a group after every group it reaches, the roots and the
-/// groups a member reaches taken in source order.
-fn group_order(edges: &[Vec<usize>], comp: &[usize]) -> Vec<usize> {
-    let n = edges.len();
-    let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for v in 0..n {
-        for &w in &edges[v] {
-            if comp[w] != comp[v] {
-                succ[comp[v]].push(comp[w]);
-            }
-        }
-    }
-    let mut order = vec![usize::MAX; n];
-    let mut seen = vec![false; n];
-    let mut next = 0;
-    for &g in comp {
-        if seen[g] {
-            continue;
-        }
-        seen[g] = true;
-        let mut call: Vec<(usize, usize)> = vec![(g, 0)];
-        while let Some(&(g, e)) = call.last() {
-            if e < succ[g].len() {
-                call.last_mut().expect("a frame").1 += 1;
-                let h = succ[g][e];
-                if !seen[h] {
-                    seen[h] = true;
-                    call.push((h, 0));
-                }
-                continue;
-            }
-            call.pop();
-            order[g] = next;
-            next += 1;
-        }
-    }
-    order
-}
-
 impl Parser {
     /// Is the body sweep to read in mention order?  `LOFT_WALK_ORDER=mention` or `lookahead`.
     fn walks_in_mention_order() -> bool {
@@ -290,7 +255,6 @@ impl Parser {
             let (source, at, _) = self.walk.items[d];
             (source, at.line, at.pos, *d)
         });
-        let place: HashMap<u32, usize> = nodes.iter().enumerate().map(|(i, d)| (*d, i)).collect();
         let names: Vec<String> = nodes
             .iter()
             .map(|d| self.data.def(*d).name().to_string())
@@ -338,47 +302,97 @@ impl Parser {
             })
             .collect();
         let comp = groups(&edges);
-        let order = group_order(&edges, &comp);
+        // Where an item starts, by its file's path rather than its source number, which
+        // follows the order the program reached the files.
+        let start = |d: u32| {
+            let at = &self.walk.items[&d].1;
+            (at.file.to_string(), at.line, at.pos)
+        };
+        let mut index: HashMap<usize, usize> = HashMap::new();
+        let mut members: Vec<Vec<u32>> = Vec::new();
         for (i, d) in nodes.iter().enumerate() {
-            let (_, at, _) = self.walk.items[d];
-            self.walk.rank.insert(*d, (order[comp[i]], at.line, at.pos));
-            self.walk
-                .edges
-                .insert(*d, edges[i].iter().map(|&j| nodes[j]).collect());
+            let next = index.len();
+            let g = *index.entry(comp[i]).or_insert(next);
+            if g == members.len() {
+                members.push(Vec::new());
+            }
+            members[g].push(*d);
+            self.walk.group.insert(*d, g);
         }
-        let rank = &self.walk.rank;
-        let mut all = nodes.clone();
-        all.sort_by_key(|d| (rank[d], place[d]));
-        self.walk.order = all;
-    }
-
-    /// The unread functions body `d` reaches through its mention set, in any file: a body in
-    /// another file is read ahead only when `d` needs what it fills.
-    fn walk_reach(&self, d: u32) -> HashSet<u32> {
-        let mut seen = HashSet::new();
-        let mut todo = vec![d];
-        while let Some(f) = todo.pop() {
-            for &g in self.walk.edges.get(&f).into_iter().flatten() {
-                if !self.walk.read.contains(&g) && seen.insert(g) {
-                    todo.push(g);
+        for m in &mut members {
+            m.sort_by_key(|d| start(*d));
+        }
+        let mut succ: Vec<Vec<usize>> = vec![Vec::new(); members.len()];
+        for (i, out) in edges.iter().enumerate() {
+            let g = index[&comp[i]];
+            for &j in out {
+                let h = index[&comp[j]];
+                if h != g && !succ[g].contains(&h) {
+                    succ[g].push(h);
                 }
             }
         }
-        seen
+        for s in &mut succ {
+            s.sort_by_key(|h| start(members[*h][0]));
+        }
+        self.walk.members = members;
+        self.walk.succ = succ;
+    }
+
+    /// The first unread body to read before body `d`: depth first over the groups `d`'s group
+    /// reaches, a group after the groups it reaches and its members in source order; then a
+    /// member of `d`'s own group above `d`.  A group whose bodies are all read is not entered:
+    /// what it reaches was read before it.
+    fn walk_first(&self, d: u32) -> Option<u32> {
+        let unread = |g: usize| {
+            self.walk.members[g]
+                .iter()
+                .any(|m| !self.walk.read.contains(m))
+        };
+        let own = self.walk.group[&d];
+        let mut seen = vec![false; self.walk.members.len()];
+        seen[own] = true;
+        let mut call: Vec<(usize, usize)> = vec![(own, 0)];
+        while let Some(&(g, k)) = call.last() {
+            if let Some(&h) = self.walk.succ[g].get(k) {
+                call.last_mut().expect("a frame").1 += 1;
+                if !seen[h] && unread(h) {
+                    seen[h] = true;
+                    call.push((h, 0));
+                }
+                continue;
+            }
+            call.pop();
+            if g != own
+                && let Some(&m) = self.walk.members[g]
+                    .iter()
+                    .find(|m| !self.walk.read.contains(*m))
+            {
+                return Some(m);
+            }
+        }
+        let place = |m: u32| {
+            let at = &self.walk.items[&m].1;
+            (at.line, at.pos)
+        };
+        self.walk.members[own]
+            .iter()
+            .copied()
+            .find(|m| *m != d && !self.walk.read.contains(m) && place(*m) < place(d))
     }
 
     /// At the top of the body sweep's item loop: `true` when the cursor moved — over a body
     /// already read ahead, or to the first unread body the walk puts before this one.
     pub(super) fn walk_ahead(&mut self) -> bool {
         let final_walk = !self.first_pass && Self::walks_final_in_mention_order();
-        if !(self.sweeping_bodies() || final_walk) || self.walk.rank.is_empty() {
+        if !(self.sweeping_bodies() || final_walk) || self.walk.group.is_empty() {
             return false;
         }
         let at = *self.lexer.peek_pos();
         let Some(&d) = self.walk.at.get(&(self.data.source, at.line, at.pos)) else {
             return false;
         };
-        let (source, _, end) = self.walk.items[&d];
+        let (_, _, end) = self.walk.items[&d];
         if self.walk.read.contains(&d) {
             // What is found after it sorts after what its own read found, as in source order.
             self.walk_item_key(at);
@@ -390,17 +404,10 @@ impl Parser {
             return true;
         }
         if self.walk.back.is_none() {
-            // The first unread body before `d` in the walk order: of `d`'s own file, or of
-            // another file when `d` reaches it — a file that `use`s this one may be walked
-            // after it, while a body of it is what `d` calls (`@FR-F-Order`).
-            let reach = self.walk_reach(d);
-            let first = self.walk.order.iter().copied().find(|e| {
-                !self.walk.read.contains(e)
-                    && *e != d
-                    && (self.walk.items[e].0 == source || reach.contains(e))
-            });
-            if let Some(e) = first
-                && self.walk.rank[&e] < self.walk.rank[&d]
+            // The first unread body `d` needs, in this file or another — a file that `use`s
+            // this one may be walked after it, while a body of it is what `d` calls
+            // (`@FR-F-Order`).
+            if let Some(e) = self.walk_first(d)
                 && self.lexer.resume_at(self.walk.items[&e].1)
             {
                 if crate::env_once!(std::env::var_os("LOFT_TRACE_WALK").is_some()) {

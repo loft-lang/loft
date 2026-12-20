@@ -103,8 +103,8 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     e.mentions = [];
     e.walk_fns = [];
     e.walk_list = [];
-    e.walk_order = [];
-    e.walk_edges = [];
+    e.walk_members = [];
+    e.walk_succ = [];
     e.walk_read = [];
     e.walk_files = [];
     e.walk_seq = [];

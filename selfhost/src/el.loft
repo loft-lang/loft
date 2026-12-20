@@ -117,12 +117,10 @@ pub struct WalkFn {
   pub source: integer,
   pub item: integer,
   pub seq: integer,
-  pub rank: integer,
-  // where the item starts, which orders the functions of one group; its place among the walk's
-  // functions, which indexes `walk_edges`
+  pub group: integer,
+  // where the item starts, which orders a group's members and the groups one reaches
   pub line: integer,
-  pub col: integer,
-  pub node: integer
+  pub col: integer
 }
 
 // A `use` name the header sweep bound (`Walk::uses`): its own element type, so the walk's copy
@@ -644,17 +642,17 @@ pub struct El {
   pub mentions: vector<text>,
   // `Parser::walk` (@PLN251 O2, O3, `el_walk`): `LOFT_WALK_ORDER` takes the body sweep
   // (`lookahead`, `mention`) and the final walks (`mention`) in mention order; each function the
-  // header sweep declared, by definition and in the order it was declared; every file's functions
-  // in walk order (`Walk::order`) and the functions each one's mention set reaches
-  // (`Walk::edges`, by `WalkFn::node`); the bodies the body sweep has read; each file as the
+  // header sweep declared, by definition and in the order it was declared; each group's members
+  // and the groups it reaches (`Walk::members`, `Walk::succ`, by `WalkFn::group`); the bodies the
+  // body sweep has read; each file as the
   // header sweep read it; the header sweep's `use` names (`Walk::uses`) and the ones lent to a
   // body read ahead in another file (`Walk::lent`)
   pub walk_mention: boolean = false,
   pub walk_final: boolean = false,
   pub walk_fns: hash<WalkFn[def]>,
   pub walk_list: vector<integer>,
-  pub walk_order: vector<integer>,
-  pub walk_edges: vector<vector<integer>>,
+  pub walk_members: vector<vector<integer>>,
+  pub walk_succ: vector<vector<integer>>,
   pub walk_read: hash<WalkRead[def]>,
   pub walk_files: vector<WalkFile>,
   pub walk_uses: vector<WalkUse>,
@@ -902,8 +900,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     walk_final: (env_variable("LOFT_WALK_ORDER") ?? "") == "mention",
     walk_fns: [],
     walk_list: [],
-    walk_order: [],
-    walk_edges: [],
+    walk_members: [],
+    walk_succ: [],
     walk_read: [],
     walk_files: [],
     walk_uses: [],
