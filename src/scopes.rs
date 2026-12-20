@@ -755,13 +755,6 @@ struct Scopes<'s> {
     written_out: Vec<(usize, u16)>,
 }
 
-/// Scope / lifetime analysis pass over every function definition.
-///
-/// # Panics
-/// Under the `LASTUSE_RECLAIM` gate only (a Plan-57 testing build), panics if the
-/// reclaim pass left a store the model says is dead un-freed past a later
-/// allocation (the Phase-4 Goal-E watermark guard).  Never panics in normal builds.
-#[expect(clippy::too_many_lines, reason = "inherited")]
 /// `@FR-F-Order` — the order the scope pass walks the bodies in: callees first, so a caller's
 /// rewrites read what each callee answers once its own rewrites are done (its return's
 /// ownership, the facts a header carries), as a caller built apart reads a callee placed
@@ -801,6 +794,13 @@ fn scope_key(data: &Data, d: u32) -> String {
     )
 }
 
+/// Scope / lifetime analysis pass over every function definition.
+///
+/// # Panics
+/// Under the `LASTUSE_RECLAIM` gate only (a Plan-57 testing build), panics if the
+/// reclaim pass left a store the model says is dead un-freed past a later
+/// allocation (the Phase-4 Goal-E watermark guard).  Never panics in normal builds.
+#[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes");
     data.scoped = true;

@@ -1371,3 +1371,78 @@ fn a_cycle_of_calls_across_files_is_scoped_in_source_order() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-WalkPlain` (@PLN249 B10) — a callee placed from its header answers what it
+/// reorders, moves and grows through its parameters, and what it does with a function value
+/// handed to it, as its body did: a walk over a vector it moves keeps following the elements.
+/// `walker::run` walks `b.d.items`; `grow::add_one` removes the first element when handed
+/// index 1, and `grow::apply` calls the function it is handed, here one that does the same.
+/// By hand: 3 gives 30 + 3; at 4 the remove leaves `[4,5]` with the walk on 4, so 40 + 2;
+/// then 5 at index 1 again, which removes 4: 50 + 1 — 126, and `[5]` left.  `apply` adds 1
+/// to each answer: 129.  Built alone, `walker` had no effect for the callee it does not see,
+/// stepped by plain index past the shifted 5, and answered 75 (and 77).
+/// @falsified-at ce7ea7427c: `walker`'s unit differs from its cut, the first
+/// `int64_t v5__walk_5` (the walk's registration) missing.
+#[test]
+fn a_placed_callee_answers_what_it_moves_under_a_walk() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    for (case, grow, call, want) in [
+        (
+            "moves",
+            "pub fn add_one(b: Box, at: integer) -> integer {\n  if at == 1 {\n    \
+             b.d.items.remove(0);\n  }\n  len(b.d.items)\n}\n",
+            "grow::add_one(b, x#index)",
+            "126 [5]",
+        ),
+        (
+            "hands",
+            "pub fn apply(b: Box, at: integer, f: fn(Box, integer) -> integer) -> integer {\n  \
+             f(b, at) + 1\n}\n",
+            "grow::apply(b, x#index, drop_first)",
+            "129 [5]",
+        ),
+    ] {
+        let dir = scratch(&format!("walk_effects_{case}"));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        let walker = format!(
+            "use grow;\n\nfn drop_first(b: grow::Box, at: integer) -> integer {{\n  \
+             if at == 1 {{\n    b.d.items.remove(0);\n  }}\n  len(b.d.items)\n}}\n\n\
+             pub fn run(b: grow::Box) -> integer {{\n  total = 0;\n  \
+             for x in b.d.items {{\n    total += x * 10 + {call};\n  }}\n  total\n}}\n"
+        );
+        let files = [
+            (
+                "lib/grow.loft",
+                format!(
+                    "pub struct Defs {{ pub items: vector<integer> }}\n\
+                     pub struct Box {{ pub d: Defs }}\n\n{grow}"
+                ),
+            ),
+            ("lib/walker.loft", walker),
+            (
+                "whole.loft",
+                "use walker;\nuse grow;\n\nfn main() {\n  \
+                 b = grow::Box { d: grow::Defs { items: [3, 4, 5] } };\n  \
+                 println(\"{walker::run(b)} {b.d.items}\");\n}\n"
+                    .to_string(),
+            ),
+        ];
+        for (name, text) in files {
+            fa::write(dir.join(name), text).expect("write a source");
+        }
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .args(["--lib", "lib", "whole.loft"])
+            .output()
+            .expect("run loft");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), want, "{case}");
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "walker", &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "{case}: `walker`'s unit built alone differs from its cut, first at {first:?}"
+        );
+        let _ = fa::remove_dir_all(&dir);
+    }
+}

@@ -84,6 +84,9 @@ pub(crate) const FACT_VECTOR_WRITES: &str = "vector_writes";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
+/// What a function reorders, moves and grows through its parameters, for the walks of its
+/// callers (`parser::walk_position`, `@FR-R-WalkPlain`).
+pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 
 /// The hidden return buffer of `d` for which `answer` holds, as a list.
 fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> Option<String> {
@@ -266,6 +269,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_VECTOR_WRITES,
         compute: Compute::One(|cx, d| super::args::vector_writes_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_WALK_EFFECTS,
+        compute: Compute::One(|cx, d| cx.data.walk_effects.get(&d).cloned()),
     },
     Fact {
         name: FACT_RETURNS_NON_SENTINEL,

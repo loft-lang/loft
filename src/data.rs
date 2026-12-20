@@ -6510,6 +6510,10 @@ pub struct Data {
     /// functions, taken before the scope pass, and whether they were.
     pub parse_facts: HashMap<(u32, &'static str), String>,
     pub parse_facts_taken: bool,
+    /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
+    /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
+    /// taken by the walk pass when a header is written.
+    pub walk_effects: HashMap<u32, String>,
     /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
     /// with their variable tables: what a header carries for them.
     pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
@@ -7666,6 +7670,7 @@ impl Data {
             final_templates: HashSet::new(),
             parse_facts: HashMap::new(),
             parse_facts_taken: false,
+            walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
