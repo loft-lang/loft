@@ -7,7 +7,7 @@
 //! A walk of one body may read the declarations, its own body, and the facts of other bodies
 //! that are FINAL.  A body's facts are final once its walk in this pass has ended, or when its
 //! unit was read before this one (the standard library for a program, an earlier file of the
-//! standard library for a later one).  The parser asks through `Parser::row_of`; an analysis
+//! standard library for a later one, a file placed from the header its own build wrote).  The parser asks through `Parser::row_of`; an analysis
 //! that reads another body's `code`, `variables` or return calls [`Data::trace_row_read`], which
 //! under `LOFT_TRACE_ROWS=1` names each read of a body that is not final yet — the count R2
 //! drives to zero.
@@ -67,6 +67,9 @@ impl Data {
             // counts a body still ahead of this walk as one).
             || Data::is_bound_stub_name(self.def(d).name())
             || self.is_native_callee(d)
+            // A function placed from its header: its unit was read in the build that wrote
+            // the header, so every fact the header carries is that build's final one.
+            || self.bodied_elsewhere.contains(&d)
             || (walked && self.rows.walked.contains(&(first_pass, d)))
             || (!default && self.def(d).is_stdlib())
         {

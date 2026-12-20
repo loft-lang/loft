@@ -993,3 +993,54 @@ fn a_placed_file_that_loads_a_store_links_its_drain_and_sidecar() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order` (@PLN249's gate) — a function placed from its header is final for every walk:
+/// its unit was read in the build that wrote the header.  `w::author_spelling` answers
+/// `v::author_spelling`'s text, which the callee builds in buffers of its own; the parse
+/// promotes such a return to a caller buffer only where the callee's row is final.  In the
+/// whole program `v`'s walk has ended before `w`'s; built alone, `v` was placed, its row read
+/// as late, and `w`'s function lost its buffer: `w`'s unit differed from its cut.
+/// @falsified-at ee9805fff9: `w`'s unit differs by 39 lines, the first
+/// `loft_text n_author_spelling_md443e26f(loft_cx *cx, loft_str a1, loft_text *a2);`.
+#[test]
+fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_row");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/v.loft",
+            "pub fn author_spelling(name: text) -> text {\n  nm = without_binding_number(name);\n  \
+             if !nm.starts_with(\"_mv_\") {\n    return nm;\n  }\n  rest = nm[4..];\n  \
+             cut = rest.rfind(\"_\");\n  if cut == null { rest } else { rest[0..cut!] }\n}\n\n\
+             fn without_binding_number(name: text) -> text {\n  h = name.rfind(\"#\");\n  \
+             if h == null || h! == 0 || h! + 1 >= len(name) {\n    return name;\n  }\n  \
+             name[0..h!]\n}\n",
+        ),
+        (
+            "lib/w.loft",
+            "use v;\n\npub fn author_spelling(name: text) -> text {\n  v::author_spelling(name)\n}\n\n\
+             pub fn shown(name: text) -> text {\n  \"`{author_spelling(name)}`\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use w;\n\nfn main() {\n  println(\"{w::shown(\\\"_mv_abc_2#1\\\")} \
+             {w::shown(\\\"x#3\\\")} {w::author_spelling(\\\"plain\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "w", &[]);
+    assert!(
+        cut.contains("loft_text *v3____tret_1"),
+        "the whole build hands `w::author_spelling` its caller's buffer"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`w`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
