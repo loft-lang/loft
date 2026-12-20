@@ -1145,7 +1145,7 @@ fn record_unit_times(
         })
         .collect();
     for job in jobs {
-        if let (Some((ms, kib)), Some((_, row))) =
+        if let (Some((ms, kib, _)), Some((_, row))) =
             (job.cost, rows.iter_mut().find(|(f, _)| *f == job.file))
         {
             row.cc_ms = Some(ms);
@@ -1187,6 +1187,7 @@ fn split_build(
         .cloned()
         .collect();
     let cache = cache.filter(|dir| cache_dir_ready(dir));
+    crate::build_times::since_mark("program front end", "this process");
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)
         .filter(|u| !u.is_empty())
@@ -1252,7 +1253,14 @@ fn split_build(
             cost: None,
         });
     }
+    let begin = std::time::Instant::now();
     let failed = compile_units(cc, &mut jobs, units_jobs())?;
+    crate::build_times::compiles(
+        begin,
+        units_jobs(),
+        jobs.iter().map(|j| (j.file.as_str(), j.cost)),
+        objects.len() - jobs.len().min(objects.len()),
+    );
     record_unit_times(cache, sizes, &program, &jobs);
     if let Some(failed) = failed {
         remove_scratch(&scratch);
@@ -1282,7 +1290,9 @@ fn split_build(
     cmd.push_arg("-lm");
     cmd.push_args(loft::platform::c_system_link_libs());
     cmd.push_args(loft::platform::c_main_stack_args(false));
+    let begin = std::time::Instant::now();
     let out = run_cc(&mut cmd);
+    crate::build_times::link(begin, out.as_ref().ok());
     remove_scratch(&scratch);
     out
 }
@@ -1299,8 +1309,9 @@ struct SplitJob {
     o: std::path::PathBuf,
     flags: Vec<String>,
     cached: Option<std::path::PathBuf>,
-    /// What the compile cost: milliseconds, and the peak resident KiB the reap reported.
-    cost: Option<(u64, Option<u64>)>,
+    /// What the compile cost: milliseconds, and the peak resident KiB and processor
+    /// milliseconds the reap reported.
+    cost: Option<(u64, Option<u64>, Option<u64>)>,
 }
 
 /// Compile `jobs`, `width` at a time: a pool of workers each taking the next unit, the largest
@@ -1348,7 +1359,7 @@ fn compile_units(
     for (order, ms, r) in all {
         let r = r?;
         if let Some(job) = jobs.iter_mut().find(|j| j.order == order) {
-            job.cost = Some((ms, r.peak_kib));
+            job.cost = Some((ms, r.peak_kib, r.cpu_ms));
         }
         if failed.is_none() && !r.status.success() {
             failed = Some(r);

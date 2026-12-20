@@ -33,6 +33,7 @@ src/bin/loft-keygen.rs	host
 src/bin/loft-lsp.rs	host
 src/btree.rs	runtime
 src/build_phase.rs	host
+src/build_times.rs	host
 src/c/bodies.rs	not ported
 src/c/body/apart_value.rs	not ported
 src/c/component.rs	host

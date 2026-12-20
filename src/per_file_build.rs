@@ -174,6 +174,7 @@ pub(crate) fn prepare(
         for d in [&prepared.hdr, &prepared.units] {
             fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
         }
+        crate::build_times::reused_libraries(0, true);
         return Ok(prepared);
     }
     libs.retain(|l| fa::exists(&l.path));
@@ -188,6 +189,7 @@ pub(crate) fn prepare(
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let level_of = levels_of(&libs, &groups);
+    let mut rebuilt = 0;
     let levels = level_of.iter().copied().max().map_or(0, |m| m + 1);
     for level in 0..levels {
         let jobs: Vec<usize> = (0..groups.len())
@@ -216,6 +218,7 @@ pub(crate) fn prepare(
             }
         }
         prepared.front_ends += run_level(&prepared, abs_file, lib_flags, &groups, &libs, &jobs)?;
+        rebuilt += jobs.iter().map(|&g| groups[g].len()).sum::<usize>();
         // A header whose `@api` moved rebuilds the files that use it.
         for (&i, old) in &before {
             let label = libs[i].label.clone();
@@ -238,6 +241,7 @@ pub(crate) fn prepare(
             }
         }
     }
+    crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
 }
 
@@ -282,10 +286,11 @@ fn levels_of(libs: &[Lib], groups: &[Vec<usize>]) -> Vec<usize> {
     level_of
 }
 
-/// Build the groups `jobs` of one level, `LOFT_C_UNITS_JOBS` processes at a time; how many ran.
+/// Build the groups `jobs` of one level, `LOFT_C_UNITS_JOBS` processes at a time: a pool of
+/// workers each taking the next group, so a slow file holds back no other; how many ran.
 ///
 /// # Errors
-/// The first group that does not compile: its process's diagnostics.
+/// The first group in `jobs` order that does not compile: its process's diagnostics.
 fn run_level(
     prepared: &Prepared,
     abs_file: &str,
@@ -295,27 +300,37 @@ fn run_level(
     jobs: &[usize],
 ) -> Result<usize, String> {
     let width = crate::c_driver::units_jobs().max(1);
-    for batch in jobs.chunks(width) {
-        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
-            let handles: Vec<_> = batch
-                .iter()
-                .map(|&g| {
+    let begin = std::time::Instant::now();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: std::sync::Mutex<Vec<(usize, Result<crate::build_times::Proc, String>)>> =
+        std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
+    std::thread::scope(|s| {
+        for _ in 0..width.min(jobs.len()) {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&g) = jobs.get(k) else { break };
                     let members: Vec<&Lib> = groups[g].iter().map(|&i| &libs[i]).collect();
-                    s.spawn(move || run_job(prepared, abs_file, lib_flags, g, &members))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| Err("a build thread panicked".into()))
-                })
-                .collect()
-        });
-        for r in results {
-            r?;
+                    let r = run_job(prepared, abs_file, lib_flags, g, &members);
+                    if let Ok(mut all) = results.lock() {
+                        all.push((k, r));
+                    }
+                }
+            });
         }
+    });
+    let mut all = results
+        .into_inner()
+        .map_err(|_| "a build thread panicked".to_string())?;
+    if all.len() != jobs.len() {
+        return Err("a build thread panicked".into());
     }
+    all.sort_by_key(|(k, _)| *k);
+    let mut procs = Vec::with_capacity(all.len());
+    for (_, r) in all {
+        procs.push(r?);
+    }
+    crate::build_times::phase("library front ends", width, begin, procs, 0, "");
     Ok(jobs.len())
 }
 
@@ -420,7 +435,7 @@ fn run_job(
     lib_flags: &[String],
     job: usize,
     members: &[&Lib],
-) -> Result<(), String> {
+) -> Result<crate::build_times::Proc, String> {
     let work = prepared.state.join("jobs").join(job.to_string());
     let _ = fa::remove_dir_all(&work);
     let new_hdr = work.join("hdr");
@@ -502,7 +517,16 @@ fn run_job(
     }
     crate::unit_times::record(&prepared.hdr, &rows);
     let _ = fa::remove_dir_all(&work);
-    Ok(())
+    let names: Vec<&str> = members
+        .iter()
+        .map(|m| m.path.rsplit(['/', '\\']).next().unwrap_or(&m.path))
+        .collect();
+    Ok(crate::build_times::Proc {
+        what: names.join("+"),
+        wall_ms: ms,
+        cpu_ms: ran.cpu_ms,
+        peak_kib: ran.peak_kib,
+    })
 }
 
 fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {

@@ -40,6 +40,7 @@ use loft::logger;
 use loft::manifest;
 mod android;
 mod app_files;
+mod build_times;
 mod c_driver;
 mod esp_app;
 mod esp_width64;
@@ -9791,6 +9792,9 @@ fn main() {
     // @PLN249 B10d — a native program built file by file: the library files that moved are
     // built first, each in a process of its own, then this process parses the program's file
     // with every library placed from its header and links the units (`per_file_build`).
+    if native_mode {
+        build_times::start();
+    }
     let per_file = (loft::per_file::asked()
         && native_mode
         && !ship_build

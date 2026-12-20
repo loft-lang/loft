@@ -41,6 +41,15 @@ unit, whatever the switch says.
   program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
   the object cache; a unit served from the cache keeps its last row.
   `scripts/unit_times.py <dir> --by cc_kib` lists the costliest files (`src/unit_times.rs`).
+- **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
+  line per phase: the library front ends, the program's front end, the C compiles and the
+  link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
+  sum of their wall times (its ratio to the phase's is what running them side by side gained),
+  their processor time, the largest peak resident size and the slowest process, and what was
+  reused (objects from the cache, headers of files that did not change).  A last line gives
+  the whole build's wall time and the loft process's own processor time and peak.  On a first
+  per-file build the library line says none ran: one front end reads every file.  Compare
+  widths with `LOFT_C_UNITS_JOBS` (`src/build_times.rs`).
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),
@@ -58,7 +67,8 @@ file uses).  A build then runs:
    header whose `@api` stamp changed, is built in a process of its own: a root that only uses
    it, every other library placed from its header.  It writes the file's header and its unit.
    Files that use each other are one job; jobs whose files use nothing still to be built run
-   side by side, `LOFT_C_UNITS_JOBS` at a time.  Each front end's time and peak memory go to
+   side by side, `LOFT_C_UNITS_JOBS` at a time, each worker taking the next job as it ends its
+   last, so a slow file holds back no other.  Each front end's time and peak memory go to
    the file's row of `times.tsv`.
 2. **The program's own file**, parsed in the program's process with every library placed.  Its
    front end runs in every build: its build writes the link unit, which defines what the other
