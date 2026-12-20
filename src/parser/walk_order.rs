@@ -39,6 +39,8 @@ pub(crate) struct Walk {
     members: Vec<Vec<u32>>,
     /// The groups each group reaches, by where their first member starts.
     succ: Vec<Vec<usize>>,
+    /// Where each function starts: its file's canonical path, line and column.
+    start: HashMap<u32, (String, u32, u32)>,
     /// The bodies this sweep has read.
     read: HashSet<u32>,
     /// Where the sweep goes back to after a body it read ahead, whether the `pub` of the
@@ -302,12 +304,16 @@ impl Parser {
             })
             .collect();
         let comp = groups(&edges);
-        // Where an item starts, by its file's path rather than its source number, which
-        // follows the order the program reached the files.
-        let start = |d: u32| {
-            let at = &self.walk.items[&d].1;
-            (at.file.to_string(), at.line, at.pos)
-        };
+        // Where each item starts: its file by the path the file system knows it by — not its
+        // source number, which follows the order the program reached the files, nor the path a
+        // `use` spelled, relative in one build and absolute in another — then line and column.
+        let mut starts: HashMap<u32, (String, u32, u32)> = HashMap::new();
+        for d in &nodes {
+            let at = &self.walk.items[d].1;
+            let file = crate::file_access::plain_canonical_str(at.file.as_str());
+            starts.insert(*d, (file, at.line, at.pos));
+        }
+        let start = |d: u32| starts[&d].clone();
         let mut index: HashMap<usize, usize> = HashMap::new();
         let mut members: Vec<Vec<u32>> = Vec::new();
         for (i, d) in nodes.iter().enumerate() {
@@ -337,6 +343,7 @@ impl Parser {
         }
         self.walk.members = members;
         self.walk.succ = succ;
+        self.walk.start = starts;
     }
 
     /// The first unread body to read before body `d`: depth first over the groups `d`'s group
@@ -373,14 +380,11 @@ impl Parser {
         }
         // By file, then line and column, as the members are kept: a group can span files that use
         // each other, and a line of one file says nothing of where a line of another stands.
-        let start = |m: u32| {
-            let at = &self.walk.items[&m].1;
-            (at.file.to_string(), at.line, at.pos)
-        };
+        let start = &self.walk.start;
         self.walk.members[own]
             .iter()
             .copied()
-            .find(|m| *m != d && !self.walk.read.contains(m) && start(*m) < start(d))
+            .find(|m| *m != d && !self.walk.read.contains(m) && start[m] < start[&d])
     }
 
     /// At the top of the body sweep's item loop: `true` when the cursor moved — over a body
