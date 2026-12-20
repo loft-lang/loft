@@ -464,14 +464,18 @@ impl Parser {
                     }
                 }
                 self.data.source = e_source;
-                // A file's first definition starts after the `pub` its `use` region took:
-                // `resume_at` is at the start of its line, before that `pub`.
+                // A file's first definition starts after the `pub` its `use` region took, and
+                // the record says it was taken: `resume_at` may stand before that `pub` (the
+                // start of its line, stepped over here) or at the item, past it.  Read as a
+                // `pub` item either way, the definitions its body makes — a lambda — are
+                // published alike however the walk reached it (`@FR-F-Surface`, @PLN249's gate).
                 if self
                     .walk
                     .pub_taken
                     .contains(&(e_source, e_at.line, e_at.pos))
                 {
-                    self.pub_taken = self.lexer.has_token("pub");
+                    let _ = self.lexer.has_token("pub");
+                    self.pub_taken = true;
                 }
                 return true;
             }

@@ -861,3 +861,56 @@ fn a_default_takes_the_parameters_it_names_however_the_cycle_is_entered() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN251 (`@FR-F-Surface`) — a `pub` function read ahead by the walk is read as `pub`, so the
+/// definitions its body makes are published alike however the walk reached it.  `order` is
+/// `b`'s first definition: `b`'s `use` region took its `pub`, and a walk resuming at it went past
+/// the keyword, so its lambda was private when the program reached `b` through `c` and public in
+/// the cycle built alone — and the C writer gave the lambda's frame another storage class.
+#[test]
+fn a_pub_function_read_ahead_publishes_what_its_body_makes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("pub_read_ahead");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use c;\npub fn first(v: vector<integer>) -> integer { c::top(v) + 1 }\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn order(v: vector<integer>) -> integer {\n  rest: vector<Placed> = [];\n  \
+             for x in v { rest += [Placed { key: \"{x:04}\", def: x }]; }\n  \
+             rest.sort_by(fn(k: Placed) -> text { k.key });\n  rest[0]!.def\n}\n\n\
+             struct Placed {\n  key: text,\n  def: integer\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use b;\npub fn top(v: vector<integer>) -> integer { b::order(v) * 10 }\n",
+        ),
+        (
+            "whole.loft",
+            "use c;\nuse a;\nfn main() { println(\"{a::first([30, 4, 12])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib",
+        &[("a", "a"), ("b", "b"), ("c", "c")],
+        "b",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("lambda_order"), "the whole build has `b`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`b`'s unit built with the cycle differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
