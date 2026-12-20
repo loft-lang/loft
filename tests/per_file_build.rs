@@ -1248,3 +1248,55 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-NonSentinelParam` (@PLN249) — a parameter is proven non-null on entry only where every
+/// call is visible, so a `pub` function outside the standard library takes no such fact: a file
+/// that uses it may be built apart from it.  `bi` hands `rr::hazards` a nullable value, `rr`'s
+/// own loop a range index.  The whole build saw `bi`'s call, proved nothing for the parameter
+/// and gave the loop's call the `__nn` twin; built alone, `rr` saw only its own call, proved
+/// the parameter for every call, and wrote no twin.  Answers by hand: `mine(10)` sums `i / 3`
+/// over `0..10`, 12; `by` sums `5 % 7`, the default 100 for null, and `20 % 7`, 111.
+/// @falsified-at f85328dbb6: `rr`'s unit differs from its cut by 26 lines, the first the
+/// prototype of `n_hazards_…__nn1`.
+#[test]
+fn a_pub_function_takes_no_parameter_fact_from_its_callers() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("pub_param_fact");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/rr.loft",
+            "pub fn hazards(d: integer, keep: boolean) -> integer {\n  \
+             if keep { d % 7 } else { d / 3 }\n}\n\n\
+             pub fn mine(n: integer) -> integer {\n  t = 0;\n  \
+             for i in 0..n { t += hazards(i, false); }\n  t\n}\n",
+        ),
+        (
+            "lib/bi.loft",
+            "use rr;\n\npub fn by(v: vector<integer?>) -> integer {\n  t = 0;\n  \
+             for x in v { t += rr::hazards(x, true) ?? 100; }\n  t\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use bi;\nuse rr;\n\nfn main() {\n  \
+             println(\"{rr::mine(10)} {bi::by([5, null, 20])}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = std::process::Command::new(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "12 111");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "rr", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`rr`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

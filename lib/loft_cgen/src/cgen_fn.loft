@@ -994,6 +994,10 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
   if (env_variable("LOFT_NO_NN_TWINS") ?? "0") != "0" {
     return 0;
   }
+  // A generator is written as its plain body alone: its frame has no twin to seed.
+  if cgen_types::base(x.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator {
+    return 0;
+  }
   cand = opt_non_sentinel::candidate_params(x.b, d);
   if len(cand) == 0 {
     return 0;
