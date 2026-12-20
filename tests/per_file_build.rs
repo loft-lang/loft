@@ -602,3 +602,53 @@ fn a_file_that_uses_this_one_does_not_order_its_bodies() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order` (@PLN249's gate) — a unit writes its functions by where each stands in its
+/// file, not by their number: a lambda is numbered when its body is read, and a body read ahead
+/// from a file walked earlier (`x` and `y` use each other) changes that order between the whole
+/// program and `x` built alone.  Under the mention walk (`LOFT_WALK_ORDER=mention`) until it is
+/// the default.
+#[test]
+fn a_unit_writes_its_functions_in_source_order() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("made_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "use y;\nfn each(v: vector<integer>, f: fn(integer)) {\n  for e in v { f(e); }\n}\n\
+             pub fn sum(v: vector<integer>) -> integer {\n  hit = [0];\n  \
+             each(v, fn(e: integer) { hit[0] += e; });\n  hit[0]!\n}\n\
+             fn product(v: vector<integer>) -> integer {\n  hit = [1];\n  \
+             each(v, fn(e: integer) { hit[0] *= e; });\n  hit[0]!\n}\n\
+             pub fn after(v: vector<integer>) -> integer { product(v) + y::one() }\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn top() -> integer { x::after([2, 3]) }\n\
+             pub fn one() -> integer { 1 }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{y::top()} {x::sum([4, 5])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "x",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("lambda_sum"), "the whole build has `x`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

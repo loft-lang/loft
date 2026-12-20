@@ -2678,8 +2678,24 @@ fn emit_unit_with(
                 && native_c(runtime_name(data, d)).is_none()
         })
         .collect();
-    // The roots first, so a refusal names the function asked for before one it reaches.
-    fns.sort_unstable_by_key(|d| (!roots.contains(d), *d));
+    // The roots first, so a refusal names the function asked for before one it reaches; then
+    // by where each stands in its file.  A definition made while a body is read (a lambda, an
+    // instance) is numbered in the order the bodies were read, which a read ahead from another
+    // file changes: by its place in the source, a file's functions are in the same order in
+    // every build the file is in (@PLN249's gate).  The name, then the number, part the
+    // definitions made at one place.
+    fns.sort_by_cached_key(|d| {
+        let def = data.def(*d);
+        let at = def.position();
+        (
+            !roots.contains(d),
+            at.file.to_string(),
+            at.line,
+            at.pos,
+            def.name().to_string(),
+            *d,
+        )
+    });
     trace_reach(data, roots, &all, &fns);
     let browser = shape.browser;
     let mut cx = Cx::new(data, stores, browser);

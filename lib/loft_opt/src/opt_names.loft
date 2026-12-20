@@ -516,6 +516,12 @@ pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector
       out += [r#index];
     }
   }
+  // The rest by where each stands in its file (`emit_unit_with`'s sort): a definition made while
+  // a body is read is numbered in the order the bodies were read, which a read ahead from
+  // another file changes; by its place in the source, a file's functions are in the same order
+  // in every build the file is in (@PLN249's gate).  The name, then the number, part the
+  // definitions made at one place.
+  rest: vector<Placed> = [];
   for r in reach {
     d = b.data.definitions[r#index]!;
     if !r || roots.contains(r#index) || d.def_type != FUNCTION || d.name.starts_with("Op") {
@@ -524,9 +530,26 @@ pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector
     if is_stdlib(d) && cgen_natives::native_c(d.name) != null {
       continue;
     }
-    out += [r#index];
+    p = d.position;
+    // A tab sorts before every byte a path or a name holds, so a file or a name that is the
+    // start of another comes first, as Rust's string order puts it.
+    rest += [Placed {
+      key: "{p.file}\t{p.line:010}\t{p.pos:010}\t{d.name}\t{r#index:010}",
+      def: r#index
+    }];
+  }
+  rest.sort_by(fn(k: Placed) -> text { k.key });
+  for f in rest {
+    out += [f.def];
   }
   out
+}
+
+// A function a unit writes and where it stands: its file, line and column, then its name, then its
+// number (`written_functions_of`).
+struct Placed {
+  key: text,
+  def: integer
 }
 
 // The trace line of the functions a unit writes for `root` (`LOFT_TRACE_REACH`'s second line).
