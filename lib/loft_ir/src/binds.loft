@@ -882,8 +882,9 @@ fn is_promoted_return_buffer(b: ir::Bundle, d: integer, f: ir::Function, v: inte
   own::var_label(f, v) != "__retbuf" && names_hidden_attr(def(b, d), nm)
 }
 
-// src/state/codegen.rs:7444 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
-// only the function's hidden return buffer (loft#2021).
+// src/bind_lowering.rs:640 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
+// no store of this frame: a hidden return buffer, or a parameter an arm borrows from, which the
+// caller's bind copies (loft#2021, `@FR-F-Ret`).
 fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
   if !own::var_label(f, v).starts_with("__ret_") {
     return false;
@@ -898,7 +899,7 @@ fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v:
       return false;
     }
     n = own::var_name(f, x);
-    if own::var_label(f, x) != "__retbuf" && !names_hidden_attr(dd, n) {
+    if own::var_label(f, x) != "__retbuf" && !own::is_argument(f, x) && !names_hidden_attr(dd, n) {
       return false;
     }
   }

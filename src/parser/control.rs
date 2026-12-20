@@ -11357,6 +11357,35 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret` — a returned call copied into the return buffer `w` builds its answer in a
+    /// buffer of this frame's own, never in `w`.  `return pass(f(x))` in an arm hands `pass` the
+    /// function's buffer; the copy below then reads the answer into the store it is already in,
+    /// and the local the answer is bound to frees it — the store being handed up, which the
+    /// caller frees again.  A callee that may answer its argument instead makes the copy needed
+    /// on that path, so the call gets a fresh buffer and the copy stays.
+    fn hand_call_a_frame_buffer(&mut self, orig: &mut Value, w: u16) {
+        let Value::Call(f, args) = orig.unspan_mut() else {
+            return;
+        };
+        if (*f as usize) >= self.data.definitions.len() {
+            return;
+        }
+        let Some(i) = self.data.def(*f).hidden_return_buffer_attr() else {
+            return;
+        };
+        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if *b == w) {
+            return;
+        }
+        let buf_tp = match &self.data.def(*f).attributes()[i].typedef {
+            Type::Reference(c, _) => Type::Reference(*c, Deps::none()),
+            Type::Enum(c, true, _) => Type::Enum(*c, true, Deps::none()),
+            _ => return,
+        };
+        let vr = self.vars.work_refs(&buf_tp, &mut self.lexer);
+        self.vars.mark_caller_hidden_buf(vr);
+        args[i] = Value::Var(vr);
+    }
+
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
     fn copy_source_may_be_buffer(&self, orig: &Value, w: u16) -> Option<u16> {
         match orig.unspan() {
@@ -11478,6 +11507,7 @@ impl Parser {
         let kt = self.data.def(td).known_type();
         let copy_d = self.data.def_nr("OpCopyRecord");
         let mut orig = std::mem::replace(tail, Value::Null);
+        self.hand_call_a_frame_buffer(&mut orig, w);
         // A source that may be nothing but cannot be RE-READ, because a user call is in it
         // (loft#2006), is read once into a local first, and the copy tests that local.
         let bind = self.bind_return_source(td, &mut orig);

@@ -815,8 +815,8 @@ impl Scopes<'_> {
             // caller read a released store (poison: `null`; the C runtime reused it first).
             // Freed only when it is not the store returned.
             if matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
-                let free_nr = data.def_nr("OpFreeRef");
                 let free_distinct = data.def_nr("OpFreeRefIfDistinct");
+                let free_nr = data.def_nr("OpFreeRef");
                 for op in &mut ls {
                     if let Value::Call(d, args) = op
                         && *d == free_nr
@@ -1801,13 +1801,17 @@ impl Scopes<'_> {
     /// `r = if …` already takes), so each arm's bind IS the call bind that copies a borrowed
     /// result — `@FR-O-Complete`: the fact per binding and per path.  A branch no arm of which
     /// borrows keeps the whole-value bind it had.
-    fn bind_return_temp(
+    /// `tmp = <branch>` written out per arm when an arm hands up a borrow of a store this
+    /// frame frees at exit (loft#2021, `@FR-F-Ret`); `None` for any other value, which binds
+    /// whole.  Every return temp a value branch is bound to asks this — the tail's and the
+    /// block tail's hoist (`insert_free`) alike.
+    pub(super) fn sink_borrowing_branch(
         &self,
         tmp: u16,
         expr: &Value,
         function: &Function,
         data: &Data,
-    ) -> Vec<Value> {
+    ) -> Option<Vec<Value>> {
         if Self::is_value_branch(expr)
             && branch_arm_borrows_a_frame_local(expr, self.d_nr, function, data)
             && let Some(sunk) = sink_return_branch(tmp, expr, data)
@@ -1816,7 +1820,20 @@ impl Scopes<'_> {
             // the interpreter's reassignment path is where a call result that may be a
             // caller's store is copied (`state/codegen.rs`, `owned_ref`), and the second arm
             // in program order is a reassignment whatever the first did.
-            return vec![v_set(tmp, Value::Null), sunk];
+            return Some(vec![v_set(tmp, Value::Null), sunk]);
+        }
+        None
+    }
+
+    fn bind_return_temp(
+        &self,
+        tmp: u16,
+        expr: &Value,
+        function: &Function,
+        data: &Data,
+    ) -> Vec<Value> {
+        if let Some(sunk) = self.sink_borrowing_branch(tmp, expr, function, data) {
+            return sunk;
         }
         let mut e = expr;
         while let Value::Span(b) = e {

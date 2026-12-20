@@ -407,7 +407,15 @@ impl Scopes<'_> {
                             }
                             self.var_scope.insert(tmp, self.scope);
                             self.var_order.push(tmp);
-                            ls.push(v_set(tmp, o.clone()));
+                            // A record branch an arm of which hands up a borrow of a local
+                            // freed below is written out per arm, as the tail's is.
+                            match is_heap_ref_result
+                                .then(|| self.sink_borrowing_branch(tmp, o, function, data))
+                                .flatten()
+                            {
+                                Some(sunk) => ls.extend(sunk),
+                                None => ls.push(v_set(tmp, o.clone())),
+                            }
                             if is_text_result {
                                 // The copy drained the `??` temp inside the tail; free it
                                 // even where the temp itself is the residual orphan.
