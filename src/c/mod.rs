@@ -1865,10 +1865,20 @@ impl<'a> Cx<'a> {
     }
 
     /// Each constant's store, as words, and `loft_init`, which loads them before `main` runs.
+    /// Beside the constants this program's code reads, every built constant of a file placed
+    /// from its header (@PLN249): that file's unit, compiled apart, reads it by name and
+    /// defines neither its store nor its load.
     fn const_code(&self) -> String {
         let mut out = String::new();
         let mut init = String::from("static void loft_init(loft_cx *cx) {\n");
-        for &d in self.consts.borrow().iter() {
+        let mut consts = self.consts.borrow().clone();
+        if !self.data.placed_sources.is_empty() {
+            consts.extend((0..self.data.definitions()).filter(|&d| {
+                let def = self.data.def(d);
+                def.const_ref.is_some() && self.data.placed_sources.contains(&def.source)
+            }));
+        }
+        for &d in &consts {
             let Some(r) = self.data.def(d).const_ref else {
                 continue;
             };

@@ -1493,3 +1493,54 @@ fn a_placed_callee_answers_whether_it_fills_its_buffer() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `(R-Place)` (@PLN249) — a file placed from its header brings its package along as a
+/// parsed file does: the package's `[c]` shim is linked into the program and its built
+/// constants are loaded, though no `use` in a parsed file resolved the package.  `twice` is
+/// reached only through `mid`; the second build places both.
+/// Answers by hand: 2 * 20 + 1 is 41 from the shim, and the constant reads `[7,11,13]`.
+/// @falsified-at 8b65def8a4: the second build fails to link, `twice_c` undefined.
+#[test]
+fn a_placed_package_links_its_shim_and_loads_its_constants() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_shim");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/twice/src")).expect("src dir");
+    fa::create_dir_all(dir.join("lib/twice/shim")).expect("shim dir");
+    let files = [
+        (
+            "lib/twice/loft.toml",
+            "[package]\nname    = \"twice\"\nversion = \"0.1.0\"\nloft    = \">=0.8\"\n\n\
+             [library]\nentry = \"src/twice.loft\"\n\n[c]\nshim = \"shim/twice.c\"\n",
+        ),
+        (
+            "lib/twice/shim/twice.c",
+            "#include <stdint.h>\nint64_t twice_c(int64_t x) { return 2 * x + 1; }\n",
+        ),
+        (
+            "lib/twice/src/twice.loft",
+            "fn c_twice(x: integer) -> integer;\n#c \"twice_c\" \"int64_t(int64_t)\"\n\n\
+             pub fn twice(x: integer) -> integer {\n  c_twice(x)\n}\n\n\
+             pub fn marks() -> vector<integer> {\n  [7, 11, 13]\n}\n",
+        ),
+        (
+            "lib/mid.loft",
+            "use twice;\n\npub fn both(x: integer) -> text {\n  \
+             \"{twice::twice(x)} {twice::marks()}\"\n}\n",
+        ),
+        (
+            "main.loft",
+            "use mid;\n\nfn main() {\n  println(mid::both(20));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "41 [7,11,13]", "the first build");
+    assert_eq!(
+        build(loft, &dir).answer,
+        "41 [7,11,13]",
+        "the build that places"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

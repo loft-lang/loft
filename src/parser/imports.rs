@@ -1022,6 +1022,11 @@ impl Parser {
             self.placed_files
                 .insert(crate::file_access::plain_canonical_str(&n.file));
             self.record_use_path(&n.id, &n.file);
+            // The package a placed file belongs to is registered as a parsed file's is
+            // (`probe_cmdline_lib_dirs`): its `[c]` shim is linked into the program, and a
+            // file placed only because a placed file uses it is resolved by no `use` here.
+            let file = n.file.clone();
+            self.register_manifest_in_ancestors(&file);
             if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
                 eprintln!(
                     "[headers] {} placed from {}{}",
