@@ -8,9 +8,11 @@
 // it reaches, the groups of bodies that reach each other walked as one.  Before body `d`: the
 // groups `d`'s group reaches, each after the groups it reaches (depth first, by where their first
 // member starts), each group's members in source order; then the members of `d`'s own group
-// above `d` (`Parser::walk_first`).  `LOFT_TRACE_WALK` prints each body read ahead: `walk <f>
-// before <g>` on the body sweep, `final <f> before <g>` on a final walk, each name followed by its
-// file when the body read ahead is in another file.
+// above `d` (`Parser::walk_first`).  What a body reads first follows from its own file and the
+// files it reaches alone, so a file's walk is the same in every build it is in (@PLN249's gate).
+// `LOFT_TRACE_WALK` prints each body read ahead: `walk <f> before <g>` on the body sweep, `final
+// <f> before <g>` on a final walk, each name followed by its file when the body read ahead is in
+// another file.
 
 use el;
 use el_diag;
