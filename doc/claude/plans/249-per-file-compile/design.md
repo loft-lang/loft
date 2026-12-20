@@ -509,7 +509,12 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   files that instantiate one generic link to one copy; a copy made to differ is refused by
   name.
 - **What lil showed** (`probes/unit_alone.py` on `selfhost/bench/lil_elab.loft`, eight of its
-  files built alone against the whole build's cut).  Each class, and where it is cured:
+  files built alone against the whole build's cut).  The probe builds what the driver builds:
+  a file alone, and files that use each other together, as one job (`run_job`; B7), each
+  member's unit held against its cut.  A member of a cycle built apart from the others is no
+  build the driver makes: a body that reaches a function of another member reads it placed
+  and final there, while in the whole build the two are one group of bodies, read in one
+  order.  Each class, and where it is cured:
   - a function's name, a type's name and their labels: by key (B10b, `headers::type_names`
     labels a file as its header does);
   - the per-type helpers and tables (`loft_show`, `loft_eq`, `loft_ser`/`loft_de`,
