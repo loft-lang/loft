@@ -347,12 +347,19 @@ bodies are 95 % of a used file — so the plan does not count on it.
     (`State::fn_call_ref`).  A file built apart sees only the functions of the files it uses,
     so it can push fewer: lil's `opt_names` builds `sort_by<Placed, text>` with three buffers
     where the whole program has four, and every later variable of the instance is renumbered.
+    Two library files show it (`probes/q14/run.sh`): `apply`'s unit differs from its cut by
+    14 lines, its call through a function value given one buffer alone and three whole.
     The C backend never passes these buffers (`c::body::call_ref` hands the visible
     arguments), yet it writes each one as a work buffer: declared, cleared, parked between
     calls (`loft_wpark_take`/`_put`) and held (`LOFT_HOLD`) — opt_names' 33 lines are the
     fourth buffer's eight and the renumbering of the four variables after it.  The same IR
     feeds the bytecode compile before the C writer, and a program may run partly
-    interpreted, so a C-only zero count is not safe.  Open, the owner's call:
+    interpreted, so a C-only zero count is not safe.  No formal rule states these buffers.
+    `(R-WorkBuffer)`'s function-value clause states the store-backed ones: the CALL supplies
+    each work buffer of the function it reaches (the interpreter mints one per hidden
+    parameter and releases it after; `--native`'s frame lends one).  Extended to text, that
+    is the second candidate below with no buffer in the IR — a new clause, and a mint per call
+    on the interpreter that the clause's history priced.  Open, the owner's call:
     - a count that depends on the signature alone, a function value of a wider function made
       through a thunk that takes the fixed count.  No one site makes a function value (a
       `Value::Int` typed `Function`, minted at many parser sites, and the lambdas), so the

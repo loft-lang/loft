@@ -1,0 +1,8 @@
+// @FR-R-WorkBuffer probe (@PLN249 Q14): a call through a function value in one file, a wider text function in another.
+// Run: probes/q14/run.sh — prints `[4p] [7big] [2mid]` on both builds; `apply`'s unit built alone differs from its cut.
+use apply;
+use wide;
+
+fn main() {
+  println("{apply::apply(apply::plain, 4)} {apply::apply(wide::three, 7)} {apply::apply(wide::three, 2)}");
+}

@@ -1,0 +1,7 @@
+pub fn apply(f: fn(integer) -> text, x: integer) -> text {
+  "[{f(x)}]"
+}
+
+pub fn plain(x: integer) -> text {
+  "{x}p"
+}
