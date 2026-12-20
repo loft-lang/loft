@@ -348,13 +348,21 @@ bodies are 95 % of a used file — so the plan does not count on it.
     so it can push fewer: lil's `opt_names` builds `sort_by<Placed, text>` with three buffers
     where the whole program has four, and every later variable of the instance is renumbered.
     The C backend never passes these buffers (`c::body::call_ref` hands the visible
-    arguments), so the difference is dead variables in a C unit; but the same IR feeds the
-    bytecode compile before the C writer, and a program may run partly interpreted, so a
-    C-only zero count is not safe.  Open: a count that depends on the signature alone — the
-    interpreter supplying what a wider target takes beyond it at the call, or a function
-    value of a wider function made through a thunk that takes the fixed count — or the
-    buffers left out of the IR and reserved by the bytecode compile, which sees the whole
-    program.
+    arguments), yet it writes each one as a work buffer: declared, cleared, parked between
+    calls (`loft_wpark_take`/`_put`) and held (`LOFT_HOLD`) — opt_names' 33 lines are the
+    fourth buffer's eight and the renumbering of the four variables after it.  The same IR
+    feeds the bytecode compile before the C writer, and a program may run partly
+    interpreted, so a C-only zero count is not safe.  Open, the owner's call:
+    - a count that depends on the signature alone, a function value of a wider function made
+      through a thunk that takes the fixed count (recommended: decided by the compiler);
+    - the same count, the interpreter supplying what a wider target takes beyond it at the
+      call;
+    - the buffers left out of the IR and reserved by the bytecode compile, which sees the
+      whole program;
+    - the IR kept, and the C writer writing no buffer it never passes and numbering its
+      locals without them: no call changes, but a C local `v<n>_…` then no longer names IR
+      variable `n`, which the native debugging and the variable-table tools read, and the
+      buffers want a mark of their own in the variable table (parser and loft-in-loft).
 
 ## Cross-arc dependencies
 
