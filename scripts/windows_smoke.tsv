@@ -98,6 +98,7 @@ doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/loop_mark_sw
 doc/claude/plans/246-port-rule-citations/probes/port_cites.py	--help
 doc/claude/plans/249-per-file-compile/probes/gen_program.py	--help
 doc/claude/plans/249-per-file-compile/probes/placed_refusals.py	--help
+doc/claude/plans/249-per-file-compile/probes/q14/run.sh	--help
 doc/claude/plans/249-per-file-compile/probes/splitdiff.py	--help
 doc/claude/plans/249-per-file-compile/probes/table_once.py	--help
 doc/claude/plans/249-per-file-compile/probes/unit_alone.py	--help
