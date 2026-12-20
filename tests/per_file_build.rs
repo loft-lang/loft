@@ -361,3 +361,82 @@ fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order`, `@FR-F-Reach` — the walk reads `mk` in `a` before `wrap` in `b`, its caller,
+/// while `a` is stopped at its `use b`: above its `use c`.  The body is read with `a`'s own
+/// qualifiers, which this pass has not bound yet (`c::`), and `b`'s unit is the one the program
+/// without the cycle gives (`a` does not `use b` there), from either entry.  Under the mention
+/// walk (`LOFT_WALK_ORDER=mention`) until it is the default.
+#[test]
+fn a_body_read_ahead_in_another_file_reads_with_that_files_uses() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let main = "fn main() { println(\"{b::wrap(3).v}\"); }\n";
+    let mk = "pub struct P { pub v: integer }\n\
+              pub fn mk(v: integer) -> P { P { v: v * c::SCALE } }\n";
+    let mut b_units = Vec::new();
+    for (variant, a) in [
+        (
+            "cycle",
+            format!("use b;\nuse c;\n{mk}pub fn back() -> integer {{ b::wrap(1).v }}\n"),
+        ),
+        ("flat", format!("use c;\n{mk}")),
+    ] {
+        let dir = scratch(&format!("ahead_uses_{variant}"));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        let files = [
+            ("lib/a.loft", a.clone()),
+            (
+                "lib/b.loft",
+                "use a::*;\npub fn wrap(v: integer) -> P { mk(v + 1) }\n".to_string(),
+            ),
+            ("lib/c.loft", "pub const SCALE = 10;\n".to_string()),
+            ("via_a.loft", format!("use a;\nuse b;\n{main}")),
+            ("via_b.loft", format!("use b;\nuse a;\n{main}")),
+        ];
+        for (name, text) in &files {
+            fa::write(dir.join(name), text).expect("write a source");
+        }
+        for entry in ["via_a", "via_b"] {
+            let run = loft::platform::process::harness_command(loft)
+                .current_dir(&dir)
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_WALK_ORDER", "mention")
+                .args(["--lib", "lib", &format!("{entry}.loft")])
+                .output()
+                .expect("run loft");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout).trim_end(),
+                "40",
+                "{variant} {entry}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            let out = dir.join(format!("{entry}.c"));
+            let run = loft::platform::process::harness_command(loft)
+                .current_dir(&dir)
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_WALK_ORDER", "mention")
+                .env("LOFT_C_UNITS", "1")
+                .args(["--lib", "lib", "--native-emit"])
+                .arg(&out)
+                .arg(format!("{entry}.loft"))
+                .output()
+                .expect("run loft --native-emit");
+            assert!(
+                run.status.success(),
+                "{variant} {entry}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            b_units.push((format!("{variant} {entry}"), file_units(&out)["b"].clone()));
+        }
+        let _ = fa::remove_dir_all(&dir);
+    }
+    let (flat, want) = &b_units[b_units.len() - 1];
+    for (build, got) in &b_units {
+        let first = got.lines().zip(want.lines()).find(|(x, y)| x != y);
+        assert!(
+            got == want,
+            "`b`'s unit of {build} differs from {flat}'s, first at {first:?}"
+        );
+    }
+}

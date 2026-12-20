@@ -247,14 +247,16 @@ can be read off: each member lowers as it does today in the program where it is 
 in its group.  `cycle_order` gives `ev`'s expected lowering and `cycle_order_swapped` gives
 `od`'s.
 
-**Files that `use` each other are one group to each other.**  Mention order is per file:
-which file of a `use` cycle is walked first depends on which one the program reached first, and
-a build of one file alone places the others from their headers, as final.  So a body never
-reads the facts of a body in another file of its cycle (`Data::cycle_peer`), in any build, and
-each file's unit is the same from every entry and alone (@PLN249's gate).  The price is the
-lowering a caller could take from a callee walked before it — a callee's result buffer, a
-parameter it never writes — across the files of a cycle only.  Walking the bodies of a whole
-cycle in one mention order would keep that, and needs a walk that moves between files.
+**The walk moves between files.**  The mention order is one order over every file: before a
+body, the walk reads each unread body the order puts first in its own file, and each one in
+another file that the body reaches through its mention set.  So a callee in another file is
+read before its caller even when that file is the one the program entered through and is
+stopped at its `use` of the caller's file: which file of a `use` cycle the program reached
+first does not change what any body reads, and each file's unit is the same from every entry
+(@PLN249's gate).  A body read in another file is read with that file's state: its source, its
+line count, the `pub` its `use` region took, and the `use` names of the header sweep, lent
+while it is read (that file may be stopped above one of its `use`s) and taken back after, so
+that its own `use` still loads the library; `@FR-F-Reach` is checked after the pass.
 
 What a group still risks is what every caller above its callee risks today: a member whose
 final walk does not keep the return its lookahead fixed.  The drift census counts those
