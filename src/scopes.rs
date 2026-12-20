@@ -762,6 +762,21 @@ struct Scopes<'s> {
 /// reclaim pass left a store the model says is dead un-freed past a later
 /// allocation (the Phase-4 Goal-E watermark guard).  Never panics in normal builds.
 #[expect(clippy::too_many_lines, reason = "inherited")]
+/// `@FR-F-Order` — the order the scope pass walks the bodies in: callees first, so a caller's
+/// rewrites read what each callee answers once its own rewrites are done (its return's
+/// ownership, the facts a header carries), as a caller built apart reads a callee placed
+/// from its header (@PLN249).  Only the members of one cycle of calls read each other before
+/// they are done, in definition order, and a cycle never crosses a group of files built
+/// together.  `LOFT_SCOPE_ORDER=def` walks in definition order alone.
+fn scope_order(data: &Data) -> Vec<u32> {
+    let n = data.definitions();
+    if crate::env_once!(std::env::var("LOFT_SCOPE_ORDER").is_ok_and(|v| v == "def")) {
+        return (0..n).collect();
+    }
+    let calls = crate::parser::work_buffer::static_calls(data);
+    crate::parser::work_buffer::callee_first_groups(&calls, n).concat()
+}
+
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes");
     data.scoped = true;
@@ -858,7 +873,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
-    for d_nr in 0..data.definitions() {
+    for d_nr in scope_order(data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
         }

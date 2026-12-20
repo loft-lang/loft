@@ -1116,3 +1116,74 @@ fn a_placed_callee_answers_what_the_host_store_rewrite_reads() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order` (@PLN249) — the scope pass walks callees first, so a caller reads each callee
+/// outside its own cycle of calls once the callee's rewrites are done, as it reads a callee
+/// placed from its header.  `ty` and `dsp` call each other through different functions:
+/// `dsp::substitute_all` calls `ty::substitute`, and `ty::twice` calls `dsp::substitute_all`.
+/// With `ty` used first, the whole build numbers `substitute_all` before `substitute`; walked in
+/// definition order, the caller read `substitute`'s unfinished return (a join of its
+/// parameters) and lifted the `??` argument into a temporary, while built alone it read the
+/// finished one (its buffer) and did not.  Answers by hand: `TyRef 1` becomes `TyRef 2`, then
+/// `TyVec { TyUnknown 9 }` at `h = 2`; the second `substitute_all` of `twice` changes nothing.
+/// @falsified-at 62a5016de3 (and under `LOFT_SCOPE_ORDER=def`): `dsp`'s unit differs from its
+/// cut by 69 lines, the first `loft_ref v10___lift_1`.
+#[test]
+fn a_caller_reads_its_callee_after_the_callee_is_scoped() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("scope_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ty.loft",
+            "use dsp;\n\npub enum T {\n  TyUnknown { pub n: integer },\n  TyRef { pub n: integer },\n  \
+             TyVec { pub inner: T }\n}\n\n\
+             pub fn substitute(t: T, h: integer, bound: T) -> T {\n  match t {\n    \
+             TyRef { n } => if n == h { bound } else { t },\n    \
+             TyVec { inner } => TyVec { inner: substitute(inner, h, bound) },\n    _ => t\n  }\n}\n\n\
+             pub fn twice(t: T, b: dsp::Binding) -> T {\n  \
+             dsp::substitute_all(dsp::substitute_all(t, b), b)\n}\n",
+        ),
+        (
+            "lib/dsp.loft",
+            "use ty;\n\npub struct Binding { pub vars: vector<integer>, pub types: vector<ty::T> }\n\n\
+             pub fn substitute_all(t: ty::T, b: Binding) -> ty::T {\n  r = t;\n  for h in b.vars {\n    \
+             r = ty::substitute(r, h, b.types[h#index] ?? ty::TyUnknown { n: 0 });\n  }\n  r\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use ty;\nuse dsp;\n\nfn main() {\n  \
+             b = dsp::Binding { vars: [1, 2], types: [ty::TyRef { n: 2 }, ty::TyVec { inner: ty::TyUnknown { n: 9 } }] };\n  \
+             println(\"{dsp::substitute_all(ty::TyVec { inner: ty::TyRef { n: 1 } }, b)} {ty::twice(ty::TyRef { n: 1 }, b)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = std::process::Command::new(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "TyVec {inner:TyVec {inner:TyUnknown {n:9}}} TyVec {inner:TyUnknown {n:9}}"
+    );
+    // The two files use each other, so they are built together, as the driver builds them.
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib",
+        &[("dsp", "dsp"), ("ty", "ty")],
+        "dsp",
+        &[],
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`dsp`'s unit built with `ty` differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

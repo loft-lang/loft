@@ -668,14 +668,14 @@ fn address_taken_defs(data: &Data) -> HashSet<u32> {
 /// definitions there are.  A call through a function value needs no edge here: its target
 /// is handed no buffer at all (a function value's call site supplies the null sentinel),
 /// so such a frame mints its own and a chain of handed-down buffers stops there.
-pub(super) struct CallGraph {
+pub(crate) struct CallGraph {
     starts: Vec<u32>,
     callees: Vec<u32>,
 }
 
 impl CallGraph {
     /// The definitions `d` calls directly, each once.
-    pub(super) fn of(&self, d: u32) -> &[u32] {
+    pub(crate) fn of(&self, d: u32) -> &[u32] {
         let d = d as usize;
         match (self.starts.get(d), self.starts.get(d + 1)) {
             (Some(&from), Some(&to)) => &self.callees[from as usize..to as usize],
@@ -688,7 +688,7 @@ impl CallGraph {
     }
 }
 
-pub(super) fn static_calls(data: &Data) -> CallGraph {
+pub(crate) fn static_calls(data: &Data) -> CallGraph {
     let n = data.definitions.len();
     let mut starts = Vec::with_capacity(n + 1);
     let mut callees: Vec<u32> = Vec::with_capacity(4 * n);
@@ -713,7 +713,7 @@ pub(super) fn static_calls(data: &Data) -> CallGraph {
 /// The definitions `0..n` in groups, callees first: each group is a strongly connected part
 /// of the call graph (a single definition that does not call itself is a group of one), and
 /// every definition a group calls outside itself is in an earlier group.
-pub(super) fn callee_first_groups(calls: &CallGraph, n: u32) -> Vec<Vec<u32>> {
+pub(crate) fn callee_first_groups(calls: &CallGraph, n: u32) -> Vec<Vec<u32>> {
     crate::frame_calls::sccs_of_all(n, &|d| calls.of(d).to_vec())
 }
 
