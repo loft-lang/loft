@@ -809,3 +809,55 @@ fn a_return_read_before_its_type_takes_the_buffer_however_the_cycle_is_entered()
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN251 (`@FR-F-Default`, `@FR-F-Order`) — a parameter default is lowered into a function
+/// taking the earlier parameters it names, whichever file of a `use` cycle declared their types
+/// first.  `t: b::U` is read inside `b`'s `use a;` before `U` is declared: its slot was left
+/// free, so `= []`'s temporary took it and read as `t` (the function took `t` in one build and
+/// nothing in the other), and `= t.k * 100` — an operator over a type not declared yet — took
+/// every earlier parameter where the other build took `t` alone.
+#[test]
+fn a_default_takes_the_parameters_it_names_however_the_cycle_is_entered() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("default_params");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use b;\npub struct T { pub n: integer }\n\
+             pub fn lit(t: b::U, borrows: vector<integer> = [], e: vector<integer> = [t.k, 10], \
+             m: integer = t.k * 100) -> integer {\n  len(borrows) + e[0]! + m\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub struct U { pub k: integer }\n\
+             pub fn go() -> integer { a::lit(U { k: 4 }) + a::lit(U { k: 1 }, [1, 2], [5], 1000) }\n",
+        ),
+        (
+            "whole.loft",
+            "use b;\nuse a;\nfn main() { println(\"{b::go()}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for unit in ["a", "b"] {
+        let (cut, alone) = unit_built_with(
+            loft,
+            &dir,
+            "whole.loft",
+            "lib",
+            &[("a", "a"), ("b", "b")],
+            unit,
+            &[("LOFT_WALK_ORDER", "mention")],
+        );
+        assert!(cut.contains("n_go_") || cut.contains("n_lit_"), "the whole build has `{unit}`'s unit");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{unit}`'s unit built with the cycle differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

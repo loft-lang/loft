@@ -5020,7 +5020,12 @@ impl Parser {
             let injected: Vec<(String, u16, u16)> = if self.lexer.peek_token("=") {
                 let mut mapping = Vec::new();
                 for (i, a) in arguments.iter().enumerate() {
-                    if a.typedef.is_unknown() {
+                    // A parameter whose type is a stub (`t: b::U`, read in a `use` cycle before
+                    // `U` is declared) holds its slot all the same: a temporary of the default
+                    // numbered into a free slot below the parameter count reads as that
+                    // parameter (`default_fn_params`), so `= []` took `t` in the build that read
+                    // the signature first and nothing in the other (`@FR-F-Order`).
+                    if matches!(a.typedef, Type::Unknown(0)) {
                         continue;
                     }
                     if self.vars.var(a.var_name()) != u16::MAX {
@@ -5047,6 +5052,7 @@ impl Parser {
                 let value_start = self.lexer.link();
                 let unresolved_before = self.unresolved_names;
                 let unresolved_types_before = self.unresolved_types;
+                let unplaced_fields_before = self.unplaced_fields;
                 // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
                 // occupies that number while the default is parsed, so a literal building
                 // "into" it met its own element temporary minted at the same number, and a
@@ -5064,7 +5070,15 @@ impl Parser {
                 if let Some(h) = self.argument_hint(typedef.base().clone()) {
                     self.expected = h;
                 }
+                let outer_reads = self.default_reads.replace(Vec::new());
                 let dtype = self.expression(&mut t);
+                let reads = std::mem::replace(&mut self.default_reads, outer_reads).unwrap_or_default();
+                // The earlier parameters the default named, by their index.
+                let named_params: Vec<u16> = injected
+                    .iter()
+                    .filter(|(_, slot, _)| reads.contains(slot))
+                    .map(|(_, _, arg_idx)| *arg_idx)
+                    .collect();
                 self.expected = saved_expected;
                 let built_nothing = matches!(t, Value::Null) && !null_literal;
                 if built_nothing {
@@ -5153,6 +5167,11 @@ impl Parser {
                 // answered `false` and left the interpreter a short stack (`@FR-F-Order`).
                 let typed_against_a_forward_declaration =
                     self.first_pass && self.unresolved_types != unresolved_types_before;
+                // A field read pass 1 built holds no position — no struct is laid out before
+                // pass 2 — and a call site replays that tree: `m: integer = t.k` read the
+                // field at the sentinel and answered 0, silently (`@FR-F-Default`).  Lowered,
+                // the read is in a body, which pass 2 reads with the layout.
+                let reads_a_field = self.first_pass && self.unplaced_fields != unplaced_fields_before;
                 let hoisted_in_pass_1 =
                     !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing
@@ -5181,6 +5200,7 @@ impl Parser {
                 let mint = if self.declares() {
                     named_a_forward_reference
                         || typed_against_a_forward_declaration
+                        || reads_a_field
                         || checked_narrow_in_pass_2
                         || unit_record_in_pass_2
                         || !default_replayable_in_place(&t, site)
@@ -5207,19 +5227,14 @@ impl Parser {
                     // cannot be asked which earlier parameters the default reads, so it
                     // takes them all — an over-wide signature is wasteful where a short
                     // one fails to compile.
+                    // A tree that LOST a node — a name declared below, an operator over a type
+                    // not declared yet (`call_op_as`) — no longer holds every parameter the
+                    // default reads; the parameters it NAMED are known all the same, and are
+                    // the same whichever file of a `use` cycle declared its types first.
                     let (params, call_args) = self
                         .hoisted_default_signature(&dflt_fn, arguments)
                         .unwrap_or_else(|| {
-                            // A tree that LOST a node cannot be asked which earlier
-                            // parameters the default reads, and an unresolved TYPE drops one
-                            // the same way `call_op_as` does — so both take them all.  An
-                            // over-wide signature is wasteful where a short one fails to
-                            // compile.
-                            if named_a_forward_reference || typed_against_a_forward_declaration {
-                                Self::every_earlier_parameter(arguments, &injected)
-                            } else {
-                                Self::default_fn_params(&t, arguments, &injected)
-                            }
+                            Self::default_fn_params(&t, arguments, &injected, &named_params)
                         });
                     self.lexer.revert(value_start);
                     t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
@@ -9765,33 +9780,6 @@ impl Parser {
         Some((params, call_args))
     }
 
-    /// Every earlier parameter that was in scope for the default's parse, as a signature.
-    ///
-    /// The safe over-approximation [`Self::default_fn_params`] falls back to, reached
-    /// here for a different reason: a pass-1 tree that lost a name to a forward
-    /// reference no longer mentions the parameters the default reads, so asking it which
-    /// ones they are answers "none".
-    fn every_earlier_parameter(
-        arguments: &[Argument],
-        injected: &[(String, u16, u16)],
-    ) -> (Vec<Argument>, Vec<Value>) {
-        let used: Vec<u16> = injected.iter().map(|(_, _, arg_idx)| *arg_idx).collect();
-        let params = used
-            .iter()
-            .map(|i| Argument {
-                name: arguments[*i as usize].name.clone(),
-                typedef: arguments[*i as usize].typedef.clone(),
-                default: Value::Null,
-                // C124 — the enclosing parameter's `const`, which its own argument may need.
-                constant: arguments[*i as usize].constant,
-                ref_pos: (0, 0),
-                const_pos: (0, 0),
-                name_made: arguments[*i as usize].name_made,
-            })
-            .collect();
-        (params, used.iter().map(|i| Value::Var(*i)).collect())
-    }
-
     /// `@FR-F-Default` — the parameters the function a default is lowered into must take, and
     /// the arguments the stored call passes them.
     ///
@@ -9800,13 +9788,16 @@ impl Parser {
     /// `visit_constant_vars` cannot enumerate, fall back to every earlier parameter that
     /// was in scope for the parse — the body must be able to resolve any name it used,
     /// and an over-wide signature is merely wasteful where a short one fails to compile.
+    /// `named` are the earlier parameters the default's parse read by name: a node the parse
+    /// lost still named its parameter.
     fn default_fn_params(
         val: &Value,
         arguments: &[Argument],
         injected: &[(String, u16, u16)],
+        named: &[u16],
     ) -> (Vec<Argument>, Vec<Value>) {
         let count = arguments.len() as u16;
-        let mut used: Vec<u16> = Vec::new();
+        let mut used: Vec<u16> = named.to_vec();
         let mut probe = val.clone();
         let complete = visit_constant_vars(&mut probe, &mut |v| {
             if *v < count {

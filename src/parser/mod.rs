@@ -1748,6 +1748,15 @@ pub struct Parser {
     /// A COUNTER for the same reason as its sibling: the question is whether the stretch of
     /// source a caller parsed contained one, which is a difference between two readings.
     unresolved_types: u32,
+    /// The field reads pass 1 built: it has no layouts yet, so each holds the position
+    /// sentinel, and only a reading pass 2 makes again places it.  A parameter default is
+    /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
+    /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
+    unplaced_fields: u32,
+    /// While a parameter default is parsed, every variable it reads (`var_usages`): the
+    /// earlier parameters a lowered default takes are the ones it names, whatever the tree an
+    /// unresolved type collapsed kept of them (`@FR-F-Default`, `@FR-F-Order`).
+    default_reads: Option<Vec<u16>>,
     /// @PLN115 — record each resolved identifier occurrence during parse.  DEFAULT
     /// OFF (only the LSP parse sets it, S3); zero-cost when off.  See
     /// `doc/claude/plans/115-resolution-index/`.
@@ -2654,6 +2663,8 @@ impl Parser {
             swept_declarations: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
+            unplaced_fields: 0,
+            default_reads: None,
             data,
             database: Stores::new(),
             lexer: Lexer::default(),

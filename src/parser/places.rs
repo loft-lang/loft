@@ -59,6 +59,9 @@ impl Parser {
             return;
         }
         if plus {
+            if let Some(reads) = &mut self.default_reads {
+                reads.push(vnr);
+            }
             self.vars.in_use(vnr, true);
             if self.rebuild_watch.contains(&vnr) {
                 self.rebuild_watch_hit = true;
