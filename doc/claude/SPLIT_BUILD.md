@@ -75,6 +75,13 @@ edit of the program's file costs its unit's compile.  A library process names ev
 the program does: by the program's label for it and from the program's roots, so its unit's C
 names agree with every other unit's.
 
+- **Why a file built apart equals its cut:** a placed function answers every question a
+  caller asks of its body from its header (`@fact` lines, `src/scopes/placed_facts.rs`), with
+  the answer its body gave where it was compiled.  The whole build asks the same answer of a
+  finished body: the parser's walks read only final rows (`src/rows.rs`), and the scope pass
+  walks callees first (`scopes::scope_order`), so only the members of one cycle of calls read
+  each other unfinished, and a cycle never crosses a group of files built together.
+  `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
 - **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build that is not emitted,
   shipped, debugged or built for a page, wasm or tests.  `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  The build hands its
