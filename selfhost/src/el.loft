@@ -117,14 +117,21 @@ pub struct WalkFn {
   pub source: integer,
   pub item: integer,
   pub seq: integer,
-  pub rank: integer
+  pub rank: integer,
+  // where the item starts, which orders the functions of one group; its place among the walk's
+  // functions, which indexes `walk_edges`
+  pub line: integer,
+  pub col: integer,
+  pub node: integer
 }
 
-// `Walk::queue`: a file's functions in walk order, and the first that may be unread.
-pub struct WalkQueue {
+// A file as the header sweep read it: a body the walk reads ahead in another file is read from
+// it, its file's name and lines with it.
+pub struct WalkFile {
   pub source: integer,
-  pub defs: vector<integer>,
-  pub next: integer
+  pub p: Syntax,
+  pub file: text,
+  pub lines: vector<text>
 }
 
 // `Walk::read`: a body the body sweep has read.
@@ -629,14 +636,21 @@ pub struct El {
   pub mentions: vector<text>,
   // `Parser::walk` (@PLN251 O2, O3, `el_walk`): `LOFT_WALK_ORDER` takes the body sweep
   // (`lookahead`, `mention`) and the final walks (`mention`) in mention order; each function the
-  // header sweep declared, by definition and in the order it was declared; each file's queue in
-  // walk order; the bodies the body sweep has read
+  // header sweep declared, by definition and in the order it was declared; every file's functions
+  // in walk order (`Walk::order`) and the functions each one's mention set reaches
+  // (`Walk::edges`, by `WalkFn::node`); the bodies the body sweep has read; each file as the
+  // header sweep read it; the header sweep's `use` names (`Walk::uses`) and the ones lent to a
+  // body read ahead in another file (`Walk::lent`)
   pub walk_mention: boolean = false,
   pub walk_final: boolean = false,
   pub walk_fns: hash<WalkFn[def]>,
   pub walk_list: vector<integer>,
-  pub walk_queues: vector<WalkQueue>,
+  pub walk_order: vector<integer>,
+  pub walk_edges: vector<vector<integer>>,
   pub walk_read: hash<WalkRead[def]>,
+  pub walk_files: vector<WalkFile>,
+  pub walk_uses: vector<UseSource>,
+  pub walk_lent: vector<text>,
   // the items' places for O4's diagnostic order, and the walk being read (`Walk::seq`, `walk_no`)
   pub walk_seq: hash<WalkSeq[key]>,
   pub walk_no: integer = 0,
@@ -880,8 +894,12 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     walk_final: (env_variable("LOFT_WALK_ORDER") ?? "") == "mention",
     walk_fns: [],
     walk_list: [],
-    walk_queues: [],
+    walk_order: [],
+    walk_edges: [],
     walk_read: [],
+    walk_files: [],
+    walk_uses: [],
+    walk_lent: [],
     walk_seq: [],
     trace_rows: (env_variable("LOFT_TRACE_ROWS") ?? "") != "",
     trace_rows_all: (env_variable("LOFT_TRACE_ROWS") ?? "") == "all",
@@ -1338,9 +1356,6 @@ pub fn reset_uses(el: El) {
   // `Parser::walk_restart` (@PLN251 O3): every walk starts here, with no body of it read; and
   // `walk_boundary` (O4): what it finds comes after what was found before.
   el.walk_read = [];
-  for q in 0..len(el.walk_queues) {
-    el.walk_queues[q]!.next = 0;
-  }
   if el.walk_mention {
     el.walk_no += 1;
     el.diags.walk_key = el.walk_no * 4294967296;

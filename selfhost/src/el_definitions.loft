@@ -103,8 +103,10 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     e.mentions = [];
     e.walk_fns = [];
     e.walk_list = [];
-    e.walk_queues = [];
+    e.walk_order = [];
+    e.walk_edges = [];
     e.walk_read = [];
+    e.walk_files = [];
     e.walk_seq = [];
     elab_file(e, tree);
     el_walk::boundary(e);
@@ -184,6 +186,7 @@ pub fn elab_file(e: el::El, file: integer) {
   if !e.default && e.file != "" {
     el::note_source_file(e, e.source, e.file);
   }
+  el_walk::note_file(e);
   match e.p.nodes[file] {
     SFile { items } => {
       if !e.default && has_package_directive(e.p, items) {
@@ -197,11 +200,16 @@ pub fn elab_file(e: el::El, file: integer) {
         // The item read last is `it` itself, which stands above the bodies read ahead: its
         // statements are marked from the line the sweep had reached (`Walk::back`).
         keep_line = e.line;
-        for x in el_walk::ahead(e, it) {
+        for at in el_walk::ahead(e, it) {
+          el_walk::trace(e, at, it);
+          if at / el_walk::AT != e.source {
+            read_ahead_in(e, at / el_walk::AT, at % el_walk::AT);
+            continue;
+          }
+          x = at % el_walk::AT;
           if x == it {
             e.line = keep_line;
           }
-          el_walk::trace(e, x, it);
           el_walk::item_key(e, x);
           before = len(e.b.data.definitions);
           top_item(e, x);
@@ -239,6 +247,44 @@ pub fn elab_file(e: el::El, file: integer) {
   if !e.first_pass {
     el_keys::run_key_checks(e);
   }
+}
+
+// `Parser::walk_ahead` into another file: item `item` of file `source`, read from the file as
+// the header sweep read it, with that file's state — its source, its lines counted from 0, the
+// `use` names it may not have bound yet this pass (`el_walk::lend_uses`) — and this file's
+// state back after.
+fn read_ahead_in(e: el::El, source: integer, item: integer) {
+  w = el_walk::file_at(e, source);
+  if w < 0 {
+    return;
+  }
+  // Copies (record updates), not plain binds: a struct field's plain bind views its place,
+  // which the other file's tree is about to overwrite (`@FR-B-View`).
+  keep_p = syntax::Syntax { ..e.p };
+  keep_file = e.file;
+  keep_lines = [for l in e.lines { l }];
+  keep_source = e.source;
+  keep_line = e.line;
+  keep_decl_line = e.decl_line;
+  e.p = syntax::Syntax { ..e.walk_files[w]!.p };
+  e.file = e.walk_files[w]!.file;
+  e.lines = [for l in e.walk_files[w]!.lines { l }];
+  e.source = source;
+  e.line = 0;
+  el_walk::lend_uses(e);
+  el_walk::item_key(e, item);
+  before = len(e.b.data.definitions);
+  top_item(e, item);
+  if item_public(e, item) {
+    publish(e, item, before);
+  }
+  el_walk::take_back_uses(e);
+  e.p = keep_p;
+  e.file = keep_file;
+  e.lines = keep_lines;
+  e.source = keep_source;
+  e.line = keep_line;
+  e.decl_line = keep_decl_line;
 }
 
 pub fn record_deferred_lambda_fields(e: el::El) {

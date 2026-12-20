@@ -2,14 +2,20 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // The walk order (`@FR-F-Order`, @PLN251 O2, O3): under `LOFT_WALK_ORDER=mention`
-// the body sweep and each final walk read, before a function's body, every unread body of the
-// same file the mention order puts before it; `lookahead` takes the body sweep alone.  The order is the item index's own: an edge from a body to every
+// the body sweep and each final walk read, before a function's body, every unread body the
+// mention order puts before it: of the same file, or of another file when the body reaches it
+// through its mention set; `lookahead` takes the body sweep alone.  The order is the item index's own: an edge from a body to every
 // function a name of its mention set reaches, the groups of bodies that reach each other walked
 // as one, a group after every group it reaches, the roots and the members of a group in source
 // order.  `LOFT_TRACE_WALK` prints each body read ahead: `walk <f> before <g>` on the body sweep,
-// `final <f> before <g>` on a final walk.
+// `final <f> before <g>` on a final walk, each name followed by its file when the body read
+// ahead is in another file.
 
 use el;
+use syntax::*;
+
+// An item the walk reads: its file's source times `AT`, plus its node in that file.
+pub const AT = 4294967296;
 
 // The bodies a name reaches, by the name; and a type's `operator` members, by the type.
 struct WalkIndex {
@@ -281,7 +287,7 @@ pub fn note_item(e: el::El, item: integer, seq: integer) {
     SFn { at } => {
       f = e.swept_fns["{e.source}\t{at}"];
       if f != null && e.walk_fns[f!.def] == null {
-        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, rank: -1 }];
+        e.walk_fns += [el::WalkFn { def: f!.def, source: e.source, item: item, seq: seq, rank: -1, line: e.p.line[item] ?? 0, col: e.p.col[item] ?? 0, node: -1 }];
         e.walk_list += [f!.def];
       }
     },
@@ -377,47 +383,86 @@ pub fn rank(e: el::El) {
   }
   comp = groups(edges);
   order = group_order(edges, comp);
-  // Each file's queue: by group number, then by place, which a counting pass over the group
-  // numbers keeps.
+  // The walk order: by group number, then by where the item starts, then by place; within a
+  // group, a counting pass over the group numbers keeps the places' order, and each bucket is
+  // put in line order by insertion.
   by_rank: vector<vector<integer>> = [];
   for i in 0..n {
     by_rank += [[]];
   }
+  e.walk_edges = [];
   for i in 0..n {
     r = order[comp[i]];
     e.walk_fns[nodes[i]]!.rank = r;
+    e.walk_fns[nodes[i]]!.node = i;
     by_rank[r] += [nodes[i]];
+    e.walk_edges += [[for j in edges[i] { nodes[j] }]];
   }
+  e.walk_order = [];
   for r in 0..n {
+    bucket: vector<integer> = [];
     for d in by_rank[r] {
-      s = e.walk_fns[d]!.source;
-      q = -1;
-      for w in e.walk_queues {
-        if w.source == s {
-          q = w#index;
-          break;
-        }
+      k = len(bucket);
+      #decreases k
+      while k > 0 && starts_after(e, bucket[k - 1], d) {
+        k -= 1;
       }
-      if q < 0 {
-        e.walk_queues += [el::WalkQueue { source: s, defs: [], next: 0 }];
-        q = len(e.walk_queues) - 1;
-      }
-      e.walk_queues[q].defs += [d];
+      bucket.insert(k, d);
+    }
+    for d in bucket {
+      e.walk_order += [d];
     }
   }
+  e.walk_uses = [for u in e.use_names { el::UseSource { name: u.name, source: u.source } }];
 }
 
-// The first body of file `source` this sweep has not read, or -1.
-fn first_unread(e: el::El, source: integer) -> integer {
-  for w in e.walk_queues {
-    if w.source == source {
-      k = w.next;
-      #decreases len(w.defs) - k
-      while k < len(w.defs) && e.walk_read[w.defs[k]] != null {
-        k += 1;
+// Does function `a`'s item start after function `b`'s (`Walk::rank`'s line and position)?
+fn starts_after(e: el::El, a: integer, b: integer) -> boolean {
+  fa = e.walk_fns[a]!;
+  fb = e.walk_fns[b]!;
+  fa.line > fb.line || (fa.line == fb.line && fa.col > fb.col)
+}
+
+// Does `a` come before `b` in the walk: by group, then by where its item starts?
+fn ranks_before(e: el::El, a: integer, b: integer) -> boolean {
+  ra = e.walk_fns[a]!.rank;
+  rb = e.walk_fns[b]!.rank;
+  ra < rb || (ra == rb && starts_after(e, b, a))
+}
+
+// `Parser::walk_reach`: the unread functions body `d` reaches through its mention set, in any
+// file, by `WalkFn::node`.
+fn reach(e: el::El, d: integer) -> vector<boolean> {
+  seen: vector<boolean> = [for i in 0..len(e.walk_edges) { false }];
+  todo: vector<integer> = [d];
+  k = 0;
+  #decreases len(e.walk_edges) + 1 - k
+  while k < len(todo) {
+    f = todo[k];
+    k += 1;
+    for g in e.walk_edges[e.walk_fns[f]!.node]! {
+      gn = e.walk_fns[g]!.node;
+      if e.walk_read[g] == null && !seen[gn] {
+        seen[gn] = true;
+        todo += [g];
       }
-      e.walk_queues[w#index]!.next = k;
-      return if k < len(w.defs) { w.defs[k] } else { -1 };
+    }
+  }
+  seen
+}
+
+// The first unread body before `d` in the walk order: of `d`'s own file, or of another file
+// when `d` reaches it, or -1.
+fn next_ahead(e: el::El, d: integer) -> integer {
+  source = e.walk_fns[d]!.source;
+  far = reach(e, d);
+  for c in e.walk_order {
+    if c == d || e.walk_read[c] != null {
+      continue;
+    }
+    f = e.walk_fns[c]!;
+    if f.source == source || far[f.node] {
+      return if ranks_before(e, c, d) { c } else { -1 };
     }
   }
   -1
@@ -438,12 +483,13 @@ fn item_def(e: el::El, item: integer) -> integer {
 // Every unread body the walk puts before it comes first, and then the item itself, unless it is
 // a function this sweep read ahead, which the walk steps over.
 pub fn ahead(e: el::El, item: integer) -> vector<integer> {
-  if !(e.header_sweep == 2 || (!e.first_pass && e.walk_final)) || len(e.walk_queues) == 0 {
-    return [item];
+  here = e.source * AT + item;
+  if !(e.header_sweep == 2 || (!e.first_pass && e.walk_final)) || len(e.walk_order) == 0 {
+    return [here];
   }
   d = item_def(e, item);
   if d < 0 || e.walk_fns[d] == null || e.walk_fns[d]!.source != e.source {
-    return [item];
+    return [here];
   }
   if e.walk_read[d] != null {
     // What is found after it sorts after what its own read found, as in source order.
@@ -451,16 +497,60 @@ pub fn ahead(e: el::El, item: integer) -> vector<integer> {
     return [];
   }
   out: vector<integer> = [];
-  c = first_unread(e, e.source);
+  c = next_ahead(e, d);
   #decreases len(e.walk_list) - len(e.walk_read)
-  while c >= 0 && c != d {
+  while c >= 0 {
     e.walk_read += [el::WalkRead { def: c }];
-    out += [e.walk_fns[c]!.item];
-    c = first_unread(e, e.source);
+    out += [e.walk_fns[c]!.source * AT + e.walk_fns[c]!.item];
+    c = next_ahead(e, d);
   }
   e.walk_read += [el::WalkRead { def: d }];
-  out += [item];
+  out += [here];
   out
+}
+
+// The header sweep is reading the current file: kept for a body the walk reads ahead in it from
+// another file.
+pub fn note_file(e: el::El) {
+  if !e.walk_mention || e.header_sweep != 1 {
+    return;
+  }
+  for f in e.walk_files {
+    if f.source == e.source {
+      return;
+    }
+  }
+  e.walk_files += [el::WalkFile { source: e.source, p: Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }] }];
+}
+
+// The `walk_files` entry of `source`, or -1.
+pub fn file_at(e: el::El, source: integer) -> integer {
+  for f in e.walk_files {
+    if f.source == source {
+      return f#index;
+    }
+  }
+  -1
+}
+
+// A body read ahead in another file: the header sweep's `use` names this pass has not bound
+// are lent while it is read (its file may be stopped at an earlier `use`, or not reached yet),
+// and taken back after, so that its file's own `use` still loads the library.  Whether the
+// file reaches each library it names is checked after the pass (`@FR-F-Reach`).
+pub fn lend_uses(e: el::El) {
+  for u in e.walk_uses {
+    if e.use_names[u.name] == null {
+      e.use_names += [el::UseSource { name: u.name, source: u.source }];
+      e.walk_lent += [u.name];
+    }
+  }
+}
+
+pub fn take_back_uses(e: el::El) {
+  for n in e.walk_lent {
+    e.use_names[n] = null;
+  }
+  e.walk_lent = [];
 }
 
 // `Parser::walk_boundary` (O4): a walk ends; what is found from here on comes after it.
@@ -487,10 +577,40 @@ pub fn item_key(e: el::El, item: integer) {
   }
 }
 
-// `LOFT_TRACE_WALK`: the sweep reads `read` at item `at`, ahead of where its file puts it.
+// The function of item `item` of file `source`, or -1.
+fn def_at(e: el::El, source: integer, item: integer) -> integer {
+  for d in e.walk_list {
+    f = e.walk_fns[d]!;
+    if f.source == source && f.item == item {
+      return d;
+    }
+  }
+  -1
+}
+
+// The name of file `source` without its directory.
+fn file_name(e: el::El, source: integer) -> text {
+  w = file_at(e, source);
+  if w < 0 {
+    return "";
+  }
+  parts = e.walk_files[w]!.file.split('/');
+  parts[len(parts) - 1]
+}
+
+// `LOFT_TRACE_WALK`: the sweep reads `read` (an `AT`-coded item) at item `at` of the file being
+// read, ahead of where its file puts it.
 pub fn trace(e: el::El, read: integer, at: integer) {
-  if read != at && (env_variable("LOFT_TRACE_WALK") ?? "") != "" {
+  rs = read / AT;
+  ri = read % AT;
+  if (rs != e.source || ri != at) && (env_variable("LOFT_TRACE_WALK") ?? "") != "" {
     walk = if e.first_pass { "walk" } else { "final" };
-    eprintln("{walk} {el::def(e, item_def(e, read)).name} before {el::def(e, item_def(e, at)).name}");
+    rn = el::def(e, def_at(e, rs, ri)).name;
+    an = el::def(e, item_def(e, at)).name;
+    if rs == e.source {
+      eprintln("{walk} {rn} before {an}");
+    } else {
+      eprintln("{walk} {rn} ({file_name(e, rs)}) before {an} ({file_name(e, e.source)})");
+    }
   }
 }
