@@ -167,7 +167,15 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
     order = [for d in b.data.definitions { d#index }];
   } else {
     for g in call_groups::callee_first_groups(b) {
-      order += g.members;
+      if len(g.members) > 1 {
+        // A cycle's members in source order (`scopes::scope_key`): the numbers follow the
+        // order the files were used in.
+        ms = g.members;
+        ms.sort_by(fn(d: integer) -> text { scope_key(b.data.definitions[d]!) });
+        order += ms;
+      } else {
+        order += g.members;
+      }
     }
   }
   for d_nr in order {
@@ -436,6 +444,19 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
     store_records::populate_store_facts(b, from, settled);
   }
   refused
+}
+
+// Where a definition stands in its source, as one text: its file's name without its
+// directory, line, column and name (`scopes::scope_key`).
+fn scope_key(d: ir::Definition) -> text {
+  file = d.position.file;
+  at = 0;
+  for c in file {
+    if c == '/' || c == '\\' {
+      at = c#index + 1;
+    }
+  }
+  "{file[at..]}\t{d.position.line:010}{d.position.pos:010}{d.name}"
 }
 
 // The callees and function values named in `code` whose ownership summary reaches, through

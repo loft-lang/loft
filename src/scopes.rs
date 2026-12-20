@@ -766,15 +766,39 @@ struct Scopes<'s> {
 /// rewrites read what each callee answers once its own rewrites are done (its return's
 /// ownership, the facts a header carries), as a caller built apart reads a callee placed
 /// from its header (@PLN249).  Only the members of one cycle of calls read each other before
-/// they are done, in definition order, and a cycle never crosses a group of files built
-/// together.  `LOFT_SCOPE_ORDER=def` walks in definition order alone.
+/// they are done, and a cycle never crosses a group of files built together.  Its members go
+/// in source order ([`scope_key`]), not definition order: the numbers follow the order the
+/// files were used in, which a group built on its own does not share with the whole program.
+/// `LOFT_SCOPE_ORDER=def` walks in definition order alone.
 fn scope_order(data: &Data) -> Vec<u32> {
     let n = data.definitions();
     if crate::env_once!(std::env::var("LOFT_SCOPE_ORDER").is_ok_and(|v| v == "def")) {
         return (0..n).collect();
     }
     let calls = crate::parser::work_buffer::static_calls(data);
-    crate::parser::work_buffer::callee_first_groups(&calls, n).concat()
+    let mut groups = crate::parser::work_buffer::callee_first_groups(&calls, n);
+    for g in &mut groups {
+        if g.len() > 1 {
+            g.sort_by_cached_key(|&d| scope_key(data, d));
+        }
+    }
+    groups.concat()
+}
+
+/// Where a definition stands in its source, as one text: its file's name, line, column and
+/// name.  The file's name alone, without its directory: one build reaches a file by a path
+/// relative to its library directory, another by an absolute one.  The self-hosted scope pass
+/// orders by the same text (`scope_check::scope_key`).
+fn scope_key(data: &Data, d: u32) -> String {
+    let def = data.def(d);
+    let file = def.position.file.as_str();
+    format!(
+        "{}\t{:010}{:010}{}",
+        file.rsplit(['/', '\\']).next().unwrap_or(file),
+        def.position.line,
+        def.position.pos,
+        def.name()
+    )
 }
 
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {

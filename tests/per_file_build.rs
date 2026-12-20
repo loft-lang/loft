@@ -1161,7 +1161,7 @@ fn a_caller_reads_its_callee_after_the_callee_is_scoped() {
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
-    let run = std::process::Command::new(loft)
+    let run = loft::platform::process::harness_command(loft)
         .current_dir(&dir)
         .args(["--lib", "lib", "whole.loft"])
         .output()
@@ -1231,7 +1231,7 @@ fn a_placed_callee_answers_which_vectors_it_writes() {
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
-    let run = std::process::Command::new(loft)
+    let run = loft::platform::process::harness_command(loft)
         .current_dir(&dir)
         .args(["--lib", "lib", "whole.loft"])
         .output()
@@ -1286,7 +1286,7 @@ fn a_pub_function_takes_no_parameter_fact_from_its_callers() {
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
-    let run = std::process::Command::new(loft)
+    let run = loft::platform::process::harness_command(loft)
         .current_dir(&dir)
         .args(["--lib", "lib", "whole.loft"])
         .output()
@@ -1297,6 +1297,77 @@ fn a_pub_function_takes_no_parameter_fact_from_its_callers() {
     assert!(
         cut == alone,
         "`rr`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249) — inside one cycle of calls the scope pass walks the members in
+/// source order, not definition order: the numbers follow the order the files were used in,
+/// and a group of files built on its own uses them in another order than the program.  Here
+/// `ty::substitute` and `dsp::substitute_all` call each other, and the program uses `ty`
+/// first; walked in definition order, the whole build scoped `substitute_all` before
+/// `substitute`, the group built alone the other way round, and `dsp`'s unit differed.
+/// Answers by hand as in `a_caller_reads_its_callee_after_the_callee_is_scoped`: no `h`
+/// passes 50, so the new arm is never taken.
+/// @falsified-at 413e1fee37: `dsp`'s unit differs from its cut by 69 lines, the first
+/// `loft_ref v10___lift_1`.
+#[test]
+fn a_cycle_of_calls_across_files_is_scoped_in_source_order() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ty.loft",
+            "use dsp;\n\npub enum T {\n  TyUnknown { pub n: integer },\n  TyRef { pub n: integer },\n  \
+             TyVec { pub inner: T }\n}\n\n\
+             pub fn substitute(t: T, h: integer, bound: T) -> T {\n  match t {\n    \
+             TyRef { n } => if n == h { bound } else { t },\n    \
+             TyVec { inner } => TyVec { inner: if h > 50 { \
+             dsp::substitute_all(inner, dsp::Binding { vars: [], types: [] }) } \
+             else { substitute(inner, h, bound) } },\n    _ => t\n  }\n}\n\n\
+             pub fn twice(t: T, b: dsp::Binding) -> T {\n  \
+             dsp::substitute_all(dsp::substitute_all(t, b), b)\n}\n",
+        ),
+        (
+            "lib/dsp.loft",
+            "use ty;\n\npub struct Binding { pub vars: vector<integer>, pub types: vector<ty::T> }\n\n\
+             pub fn substitute_all(t: ty::T, b: Binding) -> ty::T {\n  r = t;\n  for h in b.vars {\n    \
+             r = ty::substitute(r, h, b.types[h#index] ?? ty::TyUnknown { n: 0 });\n  }\n  r\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use ty;\nuse dsp;\n\nfn main() {\n  \
+             b = dsp::Binding { vars: [1, 2], types: [ty::TyRef { n: 2 }, ty::TyVec { inner: ty::TyUnknown { n: 9 } }] };\n  \
+             println(\"{dsp::substitute_all(ty::TyVec { inner: ty::TyRef { n: 1 } }, b)} {ty::twice(ty::TyRef { n: 1 }, b)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "TyVec {inner:TyVec {inner:TyUnknown {n:9}}} TyVec {inner:TyUnknown {n:9}}"
+    );
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib",
+        &[("dsp", "dsp"), ("ty", "ty")],
+        "dsp",
+        &[],
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`dsp`'s unit built with `ty` differs from its cut, first at {first:?}"
     );
     let _ = fa::remove_dir_all(&dir);
 }
