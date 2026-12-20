@@ -75,6 +75,9 @@ pub(crate) const FACT_KEEPS_CLOSURE: &str = "keeps_closure";
 /// The function's answer is never the null sentinel
 /// (`opt::non_sentinel::callee_returns_non_sentinel`): present when it is not.
 pub(crate) const FACT_RETURNS_NON_SENTINEL: &str = "returns_non_sentinel";
+/// What `@FR-R-HostStore` reads of a callee: which of its parameters, or its hidden buffer
+/// alone, every answer names, and which of those it rebinds (`host_store::host_answers_fact`).
+pub(crate) const FACT_HOST_ANSWERS: &str = "host_answers";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
@@ -252,6 +255,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| {
             buffer_where(cx, d, crate::place_result::callee_keeps_an_offered_record)
         }),
+    },
+    Fact {
+        name: FACT_HOST_ANSWERS,
+        compute: Compute::One(|cx, d| crate::host_store::host_answers_fact(cx.data, d)),
     },
     Fact {
         name: FACT_RETURNS_NON_SENTINEL,

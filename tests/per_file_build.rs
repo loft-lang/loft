@@ -1044,3 +1044,75 @@ fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-HostStore` (@PLN249 B10) — what the rewrite reads of a callee's body is carried in
+/// its header (`host_answers`), so a call to a placed callee is rewritten as in the whole build.
+/// The literal clause: `ir::NdSpan { inner: ir::cl(…) }` builds `cl`'s answer in the node's
+/// store when every answer of `cl` is its buffer.  The write-back clause:
+/// `t.left = tr::insert_rec(t.left, k)` adopts the answer when every answer is the argument or
+/// the buffer.  Built alone, both callees were placed with no code to read, both sites were
+/// declined, and `st`'s unit differed from its cut.  Answers by hand: the 300 keys
+/// `(i * 7919) % 2003` are distinct (300 of them, summing 301649); `drop_min` removes the
+/// smallest (0) and `renew` sets the right child to 33, so `trim` totals
+/// 5000 + 301649 + 33 = 306682.
+/// @falsified-at ee9805fff9: `st`'s unit differs from its cut by 55 lines, the first
+/// `loft_ref t12;`.
+#[test]
+fn a_placed_callee_answers_what_the_host_store_rewrite_reads() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("host_answers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ir.loft",
+            "pub enum Node {\n  NdNull,\n  NdInt { pub n: integer },\n  \
+             NdCall { pub op: integer, pub args: vector<Node> },\n  \
+             NdSpan { pub pos: integer, pub inner: Node }\n}\n\n\
+             pub fn cl(op: integer, args: vector<Node>) -> Node {\n  NdCall { op: op * 2, args: args }\n}\n",
+        ),
+        (
+            "lib/tr.loft",
+            "pub struct Tree { pub k: integer, pub left: Tree?, pub right: Tree? }\n\n\
+             pub fn size(t: Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }\n\
+             pub fn total(t: Tree?) -> integer { if t == null { return 0; } t.k + total(t.left) + total(t.right) }\n\n\
+             pub fn insert_rec(t: Tree?, k: integer) -> Tree? {\n  \
+             if t == null { return Tree { k: k, left: null, right: null }; }\n  \
+             if k < t.k { t.left = insert_rec(t.left, k); } else if k > t.k { t.right = insert_rec(t.right, k); }\n  t\n}\n\n\
+             pub fn drop_min(t: Tree?) -> Tree? {\n  if t == null { return null; }\n  \
+             if t.left == null { return t.right; }\n  t.left = drop_min(t.left);\n  t\n}\n\n\
+             pub fn renew(t: Tree?, k: integer) -> Tree? {\n  if t == null { return null; }\n  t.k = k * 3;\n  t\n}\n",
+        ),
+        (
+            "lib/st.loft",
+            "use ir;\nuse tr;\n\n\
+             pub fn wrap(n: integer) -> ir::Node {\n  \
+             ir::NdSpan { pos: n, inner: ir::cl(n + 1, [ir::NdInt { n: n }, ir::NdNull]) }\n}\n\n\
+             pub fn grow(t: tr::Tree, n: integer) -> integer {\n  \
+             for i in 0..n { t.left = tr::insert_rec(t.left, (i * 7919) % 2003); }\n  \
+             tr::size(t.left) * 10000000 + tr::total(t.left)\n}\n\n\
+             pub fn trim(t: tr::Tree) -> integer {\n  t.left = tr::drop_min(t.left);\n  \
+             t.right = tr::renew(t.right, 11);\n  tr::total(t)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use st;\nuse tr;\n\nfn main() {\n  \
+             t = tr::Tree { k: 5000, left: null, right: tr::Tree { k: 6000 } };\n  \
+             a = st::grow(t, 300);\n  b = st::trim(t);\n  println(\"{st::wrap(7)} {a} {b}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "st", &[]);
+    assert!(
+        cut.contains("loft_adopt_child_rec"),
+        "the whole build adopts the callees' answers"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`st`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
