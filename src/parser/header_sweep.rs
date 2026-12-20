@@ -203,7 +203,11 @@ impl Parser {
                 if matches!(named, Type::Unknown(_)) {
                     continue;
                 }
-                if optional { Type::optional(named) } else { named }
+                if optional {
+                    Type::optional(named)
+                } else {
+                    named
+                }
             } else {
                 self.data.def(d).returned().clone()
             };

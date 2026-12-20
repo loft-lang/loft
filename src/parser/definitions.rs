@@ -5072,7 +5072,8 @@ impl Parser {
                 }
                 let outer_reads = self.default_reads.replace(Vec::new());
                 let dtype = self.expression(&mut t);
-                let reads = std::mem::replace(&mut self.default_reads, outer_reads).unwrap_or_default();
+                let reads =
+                    std::mem::replace(&mut self.default_reads, outer_reads).unwrap_or_default();
                 // The earlier parameters the default named, by their index.
                 let named_params: Vec<u16> = injected
                     .iter()
@@ -5171,7 +5172,8 @@ impl Parser {
                 // pass 2 — and a call site replays that tree: `m: integer = t.k` read the
                 // field at the sentinel and answered 0, silently (`@FR-F-Default`).  Lowered,
                 // the read is in a body, which pass 2 reads with the layout.
-                let reads_a_field = self.first_pass && self.unplaced_fields != unplaced_fields_before;
+                let reads_a_field =
+                    self.first_pass && self.unplaced_fields != unplaced_fields_before;
                 let hoisted_in_pass_1 =
                     !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing

@@ -9743,7 +9743,10 @@ impl FnWriter<'_> {
         }
         let data = self.cx.data;
         // A generator is written as its plain body alone: its frame has no twin to seed.
-        if matches!(data.def(d).returned().base(), crate::data::Type::Iterator(..)) {
+        if matches!(
+            data.def(d).returned().base(),
+            crate::data::Type::Iterator(..)
+        ) {
             return Vec::new();
         }
         let Some(cand) = crate::opt::non_sentinel::candidate_params(data, d) else {
