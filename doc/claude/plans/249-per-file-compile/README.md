@@ -21,8 +21,9 @@ Open, in order:
 
 1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build
    (`probes/unit_alone.py` over `selfhost/bench/lil_elab.loft`, `LOFT_WALK_ORDER=mention`):
-   195 of 196 do.  The one left, `loft_opt::opt_names`, is § Q14 — a function-reference call's
-   text buffers counted over the whole program — and waits on the owner's call there.  The
+   195 of 196 do.  The one left, `loft_opt::opt_names`, is § Q14: four locals numbered after a
+   function-reference call's text buffers, which are counted over the whole program; the code
+   is the same up to their names, and the cure waits on the owner's call there.  The
    classes cured are in [design.md](design.md) § B10.
 2. **The gate** over the suite and `lil_check`.  lil's three stage tools and its C generator,
    each built per file (`LOFT_PER_FILE=1 loft --native-c --out <dir>`), answer the whole
@@ -341,41 +342,33 @@ bodies are 95 % of a used file — so the plan does not count on it.
     design.md B14 (loft#2903): the test runner interprets the libraries and builds nothing,
     and an interpreted run does the same unless a fresh unit is in the cache.
 14. **`Q14` — a call through a function value pushes the program's widest text buffers.**  A
-    text-returning call through a function value cannot know its target, so it pushes as many
-    hidden `&text` work buffers as the widest function of that signature in the program takes
-    (`Data::fnref_text_buffers`, loft#1116), and the interpreter trims the excess at the call
-    (`State::fn_call_ref`).  A file built apart sees only the functions of the files it uses,
-    so it can push fewer: lil's `opt_names` builds `sort_by<Placed, text>` with three buffers
-    where the whole program has four, and every later variable of the instance is renumbered.
-    Two library files show it (`probes/q14/run.sh`): `apply`'s unit differs from its cut by
-    14 lines, its call through a function value given one buffer alone and three whole.
-    The C backend never passes these buffers (`c::body::call_ref` hands the visible
-    arguments), yet it writes each one as a work buffer: declared, cleared, parked between
-    calls (`loft_wpark_take`/`_put`) and held (`LOFT_HOLD`) — opt_names' 33 lines are the
-    fourth buffer's eight and the renumbering of the four variables after it.  The same IR
-    feeds the bytecode compile before the C writer, and a program may run partly
-    interpreted, so a C-only zero count is not safe.  No formal rule states these buffers.
-    `(R-WorkBuffer)`'s function-value clause states the store-backed ones: the CALL supplies
-    each work buffer of the function it reaches (the interpreter mints one per hidden
-    parameter and releases it after; `--native`'s frame lends one).  Extended to text, that
-    is the second candidate below with no buffer in the IR — a new clause, and a mint per call
-    on the interpreter that the clause's history priced.  Open, the owner's call:
-    - a count that depends on the signature alone, a function value of a wider function made
-      through a thunk that takes the fixed count.  No one site makes a function value (a
-      `Value::Int` typed `Function`, minted at many parser sites, and the lambdas), so the
-      thunk is a pass after the bodies are read; and a thunk `fn t(x) -> text { f(x) }`
-      returns `f`'s text, which the promotions build in its caller's buffers, so it takes
-      `f`'s buffers back unless they are kept from it;
-    - the same count, the interpreter supplying what a wider target takes beyond it at the
-      call;
+    text-returning call through a function value cannot know its target, so the IR gives it as
+    many hidden `&text` work buffers as the widest function of that signature in the program
+    takes (`Data::fnref_text_buffers`, loft#1116), and the interpreter trims the excess at the
+    call (`State::fn_call_ref`).  A file built apart sees only the files it uses, so it can mint
+    fewer: lil's `opt_names` mints three where the whole program mints four.
+    The C call hands none of them, and the C writer writes none (`fnref_only_texts`, the
+    `(R-WorkBuffer)` function-value clause's `--native` paragraph): `probes/q14` and every
+    function whose buffers come last equal their cut.  What is left is NUMBERING: a local a
+    later pass adds after the buffers (`forward_walk`'s `__walk_len_<n>`, whose name holds its
+    own number) is numbered after them, so `opt_names`' unit differs from its cut in 24 lines,
+    four locals renamed (`v77__walk_len_77` against `v76__walk_len_76`) and nothing else.
+    Each cure changes how a function's variables are numbered or how the call is compiled —
+    the owner's call:
     - the buffers left out of the IR and reserved by the bytecode compile, which sees the
-      whole program: the parser mints none, the C writer then writes none, and the bytecode
-      call pushes the texts below its arguments and frees them after (Rust's bytecode writer
-      and its loft twin);
-    - the IR kept, and the C writer writing no buffer it never passes and numbering its
-      locals without them: no call changes, but a C local `v<n>_…` then no longer names IR
-      variable `n`, which the native debugging and the variable-table tools read, and the
-      buffers want a mark of their own in the variable table (parser and loft-in-loft).
+      whole program: the parser mints none, and the bytecode call pushes the texts below its
+      arguments and frees them after (Rust's bytecode writer and its loft twin);
+    - the buffers minted by a last IR pass, after every pass that adds a local: it does the
+      scope pass's work for them (the clear at entry, the frees at each exit, a function
+      answering its target's text as its own), or a renumbering moves the parser's buffers to
+      the end and the late passes name their locals without their number;
+    - a count that depends on the signature alone, a function value of a wider function made
+      through a thunk that takes the fixed count.  No one site makes a function value, and a
+      thunk returning `f`'s text takes `f`'s buffers back through the promotions.
+    Ruled out: the call supplying them at run time (a buffer lent per frame and call site,
+    released at frame end, is a run-time lifetime mechanism), and the program's widest count
+    handed to each file built apart (every header before any unit, and a unit that follows
+    files it does not use — what this plan removes).
 
 ## Cross-arc dependencies
 
