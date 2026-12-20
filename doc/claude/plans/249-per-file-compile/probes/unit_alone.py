@@ -276,6 +276,15 @@ def main():
                 print(f"    {line[:200]}", flush=True)
 
     lab = labels(hdr)
+    # A file only the program uses is named in no header's `@use` lines: every unit of the
+    # whole build that has a header is a library file to build alone.
+    for name in cut:
+        file = name[5:] if name.startswith("file ") else ""
+        if file.endswith(".loft") and file not in lab and os.path.abspath(file) != program:
+            label = os.path.splitext(os.path.basename(file))[0]
+            header = header_name(file, label)
+            if os.path.isfile(os.path.join(hdr, header)):
+                lab[os.path.abspath(file)] = (label, header)
     todo = []
     for group in use_groups(hdr, lab):
         members = [(f, lab[f][0], lab[f][1]) for f in group]
@@ -322,7 +331,7 @@ def main():
                 save()
                 report(label, r, False)
     save()
-    shown = [files[l] for f, (l, h) in labels(hdr).items() if l in files and (not only or l in only)]
+    shown = [files[l] for f, (l, h) in lab.items() if l in files and (not only or l in only)]
     differ = sum(1 for r in shown if r.get("refused") is not None or r.get("differ"))
     print(f"{len(shown) - differ} of {len(shown)} files equal their cut", flush=True)
     return 1 if differ else 0
