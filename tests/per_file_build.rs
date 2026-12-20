@@ -1544,3 +1544,48 @@ fn a_placed_package_links_its_shim_and_loads_its_constants() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `(@PLN249)` — a build that writes its program out (`--out <dir>`, as the self-host's stage
+/// tools are built) is built per file as a run is: the library file is compiled as a unit of its
+/// own, and the binary written out answers as the program does.
+/// Answers by hand: 6 * 7 is 42.
+/// @falsified-at 8b65def8a4: `--out` builds the program as one unit, no file built apart.
+#[test]
+fn a_program_written_out_is_built_per_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("written_out");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/times.loft"),
+        "pub fn times(a: integer, b: integer) -> integer {\n  a * b\n}\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use times;\n\nfn main() {\n  println(\"{times::times(6, 7)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .args(["--native", "--out", "dist", "--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft --native --out");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the build failed: {err}");
+    assert!(
+        err.lines()
+            .any(|l| l.starts_with("per-file: compile ") && l.contains("times.loft")),
+        "`times` had no unit of its own: {err}"
+    );
+    let exe = dir.join(format!("dist/main{}", std::env::consts::EXE_SUFFIX));
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run the written program");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+    let _ = fa::remove_dir_all(&dir);
+}

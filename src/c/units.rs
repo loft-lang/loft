@@ -744,6 +744,29 @@ fn take_prototypes<V>(
     (moved, kept)
 }
 
+/// The directive lines of `head` taken out of it, in order: the link inputs a `[c]` shim or a
+/// `#c` library gives the program, which the driver reads from the program's C
+/// (`c_driver::link_inputs`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */`).
+fn take_directives(head: &mut String) -> String {
+    const DIRECTIVES: [&str; 4] = [
+        "/* link: ",
+        "/* shim-archive: ",
+        "/* shim-source: ",
+        "/* bound: ",
+    ];
+    let mut taken = String::new();
+    let mut rest = String::with_capacity(head.len());
+    for line in head.split_inclusive('\n') {
+        if DIRECTIVES.iter().any(|d| line.starts_with(d)) {
+            taken.push_str(line);
+        } else {
+            rest.push_str(line);
+        }
+    }
+    *head = rest;
+    taken
+}
+
 /// [`into_units`], with the functions named in `called_elsewhere` given external linkage
 /// whether or not another unit here names them: a per-file build's unit is called from units
 /// other builds write (@PLN249 B10a).
@@ -777,6 +800,9 @@ pub(crate) fn into_units_exporting(
     // A callback the head defines (`loft_init`) is called by the cold runtime: its definition is
     // the shared unit's, with external linkage, and every other unit gets its prototype.
     let (mut kept, called_back) = take_callbacks(&kept, &callbacks);
+    // The lines the driver reads its link inputs from are no item a unit names: the shared unit
+    // carries them, once, whatever item follows them in the head.
+    let directives = take_directives(&mut kept);
     // A variable the head declares `static` is a copy in every unit: one unit's write is not
     // another's read.  Program state is declared through `LOFT_STATE` (one definition, `extern`
     // elsewhere); a mutable `static` left in the head stops the build here, loudly, rather than
@@ -850,6 +876,9 @@ pub(crate) fn into_units_exporting(
         out.push_str(name);
         out.push_str("*/\n");
         out.push_str(&hot);
+        if own {
+            out.push_str(&directives);
+        }
         out.push_str(&unit_head(&items, &wanted, own));
         out.push_str(&protos);
         out.push_str(&body);
@@ -880,6 +909,36 @@ mod tests {
             None
         );
         assert_eq!(function_name("    if (x) {"), None);
+    }
+
+    /// `(@PLN249)` — the driver reads a library's link inputs from the program's C: the
+    /// directive lines reach the linked units once, in the shared unit, whatever item follows
+    /// them in the head.  Here the typedef after them is named by no unit and is dropped.
+    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.
+    #[test]
+    fn the_link_directives_stay_with_the_shared_unit() {
+        let directives = "/* `[c] shim` of package p, 1 sources */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n";
+        let unit = format!(
+            "RT\nEND\n{directives}typedef struct lt_9 lt_9;\nstatic int64_t n_a(void);\n{SPLIT_SHARED}int main(void) {{ return n_a(); }}\n{SPLIT_FN}one.loft*/\nstatic int64_t n_a(void) {{\n  return 1;\n}}\n{SPLIT_FN_END}\n"
+        );
+        let units = into_units(&unit, "END\n");
+        assert!(
+            !units.contains("lt_9"),
+            "the unnamed typedef is dropped: {units}"
+        );
+        let parts: Vec<&str> = units.split(SPLIT_UNIT).filter(|p| !p.is_empty()).collect();
+        for line in [
+            "/* link: /p/libx.a */",
+            "/* shim-archive: /p/libx.a */",
+            "/* shim-source: /p/x.c */",
+            "/* bound: libx.dylib */",
+        ] {
+            assert_eq!(units.matches(line).count(), 1, "{line} once: {units}");
+            assert!(
+                parts[0].starts_with("shared*/") && parts[0].contains(line),
+                "{line} in the shared unit: {units}"
+            );
+        }
     }
 
     #[test]

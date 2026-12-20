@@ -9804,7 +9804,6 @@ fn main() {
         && native_esp.is_none()
         && native_android.is_none()
         && tests_dir.is_none()
-        && dist_dir.is_none()
         && script_desugared.is_none()
         && c_driver::c_backend_selected())
     .then(
