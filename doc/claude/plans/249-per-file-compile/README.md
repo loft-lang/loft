@@ -19,13 +19,16 @@ answer as the one-unit build (`tests/per_file_build.rs`).
 
 Open, in order:
 
-1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build.  The
-   differences are real, not naming: of the first 54 files measured, 20 differed in code
-   and none in names alone.  Classes cured so far are in [design.md](design.md) § B10.  The
-   class left in the files of a `use` cycle — a body the first pass read before its partner
-   file declared anything — is @PLN250's (§ B15); its probe (`probes/use_cycle/run.sh`) reads
-   empty since @PLN251's header sweep.  The gate is to be measured again on that build.
-2. **The gate** over the suite and `lil_check`.
+1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build
+   (`probes/unit_alone.py` over `selfhost/bench/lil_elab.loft`, `LOFT_WALK_ORDER=mention`):
+   195 of 196 do.  The one left, `loft_opt::opt_names`, is § Q14 — a function-reference call's
+   text buffers counted over the whole program — and waits on the owner's call there.  The
+   classes cured are in [design.md](design.md) § B10.
+2. **The gate** over the suite and `lil_check`.  lil's three stage tools and its C generator,
+   each built per file (`LOFT_PER_FILE=1 loft --native-c --out <dir>`), answer the whole
+   `lil_check` corpus as the whole-built tools do (`LOFT_LIL_STAGES=<dir>`,
+   `LOFT_LIL_CGEN=<exe>`): every program passes or fails alike, 3116 of 3180 passing.  What is
+   left is the suite under the per-file build, which a one-file cell does not exercise.
 3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
    `selfhost/bench/scratch.py::cached_tool` included.
 4. **The header image** — mapped, a sidecar in the image, decoded lazily.
