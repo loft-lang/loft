@@ -3023,7 +3023,7 @@ pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir
 
 // `Data::reached_from`: the libraries file `source` reaches — those it names in a `use`, and
 // those a library it reaches names in one.
-fn reached_from(e: el::El, source: integer) -> vector<integer> {
+pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
   seen: vector<integer> = [];
   todo: vector<integer> = [source];
   #ends "each source is pushed once, when it is first seen"

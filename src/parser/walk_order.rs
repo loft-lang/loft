@@ -300,21 +300,38 @@ impl Parser {
             by_short.entry(short(name)).or_default().push(i);
         }
         let empty = std::collections::BTreeSet::new();
+        // A body calls a function of its own file or of a library its file reaches
+        // (`@FR-F-Reach`): a name reaches no function of a file that only uses this one.  So a
+        // group is the same in every build its files are in, whatever other files use them —
+        // a file built alone has the groups of the whole program (@PLN249's gate).
+        let mut reach: HashMap<u16, HashSet<u16>> = HashMap::new();
+        for d in &nodes {
+            let source = self.walk.items[d].0;
+            reach.entry(source).or_insert_with(|| {
+                let mut r = self.data.reached_from(source);
+                r.insert(source);
+                r
+            });
+        }
+        let source_of: Vec<u16> = nodes.iter().map(|d| self.walk.items[d].0).collect();
         let edges: Vec<Vec<usize>> = nodes
             .iter()
-            .map(|d| {
+            .enumerate()
+            .map(|(i, d)| {
+                let reaches = &reach[&source_of[i]];
                 let mut out: Vec<usize> = Vec::new();
                 for m in self.mentions.get(d).unwrap_or(&empty) {
                     out.extend(by_short.get(m.as_str()).into_iter().flatten());
                     for form in forms(m) {
                         out.extend(
-                            (0..nodes.len()).filter(|&i| short(&names[i]).starts_with(form)),
+                            (0..nodes.len()).filter(|&j| short(&names[j]).starts_with(form)),
                         );
                     }
-                    out.extend((0..nodes.len()).filter(|&i| {
-                        owner(&names[i]) == Some(m.as_str()) && short(&names[i]).starts_with('#')
+                    out.extend((0..nodes.len()).filter(|&j| {
+                        owner(&names[j]) == Some(m.as_str()) && short(&names[j]).starts_with('#')
                     }));
                 }
+                out.retain(|&j| reaches.contains(&source_of[j]));
                 out.sort_unstable();
                 out.dedup();
                 out
@@ -436,7 +453,11 @@ impl Parser {
                 self.data.source = e_source;
                 // A file's first definition starts after the `pub` its `use` region took:
                 // `resume_at` is at the start of its line, before that `pub`.
-                if self.walk.pub_taken.contains(&(e_source, e_at.line, e_at.pos)) {
+                if self
+                    .walk
+                    .pub_taken
+                    .contains(&(e_source, e_at.line, e_at.pos))
+                {
                     self.pub_taken = self.lexer.has_token("pub");
                 }
                 return true;

@@ -265,7 +265,11 @@ fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {
         .filter_map(|part| {
             let (head, body) = part.split_once("*/\n")?;
             let file = head.strip_prefix("file ")?.replace('\\', "/");
-            let name = file.rsplit('/').next()?.trim_end_matches(".loft").to_string();
+            let name = file
+                .rsplit('/')
+                .next()?
+                .trim_end_matches(".loft")
+                .to_string();
             Some((name, body.to_string()))
         })
         .collect()
@@ -312,7 +316,10 @@ fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
                 .to_string(),
         ),
         ("by_cmpx.loft", format!("use cmpx;\nuse basex;\n\n{body}")),
-        ("by_opx.loft", format!("use opx;\nuse cmpx;\nuse basex;\n\n{body}")),
+        (
+            "by_opx.loft",
+            format!("use opx;\nuse cmpx;\nuse basex;\n\n{body}"),
+        ),
     ];
     for (name, text) in &files {
         fa::write(dir.join(name), text).expect("write a source");
@@ -439,4 +446,106 @@ fn a_body_read_ahead_in_another_file_reads_with_that_files_uses() {
             "`b`'s unit of {build} differs from {flat}'s, first at {first:?}"
         );
     }
+}
+
+/// The unit of library `file` (a name in `lib/`) built alone — every other file placed from the
+/// header the whole build of `program` wrote, as @PLN249's gate builds it — and its cut of the
+/// whole build: `(cut, alone)`.
+fn unit_alone(
+    loft: &str,
+    dir: &Path,
+    program: &str,
+    file: &str,
+    env: &[(&str, &str)],
+) -> (String, String) {
+    let emit = |root: &str, out: &str, headers: (&str, &Path)| {
+        let c = dir.join(out);
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(dir)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_C_UNITS", "1")
+            .env(headers.0, headers.1)
+            .envs(env.iter().copied())
+            .args(["--lib", "lib", "--native-emit"])
+            .arg(&c)
+            .arg(root)
+            .output()
+            .expect("run loft --native-emit");
+        assert!(
+            run.status.success(),
+            "{out}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        file_units(&c).get(file).cloned().unwrap_or_default()
+    };
+    let hdr = dir.join("hdr");
+    let held = dir.join(format!("held_{file}"));
+    let _ = fa::remove_dir_all(&hdr);
+    let _ = fa::remove_dir_all(&held);
+    fa::create_dir_all(&hdr).expect("header dir");
+    fa::create_dir_all(&held).expect("held header dir");
+    let cut = emit(program, "whole.c", ("LOFT_WRITE_HEADERS", &hdr));
+    for entry in fa::read_dir(&hdr).expect("read the headers") {
+        let name = entry.file_name().unwrap_or_default().to_string();
+        if !name.starts_with(&format!("{file}.hdr")) {
+            fa::copy(hdr.join(&name), held.join(&name)).expect("copy a header");
+        }
+    }
+    let root = format!("alone_{file}.loft");
+    fa::write(
+        dir.join(&root),
+        format!("use {file};\n\nfn main() {{\n}}\n"),
+    )
+    .expect("write the root");
+    let alone = emit(&root, "alone.c", ("LOFT_HEADERS", &held));
+    (cut, alone)
+}
+
+/// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
+/// functions of its own file and of the files it reaches, never one of a file that only uses
+/// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls
+/// `x::sig`.  Reached, that `tp` made `sig` and `kv` one group, walked in source order — `sig`,
+/// the caller, first — in the whole program, while `x` built alone walks `kv` first: `x`'s
+/// unit built alone differed from its cut.  Under the mention walk (`LOFT_WALK_ORDER=mention`)
+/// until it is the default.
+#[test]
+fn a_name_reaches_no_function_of_a_file_that_only_uses_this_one() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("name_reach");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "pub struct P { pub v: integer }\n\
+             pub fn sig(v: integer) -> P { kv(v) }\n\
+             pub fn kv(v: integer) -> P { P { v: tp(v) } }\n\
+             fn tp(v: integer) -> integer { v * 10 }\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn tp(v: integer) -> integer { x::sig(v).v + 1 }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{y::tp(4)} {x::sig(2).v}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "x",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("n_sig"), "the whole build has `x`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
 }

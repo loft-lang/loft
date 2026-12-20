@@ -12,6 +12,7 @@
 // ahead is in another file.
 
 use el;
+use el_diag;
 use syntax::*;
 
 // An item the walk reads: its file's source times `AT`, plus its node in that file.
@@ -21,6 +22,12 @@ pub const AT = 4294967296;
 struct WalkIndex {
   by_name: hash<el::WalkName[name]>,
   by_owner: hash<el::WalkName[name]>
+}
+
+// The files one file reaches, itself included.
+struct WalkReach {
+  source: integer,
+  reached: vector<integer>
 }
 
 // The operator forms a symbol calls without naming them, by their name's prefix.
@@ -350,8 +357,30 @@ pub fn rank(e: el::El) {
       mention[p!.nodes[0]] = e.mentions[m];
     }
   }
+  // A body calls a function of its own file or of a library its file reaches (`@FR-F-Reach`):
+  // a name reaches no function of a file that only uses this one, so a group is the same in
+  // every build its files are in (`Parser::walk_rank`).
+  reach_of: vector<WalkReach> = [];
+  for d in nodes {
+    s = e.walk_fns[d]!.source;
+    known = false;
+    for r in reach_of {
+      if r.source == s {
+        known = true;
+      }
+    }
+    if !known {
+      reach_of += [WalkReach { source: s, reached: el_diag::reached_from(e, s) + [s] }];
+    }
+  }
   edges: vector<vector<integer>> = [];
   for i in 0..n {
+    reaches: vector<integer> = [];
+    for r in reach_of {
+      if r.source == e.walk_fns[nodes[i]]!.source {
+        reaches = r.reached;
+      }
+    }
     out: vector<integer> = [];
     line = mention[i];
     if len(line) > 1 {
@@ -379,7 +408,7 @@ pub fn rank(e: el::El) {
         }
       }
     }
-    edges += [sorted_unique(out)];
+    edges += [sorted_unique([for j in out if reaches.contains(e.walk_fns[nodes[j]]!.source) { j }])];
   }
   comp = groups(edges);
   order = group_order(edges, comp);
