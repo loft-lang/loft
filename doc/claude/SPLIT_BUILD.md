@@ -82,7 +82,9 @@ names agree with every other unit's.
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
   and the header directories (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`).  `LOFT_C_LINK_SEED=<file>`
   hands a link build the `extern const` lines and dispatcher prototypes of the units it links,
-  when a build is driven by hand.
+  when a build is driven by hand.  A header another `loft` binary wrote (its `@build` line) is
+  not read: its file is parsed from source instead, silently.  A header directory handed to a
+  build by hand must come from the same binary, or the "placed" files are not placed.
 - **Guard:** `a_per_file_build_runs_again_only_what_an_edit_moved` in
   `tests/per_file_build.rs`.
 - **Open:** the plan's own gate (every self-hosted file built alone equals its cut; the suite
