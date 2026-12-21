@@ -1178,25 +1178,45 @@ fn record_unit_times(
     crate::unit_times::record(&dir, &rows);
 }
 
-/// The compiled units' objects into the unit cache `dir`, and what this build `used` of it
-/// noted (a shared cache) or the rest swept (the program's own).
+/// Where a split build keeps the object of the unit holding `file`.  The runtime unit's C is the
+/// same for every program a loft compiles with one compiler and flags, so without a shared cache
+/// (`LOFT_NATIVE_CACHE_DIR`) its object is kept once per user (`cache::cache_base_dir`) rather
+/// than once per program directory: a program in a fresh directory then compiles only its own
+/// units (@PLN249 A8).  Every other unit is kept in the build's own cache.  The object's key
+/// is its text, compiler and flags, wherever it is kept.
+fn unit_cache(file: &str, cache: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    if file == "runtime" && cache.is_some() && shared_cache().is_none() {
+        let dir = loft::cache::cache_base_dir().join("c-units");
+        if cache_dir_ready(&dir) {
+            return Some(dir);
+        }
+    }
+    cache.map(std::path::Path::to_path_buf)
+}
+
+/// The compiled units' objects where [`unit_cache`] keeps them, and what this build `used` of
+/// them noted (a shared cache) or the rest swept (the program's own, the per-user runtime's).
 fn keep_objects(
     jobs: &[SplitJob],
     used: &std::collections::HashSet<std::path::PathBuf>,
     dir: &std::path::Path,
 ) {
     for job in jobs {
-        if let Some(cached) = &job.cached {
-            publish_object(&job.o, cached, dir);
+        if let Some((cached, at)) = job.cached.as_ref().and_then(|c| Some((c, c.parent()?))) {
+            publish_object(&job.o, cached, at);
         }
     }
     if let Some(shared) = shared_cache() {
         for u in used {
             note_used(&shared, u);
         }
-    } else {
-        sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
+        return;
     }
+    let runtime_dir = loft::cache::cache_base_dir().join("c-units");
+    if used.iter().any(|u| u.starts_with(&runtime_dir)) {
+        sweep_unit_objects(&runtime_dir, used, RUNTIME_UNIT_KEEP);
+    }
+    sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
 }
 
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
@@ -1267,7 +1287,7 @@ fn split_build(
         }
         objects.push(o.clone());
         scratch.push(o.clone());
-        let cached = cache.map(|dir| dir.join(format!("unit-{key}.o")));
+        let cached = unit_cache(&file, cache).map(|dir| dir.join(format!("unit-{key}.o")));
         if let Some(cached) = &cached {
             used.insert(cached.clone());
             // Copied, not linked in place: another build's sweep cannot take it from under
@@ -1405,6 +1425,10 @@ fn compile_units(
 /// cache keeps its binaries (`NATIVE_CACHE_KEEP`).  A big program has ~100 units, so this holds
 /// the units of a few dozen of its versions.
 const UNIT_CACHE_KEEP: usize = 4096;
+
+/// How many runtime unit objects the per-user cache keeps ([`unit_cache`]): one per loft build,
+/// compiler and tier in recent use.
+const RUNTIME_UNIT_KEEP: usize = 16;
 
 /// Publish the object `built` as `cached`, atomically: staged under a private name in the
 /// cache directory, owner-only, then renamed, so a concurrent build sees either no object or
