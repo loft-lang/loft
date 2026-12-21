@@ -318,6 +318,70 @@ fn a_tuple_a_placed_function_reads_goes_by_pointer() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// What a file's bodies use and no declaration names, linked from units built apart.
+/// `sc::pairs` and `sc::nest` hold a vector of tuples only in their bodies: the link unit makes
+/// the tuple's record from the recipe its unit carries, its members one group.  `Scene` holds a
+/// `gp::Buf?`: the cascade of the `__nullable<Buf>` it is stored as is no one file's, so each
+/// unit that ends one writes its own copy under one name, whichever file named `Buf?` first.
+/// `Scene`'s own cascade ends a `Scene` in `main`, which no function of `sc` does: `sc`'s unit
+/// writes it all the same.  By hand: `0*2 + 1*2 + 2*2 + 3*2` is 12; `(0+0) + (1+1) + (2+2) +
+/// (3+3)` is 12; `show` ends its scene (the back buffer 9 after the scene's own 7, as the
+/// interpreter orders them), then `main`'s scene of 4 ends.  The edit of `sc` builds it alone.
+/// @falsified-at b6dacbaa0 three ways, each the second build's link: no type row for
+/// `main_vector<vector<__tuple…>>`; `t_15__nullable_Buf__OpDropAll` named by the program's
+/// file; and after the edit `t_5Scene_OpDropAll` written by no unit.
+#[test]
+fn what_only_a_files_bodies_use_links_from_units_built_apart() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("body-types");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/gp.loft",
+            "pub struct Buf { pub handle: integer, pub size: integer }\n\n\
+             operator drop(self: Buf) {\n  if self.handle != 0 {\n    println(\"drop {self.handle}\");\n  }\n}\n\n\
+             pub fn buf(h: integer) -> Buf {\n  Buf { handle: h, size: 3 }\n}\n",
+        ),
+        (
+            "lib/sc.loft",
+            "use gp;\n\n\
+             pub struct Scene { pub main: gp::Buf, pub back: gp::Buf?, pub n: integer }\n\n\
+             pub fn scene(n: integer) -> Scene {\n  Scene { main: gp::buf(n), back: null, n: n }\n}\n\n\
+             pub fn with_back(self: Scene, h: integer) {\n  self.back = gp::buf(h);\n}\n\n\
+             pub fn pairs(n: integer) -> float {\n  v: vector<(float, float)> = [];\n  \
+             for i in 0..n {\n    v += [(i as float, 2.0)];\n  }\n  s = 0.0;\n  \
+             for p in v {\n    s += p.0 * p.1;\n  }\n  s\n}\n\n\
+             pub fn nest(n: integer) -> integer {\n  \
+             v: vector<((integer, integer), (integer, integer))> = [];\n  \
+             for i in 0..n {\n    v += [((i, 1), (2, i))];\n  }\n  s = 0;\n  \
+             for p in v {\n    s += p.0.0 + p.1.1;\n  }\n  s\n}\n",
+        ),
+        (
+            "main.loft",
+            "use sc;\n\nfn show() {\n  s = sc::scene(7);\n  s.with_back(9);\n  \
+             println(\"{s.n} {sc::pairs(4)} {sc::nest(4)}\");\n}\n\n\
+             fn main() {\n  show();\n  t = sc::scene(4);\n  println(\"{t.n} end\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let answer = "7 12 12\ndrop 9\ndrop 7\n4 end\ndrop 4";
+    assert_eq!(build(loft, &dir).answer, answer, "the whole build");
+    assert_eq!(build(loft, &dir).answer, answer, "both libraries placed");
+    edit(
+        &dir,
+        "lib/sc.loft",
+        "s += p.0 * p.1;",
+        "s += p.0 * p.1 + 0.0;",
+    );
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, answer, "sc built alone");
+    assert_eq!(moved.fronts, ["lib/sc.loft"]);
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// The C unit of each file of `out`, by the file's name without its directory: a file reached
 /// through another `use` is named by its path as that `use` found it.
 fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {

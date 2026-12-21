@@ -13717,7 +13717,11 @@ impl Data {
         if let Some(nr) = self.def_names.get(&name, struct_source) {
             return nr;
         }
-        let pos = *lexer.pos();
+        // At the STRUCT's place, not where the parse stands: the file a definition lies in
+        // names its functions in a per-file build (`opt::names`, @PLN249 B10b), and the
+        // cascade made for this type takes its place — one name whichever file names `S?`.
+        let _ = lexer;
+        let pos = *self.definitions[struct_d as usize].position();
         // Create + register the synth and its two variants under the STRUCT's source (not the
         // current parse source), so `add_def`'s `(name, source)` registration + dual-definition
         // guard match the lookup key above, a `rebuild_indices` (cache-load path) re-derives the
@@ -14599,6 +14603,28 @@ impl Data {
             && ["_OpDropAll", "_OpDropAllExcept", "_OpCopyAll"]
                 .iter()
                 .any(|m| def.name.ends_with(m))
+    }
+
+    /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
+    /// is stored as or one of its two variants, a tuple's record?  Whichever file names such a
+    /// type first makes it, so its cascade is no one file's (@PLN249 B10c): a file built apart
+    /// writes its own copy.
+    #[must_use]
+    pub fn is_cascade_of_spelled_type(&self, d_nr: u32) -> bool {
+        let spelled = |t: u32| {
+            (t as usize) < self.definitions.len() && {
+                let name = &self.def(t).name;
+                name.starts_with("__nullable<") || name.starts_with("__tuple<")
+            }
+        };
+        self.is_synthesized_cascade(d_nr)
+            && self.def(d_nr).attributes.first().is_some_and(|a| {
+                let t = self.type_def_nr(a.typedef.base());
+                spelled(t)
+                    || ((t as usize) < self.definitions.len()
+                        && self.def(t).def_type == DefType::EnumValue
+                        && spelled(self.def(t).parent))
+            })
     }
 
     /// Does this program declare ANY `OpDrop`?
