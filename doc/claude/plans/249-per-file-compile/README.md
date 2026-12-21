@@ -51,6 +51,18 @@ Open, in order:
    reached without the refusal (the `c_refuses` fact); and a package's component — its
    install, its build and its place — missing from the header's key, its natives
    unregistered in the library's process, `loft_ffi_sym` missing from the program's runtime.
+   Built a second and a third time over the native script and library suites (2026-12-22),
+   the per-file build met seven more, each fixed with a guard: a test file's libraries'
+   units missing on a later run (a job kept a header it stored no unit for); a placed generic
+   calling a generic at its own bound type variables (the bound's method stubs were never
+   made for a placed holder); a test's unit laid out without the halt-release frame fields
+   its program's units have; a package's `#c` bindings and in-binary natives undefined in a
+   unit (a declaration-only function is a copy in every unit that calls it); a placed
+   function's keyed locals (`hash`, `index`, `sorted`, `spatial`) with no database type in
+   the program (the header's `@keyed` lines); a test file's first build writing no headers,
+   with a file that names its importer's type (`@FR-F-Surface`) left out of `@reaches`; and
+   runs of one program at the same time removing each other's state.  The native script,
+   directory and library suites pass three times over from a cold state.
 3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
