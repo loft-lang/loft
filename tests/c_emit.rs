@@ -6004,11 +6004,18 @@ fn a_backend_finds_the_layers_header_wherever_the_two_are_installed() {
          println(\"{lctab::use_backend(lctab_a::table())} {lctab::apply(4)} {lctab::name()}\");\n}\n",
     )
     .expect("write program");
-    for mode in ["--interpret", "--native-c"] {
+    // A per-file build starts its second run from the headers of the files it placed, not from
+    // the startup cache: that cell asks the answer alone.
+    for (mode, per_file) in [
+        ("--interpret", "0"),
+        ("--native-c", "0"),
+        ("--native-c", "1"),
+    ] {
         for run in ["cold", "warm"] {
             let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
                 .env("LOFT_TIMEOUT", "600")
                 .env("LOFT_TRACE_WARM", "1")
+                .env("LOFT_PER_FILE", per_file)
                 .env("XDG_CACHE_HOME", dir.join("cache"))
                 .arg(mode)
                 .arg(&file)
@@ -6018,13 +6025,15 @@ fn a_backend_finds_the_layers_header_wherever_the_two_are_installed() {
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
                 "true 19 lctab_a\n",
-                "{mode} {run}: {said}"
+                "{mode} {run} (per file {per_file}): {said}"
             );
-            assert_eq!(
-                said.contains("[warm] hit"),
-                run == "warm",
-                "{mode} {run}: the second run of a mode, and only it, starts from the cache: {said}"
-            );
+            if per_file == "0" {
+                assert_eq!(
+                    said.contains("[warm] hit"),
+                    run == "warm",
+                    "{mode} {run}: the second run of a mode, and only it, starts from the cache: {said}"
+                );
+            }
         }
     }
 }
