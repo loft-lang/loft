@@ -630,7 +630,12 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     let mut copies: Vec<Copy> = Vec::new();
     let mut cursor = rest;
     while let Some(open) = cursor.find(SPLIT_FN) {
-        shared.push_str(&cursor[..open]);
+        // The newlines around a mark are no one's: kept, the shared unit's text (and so its
+        // object's key) would change with how many functions the files wrote.
+        let gap = &cursor[..open];
+        if !gap.trim().is_empty() {
+            shared.push_str(gap);
+        }
         let after = &cursor[open + SPLIT_FN.len()..];
         let Some(name_end) = after.find("*/") else {
             break;
