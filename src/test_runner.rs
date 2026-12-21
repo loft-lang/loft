@@ -1948,7 +1948,12 @@ pub(crate) fn run_tests(
                 // remapped symbol compiles into a call to the wrong function.
                 loft::interp::extensions::load_all(&mut native_state, pending_native.clone());
                 loft::interp::extensions::resolve_native_impl_symbols(&mut native_data);
-                let native_db = native_state.database;
+                let mut native_db = native_state.database;
+                // A test file built file by file links beside its library files' units, which
+                // name types only their files' bodies made (`c::adopt_seed_types`).
+                if per_file.is_some() {
+                    loft::c::adopt_seed_types(&native_data, &mut native_db);
+                }
                 // Filter to functions that can run natively: skip @IGNORE and @EXPECT_ERROR.
                 // An @EXPECT_FAIL test runs on the C backend, whose test main passes it only
                 // when it fails with one of its expected messages (`c::emit_tests_of`).

@@ -35,7 +35,7 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::dispatcher_code;
+pub use link::{RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -2913,11 +2913,23 @@ fn emit_unit_with(
             .map(|&d| format!("extern const int64_t loft_fnid_{};\n", c_name(data, d)))
             .collect();
         let tps = cx.tp_ids.borrow();
-        decls.extend(
-            tps.iter()
-                .map(|&tp| format!("extern const uint32_t loft_tp_{};\n", cx.type_ident(tp))),
-        );
-        decls.sort();
+        // A per-file build's unit says how to make each type it names that a body alone
+        // made: the program placing the file never parses those bodies (`link::adopt_seed_types`).
+        let names = data
+            .per_file
+            .then(|| crate::headers::type_names(data, cx.stores));
+        decls.extend(tps.iter().map(|&tp| {
+            let how = names
+                .as_ref()
+                .map(|n| link::recipe_comment(&cx, n, tp))
+                .unwrap_or_default();
+            format!(
+                "{how}extern const uint32_t loft_tp_{};\n",
+                cx.type_ident(tp)
+            )
+        }));
+        // By the declaration, whatever comment leads it.
+        decls.sort_by(|a, b| a.lines().last().cmp(&b.lines().last()));
         out.push_str(&decls.concat());
         out.push_str(SPLIT_SHARED);
         for &d in ids.iter() {

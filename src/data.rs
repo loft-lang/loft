@@ -16158,12 +16158,15 @@ impl Data {
     }
 
     /// @PLN249 — can a file other than its own call definition `d`?  A `pub` one can, and so
-    /// can every definition of a file that says `#package` (`@FR-F-Package`).  A per-file
-    /// build decides what such a definition is from its own file alone (`Data::per_file`).
+    /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
+    /// `operator`, which any file holding a value of its type reaches through the form, never
+    /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
+    /// A per-file build decides what such a definition is from its own file alone
+    /// (`Data::per_file`).
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || self.source_shares_package(def.source)
+        def.pub_visible || def.operator_form || self.source_shares_package(def.source)
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?
