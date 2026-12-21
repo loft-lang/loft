@@ -115,7 +115,9 @@ names agree with every other unit's.
   directory handed in by hand (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`).  A run that builds per file
   loads no stdlib or program bundle: their keys hold no headers (`per_file::want`).
   `LOFT_TRACE_PER_FILE=1` names, on
-  stderr, each library front end the build runs and each unit it compiles.  The build hands its
+  stderr, each library front end the build runs and each unit it compiles.  Each front end's command is
+  written to `rerun.sh` in its job directory (`.loft/per-file/<program>/jobs/<n>/`), which a
+  failed job leaves behind: `sh rerun.sh` runs that one job again, alone.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
   and the header directories (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`).  `LOFT_C_LINK_SEED=<file>`

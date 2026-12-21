@@ -545,17 +545,43 @@ fn run_job(
     let mut cmd = loft::platform::process::Spawn::new(loft::platform::process::Program::os(&exe));
     // The directories as the program's process holds them (`plain_canonical_str`): a library
     // file is named by the same path in every process, or one file would be two.
+    let mut args: Vec<String> = Vec::new();
     for d in lib_flags {
-        cmd.push_arg("--lib").push_arg(fa::plain_canonical_str(d));
+        args.push("--lib".to_string());
+        args.push(fa::plain_canonical_str(d));
     }
-    cmd.push_arg("--native-emit").push_arg(&out).push_arg(&root);
-    cmd.push_env("LOFT_HEADERS", &prepared.hdr)
-        .push_env("LOFT_WRITE_HEADERS", &new_hdr)
-        .push_env("LOFT_C_UNITS", "1")
-        .push_env("LOFT_UNIT_USE", binds.join(";"))
-        .push_env("LOFT_PER_FILE", "0")
-        .push_env("LOFT_SOURCE_ROOTS", &prepared.roots)
-        .push_env("LOFT_NO_CACHE", "1");
+    args.push("--native-emit".to_string());
+    args.push(out.to_string_lossy().to_string());
+    args.push(root.to_string_lossy().to_string());
+    let env = [
+        ("LOFT_HEADERS", prepared.hdr.to_string_lossy().to_string()),
+        ("LOFT_WRITE_HEADERS", new_hdr.to_string_lossy().to_string()),
+        ("LOFT_C_UNITS", "1".to_string()),
+        ("LOFT_UNIT_USE", binds.join(";")),
+        ("LOFT_PER_FILE", "0".to_string()),
+        ("LOFT_SOURCE_ROOTS", prepared.roots.clone()),
+        ("LOFT_NO_CACHE", "1".to_string()),
+    ];
+    for a in &args {
+        cmd.push_arg(a);
+    }
+    for (k, v) in &env {
+        cmd.push_env(k, v);
+    }
+    // The job's command, beside its work: a job that fails leaves its directory, and
+    // `sh rerun.sh` runs it again by hand, alone (SPLIT_BUILD.md § The per-file build).
+    let quote = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));
+    let mut script = String::from("#!/bin/sh\n");
+    for (k, v) in &env {
+        script.push_str(&format!("{k}={} \\\n", quote(v)));
+    }
+    script.push_str(&quote(&exe.to_string_lossy()));
+    for a in &args {
+        script.push(' ');
+        script.push_str(&quote(a));
+    }
+    script.push_str(" \"$@\"\n");
+    let _ = fa::write(work.join("rerun.sh"), script);
     // A live rebuild's world check (`LOFT_CHECK_WORLD`) asks of the program's types: a library
     // job parses no program, and would refuse every world it was handed.
     cmd = cmd.env_remove("LOFT_CHECK_WORLD");
