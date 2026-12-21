@@ -1960,7 +1960,7 @@ fn a_package_test_calls_its_in_binary_natives_on_every_run() {
 /// (`typedef::register_keyed`), as it registers a parsed function's, so the link unit defines
 /// the type numbers the file's unit names.  Answers by hand: `[3, 1, 3, 2, 1]` holds three
 /// distinct keys, `[5, 5, 4]` two, whichever collection counts them.
-/// @falsified-at: HEADSHA with the placed keyed types left unregistered — the second build's
+/// @falsified-at: 1fbf09c975 with the placed keyed types left unregistered — the second build's
 ///   link misses `loft_tp_hash<gm::Acc>[0]`.
 #[test]
 fn a_placed_functions_keyed_locals_have_their_types() {
