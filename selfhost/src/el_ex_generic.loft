@@ -108,7 +108,8 @@ pub fn argument_element_hint(e: el::El, d: integer, i: integer, node: integer) -
   if !(e.p.nodes[node] is SVecLit) {
     return none;
   }
-  match el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid {
+  // `@FR-L-Null`: `vector<τ>?` seeds an argument literal's element type just as `vector<τ>` does.
+  match el_types::base(el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid) {
     TyVector { inner } => if el_types::is_unknown(inner) || el_definitions::mentions_type_var(e, inner) { none } else { inner },
     _ => none
   }
@@ -248,7 +249,7 @@ pub fn hinted_literal(e: el::El, d: integer, args: vector<integer>, first: integ
                 el::refuse(e, "a vector literal argument built as its parameter's keyed collection");
                 return true;
               }
-              match pt {
+              match el_types::base(pt) {
                 TyVector { inner } => {
                   hinted = built[a#index] ?? ir::TyUnknown { n: 0 };
                   same = !el_types::is_unknown(hinted) && el_types::is_equal(e, hinted, inner);

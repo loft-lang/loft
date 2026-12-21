@@ -3345,9 +3345,38 @@ pub fn pattern_bind(vars: el_vars::Vars, name: text, tp: ir::TypeT, names: vecto
   bv
 }
 
+// `@FR-G-Mono` (@PLN165): the negative stride marker a slice pattern reads a type variable's
+// element at (`-1 - tv`), or null when the element type is concrete here.
+pub fn type_var_elem_stride(e: el::El, elm: ir::TypeT) -> integer? {
+  match el_types::base(elm) {
+    TyTuple { elems } => {
+      utd = el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]);
+      if utd >= 0 && el_types::is_open_instance(e, utd) {
+        return -1 - utd;
+      }
+    },
+    TyReference { n: tv } => {
+      if el_types::type_var(e, el_types::base(elm)) >= 0 || (tv >= 0 && el_types::is_open_instance(e, tv)) {
+        return -1 - tv;
+      }
+    },
+    TyEnum { n: tv } => {
+      if el_types::type_var(e, el_types::base(elm)) >= 0 || (tv >= 0 && el_types::is_open_instance(e, tv)) {
+        return -1 - tv;
+      }
+    },
+    _ => {}
+  }
+  null
+}
+
 // An element of the slice subject read at `at` (`OpGetVector(…)`): a struct enum's record in its
 // slot (`OpGetField(…, 0, T)`), a scalar or a text read at 0.
 pub fn slice_elem(e: el::El, elm: ir::TypeT, at: ir::Node) -> ir::Node {
+  // `@FR-G-Mono`: a type variable's element stays bare at its stride marker until monomorph binds it.
+  if type_var_elem_stride(e, elm) != null {
+    return at;
+  }
   // (A plain struct's element is read the same way, at the struct's own type: a view of its
   // slot.)
   psd = struct_ref(e, el_types::base(elm));

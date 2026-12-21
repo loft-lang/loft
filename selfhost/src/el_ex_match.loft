@@ -42,6 +42,39 @@ use el_ex_member;
 use el_diag;
 use el_ex_object;
 use el_ex_place;
+use scope_par_writes;
+
+fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional => true,
+    TyRefVar { inner } => link_nullable(e, inner),
+    _ => el_ex_base::is_nullable_wrapper(e, t)
+  }
+}
+
+fn note_absent_subject_match(e: el::El, at_tok: integer) {
+  if e.first_pass || at_tok < 0 {
+    return;
+  }
+  pos = el::pos_at(e, at_tok);
+  for m in e.absent_subject_matches {
+    if m.file == pos.file && m.line == pos.line && m.pos == pos.pos {
+      return;
+    }
+  }
+  e.absent_subject_matches += [pos];
+}
+
+fn pat_is_null(e: el::El, pn: integer) -> boolean {
+  if pn < 0 {
+    return false;
+  }
+  match e.p.nodes[pn] {
+    PNull => true,
+    PCap { pat } => pat != null && pat_is_null(e, pat!),
+    _ => false
+  }
+}
 
 // One parsed arm: its condition (null for a wildcard), its code and its type.
 // The pattern a `name @ <pattern>` or `name: <pattern>` capture tests, or -1 for any other
@@ -359,6 +392,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   if rts != null {
     x = rts!;
   }
+  // `@FR-M-Absent` (@C210): read whether the subject can be absent before peeling links or
+  // holding it in `_match_subj_N`.
+  subject_nullable = link_nullable(e, x.tp);
+  match_at = if node >= 0 { e.p.nodes[node].at } else { subject };
   st1 = match x.tp {
     TyRefVar { inner } => inner,
     _ => x.tp
@@ -421,7 +458,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   pd = struct_ref(e, el_types::base(st));
   if !scalar_subject && !enum_subject && sd < 0 && pd >= 0 && el::def(e, pd).def_type == el::DT_STRUCT {
     // A text answer bound to a local is written into it arm by arm (`text_branch_into`).
-    sm = struct_match(e, vars, x, pd, arms);
+    sm = struct_match(e, vars, x, pd, arms, subject_nullable: subject_nullable, match_at: match_at);
     if held_set == null || e.first_pass {
       return sm;
     }
@@ -437,7 +474,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // `@FR-N-Match` at every τ (loft#2427): a vector or a keyed collection, nullable or not, is
   // matched as its base — a keyed one as a whole (`null`, `x: _`, `_`).
   if el_types::is_collection(el_types::base(st)) {
-    return vector_match(e, vars, if st is TyOptional { ex(x.code, el_types::base(st)) } else { x }, arms, bind: at_bind);
+    return vector_match(e, vars, if st is TyOptional { ex(x.code, el_types::base(st)) } else { x }, arms, bind: at_bind, subject_nullable: subject_nullable, match_at: match_at);
   }
 
   if st is TyTuple {
@@ -473,9 +510,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   result = ir::TyVoid;
   out: vector<MArm> = [];
   null_arm = false;
+  null_pattern_arm = false;
+  all_unguarded = true;
   tuple_joined = false;
-  // `@FR-M-Exhaust` for a `boolean` (loft#1343): arms naming `true` and `false`, none of them `_`,
-  // leave nothing to fall through to — the last arm is the fallback, as a trailing `_` would be.
+  // `@FR-M-Exhaust` / `@FR-M-Bool` (loft#1343): arms naming `true` and `false`, none of them `_`,
+  // leave nothing to fall through to on a non-null `boolean`, or on a `boolean?` that also names
+  // `null` — the last arm is the fallback, as a trailing `_` would be.
   named_true = false;
   named_false = false;
   any_wild = false;
@@ -650,6 +690,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
         if wild {
           any_wild = true;
+        }
+        if guard != null {
+          all_unguarded = false;
+        } else if len([for p0 in pats if pat_is_null(e, p0) { 1 }]) > 0 {
+          null_pattern_arm = true;
         }
         if len(pats) == 1 && guard == null {
           match e.p.nodes[pats[0] ?? 0] {
@@ -892,7 +937,12 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   if null_arm && !enum_subject && sd < 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector || (el_convert::struct_enum(el_types::base(result)) && !nullable_carrier)) && !(result is TyOptional) {
     result = ir::TyOptional { inner: result };
   }
-  p1_res = if null_arm && (enum_subject || sd >= 0) && match_null_widens(e, result) { ir::TyOptional { inner: result } } else { result };
+  is_nwrap_subj = sd >= 0 && starts_with(el::def(e, sd).name, "__nullable<");
+  absent_unmatched = (enum_subject || sd >= 0) && subject_nullable && !any_wild && !null_pattern_arm && !(is_nwrap_subj && covered.contains("Null"));
+  if absent_unmatched {
+    note_absent_subject_match(e, match_at);
+  }
+  p1_res = if (null_arm || absent_unmatched) && (enum_subject || sd >= 0) && match_null_widens(e, result) { ir::TyOptional { inner: result } } else { result };
   // A record join keeps its arms on the first pass (as an `if` does): the parameters they hand
   // back are what the result borrows.
   // (So does a vector match at a function's tail: its leaves are what `ref_return` classifies on
@@ -906,8 +956,8 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     }
     return ex(el_ir::v_block([fc], p1_res, "scalar_match"), p1_res);
   }
-  // `@FR-M-Exhaust` for a `boolean`: both values named and no `_` — the last arm is the fallback.
-  if st is TyBoolean && named_true && named_false && !any_wild && len(out) > 0 {
+  // `@FR-M-Bool`: both values named (plus `null` on `boolean?`), all unguarded and no `_` — the last arm is the fallback.
+  if st is TyBoolean && (!subject_nullable || null_pattern_arm) && all_unguarded && named_true && named_false && !any_wild && len(out) > 0 {
     out[len(out) - 1].cond = null;
   }
   // A text answer is built on the first pass too, as Rust builds every match: at a function's
@@ -1070,7 +1120,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     }
     return own_match_arms(e, vars, ex(blk, result));
   }
-  if null_arm && match_null_widens(e, result) {
+  if (null_arm || absent_unmatched) && match_null_widens(e, result) {
     result = ir::TyOptional { inner: result };
   }
   // A struct enum read in place needs no `match` block; a held subject is set inside one.
@@ -1345,9 +1395,9 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
                   tlx = el_ex_assign::expression(e, vars, tle!);
                   match e.p.nodes[tle!] {
                     SUnary { op: tno, e: tne } => {
-                      if tno == "-" && tne != null && (e.p.nodes[tne!] is SInt || e.p.nodes[tne!] is SLong || e.p.nodes[tne!] is SFloat) {
+                      if tno == "-" && tne != null && (e.p.nodes[tne!] is SInt || e.p.nodes[tne!] is SLong || e.p.nodes[tne!] is SFloat || e.p.nodes[tne!] is SDouble || e.p.nodes[tne!] is SSingle) {
                         tin = el_ex_assign::expression(e, vars, tne!);
-                        tneg = match el_ir::unspan(tin.code) { NdInt { n: tnv } => ir::NdInt { n: -tnv }, NdLong { n: tnv } => ir::NdLong { n: -(tnv ?? 0) }, NdFloat { f: tnv } => ir::NdFloat { f: -tnv }, _ => ir::NdNull };
+                        tneg = match el_ir::unspan(tin.code) { NdInt { n: tnv } => ir::NdInt { n: -tnv }, NdLong { n: tnv } => ir::NdLong { n: -(tnv ?? 0) }, NdFloat { f: tnv } => ir::NdFloat { f: -tnv }, NdSingle { f: tnv } => ir::NdSingle { f: (0.0 as single) - tnv }, _ => ir::NdNull };
                         if !(tneg is NdNull) {
                           tlx = ex(tneg, tin.tp);
                         }
@@ -1616,9 +1666,11 @@ fn match_null_widens(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 #long "inherited"
-pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: vector<integer>) -> Ex {
+pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: vector<integer>, subject_nullable: boolean = false, match_at: integer = -1) -> Ex {
   result = ir::TyVoid;
   null_arm = false;
+  null_pattern_arm = false;
+  any_wild = false;
   hoisted: vector<ir::Node> = [];
   out: vector<SMArm> = [];
   for an in arms {
@@ -1701,12 +1753,23 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b);
         wild = e.p.nodes[spats[0]!] is PWild;
+        is_null_pat = len([for sp0 in spats if pat_is_null(e, sp0) { 1 }]) > 0;
+        if guard == null && wild {
+          any_wild = true;
+        }
+        if guard == null && is_null_pat {
+          null_pattern_arm = true;
+        }
         done = false;
         for al in alts {
           if done {
             break;
           }
-          cs = al.conds;
+          cs: vector<ir::Node> = [];
+          if subject_nullable && !(e.p.nodes[spats[al#index] ?? spats[0]!] is PWild) && !pat_is_null(e, spats[al#index] ?? spats[0]!) && !e.first_pass {
+            cs += [el::cl(e, "OpNot", [el::cl(e, "OpRefIsNull", [x.code])])];
+          }
+          cs += al.conds;
           if ug != null {
             cs += [ug!];
           }
@@ -1714,7 +1777,8 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           for c in cs {
             test = if test == null { c } else { el_ir::v_if(test!, c, ir::NdBoolean { b: false }) };
           }
-          done = test == null;
+          plain_on_nullable = subject_nullable && !wild && !is_null_pat;
+          done = test == null && !plain_on_nullable;
           if len(alts) == 1 {
             // One pattern: its bindings ahead of the arms; `_` answers its code as it is.
             hoisted += al.binds;
@@ -1739,7 +1803,11 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
       _ => {}
     }
   }
-  if null_arm && match_null_widens(e, result) {
+  absent_unmatched = subject_nullable && !any_wild && !null_pattern_arm;
+  if absent_unmatched {
+    note_absent_subject_match(e, match_at);
+  }
+  if (null_arm || absent_unmatched) && match_null_widens(e, result) {
     result = ir::TyOptional { inner: result };
   }
   if e.first_pass {
@@ -2115,7 +2183,7 @@ pub fn slice_element_view(vars: el_vars::Vars, bv: integer, t: ir::TypeT) {
 }
 
 #long "inherited"
-pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, bind: boolean = false) -> Ex {
+pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, bind: boolean = false, subject_nullable: boolean = false, match_at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_vector_match");
   }
@@ -2154,7 +2222,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   result = ir::TyVoid;
   out: vector<SMArm> = [];
   null_arm: vector<boolean> = [];
+  arm_unguarded: vector<boolean> = [];
   has_null_arm = false;
+  null_arm_unguarded = false;
   shapes: vector<SliceShape> = [];
   prechain: vector<ir::Node> = [];
   total = false;
@@ -2209,7 +2279,12 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               }
             }
             pat_names += [pns];
-            alts += [SliceArmAlt { cond: asa!.cond, binds: abinds }];
+            acond_i = asa!.cond;
+            if subject_nullable && !e.first_pass {
+              there_i = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [ir::NdVar { n: sv }])]);
+              acond_i = if acond_i == null { there_i } else { el_ir::v_if(there_i, acond_i!, ir::NdBoolean { b: false }) };
+            }
+            alts += [SliceArmAlt { cond: acond_i, binds: abinds }];
             prechain += asa!.pre;
           }
           shapes += [SliceShape { min: -1, exact: true }];
@@ -2282,6 +2357,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             out += [SMArm { guard: acond, code: acode }];
             null_arm += [ab.tp is TyNull && acode is NdNull];
+            arm_unguarded += [ag == null];
           }
           if el_types::base(result) is TyText && len(alts) > 0 && answers_binding(ab.code, alts[0]!.binds) {
             result = el_types::with_deps(result, [sv]);
@@ -2302,6 +2378,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             if !e.first_pass {
               cond = el::cl(e, "OpVectorIsNull", [ir::NdVar { n: sv }]);
             }
+            if guard == null {
+              null_arm_unguarded = true;
+              shapes += [SliceShape { min: -1, exact: true }];
+            }
           },
           PSlice { elems } => {
             if !is_vec_subj {
@@ -2316,6 +2396,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             binds = sa!.binds;
             cond = sa!.cond;
+            if subject_nullable && !e.first_pass {
+              there = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [ir::NdVar { n: sv }])]);
+              cond = if cond == null { there } else { el_ir::v_if(there, cond!, ir::NdBoolean { b: false }) };
+            }
             shapes += [sa!.shape];
             prechain += sa!.pre;
           },
@@ -2396,6 +2480,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         acode0 = if len(binds) == 0 { b.code } else { el_ir::v_block(binds + [b.code], b.tp, "slice_binding") };
         out += [SMArm { guard: cond, code: acode0 }];
         null_arm += [b.tp is TyNull && acode0 is NdNull];
+        arm_unguarded += [guard == null];
         // A text arm answering an element it bound is a view of the subject: the match borrows
         // `_match_subj_N` (`join_arm_into`).
         if el_types::base(result) is TyText && answers_binding(b.code, binds) {
@@ -2517,12 +2602,14 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       result = ir::TyOptional { inner: result };
     }
   }
-  exhaustive = total || (len(vars.cursor) == 0 && lengths_covered(shapes));
+  lengths_total = !total && len(vars.cursor) == 0 && lengths_covered(shapes);
+  absent_taken = !subject_nullable || null_arm_unguarded;
+  exhaustive = total || (lengths_total && absent_taken);
   if !e.first_pass && !exhaustive && len(vars.cursor) > 0 {
     el::refuse(e, "a cursor match with no `_` arm");
     return void;
   }
-  if !e.first_pass && !exhaustive {
+  if !e.first_pass && !exhaustive && !lengths_total {
     el::diag_error(e, e.at, "match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`)");
   }
   // `chain_pattern_arms` (loft#1469): a bare function name beside a closure takes the join's
@@ -2532,13 +2619,19 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       out[a#index].code = widen_bare_fn_ref(a.code, el_types::base(result));
     }
   }
-  // The last arm is the chain's end when exhaustive; otherwise fall back to the result's null.
-  chain = if exhaustive {
+  // The last arm is the chain's end when exhaustive and unguarded; otherwise fall back to the result's null.
+  last_unguarded = len(arm_unguarded) > 0 && (arm_unguarded[-1] ?? false);
+  drop_last = exhaustive && last_unguarded && len(out) > 0;
+  chain = if drop_last {
     (out[-1] ?? SMArm { guard: null, code: ir::NdNull }).code
   } else {
-    el_convert::null_of(e, el_types::base(result)) ?? ir::NdNull
+    match_fallback(e, el_types::base(result)) ?? ir::NdNull
   };
-  arm_top = if exhaustive { len(out) - 1 } else { len(out) };
+  if lengths_total && !absent_taken && !e.first_pass && match_null_widens(e, result) {
+    note_absent_subject_match(e, match_at);
+    result = ir::TyOptional { inner: result };
+  }
+  arm_top = if drop_last { len(out) - 1 } else { len(out) };
   for ai in rev(0..arm_top) {
     ca = out[ai]!;
     chain = if ca.guard == null { ca.code } else { el_ir::v_if(ca.guard!, ca.code, chain) };
@@ -3118,9 +3211,9 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
 }
 
 // `slice_arms_cover_every_length`: one arm open from some length (a rest), and an exact arm for
-// every length below it.
+// every length below it, wherever those unguarded slice arms stand in the match.
 pub fn lengths_covered(shapes: vector<SliceShape>) -> boolean {
-  if len(shapes) == 0 || shapes[-1]!.min < 0 {
+  if len(shapes) == 0 {
     return false;
   }
   open = -1;
@@ -3408,7 +3501,8 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     cond = el::cl(e, "OpLeInt", [el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: fixed }]), ln]);
   }
   rec = sed >= 0 || elem_sd >= 0 || is_nullable_wrapper(e, elm);
-  es = if rec || (elm is TyTuple) { element_stride(e, elm) } else { elem_size(elm) };
+  tvs_arm = type_var_elem_stride(e, elm);
+  es = if tvs_arm != null { tvs_arm! } else if rec || (elm is TyTuple) { element_stride(e, elm) } else { elem_size(elm) };
   // A record or vector element bound by name views the subject's element: it borrows what the subject does.
   named_t = if rec || (el_types::base(elm) is TyVector) { el_types::with_deps(elm, [src]) } else { elm };
   penum_def = match el_types::base(elm) { TyEnum { n: pen } => if sed < 0 && !is_nullable_wrapper(e, elm) { pen } else { -1 }, _ => -1 };
@@ -3865,6 +3959,97 @@ fn guard_written_name(f: ir::Function, v: integer) -> text {
   if h != null { raw[0..h!] } else { raw }
 }
 
+fn fn_values_called(n: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdCallRef { var } => if !out.contains(var) { out += [var]; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    fn_values_called(c, out);
+  }
+}
+
+fn collect_fnref_defs(n: ir::Node, out: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdFnRef { def_nr } => if def_nr > 0 && !out.contains(def_nr) { out += [def_nr]; },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_fnref_defs(c, out);
+  }
+}
+
+fn assigned_fnref_defs(code: ir::Node, v: integer, out: &vector<integer>) {
+  u = el_ir::unspan(code);
+  match u {
+    NdSet { var, inner } => if var == v {
+      collect_fnref_defs(inner, out);
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    assigned_fnref_defs(c, v, out);
+  }
+}
+
+fn guard_place_key(t: ir::TypeT) -> text {
+  b = el_types::base(t);
+  match b {
+    TyReference { n } => "R{n}",
+    TyEnum { n } => "E{n}",
+    _ => el_ex_base::type_kind(b)
+  }
+}
+
+// `@FR-M-Fixed` — the other variable slots that may name the same place as `cur`: `&` link edges,
+// heap link dependencies, and co-typed `&` parameters.
+fn guard_same_place_names(e: el::El, def_nr: integer, f: ir::Function, cur: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if cur < 0 || cur >= len(f.variables) {
+    return out;
+  }
+  for ed in e.fn_link_edges {
+    if ed.def_nr == def_nr {
+      other = if ed.link == cur { ed.target } else if ed.target == cur { ed.link } else { -1 };
+      if other >= 0 && !out.contains(other) {
+        out += [other];
+      }
+    }
+  }
+  for x in f.variables {
+    l = x#index;
+    if x.amp_link || x.amp_container_link {
+      for t in el_types::deps(x.type_def[0] ?? ir::TyVoid) {
+        if l == cur && t >= 0 && !out.contains(t) {
+          out += [t];
+        } else if t == cur && l != cur && !out.contains(l) {
+          out += [l];
+        }
+      }
+    }
+  }
+  if f.variables[cur]!.argument {
+    match el_types::base(f.variables[cur]!.type_def[0] ?? ir::TyVoid) {
+      TyRefVar { inner } => {
+        mine = guard_place_key(inner);
+        for p in f.variables {
+          pn = p#index;
+          if pn != cur && p.argument && !out.contains(pn) {
+            match el_types::base(p.type_def[0] ?? ir::TyVoid) {
+              TyRefVar { inner: pi } => if guard_place_key(pi) == mine { out += [pn]; },
+              _ => {}
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
 fn check_match_guards(e: el::El) {
   checks = e.guard_checks;
   e.guard_checks = [];
@@ -3875,6 +4060,25 @@ fn check_match_guards(e: el::El) {
     f = el::def(e, g.def_nr).variables;
     written: vector<integer> = [];
     guard_find_written(e, g.guard, [g.def_nr], written);
+    // `@FR-M-Fixed` (`@FR-L-CapWrite`): a closure called through a fn-value in the guard writes
+    // the captures its body writes through.
+    body = el::def(e, g.def_nr).code[0] ?? ir::NdNull;
+    called_fvs: vector<integer> = [];
+    fn_values_called(g.guard, called_fvs);
+    for fv in called_fvs {
+      lam_defs: vector<integer> = [];
+      assigned_fnref_defs(body, fv, lam_defs);
+      for ld in lam_defs {
+        for cname in scope_par_writes::closure_written_captures(e.b, ld) {
+          for vr in f.variables {
+            vi = vr#index;
+            if (vr.name == cname || guard_written_name(f, vi) == cname) && !written.contains(vi) {
+              written += [vi];
+            }
+          }
+        }
+      }
+    }
     hit = false;
     for w in written {
       seen: vector<integer> = [w];
@@ -3888,6 +4092,11 @@ fn check_match_guards(e: el::El) {
         }
         if cur >= 0 && cur < len(f.variables) {
           for d in el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) {
+            if !seen.contains(d) {
+              seen += [d];
+            }
+          }
+          for d in guard_same_place_names(e, g.def_nr, f, cur) {
             if !seen.contains(d) {
               seen += [d];
             }

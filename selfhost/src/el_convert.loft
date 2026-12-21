@@ -1162,7 +1162,8 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
   } else {
     ""
   };
-  cure = if cure_for != "" { cure_for } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}" };
+  absent = if cure_for == "" && at >= 0 { absent_subject_cure(e, el::pos_at(e, at), false) } else { "" };
+  cure = if cure_for != "" { cure_for } else if absent != "" { absent } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`{decl_clause}" };
   if narrow_target {
     el::diag_error(e, at, "a nullable `{nm}?` cannot be stored into {what} of the non-null type `{dst_nm}` — {cure}");
     return true;
@@ -1301,12 +1302,50 @@ fn may_declare_nullable(what: text, nm: text) -> boolean {
   !what.starts_with("parameter") && what != "the yielded value" && !nm.starts_with("(")
 }
 
+// `@FR-M-Absent` — the first source position inside `v`, or null when none is spanned.
+fn first_place(v: ir::Node) -> ir::Position? {
+  match v {
+    NdSpan { pos } => return pos,
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    p = first_place(c);
+    if p != null {
+      return p;
+    }
+  }
+  null
+}
+
+// `@FR-M-Absent` — the cure for a null that is a match's absent subject, which no arm takes.
+fn absent_subject_cure(e: el::El, at: ir::Position, place: boolean) -> text {
+  for m in e.absent_subject_matches {
+    if m.file == at.file && m.line == at.line {
+      wild = if place { "" } else { " or `_`" };
+      return "the match's subject may be absent and no arm takes it: add a `null` arm{wild}, or write `!` after the subject when the program guarantees it is there";
+    }
+  }
+  ""
+}
+
 // What to write instead of storing the `τ?` value `code`,
 // chosen by where its null comes from, so the cure names the construction that says more and
 // never leads with `?` (WARNING_FIXES.md); "" for a value whose source this cannot tell.  `place`:
 // the value goes to a `&` parameter, which takes a place, so neither `!` nor `??` is named.
 pub fn null_cure(e: el::El, vars: el_vars::Vars, code: ir::Node, what: text, nm: text, place: boolean) -> text {
   declare = if may_declare_nullable(what, nm) { ", or declare {what} `{nm}?`" } else { "" };
+  fp = first_place(code);
+  if fp != null {
+    ac = absent_subject_cure(e, fp!, place);
+    if ac != "" {
+      return ac;
+    }
+  } else if e.at >= 0 && (el_ir::unspan(code) is NdBlock || el_ir::unspan(code) is NdIf) {
+    ac2 = absent_subject_cure(e, el::pos_at(e, e.at), place);
+    if ac2 != "" {
+      return ac2;
+    }
+  }
   if has_null_arm(e, code) {
     real = if declare == "" { "" } else { ", declare {what} `{nm}?`" };
     return "a branch here answers `null`: if that is a real answer{real}; if it cannot happen, make that branch halt (`panic(…)`)";

@@ -1229,6 +1229,33 @@ pub fn shapes_displaced(r: Run, st: State, x: integer, witnesses: vector<integer
   r.shape.has_subject = false;
 }
 
+// `@FR-B-Ref-Write` — a whole write through the link `x` to the local `t`, after `shapes_bind`
+// gave `x` its value: `t` names that value too, and where the write `releases`, `t`'s old store
+// is freed when the graphs know it is not the written value's.
+pub fn shapes_link_write(r: Run, st: State, x: integer, t: integer, releases: boolean) {
+  if st.shapes.mode != SHAPES_SET || env_on("LOFT_RECORDS_SHAPES_NO_LINK_WRITE") {
+    return;
+  }
+  tname = var_name(r, t);
+  r.shape.has_subject = true;
+  r.shape.subject = tname;
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    old = g_get(g, t);
+    nw = g_get(g, x);
+    sm = same_tgt(g, old, nw);
+    if releases && is_node_tgt(old) && sm != null && !sm! {
+      cause = rebind_cause(r, g, t);
+      shape_free(r, g, old, "the link write-back of `{tname}`", cause);
+    }
+    g_put(g, t, nw);
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+  r.shape.has_subject = false;
+}
+
 pub fn shapes_scope_ends(r: Run, st: State, scope: integer) {
   if st.shapes.mode != SHAPES_SET || env_on("LOFT_RECORDS_SHAPES_NO_SCOPE_END") {
     return;

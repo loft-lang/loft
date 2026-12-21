@@ -1654,6 +1654,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params);
   }
+  // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
+  // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).
+  if !e.first_pass && e.context >= 0 {
+    for le in vars.link_edges {
+      e.fn_link_edges += [el::FnLinkEdge { def_nr: e.context, link: le.link, target: le.target }];
+    }
+  }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
   if e.first_pass {
     // A lambda's nested lambdas outlive its body; a function's value captures settle now.

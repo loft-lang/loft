@@ -1005,6 +1005,10 @@ fn link_write(r: Run, x: integer, t: integer, val: ir::Node, val_nid: integer, s
     NdCall { def_nr: cd, args: _ } => cd >= 0 && cd < len(r.b.data.definitions) && r.b.data.definitions[cd]!.name == "OpRefFromChildRec",
     _ => false,
   };
+  r.has_link_written = true;
+  r.lw_link = x;
+  r.lw_target = t;
+  r.lw_releases = releases && !child_read;
   if !releases {
     // `@FR-F-ParamRef`: a link to a `&` PARAMETER writes the caller's place.
     if t_refvar_arg && !env_on("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON") {
@@ -2359,6 +2363,15 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
         }
       }
       store_records_shapes::shapes_bind(r, s, nid, x, val, val_nid, mints_before, alone_before);
+      if r.has_link_written {
+        lw_l = r.lw_link;
+        lw_t = r.lw_target;
+        lw_r = r.lw_releases;
+        r.has_link_written = false;
+        if lw_l == x {
+          store_records_shapes::shapes_link_write(r, s, lw_l, lw_t, lw_r);
+        }
+      }
       store_records_shapes::shapes_walk_bind(r, s, x, val);
       StepOut { st: s, val: out_val }
     }
