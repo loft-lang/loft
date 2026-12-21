@@ -2057,7 +2057,9 @@ fn no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text() {
 /// never offered.  Answers by hand: the first incarnation asks for a rebuild at tick 5 and
 /// swaps when it is ready, the second restores the world (`RESUMED`), counts a generation and
 /// stops at once; the first observes its retirement.
-/// @falsified-at FALSIFY_SHA_SWAP
+/// @falsified-at 94c61f775e two ways: a check kept whole (`!check_only` back in the per-file
+/// decision) leaves no per-file state; a library job handed `LOFT_CHECK_WORLD` refuses the world,
+/// and the first incarnation runs out its 400 ticks unswapped.
 #[test]
 fn a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program() {
     let loft = env!("CARGO_BIN_EXE_loft");
