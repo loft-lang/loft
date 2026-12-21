@@ -2636,6 +2636,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// program makes as well.  Answers by hand: `tag(4)` is 3 (the first job) + 2 (the only seen
 /// value below 4) + `back(4)`, which is `mark(4)` = 1 * 100 with `m` written, + 1: 106; doubled
 /// 212 with `w2`, tripled 318, and with `* 1000` 1006 * 3 = 3018.
+/// @falsified-at: 56ee800b80 (a missing instance not marked for the parser) — `a`, `b`, `d` parsed.
 #[test]
 fn a_travelling_body_keeps_its_instances_placed_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
