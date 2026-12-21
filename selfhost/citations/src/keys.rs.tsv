@@ -75,7 +75,6 @@ registered	@FR-R-RepeatRun	Cited on a `LOFT_*` switch's function, which the port
 registered	@FR-R-ReturnField	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-Reuse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-StartStep	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-R-TailSelf	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-TextLen	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-VecCopy	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-ZeroCount	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.

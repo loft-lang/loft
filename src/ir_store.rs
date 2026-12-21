@@ -911,6 +911,12 @@ pub fn materialize_bundle(
     materialize_schema(stores, &Record::new(root), ds::BUNDLE_TYPES, schema);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_CWD, cwd);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_OPEN_WORLD, data.open_world);
+    let admitted = Record::new(root).field_recvec(ds::BUNDLE_TAIL_SELF_ADMITTED, ds::INT_STRIDE);
+    let mut admitted_defs: Vec<u32> = data.tail_self_admitted.iter().copied().collect();
+    admitted_defs.sort_unstable();
+    for d in admitted_defs {
+        admitted.push(stores).set_field_int(stores, 0, i64::from(d));
+    }
     // @PLN91 strand 12 — the program's C libraries, which the loft-written C writer reads for
     // a `#c` binding; a shim's sources travel one path per line.
     let libs = Record::new(root).field_recvec(ds::BUNDLE_C_LIBRARIES, ds::IMAGECLIB_STRIDE);

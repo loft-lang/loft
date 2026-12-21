@@ -2554,7 +2554,37 @@ fn format_tail_reject_why(e: el::El, f: ir::Function, d: integer, rej: ir_tail_f
     }
     return "the call's argument for parameter `{pnm}` (a `{ptn}`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`{pnm}`, `{pnm}.field`, `{pnm}[i]`, a `match` binding of one)";
   }
+  if rej.kind >= 6 && rej.kind <= 8 {
+    pnm = if rej.param_idx >= 0 && rej.param_idx < len(def.attributes) { def.attributes[rej.param_idx]!.name } else { "param" };
+    ptp = if rej.param_idx >= 0 && rej.param_idx < len(def.attributes) { def.attributes[rej.param_idx]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+    ptn = diag_type_name(e, ptp);
+    if rej.kind == 6 {
+      return "parameter `{pnm}` (a `{ptn}`) is copied into this frame, and the jump cannot yet hand that copy on";
+    }
+    if rej.kind == 7 {
+      rnm = if rej.local_nr >= 0 && rej.local_nr < len(def.attributes) { def.attributes[rej.local_nr]!.name } else { "param" };
+      return "the call hands parameter `{pnm}` (a `{ptn}`) this frame's copy of parameter `{rnm}`, and the jump cannot yet move a copy into another parameter's place";
+    }
+    return "parameter `{pnm}` (a `{ptn}`) is a copy this frame holds, which another tail call hands on as itself; a tail call can hand it on only as itself";
+  }
   "the body holds a generator, a `parallel` block or a closure"
+}
+
+// `Data::tail_self_admitted`, kept sorted: what the parser admits here the pass must find again
+// in the lowered body (`ir_tail_self::rewrite_program`).
+fn note_tail_admitted(e: el::El, d: integer, admitted: boolean) {
+  kept = [for x in e.b.tail_self_admitted if x != d { x }];
+  if admitted {
+    at = len(kept);
+    for x in kept {
+      if x > d {
+        at = x#index;
+        break;
+      }
+    }
+    kept = [for k in 0..at { kept[k]! }] + [d] + [for k in at..len(kept) { kept[k]! }];
+  }
+  e.b.tail_self_admitted = kept;
 }
 
 pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
@@ -2570,12 +2600,13 @@ pub fn warn_fn_tail_not_jumped(e: el::El, f: ir::Function, d: integer) {
     return;
   }
   rej = ir_tail_frame::admit_frame_detail(e.b, f, def.returned[0] ?? ir::TyVoid, body, ir_tail_frame::declared_params(def), d, def.position);
+  note_tail_admitted(e, d, rej.kind == 0);
   if rej.kind <= 0 {
     return;
   }
   why = format_tail_reject_why(e, f, d, rej);
   shown = diag_fn_short_name(def.name);
-  msg = "`{shown}` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or keep that value outside the frame";
+  msg = "`{shown}` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or keep that value outside the frame";
   diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "tail-call-not-jumped", msg, rej.pos.file, rej.pos.line, rej.pos.pos);
 }
 
@@ -2592,6 +2623,7 @@ pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bind
     return;
   }
   rej = ir_tail_frame::admit_frame_detail(e.b, def.variables, def.returned[0] ?? ir::TyVoid, body, ir_tail_frame::declared_params(def), inst, def.position);
+  note_tail_admitted(e, inst, rej.kind == 0);
   if rej.kind <= 0 {
     return;
   }
@@ -2599,7 +2631,7 @@ pub fn warn_monomorph_tail_not_jumped(e: el::El, inst: integer, g: integer, bind
   g_name = diag_fn_short_name(el::def(e, g).name);
   targs = [for bt in bindings { diag_type_name(e, bt) }].join(", ");
   pos = if rej.pos.file != "" && rej.pos.line > 0 { rej.pos } else { el::def(e, g).position };
-  msg = "`{g_name}<{targs}>` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or keep that value outside the frame";
+  msg = "`{g_name}<{targs}>` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or keep that value outside the frame";
   diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "tail-call-not-jumped", msg, pos.file, pos.line, pos.pos);
 }
 
