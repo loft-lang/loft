@@ -323,6 +323,9 @@ pub(crate) struct Cx<'a> {
     key_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The root types a `store_persist_copy` writes an image of: one sidecar each.
     sidecars: std::cell::RefCell<std::collections::BTreeSet<u16>>,
+    /// The roots a store named only by an untyped `reference` is persisted or loaded as: its
+    /// own type picks the sidecar at run time (`loft_sidecar_open`).
+    open_sidecars: std::cell::RefCell<Option<std::collections::BTreeSet<u16>>>,
     /// Every type the unit writes to or reads from a file (`loft_ser{tp}` / `loft_de{tp}`).
     ser_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The Unicode tables the unit reads (`crate::c::unicode`).
@@ -571,6 +574,7 @@ impl<'a> Cx<'a> {
             eq_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             key_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             sidecars: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            open_sidecars: std::cell::RefCell::new(None),
             ser_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             unicode: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             gen_decls: std::cell::RefCell::new(String::new()),
@@ -882,10 +886,14 @@ impl<'a> Cx<'a> {
     }
 
     /// The root type a store holding a value of `tp` is minted as — a keyed local's collection,
-    /// a record's type, a vector's `main_vector<T>` — or `None`.
+    /// a record's type, a vector's `main_vector<T>` — or `None`, an untyped `reference`'s
+    /// answer: only the store itself knows (`open_sidecars`).
     pub(crate) fn root_type(&self, tp: &Type, source: u16) -> Option<u16> {
         match tp.base() {
-            Type::Reference(d, _) | Type::Enum(d, true, _) => Some(self.data.def(*d).known_type()),
+            Type::Reference(d, _) | Type::Enum(d, true, _) => {
+                let nr = self.data.def(*d).known_type();
+                (nr != u16::MAX).then_some(nr)
+            }
             Type::Vector(elm, _) => {
                 let nr = self.data.owned_vector_type(elm, source);
                 (nr != u16::MAX).then_some(nr)
@@ -911,6 +919,34 @@ impl<'a> Cx<'a> {
     /// file an older placement's tries again?
     pub(crate) fn load_walks_type(&self, tp: u16) -> bool {
         self.holds_stored_refs(tp) || self.holds_trie(tp)
+    }
+
+    /// Prepare the sidecar of every root a store named by an untyped `reference` can have
+    /// (`ir_store::sidecar_roots`), so the store's own type picks among them at run time as the
+    /// interpreter reads it.  A root whose layout this backend cannot copy is left out, and
+    /// `loft_sidecar_open` refuses a store of it aloud.  A per-file build cannot name them: the
+    /// store may be minted in a file it does not see, so the whole build answers.
+    pub(crate) fn open_roots(&self) -> Result<(), String> {
+        if self.data.per_file {
+            return Err("a store whose type only the whole program knows".into());
+        }
+        if self.open_sidecars.borrow().is_some() {
+            return Ok(());
+        }
+        let mut open = std::collections::BTreeSet::new();
+        for tp in crate::ir_store::sidecar_roots(self.data, self.stores) {
+            self.name_types();
+            self.describe_type(tp);
+            if self.copy_type(tp).is_err() {
+                continue;
+            }
+            self.name_types();
+            self.upgrade_of(tp);
+            let _ = self.sidecar_of(tp);
+            open.insert(tp);
+        }
+        *self.open_sidecars.borrow_mut() = Some(open);
+        Ok(())
     }
 
     /// The C name of the sidecar a `store_persist_copy` of a store minted as `tp` writes.
@@ -1089,6 +1125,25 @@ impl<'a> Cx<'a> {
                 } else {
                     "0, 0".to_string()
                 }
+            );
+        }
+        if let Some(open) = self.open_sidecars.borrow().as_ref() {
+            out.push_str(
+                "static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {\n    \
+                 if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return 0;\n    \
+                 switch (LOFT_KNOWN(cx->stores[r.store_nr])) {\n",
+            );
+            for tp in open.iter() {
+                let _ = writeln!(
+                    out,
+                    "    case {tp}: return &loft_sidecar{};",
+                    self.table_suffix(*tp)
+                );
+            }
+            out.push_str(
+                "    default: break;\n    }\n    \
+                 fprintf(stderr, \"%s: refusing a value whose type this program has no layout for.\\n\", who);\n    \
+                 return 0;\n}\n",
             );
         }
         out

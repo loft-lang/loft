@@ -223,6 +223,10 @@ pub struct Cx {
   // The roots whose sidecar a persist or load names (`Cx::sidecars`), and those of them a load
   // converts from another layout (`Cx::upgrades`), per type number.
   pub sidecars: vector<boolean>,
+  // The roots a store named only by an untyped `reference` is persisted or loaded as: its own
+  // type picks the sidecar at run time (`Cx::open_sidecars`, `loft_sidecar_open`).
+  pub open_sidecars: vector<boolean>,
+  pub open_named: boolean,
   pub upgrades: vector<boolean>,
   // `@PLN129`'s lazy bindings: the fetch adapters written so far (`Cx::lazy_fetchers`) and the
   // collection types whose SQL plan the unit declares (`Cx::sql_plans`).
@@ -296,6 +300,8 @@ pub fn new_cx(b: ir::Bundle) -> Cx {
     par_sites: 0,
     sers: [for _ in 0..len(b.types) { false }],
     sidecars: [for _ in 0..len(b.types) { false }],
+    open_sidecars: [for _ in 0..len(b.types) { false }],
+    open_named: false,
     upgrades: [for _ in 0..len(b.types) { false }],
     lazy_fetchers: 0,
     sql_plans: [for _ in 0..len(b.types) { false }],

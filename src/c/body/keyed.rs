@@ -397,6 +397,30 @@ impl FnWriter<'_> {
         }
     }
 
+    /// The root type of the store `v` names, or `None` where `v` is an untyped `reference`:
+    /// then only the store itself knows it, and every root it can have is prepared
+    /// (`Cx::open_roots`).
+    fn store_root(&self, v: &Value, why: &str) -> Result<Option<u16>, String> {
+        let t = self.store_value_type(v).ok_or(why)?;
+        if let Some(tp) = self.cx.root_type(&t, self.cx.data.def(self.d).source()) {
+            return Ok(Some(tp));
+        }
+        if !matches!(t.base(), crate::data::Type::Reference(..)) {
+            return Err(why.into());
+        }
+        self.cx.open_roots()?;
+        Ok(None)
+    }
+
+    /// `call` with the sidecar the store `r` names picks at run time, `$r` and `$sc` standing
+    /// for the two; a store no sidecar was prepared for is refused aloud and answers 0.
+    fn with_open_sidecar(&mut self, r: &str, who: &str, call: &str) -> String {
+        let t = self.temp(CType::Ref);
+        let sc = format!("loft_sidecar_open(cx, {t}, \"{who}\")");
+        let call = call.replace("$r", &t).replace("$sc", &sc);
+        format!("({t} = {r}, {sc} ? {call} : 0)")
+    }
+
     /// `store_load_url(r, url, sha, schema_sha)` and `store_load_url_trusted(r, url)` (`loft_net.h`): the
     /// gate reads the layout of the store's root type, as `store_load`'s does.
     fn load_url(
@@ -408,19 +432,18 @@ impl FnWriter<'_> {
         ind: usize,
     ) -> Result<E, String> {
         // The gate reads the layout of the store's root type, as `store_load`'s does.
-        let tp = self
-            .store_value_type(r)
-            .and_then(|t| self.cx.root_type(&t, self.cx.data.def(self.d).source()))
-            .ok_or("a loaded value whose store type is not known here")?;
-        // A store holding references (re-pointed at its slot) or a trie (filed again when an older
-        // placement wrote it) is loaded by a walk of its type.
-        if self.cx.load_walks_type(tp) {
-            self.cx.copy_type(tp)?;
-            self.cx.name_types();
+        let root = self.store_root(r, "a loaded value whose store type is not known here")?;
+        if let Some(tp) = root {
+            // A store holding references (re-pointed at its slot) or a trie (filed again when
+            // an older placement wrote it) is loaded by a walk of its type.
+            if self.cx.load_walks_type(tp) {
+                self.cx.copy_type(tp)?;
+                self.cx.name_types();
+            }
+            // An image of another layout is converted (@PLN196, `loft_upgrade.h`).
+            self.cx.upgrade_of(tp);
         }
-        // An image of another layout is converted (@PLN196, `loft_upgrade.h`).
-        self.cx.upgrade_of(tp);
-        let sc = self.cx.sidecar_of(tp);
+        let sc = root.map(|tp| self.cx.sidecar_of(tp));
         let mut all: Vec<&Value> = vec![r, url];
         all.extend(rest.iter());
         let es = self.args(&all, ind)?;
@@ -439,7 +462,14 @@ impl FnWriter<'_> {
         } else {
             "loft_store_load_url_trusted"
         };
-        Ok(E::new(format!("{f}(cx, {r}, {url}, {sha}{sc})"), K::Bool))
+        let code = match sc {
+            Some(sc) => format!("{f}(cx, {r}, {url}, {sha}{sc})"),
+            None => {
+                let who = name.trim_start_matches("n_");
+                self.with_open_sidecar(&r, who, &format!("{f}(cx, $r, {url}, {sha}$sc)"))
+            }
+        };
+        Ok(E::new(code, K::Bool))
     }
 
     /// The natives of a lazily bound collection (`@PLN129`, `loft_lazy.h`), or `None`.
@@ -551,10 +581,16 @@ impl FnWriter<'_> {
             ("n_store_persist_copy", [r, path]) => {
                 // The image's sidecar is the store's root type's: the value's static type
                 // names it, and the runtime writes nothing for a store minted otherwise.
-                let tp = self
-                    .store_value_type(r)
-                    .and_then(|t| self.cx.root_type(&t, self.cx.data.def(self.d).source()))
-                    .ok_or("a persisted value whose store type is not known here")?;
+                let Some(tp) =
+                    self.store_root(r, "a persisted value whose store type is not known here")?
+                else {
+                    let (r, path) = self.two(name, &[r, path], ind)?;
+                    let (r, path) = (as_ref(r)?, as_view(path)?);
+                    let call =
+                        format!("loft_image_write(cx, loft_types, loft_ntypes, $r, {path}, $sc)");
+                    let code = self.with_open_sidecar(&r, "store_persist_copy", &call);
+                    return Ok(Some(E::new(format!("(uint8_t) {code}"), K::Bool)));
+                };
                 // The image is a deep copy of the store's root: a type the copy cannot walk
                 // is refused here, as every copy refuses it.
                 self.cx.copy_type(tp)?;
@@ -577,10 +613,15 @@ impl FnWriter<'_> {
             }
             ("n_store_load", [r, path]) => {
                 // The gate reads the layout of the store's root type, the value's static type.
-                let tp = self
-                    .store_value_type(r)
-                    .and_then(|t| self.cx.root_type(&t, self.cx.data.def(self.d).source()))
-                    .ok_or("a loaded value whose store type is not known here")?;
+                let Some(tp) =
+                    self.store_root(r, "a loaded value whose store type is not known here")?
+                else {
+                    let (r, path) = self.two(name, &[r, path], ind)?;
+                    let (r, path) = (as_ref(r)?, as_view(path)?);
+                    let call = format!("loft_image_load(cx, $r, {path}, $sc)");
+                    let code = self.with_open_sidecar(&r, "store_load", &call);
+                    return Ok(Some(E::new(format!("(uint8_t) {code}"), K::Bool)));
+                };
                 // `@FR-S-Sound` at every load (@C178): the load walks the image under its type,
                 // as `store_verify` does, so every type the value reaches is described.
                 self.cx.name_types();
@@ -610,12 +651,12 @@ impl FnWriter<'_> {
             ("n_store_verify", [r]) => {
                 // The walk reads the store's own type, so every type the value reaches is
                 // described.
-                let tp = self
-                    .store_value_type(r)
-                    .and_then(|t| self.cx.root_type(&t, self.cx.data.def(self.d).source()))
-                    .ok_or("a verified value whose store type is not known here")?;
-                self.cx.name_types();
-                self.cx.describe_type(tp);
+                if let Some(tp) =
+                    self.store_root(r, "a verified value whose store type is not known here")?
+                {
+                    self.cx.name_types();
+                    self.cx.describe_type(tp);
+                }
                 let r = self.expr(r, ind)?;
                 Ok(Some(E::new(
                     format!(
