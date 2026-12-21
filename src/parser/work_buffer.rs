@@ -329,6 +329,11 @@ impl Parser {
         if self.data.is_drop_function(d) || def.name().ends_with(crate::data::Data::COPY_SUFFIX) {
             return Some("a drop or copy hook");
         }
+        // A lazy driver is called by the runtime's miss with its four arguments alone
+        // (`loft_lazy_miss`, `Data::lazy_fetch_drivers`): no caller hands it a buffer.
+        if self.data.is_lazy_driver_candidate(d) {
+            return Some("a lazy driver");
+        }
         if def.label().starts_with("n___lambda_") {
             return Some("a lambda");
         }
