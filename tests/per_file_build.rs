@@ -1895,7 +1895,10 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
 /// library's body then builds its unit in a process of its own, which no `main` reaches.
 /// Answers by hand: with no peer `send` reports false; `[3, 1, 3, 2, 1]` holds 3 distinct
 /// values; `r` holds 7 and is dropped when `main` ends.
-/// @falsified-at FALSIFY_SHA_LINK
+/// @falsified-at e1b3690359 three ways at once, each named by the link: the link build making no
+/// type from a recipe (`loft_tp_hash<nb::Seen>[0]` undefined), an operator not callable elsewhere
+/// (`t_3Res__drop_m7d76a2c2` undefined), a native binding rooted only with a body
+/// (`n_send_m7d76a2c2` undefined).
 #[test]
 fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -1946,7 +1949,8 @@ fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
 /// leaves the program to link and run.  An edit of the library after the first build builds
 /// its unit in a process of its own.
 /// Answers by hand: `ob::twice(21)` is 42.
-/// @falsified-at FALSIFY_SHA_OPT
+/// @falsified-at e1b3690359 with the library process not reading the manifest of the file it
+/// binds by path: `loft_absent_guard_sym` undefined at the link.
 #[test]
 fn a_library_built_apart_binds_its_optional_c_library_lazily() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -1994,7 +1998,8 @@ fn a_library_built_apart_binds_its_optional_c_library_lazily() {
 /// context at the wrong offsets (a crash in gridmesh's transient arena under `loft test`).  A
 /// switch every unit of a link writes alike is no hazard: the call-depth cap
 /// (`LOFT_MAX_CALL_DEPTH`, by tier) and a hosted artifact's, which is one unit (`LOFT_HOSTED`).
-/// @falsified-at FALSIFY_SHA_CX
+/// @falsified-at e1b3690359 with the held frames back under `#if defined(LOFT_HALT_RELEASE)`:
+/// the scan names that line.
 #[test]
 fn no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
