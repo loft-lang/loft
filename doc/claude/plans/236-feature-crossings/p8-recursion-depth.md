@@ -12,7 +12,10 @@ build and `--ship` exactly as documented, 1 note (P8-N1), no defect.  The second
 it found: three defects (P8-D1 to D3) and a gap (P8-G1), all fixed; P8-N1 and the
 stale claim corrected in the user docs and the warning's text.  Every cell is right on the
 interpreter with the store checks on, `--native`, `--native --ship` and the static store
-checker.
+checker.  Loft in loft carries the same change (`4c3c27d39f`, the [port
+map](../91-self-host/handoff-2026-12-21-p8-recursion-depth.md)): both self-hosted halves pass
+the 23 cells it reaches and the three suite cells, which are in `loft-suite`
+`rules/rewrites/R-TailSelf/`.
 
 The pass is defined in [README.md § The families](README.md#the-families-in-risk-order): a tail
 self-call runs to any depth; one that cannot be a jump stays a call and says so; `--ship`
