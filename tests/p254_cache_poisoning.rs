@@ -122,11 +122,13 @@ fn second_run_reuses_safe_cache() {
         .expect("first run");
     assert!(out.status.success());
 
+    // The cached binaries: a per-file build keeps its unit objects beside them (`units/`).
     let cache_dir = cache_dir_for(&script);
     let entries: Vec<_> = fa::read_dir(&cache_dir)
         .expect("read cache dir")
         .into_iter()
         .map(|e| e.os_spelling())
+        .filter(|e| e.to_string_lossy().contains("native-"))
         .collect();
     assert_eq!(entries.len(), 1, "expected exactly one cached binary");
 
@@ -152,6 +154,7 @@ fn second_run_reuses_safe_cache() {
         .expect("read cache dir 2")
         .into_iter()
         .map(|e| e.os_spelling())
+        .filter(|e| e.to_string_lossy().contains("native-"))
         .collect();
     assert_eq!(entries2.len(), 1, "expected exactly one cached binary");
     assert_eq!(

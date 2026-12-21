@@ -499,6 +499,9 @@ fn run_job(
         .push_env("LOFT_PER_FILE", "0")
         .push_env("LOFT_SOURCE_ROOTS", &prepared.roots)
         .push_env("LOFT_NO_CACHE", "1");
+    // A live rebuild's world check (`LOFT_CHECK_WORLD`) asks of the program's types: a library
+    // job parses no program, and would refuse every world it was handed.
+    cmd = cmd.env_remove("LOFT_CHECK_WORLD");
     if trace() {
         let names: Vec<&str> = members.iter().map(|m| m.path.as_str()).collect();
         eprintln!("per-file: front end {}", names.join(" "));
@@ -572,10 +575,7 @@ fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
     // A unit stored under other inputs is never read again.
     let prefix = unit_prefix(path);
     for old in fa::read_dir(units).unwrap_or_default() {
-        if old
-            .file_name()
-            .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".c"))
-        {
+        if fa::has_extension(&old, "c") && old.file_name().is_some_and(|n| n.starts_with(&prefix)) {
             let _ = fa::remove_file(&old);
         }
     }

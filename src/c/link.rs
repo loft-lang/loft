@@ -16,6 +16,7 @@ use super::{Cx, c_ident, c_name};
 use crate::data::{Data, DefType};
 use crate::database::{BASE_TYPES, Parts, Stores};
 use std::collections::HashMap;
+use std::fmt::Write as _;
 
 /// What the other units of the link name: the idents of the types and the C names of the
 /// functions used as values.
@@ -269,7 +270,8 @@ fn recipe(
             };
             let mut s = format!("{kind} {}", part(*c, out)?);
             for &(f, asc) in k {
-                s.push_str(&format!(" {}:{}", key_name(*c, f)?, u8::from(asc)));
+                let name = key_name(*c, f)?;
+                let _ = write!(s, " {name}:{}", u8::from(asc));
             }
             s
         }
@@ -284,11 +286,7 @@ fn recipe(
                     return None;
                 }
                 let c = part(f.content, out)?;
-                s.push_str(&format!(
-                    " {}:{c}:{}",
-                    c_ident(&f.name),
-                    u8::from(f.nullable)
-                ));
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
             }
             s
         }

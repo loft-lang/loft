@@ -9654,14 +9654,15 @@ fn main() {
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
     // @PLN249 — a native program built file by file (`LOFT_PER_FILE`).  A shipped or debug
-    // build, a check and every emit-only or foreign target stay whole.  Decided here, before any
-    // cache is asked: a per-file parse reads headers the bundles' keys do not hold
-    // (`per_file::plan`).
+    // build and every emit-only or foreign target stay whole.  A check (`--check --native`)
+    // builds as a run of the program builds, so the binary it names is the one a run would
+    // use: a live rebuild checks the next incarnation this way, and finds the units the
+    // running one left.  Decided here, before any cache is asked: a per-file parse reads
+    // headers the bundles' keys do not hold (`per_file::plan`).
     let per_file_wanted = loft::per_file::asked()
         && native_mode
         && !ship_build
         && !native_debug
-        && !check_only
         && native_emit.is_none()
         && emit_c.is_none()
         && emit_c_bodies.is_none()

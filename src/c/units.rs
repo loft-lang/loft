@@ -596,9 +596,9 @@ pub fn parts_as_copies(text: &str) -> String {
                     }
                     lead -= l.len();
                 }
-                let led = chunk.split_off(lead);
+                let next = chunk.split_off(lead);
                 flush(out, &mut chunk);
-                chunk = led;
+                chunk = next;
             }
             if line.starts_with("#if") {
                 depth += 1;
