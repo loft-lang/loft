@@ -1746,3 +1746,51 @@ fn a_test_file_is_built_per_file() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-G-Companion` (@PLN249) — a method called on an interface's companion type in a
+/// generic body resolves against the companion's bound when the interface's file is placed
+/// from its header, as when it is parsed: the companion stays a bound holder, so the call
+/// finds the stub its bound made.  The second build places `ifc` and `imp`.
+/// Answers by hand: `pick` doubles `k`, and `ok` asks for more than 3: `k` 1 gives 2 (false),
+/// `k` 7 gives 14 (true).
+/// @falsified-at 83dd1c6a17: the second build refuses `r.ok()`, "generic type Db.Rows: field
+/// access requires a concrete type".
+#[test]
+fn a_companion_type_keeps_its_bound_when_its_interface_is_placed() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("companion");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ifc.loft",
+            "pub interface Cur {\n  fn ok(self: Self) -> boolean\n}\n\n\
+             pub interface Db {\n  type Rows: Cur\n  fn pick(self: Self) -> Self.Rows\n}\n",
+        ),
+        (
+            "lib/imp.loft",
+            "use ifc::*;\n\npub struct MyCur { pub n: integer }\n\
+             pub fn ok(self: MyCur) -> boolean { self.n > 3 }\n\n\
+             pub struct MyDb { pub k: integer }\n\
+             pub fn pick(self: MyDb) -> MyCur { MyCur { n: self.k * 2 } }\n",
+        ),
+        (
+            "main.loft",
+            "use ifc::*;\nuse imp::*;\n\nfn check <D: Db> (d: D) -> boolean {\n  r = d.pick();\n  \
+             r.ok()\n}\n\nfn main() {\n  println(\"a={check(MyDb { k: 1 })} b={check(MyDb { k: 7 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let first = build(loft, &dir);
+    assert_eq!(first.answer, "a=false b=true");
+    let second = build(loft, &dir);
+    assert!(
+        second.fronts.is_empty(),
+        "the second build places every library: {:?}",
+        second.fronts
+    );
+    assert_eq!(second.answer, "a=false b=true");
+    let _ = fa::remove_dir_all(&dir);
+}

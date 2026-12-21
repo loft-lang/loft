@@ -584,6 +584,7 @@ pub(crate) fn splice(
         .collect();
     let mut head = Vec::new();
     let mut tail = Vec::new();
+    let mut stored: HashSet<String> = HashSet::new();
     for (name, body) in units_of(c) {
         let unit = format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT);
         let path = name.strip_prefix("file ").map(fa::plain_canonical_str);
@@ -591,10 +592,22 @@ pub(crate) fn splice(
             Some(path) if placed.contains(path) => {}
             Some(path) if path != abs_file && !body.contains(loft::c::SPLIT_PLACED) => {
                 store_unit(&prepared.units, path, &unit)?;
+                stored.insert(path.to_string());
                 head.push(unit);
             }
             _ if name == "runtime" => tail.push(unit),
             _ => head.push(unit),
+        }
+    }
+    // A file whose header this build wrote and whose C is no unit (it holds only interfaces
+    // or types) has its unit stored empty, as a library process stores one: the next build
+    // reads the file as built.
+    for s in loft::headers::written_sources(data) {
+        if let Some(path) = loft::headers::source_path(data, s).map(fa::plain_canonical_str)
+            && path != abs_file
+            && !stored.contains(&path)
+        {
+            store_unit(&prepared.units, &path, "")?;
         }
     }
     let mut paths: Vec<String> = placed.into_iter().collect();
