@@ -3395,3 +3395,50 @@ fn a_test_file_runs_a_placed_function_that_builds_a_record() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// A package's test calls its `#c` bindings, the package placed from its header on every run
+/// after the first: each unit that reaches a binding holds its own copy of it, written from its
+/// signature (`c::split_file`), and the package's own job writes it bound through the package's
+/// `[c]` shim as the test file's unit does (`Parser::register_unit_package`), so the copies are
+/// one text.  Answers by hand: the shim's `ns_answer` is 42 and `ns_sentinel` -1.
+/// @falsified-at: HEADSHA the binding left to its file's unit — the second run's link misses
+///   `n_native_answer_m…`; HEADSHA the shim not registered for the job — "the per-file build
+///   wrote `n_native_answer_m…` differently".
+#[test]
+fn a_package_test_calls_its_c_bindings_on_every_run() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("c_binding_copy");
+    let _ = fa::remove_dir_all(&dir);
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lib/c_scalar_pkg");
+    for sub in ["c", "src", "tests"] {
+        fa::create_dir_all(dir.join(sub)).expect("package dir");
+    }
+    for file in [
+        "loft.toml",
+        "c/c_scalar.c",
+        "src/c_scalar_pkg.loft",
+        "tests/answer.loft",
+    ] {
+        fa::copy(pkg.join(file), dir.join(file)).expect("copy the package");
+    }
+    for run in 1..=3 {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "test", "answer"])
+            .output()
+            .expect("run loft --native test");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("test result: ok"),
+            "run {run} failed: {text}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
