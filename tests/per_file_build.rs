@@ -1781,7 +1781,10 @@ fn a_group_job_reads_every_member_again_on_pass_2() {
             "lib/pk/loft.toml",
             "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n".to_string(),
         ),
-        ("lib/pk/src/pk.loft", "pub fn hello() -> integer { 1 }\n".to_string()),
+        (
+            "lib/pk/src/pk.loft",
+            "pub fn hello() -> integer { 1 }\n".to_string(),
+        ),
         (
             "lib/pk/src/shape.loft",
             "pub enum Shape {\n  Void,\n  Box { pub w: integer, pub h: integer }\n}\n".to_string(),

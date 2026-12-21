@@ -782,7 +782,8 @@ pub(crate) fn run_tests(
     let native_mode = backend != TestBackend::Interpreter;
     let native_c = backend == TestBackend::NativeC;
     // A `LOFT_CGEN` run is built as one unit: the loft-written generator writes no per-file unit.
-    let per_file_build = native_c && loft::per_file::asked() && std::env::var_os("LOFT_CGEN").is_none();
+    let per_file_build =
+        native_c && loft::per_file::asked() && std::env::var_os("LOFT_CGEN").is_none();
     if per_file_build {
         loft::per_file::want();
     }

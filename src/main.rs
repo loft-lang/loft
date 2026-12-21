@@ -9817,15 +9817,15 @@ fn main() {
     if native_mode {
         build_times::start();
     }
-    let per_file = per_file_wanted.then(
-        || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
+    let per_file = per_file_wanted.then(|| {
+        match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
             Err(why) => {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
-        },
-    );
+        }
+    });
     if let Some(prepared) = &per_file {
         let hdr = prepared.hdr.to_string_lossy().to_string();
         loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
