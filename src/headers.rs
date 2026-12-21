@@ -251,7 +251,23 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
             }
             map_type(tp, m);
         }
-        Value::Block(bl) | Value::Loop(bl) => map_type(&mut bl.result, m),
+        Value::Block(bl) | Value::Loop(bl) => {
+            map_type(&mut bl.result, m);
+            // A deferred read, write or literal of an OPEN generic instance names the instance
+            // by its definition number, the block's first operand (`Parser::TV_FIELD`).
+            if [
+                crate::parser::Parser::TV_FIELD,
+                crate::parser::Parser::TV_FIELD_SET,
+                crate::parser::Parser::TV_OBJECT,
+            ]
+            .contains(&bl.name)
+                && let Some(Value::Int(d)) = bl.operators.first_mut()
+                && let Ok(mut n) = u32::try_from(*d)
+            {
+                m.def_nr(&mut n);
+                *d = i32::try_from(n).unwrap_or(-1);
+            }
+        }
         // The node a span wraps is its child, mapped with the others below.
         Value::Span(..) => {}
         _ => {}
