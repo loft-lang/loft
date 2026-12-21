@@ -3797,7 +3797,10 @@ fn unit_defines(
     if cx.browser && !cx.lazy.get() {
         out.push_str("#define LOFT_NO_JUMPS 1\n");
     }
-    if !cx.ffi_libs.borrow().is_empty() {
+    // A split build's runtime serves units it does not write: a placed file's unit may call
+    // into a library's native part this build never sees (`loft_ffi_sym`), as it may run a
+    // process.
+    if split || !cx.ffi_libs.borrow().is_empty() {
         out.push_str("#define LOFT_FFI 1\n");
     }
     if cx.frames.get() {

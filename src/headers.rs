@@ -1466,11 +1466,13 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
 }
 
 /// The components the package of `file` binds (`opt::native_key::component_fingerprint`,
-/// `@FR-Art-Key`): installed or not, and which build.  A file's unit holds what the component
-/// search found — a call into the component, or a refusal naming it — so its header is fresh
-/// only while this is what it was written with.
+/// `@FR-Art-Key`): installed or not, which build, and where.  A file's unit holds what the
+/// component search found — a call into the library at the place it lay, or a refusal naming
+/// it — so its header is fresh only while this is what it was written with.  The place counts
+/// here, unlike for a hosted unit, which opens the component where the running loft finds it.
 #[must_use]
 pub fn components_of_file(file: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
     let package: Vec<String> = std::path::Path::new(file)
         .ancestors()
         .skip(1)
@@ -1478,7 +1480,15 @@ pub fn components_of_file(file: &str) -> u64 {
         .map(|d| d.to_string_lossy().to_string())
         .into_iter()
         .collect();
-    crate::opt::native_key::component_fingerprint(&package)
+    let places: Vec<Option<String>> = package
+        .iter()
+        .filter_map(|dir| crate::native_build::component_of(dir))
+        .map(|name| crate::components::path(&name))
+        .collect();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::opt::native_key::component_fingerprint(&package).hash(&mut h);
+    places.hash(&mut h);
+    h.finish()
 }
 
 /// An outside definition as a header names it: its key as its name, nothing else.
