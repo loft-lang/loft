@@ -64,10 +64,13 @@ fn every_exit_answers_and_frees_with_its_tail_shared() {
         !err.contains("stores not freed"),
         "tails shared, a leak: {err}"
     );
+    // A per-file build names a function with its file's suffix (`n_txt_m<hash>`).
     for f in ["n_txt", "n_eff"] {
-        let line = format!("[c-tail]\t{f}\t");
         assert!(
-            err.lines().any(|l| l.starts_with(&line)),
+            err.lines().any(|l| l
+                .strip_prefix("[c-tail]\t")
+                .and_then(|r| r.split('\t').next())
+                .is_some_and(|n| loft::opt::names::without_file_suffix(n) == f)),
             "`{f}` kept every tail: {err}"
         );
     }
