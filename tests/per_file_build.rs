@@ -3442,3 +3442,59 @@ fn a_package_test_calls_its_c_bindings_on_every_run() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// A package's test calls its in-binary `#native` forwarder, directly and through a function of
+/// the package, the package placed from its header on every run after the first: a native with
+/// no loft body is written from its declaration (`c::from_declaration`), and each unit that
+/// reaches it holds its own copy.  Answers by hand: no kernel runs, so `client_send` sends
+/// nothing and answers false both ways.
+/// @falsified-at: HEADSHA with only `#c` bindings copied — the second run's link misses
+///   `n_client_send_m…`.
+#[test]
+fn a_package_test_calls_its_in_binary_natives_on_every_run() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("in_binary_copy");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("src")).expect("src dir");
+    fa::create_dir_all(dir.join("tests")).expect("tests dir");
+    let files = [
+        (
+            "loft.toml",
+            "[package]\nname = \"ib\"\nversion = \"0.1.0\"\nloft = \">=0.8\"\n\n\
+             [library]\nentry = \"src/ib.loft\"\n\n[native]\nin_binary = true\n",
+        ),
+        (
+            "src/ib.loft",
+            "pub fn client_send(msg: text) -> boolean;\n#native \"n_kernel_client_send\"\n\n\
+             pub fn sent(msg: text) -> boolean { client_send(msg) }\n",
+        ),
+        (
+            "tests/send.loft",
+            "use ib::*;\n\nfn test_send() {\n  \
+             assert(!client_send(\"x\") && !sent(\"y\"), \"no kernel runs, so nothing is sent\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for run in 1..=3 {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "test", "send"])
+            .output()
+            .expect("run loft --native test");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("test result: ok"),
+            "run {run} failed: {text}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
