@@ -53,12 +53,7 @@ fn hold_state(state: &Path) -> Result<Option<loft::timeout::LockFile>, Stop> {
     };
     let _ = fa::create_dir_all(parent);
     let stem = fa::file_name(state).unwrap_or_default();
-    let Ok(f) = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(parent.join(format!("{stem}.lock")))
-    else {
+    let Ok(f) = fa::open_lock_file(parent.join(format!("{stem}.lock"))) else {
         return Ok(None);
     };
     loft::timeout::lock_within_budget(&f, "another build of this program (its per-file state)")
