@@ -6,4 +6,4 @@ struct R { k: integer, v: integer }
 fn n(r: R?) -> integer { match r { R { k, v } => k + v, null => -1 } }
 fn main() { a: R? = null; println("{n(a)} {n(R { k: 1, v: 7 })}"); }
 // EXPECT: -1 8
-// TODAY: refused, with r08's message — P7-D8.  `r09` (the `null` arm first) and a guarded pattern are accepted.
+// WAS (P7-D8, built): refused, with r08's message — P7-D8.  `r09` (the `null` arm first) and a guarded pattern are accepted.

@@ -7,4 +7,4 @@ fn pick(k: integer) -> vector<integer>? { if k == 0 { null } else if k == 1 { []
 fn say(v: vector<integer>?) -> text { match v { [] => "empty", null => "absent", [x, ..rest] => "has {x}+{len(rest)}" } }
 fn main() { println("{say(pick(0))} | {say(pick(1))} | {say(pick(2))}"); }
 // EXPECT: absent | empty | has 7+1
-// TODAY: empty | empty | has 7+1 — the written `null` arm is never taken.
+// WAS (built): empty | empty | has 7+1 — the written `null` arm is never taken.

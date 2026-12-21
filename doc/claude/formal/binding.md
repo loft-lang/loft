@@ -351,7 +351,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   `g = &t.left.left`); a place stored in the record's own bytes (`i =
                   &o.inner.a`, an in-line field) is not released and reads the new value as
                   the overwritten place does (@C185); a binding of a SIBLING field is
-                  untouched.  A whole write through a `&` parameter is this event at the place
+                  untouched.  A place inside an enum VARIANT's payload (`inner` of `match e {
+                  Wrap { inner } => … }`) is in the record's own bytes only while the record
+                  holds that variant: whether the new value holds the same one is a run-time
+                  fact, so an overwrite of the enum ENDS it, as a reassignment does, and a
+                  binding of it keeps the value it was bound to.
+                  A whole write through a `&` parameter is this event at the place
                   the parameter links, in the caller as in the callee.  A
                   COLLECTION field given a new value (`sc.els = [x]`, `w.a = f()`) is the
                   same event on the field: a link OF the field (`c = &sc.els`) reads the new

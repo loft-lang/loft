@@ -262,6 +262,9 @@ impl Parser {
         // binding is (LOFT_DECLARATIONS.md § References): the SHAPE question is asked of the pointee
         // (`Type::peel_link`), and the subject value reads through the link like a field
         // access does (loft#1526).
+        // `(M-Bool)` and a `null` arm ask whether the subject can be ABSENT, which the peeled
+        // shape no longer says: a `boolean?` keeps its own null, apart from `false` (P7-D1).
+        let subject_nullable = subject_type.link_nullable();
         let subject_type = subject_type.peel_link().clone();
         // A subject whose type is not linked yet on the FIRST pass — `match p { … }` where
         // `p` came from an enum declared LOWER in the file.  The dispatch below cannot
@@ -323,17 +326,23 @@ impl Parser {
             | Type::Text(_) => {
                 // @PLN25 DN1: a scalar match's `_` arm is USER-written (no synthesised default),
                 // so the value-level widen is safe — a `_ => null` arm makes the match nullable.
-                let tp = self.parse_scalar_match(subject, &subject_type, code, &match_pos);
+                let tp = self.parse_scalar_match(
+                    subject,
+                    &subject_type,
+                    subject_nullable,
+                    code,
+                    &match_pos,
+                );
                 return self.dn1_widen_branch_null(tp, code);
             }
             // vector types — dispatch to vector match handler.  A KEYED collection takes the
             // same handler for the arms it has — `null`, a capture, `_` (`@FR-N-Match` at every
             // τ, loft#2427); it has no positions, so a slice arm is refused there.
             Type::Vector(_, _) => {
-                return self.parse_vector_match(subject, &subject_type, code);
+                return self.parse_vector_match(subject, &subject_type, subject_nullable, code);
             }
             t if crate::parser::vectors::is_collection(t) => {
-                return self.parse_vector_match(subject, &subject_type, code);
+                return self.parse_vector_match(subject, &subject_type, subject_nullable, code);
             }
             // @PLN35 Phase 7 (Path B) — a coroutine `iterator<T>` subject: materialise it into a
             // fresh buffer `vector<T>` (eager pull), then run the SAME vector-match over the buffer.
@@ -345,7 +354,8 @@ impl Parser {
                 let (buf, vec_tp, setup) =
                     self.collect_iterator_subject(subject, &iter_tp, &elm_tp, &match_pos);
                 let mut match_code = Value::Null;
-                let result_tp = self.parse_vector_match(Value::Var(buf), &vec_tp, &mut match_code);
+                let result_tp =
+                    self.parse_vector_match(Value::Var(buf), &vec_tp, false, &mut match_code);
                 let mut ops = setup;
                 ops.push(match_code);
                 *code = v_block(ops, result_tp.clone(), "stream match");
@@ -397,6 +407,8 @@ impl Parser {
         let mut arms: Vec<EnumArm> = Vec::new();
         let mut covered: HashSet<u32> = HashSet::new();
         let mut has_wildcard = false;
+        // A `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
+        let mut null_pattern_arm = false;
         // An arm read as a catch-all only to recover from a bare lowercase name: it covers the
         // rest for the exhaustiveness check, but arms after it are not reported unreachable.
         let mut recovered_catch_all = false;
@@ -441,6 +453,7 @@ impl Parser {
                 && (synth_null_elem || heap_null_subject || value_null_subject)
                 && self.lexer.has_token("null")
             {
+                null_pattern_arm = true;
                 self.expect_match_arm_arrow();
                 let mut arm_body = Value::Null;
                 let arm_expected = self.match_arm_expected(&result_type);
@@ -732,13 +745,36 @@ impl Parser {
                         );
                     }
                 }
-                let (struct_arms, exhaustive) = self.parse_match_struct_arm(
+                let (mut struct_arms, exhaustive) = self.parse_match_struct_arm(
                     e_nr,
                     &subject_val,
                     &mut result_type,
                     &mut hoisted_bindings,
                 );
-                has_wildcard = exhaustive;
+                // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A pattern with no
+                // literal field takes every `R`, and over an `R?` the absent one is no `R`: each
+                // arm first asks that the subject is there, and none is total, so the `null` or
+                // `_` arm after it is the one that takes the absent subject (P7-D8).
+                if subject_nullable {
+                    if !self.first_pass {
+                        // The `null` arm's own test, negated, so the two cannot disagree.
+                        let absent = self
+                            .null_test(subject_val.clone(), &subject_type, false)
+                            .unwrap_or_else(|| {
+                                self.cl("OpRefIsNull", std::slice::from_ref(&subject_val))
+                            });
+                        let there = self.cl("OpNot", &[absent]);
+                        for arm in &mut struct_arms {
+                            arm.cond = Some(match arm.cond.take() {
+                                Some(c) => v_if(there.clone(), c, Value::Boolean(false)),
+                                None => there.clone(),
+                            });
+                        }
+                    }
+                    has_wildcard = false;
+                } else {
+                    has_wildcard = exhaustive;
+                }
                 arms.extend(struct_arms);
                 self.lexer.has_token(",");
                 // @FR-M-Wild — a pattern with no literal field matches every struct, so an arm
@@ -1468,9 +1504,19 @@ impl Parser {
         // Do NOT `branch_yields_null(&a.code)` — descending the arm's LOWERED code reaches a
         // NESTED exhaustive match's synthesised unreachable `OpConv*FromNull` default and
         // falsely widens (p54: `Wrap { inner } => match inner { Leaf { v } => v }` typed `τ?`).
+        // `@FR-M-Absent` (P7-D2): over a nullable subject that no `null` or `_` arm takes, the absent
+        // one selects no arm and the match answers null — its type
+        // says so, and `(N-Store)` reports it where it lands.  Typed non-null, a function
+        // returning such a match handed null to its caller with nothing said.
+        let absent_unmatched =
+            subject_nullable && !has_wildcard && !null_pattern_arm && !recovered_catch_all;
+        if absent_unmatched && !self.absent_subject_matches.contains(&match_pos) {
+            self.absent_subject_matches.push(match_pos);
+        }
         if crate::keys::pln25_dn1_enabled()
             && Self::null_arm_widens(&result_type)
             && (has_null_arm
+                || absent_unmatched
                 || arms.iter().any(|a| {
                     matches!(a.tp.base(), Type::Null) || self.arm_yields_direct_null(&a.code)
                 }))

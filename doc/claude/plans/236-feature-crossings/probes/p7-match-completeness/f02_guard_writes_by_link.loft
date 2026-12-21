@@ -6,4 +6,5 @@
 enum Color { Red, Green, Blue }
 fn zap(x: &Color) -> boolean { x = Color.Blue; false }
 fn main() { c = Color.Red; l = &c; r = match c { Red if zap(l) => "guarded", Red => "red", Green => "green", Blue => "blue" }; println(r); }
-// EXPECT: red
+// EXPECT: error: a match guard cannot change 'c'
+// (M-Fixed) refuses a guard that can write the subject, by any name (P7-E1: a closure's capture, a stack link); it answered `red`.

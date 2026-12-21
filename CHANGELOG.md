@@ -16,6 +16,13 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
+or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
+absent vector, `false` does not take an absent `boolean`, and a struct pattern does not take an
+absent record.  It takes a `null` arm, else `_`; where neither is written the match answers
+null and says so where that null is stored.  Write a `null` arm, or `match v ?? [] { … }` where
+absent means empty.  No program in the libraries or games we checked relied on the old reading.
+
 **A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
 `τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
 still equals `len(v)` at the read depended on every function the calls in between reach, so the
@@ -398,6 +405,23 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A match capture keeps what it bound when the subject is written another way.**  In
+`match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
+it to a function that replaces it, replacing the vector element a loop is on, or the consumer
+of a generator replacing it between two steps made `inner` read freed memory or the new
+variant's bytes.  It now reads what it bound, as after `e = Empty`.
+
+**Smaller match fixes.**  A `null` arm on a `boolean?` written first no longer takes `false`.  A
+rest pattern (`[x, ..rest]`) in a generic function reads its elements at the right size; it
+crashed the interpreter and was refused by `--native`.  A `null` arm after `[]` and
+`[x, ..rest]` is accepted.  A float literal pattern is accepted at 32 bits.  `true` and `false`
+are accepted as slice elements.  A guard that changes the subject through a closure or a link
+is refused, as one that changes it by name is.
+
+**An empty `[]` handed to a `vector<…>?` parameter is an empty vector.**  It stopped the
+compiler with an internal error, or the C backend refused the program.  A non-empty list and a
+non-null parameter were not affected.
 
 **A variant's name means its own record above the enum too.**  `fn area(self: Circle)` written
 above `enum Shape { Circle { … }, … }` was taken as a method on `Shape`, so a call through the

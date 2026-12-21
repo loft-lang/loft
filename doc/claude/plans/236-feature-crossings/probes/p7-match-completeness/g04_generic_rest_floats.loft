@@ -5,4 +5,4 @@
 fn n<T>(v: vector<T>) -> integer { match v { [] => 0, [_, ..rest] => 1 + len(rest) } }
 fn main() { println("{n([1.5, 2.5])}"); }
 // EXPECT: 2
-// TODAY: the interpreter answers 2; `--native` refuses it (`a float expected, a Ref found`) — P7-D3.
+// WAS (P7-D3, built): the interpreter answers 2; `--native` refuses it (`a float expected, a Ref found`) — P7-D3.

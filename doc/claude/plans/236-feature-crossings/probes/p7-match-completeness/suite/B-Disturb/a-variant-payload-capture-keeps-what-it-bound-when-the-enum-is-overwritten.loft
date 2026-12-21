@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb` (@C185) — an overwrite of an enum ends the views into its variant's payload:
+// whether the overwrite keeps the variant is a run-time fact, so a payload capture keeps what it
+// bound across every overwrite, as after `e = Empty` by name.  The overwrite by a callee that
+// empties it, by a callee that writes the SAME variant, of the enum in its holder's field, and of
+// a loop's element by index.  The control: a PLAIN struct's in-line field stays a place and reads
+// the new value after its record is overwritten.  Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control the
+//   capture read the new record (`null 0` after an emptying callee and after the holder's field,
+//   `null` for the loop element, `bye 1` after the same variant).
+// @catches: LOFT_NO_VARIANT_VIEW_END — the switch leaves the payload's view open past the
+//   overwrite, so the capture reads the new record, which is what every cell but the control checks.
+// CHANNEL: value — each assertion's message names the answer.
+// ARMED: no instrument.
+// HOLDS: the plain-struct control, `bye 1`, on both trees.
+
+struct Box {
+  t: text,
+  n: integer,
+}
+enum E {
+  Empty,
+  Wrap { inner: Box },
+}
+struct H {
+  e: E,
+}
+struct P {
+  inner: Box,
+}
+
+fn wipe(x: &E) {
+  x = Empty;
+}
+fn re(x: &E) {
+  x = Wrap {
+    inner: Box { t: "bye", n: 1 },
+  };
+}
+fn re_plain(x: &P) {
+  x = P {
+    inner: Box { t: "bye", n: 1 }
+  };
+}
+
+#test
+fn test_a_callee_that_empties_the_enum() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  r = match e {
+    Wrap { inner } => { wipe(e); "{inner.t} {inner.n}" }, Empty => "empty"
+  };
+  assert(r == "hello 7", "emptied by a callee: {r}");
+}
+
+#test
+fn test_a_callee_that_writes_the_same_variant() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  r = match e {
+    Wrap { inner } => { re(e); "{inner.t} {inner.n}" }, Empty => "empty"
+  };
+  assert(r == "hello 7", "the same variant written by a callee: {r}");
+}
+
+#test
+fn test_the_enum_in_its_holders_field() {
+  h = H {
+    e: Wrap {
+      inner: Box { t: "hello", n: 7 },
+    }
+  };
+  r = match h.e {
+    Wrap { inner } => { h.e = Empty; "{inner.t} {inner.n}" }, Empty => "empty"
+  };
+  assert(r == "hello 7", "the holder's field overwritten: {r}");
+}
+
+#test
+fn test_a_loop_element_replaced_by_index() {
+  es: vector<E> = [
+    Wrap {
+      inner: Box { t: "hello", n: 7 },
+    },
+  ];
+  s = "";
+  for e in es {
+    match e {
+      Wrap { inner } => {
+        es[0] = Empty; s += inner.t;
+      }, Empty => {}
+    }
+  }
+  assert(s == "hello", "the element replaced: {s}");
+}
+
+#test
+fn test_a_plain_struct_field_stays_a_place() {
+  p = P {
+    inner: Box { t: "hello", n: 7 }
+  };
+  r = match p {
+    P { inner } => { re_plain(p); "{inner.t} {inner.n}" }
+  };
+  assert(r == "bye 1", "a plain struct's field reads the new record: {r}");
+}

@@ -1,0 +1,174 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb` with `@FR-B-Ref-Write` — a whole write through a link to a local is a write of
+// that local: a capture of the enum's payload keeps what it bound when the enum is overwritten
+// through `l = &e`, through a link to that link, through a callee handed the link, under `if e
+// is`, as a capture handed on and as a whole-value capture.  Each case allocates a record right
+// after the write, so a capture left reading the released store reads that record instead.
+// Two controls: a write through a link to ANOTHER enum ends nothing, and the capture's write
+// still reaches `e`; a capture whose last read is before the write is no view across it.
+// Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control the
+//   capture read the record allocated after the write (`other 99`), or `null 0` through the callee.
+// @catches: LOFT_NO_WHOLE_LINK_EVENT — the switch keeps the write through the link from ending
+//   the capture, so it reads released storage, which the allocation after it makes visible.
+// @catches: LOFT_NO_VARIANT_VIEW_END — the callee handed the link overwrites the enum, and the
+//   switch leaves the payload's view open past that overwrite.
+// CHANNEL: value — each assertion's message names the answer.
+// ARMED: no instrument.
+// HOLDS: the two controls on both trees.
+
+struct Box {
+  t: text,
+  n: integer,
+}
+enum E {
+  Empty,
+  Wrap { inner: Box },
+}
+
+fn wipe(x: &E) {
+  x = Empty;
+}
+fn show(b: Box) -> text {
+  "{b.t} {b.n}"
+}
+
+#test
+fn test_through_a_link() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  r = match e {
+    Wrap { inner } => {
+      l = Empty; o: E = Wrap {
+        inner: Box { t: "other", n: 99 },
+      }; "{inner.t} {inner.n} {o is Wrap}"
+    },
+    Empty => "empty",
+  };
+  assert(r == "hello 7 true", "through a link: {r}");
+}
+
+#test
+fn test_through_a_link_to_a_link() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  m = &l;
+  r = match e {
+    Wrap { inner } => {
+      m = Empty; o: E = Wrap {
+        inner: Box { t: "other", n: 99 },
+      }; "{inner.t} {inner.n} {o is Wrap}"
+    },
+    Empty => "empty",
+  };
+  assert(r == "hello 7 true", "through a link to a link: {r}");
+}
+
+#test
+fn test_through_a_callee_handed_the_link() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  r = match e {
+    Wrap { inner } => {
+      wipe(l); o: E = Wrap {
+        inner: Box { t: "other", n: 99 },
+      }; "{inner.t} {inner.n} {o is Wrap}"
+    },
+    Empty => "empty",
+  };
+  assert(r == "hello 7 true", "through a callee handed the link: {r}");
+}
+
+#test
+fn test_under_if_is() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  r = "none";
+  if e is Wrap { inner } {
+    l = Empty;
+    o: E = Wrap {
+      inner: Box { t: "other", n: 99 },
+    };
+    r = "{inner.t} {inner.n} {o is Wrap}";
+  }
+  assert(r == "hello 7 true", "under `if e is`: {r}");
+}
+
+#test
+fn test_a_capture_handed_on() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  r = match e {
+    Wrap { inner } => {
+      l = Empty; o: E = Wrap {
+        inner: Box { t: "other", n: 99 },
+      }; "{show(inner)} {o is Wrap}"
+    },
+    Empty => "empty",
+  };
+  assert(r == "hello 7 true", "a capture handed on: {r}");
+}
+
+#test
+fn test_a_whole_value_capture() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  r = match e {
+    whole: Wrap { inner } => {
+      l = Empty; o: E = Wrap {
+        inner: Box { t: "other", n: 99 },
+      }; whole is Wrap and inner.n == 7 and o is Wrap
+    },
+    Empty => false,
+  };
+  assert(r, "a whole-value capture: {r}");
+}
+
+#test
+fn test_control_a_link_to_another_enum() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  o: E = Wrap {
+    inner: Box { t: "x", n: 1 },
+  };
+  l = &o;
+  r = match e {
+    Wrap { inner } => {
+      l = Empty; inner.n = 8; "{inner.t} {inner.n}"
+    }, Empty => "empty"
+  };
+  n2 = match e {
+    Wrap { inner } => inner.n, Empty => 0
+  };
+  assert(r == "hello 8" && n2 == 8, "a link to another enum: {r} {n2}");
+}
+
+#test
+fn test_control_the_capture_done_before_the_write() {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  l = &e;
+  r = match e {
+    Wrap { inner } => {
+      inner.n = 9; s = "{inner.t} {inner.n}"; l = Empty; s
+    }, Empty => "empty"
+  };
+  assert(r == "hello 9", "the capture's last read before the write: {r}");
+}

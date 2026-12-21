@@ -1,5 +1,4 @@
 # user_docs_check.py: undeclared diagnostics allowed for now — this file only shrinks
-examples/front_end.loft	lost-write	1
 tests/comparisons/enum-dispatch.loft	empty-body-return	1
 tests/comparisons/enum-dispatch.loft	never-read	6
 tests/comparisons/enum-dispatch.loft	variant-field-unchecked	1

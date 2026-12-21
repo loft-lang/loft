@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4's control: the capture's last read is before the write through the link, so it is no view across it
+// and its write still reaches `e`.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; r = match e { Wrap { inner } => { inner.n = 9; s = "{inner.t} {inner.n}"; l = Empty; s }, Empty => "empty" }; println(r); }
+// EXPECT: hello 9

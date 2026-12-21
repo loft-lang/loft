@@ -1410,6 +1410,10 @@ struct Run<'a> {
     /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
     /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
     fn_borrowed: BTreeMap<u16, BTreeSet<SKey>>,
+    /// `@FR-B-Ref-Write` — the last whole write through a link the records read (`link_write`):
+    /// the link, its target and whether the write released the target's old store.  The bind
+    /// that made it hands it to the graphs (`Run::shapes_link_write`) after it binds the link.
+    link_written: Option<(u16, u16, bool)>,
     /// loft#2831 — the sites of closure records a callee built and answered (`Summary::Fresh`
     /// of a fn answer): the fn-ref bound to one owns it, whatever factory later shares it.
     fn_fresh_sites: BTreeSet<u32>,
@@ -1955,6 +1959,7 @@ fn run_fn<'a>(
         tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
+        link_written: None,
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),

@@ -5,4 +5,4 @@
 fn say(v: vector<integer>?) -> text { match v { [] => "zero", [x, ..rest] => "other", null => "absent" } }
 fn main() { e: vector<integer>? = []; println(say(e)); }
 // EXPECT: zero
-// TODAY: refused, *"match on vector is not exhaustive"* — P7-D5: a `null` arm after the two arms unmakes their cover.
+// WAS (P7-D5, built): refused, *"match on vector is not exhaustive"* — P7-D5: a `null` arm after the two arms unmakes their cover.

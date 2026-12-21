@@ -484,6 +484,11 @@ impl Run<'_> {
                     self.fn_borrowed.entry(*x).or_default().extend(named);
                 }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
+                if let Some((link, t, releases)) = self.link_written.take()
+                    && link == *x
+                {
+                    self.shapes_link_write(&mut st, link, t, releases);
+                }
                 self.shapes_walk_bind(&mut st, *x, val);
                 Some((st, out))
             }
@@ -1635,6 +1640,9 @@ impl Run<'_> {
         let (mut s, value) = self.eval(val, st)?;
         let child_read = matches!(val.unspan(),
             Value::Call(d, _) if data.def(*d).name() == "OpRefFromChildRec");
+        // The graphs read the same write once the bind has bound the link (`shapes_link_write`);
+        // a child read's release is the absent path's alone, which they do not split.
+        self.link_written = Some((x, t, releases && !child_read));
         // The link reads what its target holds, so both are bound to the written value.
         let s = if !releases {
             // `@FR-F-ParamRef` — a link to a `&` PARAMETER writes the caller's place: the value
