@@ -2983,3 +2983,47 @@ fn a_placed_generic_structs_default_reads_the_instance_the_program_makes() {
     assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// A lazy driver keeps the buffers its callees take: the runtime calls it on a miss through the
+/// one shape every driver has, which hands no buffer (`work_buffer_def_decline`).  A per-file
+/// build takes every `pub` function to run again, so `kl::pick` takes a buffer for the vector
+/// `keys` answers, and the driver that calls it handed that buffer onward as a hidden parameter
+/// of its own.  Answers by hand: key 4 has 4 % 3 + 1 = 2 keys, key 8 has 3: "true 2:4 3:8".
+/// @falsified-at: 8448c2e2a5 with the decline switched off — "lazy_fetch: a lazy driver with a
+///   hidden parameter".
+#[test]
+fn a_lazy_driver_keeps_the_buffers_a_placed_callee_takes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("lazy_driver_buffers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/kl.loft",
+            "pub struct Row { pub n: integer }\n\
+             pub fn keys(r: Row) -> vector<text> {\n  out: vector<text> = [];\n  \
+             for i in 0..r.n { out += [\"k{i}\"]; }\n  out\n}\n\
+             pub struct Pick { pub c: integer, pub k: integer }\n\
+             pub fn pick(r: Row, k: integer) -> Pick {\n  q: Pick = Pick { };\n  cs = keys(r);\n  \
+             if len(cs) == 0 { q.k = -1; return q }\n  q.c = len(cs);\n  q.k = k;\n  return q;\n}\n",
+        ),
+        (
+            "main.loft",
+            "use kl::*;\nstruct LzP { id: integer, nm: text }\n\
+             struct LzW { people: hash<LzP[id]> = [] }\n\
+             fn lazy_fetch(coll: hash<LzP[id]>, source: text, key_int: integer, key_text: text) -> integer {\n  \
+             p = pick(Row { n: key_int % 3 + 1 }, key_int);\n  \
+             coll += [LzP { id: key_int, nm: \"{p.c}:{p.k}{key_text}\" }];\n  1\n}\n\
+             fn main() {\n  w = LzW { };\n  \
+             ok = store_bind_lazy(w.people, \"postgres://localhost/loft\");\n  \
+             a = w.people[4];\n  b = w.people[8];\n  \
+             println(\"{ok} {a.nm ?? \"-\"} {b.nm ?? \"-\"}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "true 2:4 3:8");
+    let _ = fa::remove_dir_all(&dir);
+}
