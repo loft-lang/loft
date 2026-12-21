@@ -586,6 +586,23 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
       },
       _ => {}
     }
+    // (Pass 1, a `&(…)` whose members were stubs when the header sweep read its signature: the
+    // parameter is still the bare tuple, which `promote_forward_ref_tuple_params` makes the
+    // `__tuple<…>` record between the passes.  Rust's general road holds the place in a work ref
+    // of the argument's own type and links it — a vector's element after its unbox cursor, as
+    // the record road reads it — so both passes name their temporaries alike.)
+    if e.first_pass && same && is_place && el_types::base(at) is TyTuple {
+      itel = match el_types::base(inner) { TyTuple { elems: ites } => ites, _ => [] };
+      itd = if len(itel) > 0 && calls(e, place, "OpGetVector") { el_types::tuple_def_of(e, itel) } else { -1 };
+      if itd >= 0 {
+        _ = el_ex_tuple::unbox_cursor(e, vars, itd, place);
+      }
+      // (Typed as the place's read: a reference member borrows the container the place is in.)
+      troot1 = place_root(e, place);
+      twt = if troot1 >= 0 && len(itel) > 0 { ir::TyTuple { elems: [for itm in itel { match itm { TyReference { n: itn, dep: itdp } => ir::TyReference { n: itn, dep: if itdp.contains(troot1) { itdp } else { itdp + [troot1] } }, _ => itm } }] } } else { inner };
+      twv = el_vars::work_ref(vars, twt);
+      return ir::NdInsert { items: [el_ir::v_set(twv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: twv }])] };
+    }
     refuse_known(e, at, "a `&` argument that is not a local");
     return null;
   }
