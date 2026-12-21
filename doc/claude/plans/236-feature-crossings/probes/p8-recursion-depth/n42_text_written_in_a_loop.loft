@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A text parameter written in a `for` before the tail call, 100 000 rounds of two appends.
+fn f(n: integer, s: text) -> integer { if n == 0 { return len(s); } for i in 0..2 { s += "{i}"; } f(n - 1, s) }
+fn main() { println("{f(100000, "")}"); }
+// EXPECT: 200000

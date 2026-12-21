@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A tuple parameter that holds a vector is copied into the frame; the jump cannot hand that copy on,
+// so the call stays a call and is warned; it answers inside the limit.
+fn f(n: integer, t: (integer, vector<integer>)) -> integer { if n == 0 { t.0 + len(t.1) } else { f(n - 1, t) } }
+fn main() { println("{f(500, (3, [1, 2]))}"); }
+// EXPECT: warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `t` (a `(integer, vector<integer>)`) is copied into this frame

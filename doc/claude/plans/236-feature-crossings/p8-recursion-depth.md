@@ -5,10 +5,14 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # P8 — recursion depth
 
-**Status: analysis, 2026-12-16, on `tuxedo-loft2` at `15f252548` (a release build in a cloud
-session, with that tree's `default/`).  28 cells on four configurations: 23 right everywhere,
-4 that differ between a development build and `--ship` exactly as documented, 1 note (P8-N1).
-No defect.  Nothing in loft was changed.**
+**Status: built on `tuxedo-loft2`, 2026-12-21.**  The analysis (2026-12-16, on `15f252548`):
+28 cells on four configurations, 23 right everywhere, 4 that differ between a development
+build and `--ship` exactly as documented, 1 note (P8-N1), no defect.  The second batch
+(2026-12-21, group `n`, 44 cells) ran the analysis's "not run" list and the neighbours of what
+it found: three defects (P8-D1 to D3), all fixed; one gap left open (P8-G1); P8-N1 and the
+stale claim corrected in the user docs and the warning's text.  Every cell is right on the
+interpreter with the store checks on, `--native`, `--native --ship` and the static store
+checker.
 
 The pass is defined in [README.md § The families](README.md#the-families-in-risk-order): a tail
 self-call runs to any depth; one that cannot be a jump stays a call and says so; `--ship`
@@ -57,18 +61,61 @@ Both stops are diagnosed, and the second limit is written in LIFETIME.md.  The u
 texts name neither: LOFT_DATA.md and `warning[tail-call-not-jumped]` both say an ordinary call
 *"stops at 10 000 frames"*, which is the development build's limit only.  On `--ship` a
 recursion whose frames own a store stops at 65 535 of them, long before the stack.  A note for
-the docs and the warning's text, not a defect.
+the docs and the warning's text, not a defect.  Corrected: LOFT_DATA.md and CAVEATS.md give both
+`--ship` stops, and the warning says *"which a development build stops at 10 000 frames"*.
 
-## A claim that has gone stale
+## The second batch: what the analysis did not run
 
-LOFT_DATA.md lists *"a parameter the body rebinds"* among what keeps a tail call from being a
-jump.  A parameter is no longer the target of `=` (VP-R1), and one written by `-=` jumps
-(`j13`: 100 000 deep, no warning).  The clause describes a program that no longer compiles;
-it belongs with [p13-cannot-claims.md](p13-cannot-claims.md)'s stale list.
+| Group | Cells | What it crosses | Result |
+|---|---:|---|---|
+| results | `n01`–`n05`, `n25` | a record, a vector, a vector parameter handed back, a tuple of scalars, a tuple holding a text, a tuple holding a tuple | right; the last is warned, as the rule says |
+| where it runs | `n06`–`n10`, `n13`–`n16` | a generator whose body jumps 100 000 deep or recurses 5 000 and 50 000 deep; a `par` worker that jumps or recurses 8 000 deep; `#width 32`; a library's function, generic and generic text instance | right; `n08` stops at the development build's limit and answers on `--ship`, as documented |
+| `operator drop` | `n11`, `n12`, `n17`–`n24` | a hooked local (a struct, an enum, a member's cascade, a vector of hooked elements) released by the jump, in a void body, behind `return f(…)`, with a text, record and generic result | P8-D1, fixed |
+| copies the frame holds | `n26`–`n44` | a value-struct parameter passed on, written, beside a hooked local, handed a fresh value, returned, generic, `V?`, swapped with another; a text parameter appended to on every round or some, in a void body, returned; a tuple parameter | P8-D2 and D3, fixed; `n33` is P8-G1 |
+
+The overflow report of a deep halt is the same on both backends: it names the function and its
+line, shows the chain, and says what to write instead (CAVEATS.md § Recursion depth).
+
+## P8-D1 — a local with `operator drop` hid the tail call
+
+The scope pass releases a local whose type has a drop hook with a guarded call to the hook (or
+its cascade) after the result is written.  The tail finder read only frees, clears and closure
+drops as releases, so it saw no tail call: the parser had admitted the frame and warned
+nothing, the pass left the call, and 100 000 rounds stopped at 10 000 frames — a call left
+SILENTLY, which `(R-TailSelf)` forbids.  The finder now also asks
+`op_sets::is_release_statement`, the reading the C writer and the store records share
+(`0f802a5d4c`); the hooks run once a round, in round order (`n11`: `3,2,1,0`).  The class —
+a lowered shape that hides a tail call the parser admitted — is now an internal error: the
+parser records what it admits (`Data::tail_self_admitted`) and the pass asserts it finds it
+(`6ff97b1614`).  A census over 7 982 programs (the suite, the test scripts, the libraries,
+`selfhost/`, the examples) found no other.
+
+## P8-D2 and D3 — a parameter the frame holds a copy of
+
+A value-struct parameter, and a text parameter the body writes, are the frame's own copies
+(`__tp_<name>`, seeded at entry, the body's uses renamed to it).  A tail call hands the copy
+on, which the finder did not read as the parameter itself, so the call stayed a call — for a
+value struct even when the body never writes it (D2: the copy is dropped only where no call can
+write a store, and a recursion counts as one) — and the warning gave a wrong reason (D3: *"can
+only be passed through as itself"*, *"pass the parameter itself"*, of a call that did).  The
+claim of the analysis that *"a parameter the body rebinds"* is stale was half right: `-=` on an
+integer jumped, `+=` on a text did not.  Now a copy handed on as itself by every tail call is
+seeded once before the loop, left as it is by the jump and released by the return
+(`tail_frame::held_copy`, `opt::tail_self`).  A copy the jump cannot hand on is warned with its
+own reason: a tuple's, which brings its own backings (`n35`), one handed to another parameter
+(`n38`, a swap of copies: the jump makes no move of a copy), and P8-G1.  `n39`–`n44` cross the
+held copy with `return f(…)`, a value-struct `self` handed on by a method, a nullable record
+result, a text written in a loop before the tail call, two value structs one of them written,
+and a written text beside an unwritten one.
+
+## P8-G1 — a written text parameter that is also the result
+
+`fn f(n: integer, s: text) -> text { if n == 0 { return s; } s += "q"; f(n - 1, s) }` (`n33`)
+stays a call, warned.  The parser promotes the copy onto the hidden `&text` result buffer, and
+the scope pass delivers the call's result in two steps at the top of the body (`__ret_N =
+f(…); copy = __ret_N`, then the temporary's release), a shape the tail finder reads only inside
+a block.  Reading it there means changing the finder and the jump's epilogue together.
 
 ## Not run
 
-`#width 32`, `--html`, through a library; a generator or a `par` worker that recurses; a
-tail call whose result is a record, a vector or a tuple (the result kinds `(R-TailSelf)`
-names beyond a scalar and a text); `operator drop` on a local released by the jump; the
-catalogue claims of @F16, @F53 and @F88; the stack-trace text of a deep halt.
+`--html`; the catalogue claims of @F16, @F53 and @F88.

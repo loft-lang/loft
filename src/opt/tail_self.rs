@@ -53,8 +53,8 @@
 use crate::data::{Data, DefType, Type, Value, v_block, v_loop, v_set};
 use crate::lexer::Position;
 use crate::tail_frame::{
-    Pos, admit_frame_clause, declared_params, delivery, is_release, last_value, off, ret_pattern,
-    tail_calls, two_step, void_tail, writes_place,
+    Pos, admit_frame_clause, declared_params, delivery, held_copies, is_release, last_value, off,
+    ret_pattern, tail_calls, two_step, void_tail, writes_place,
 };
 use crate::variables::Function;
 
@@ -85,16 +85,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         let name = def.name().to_string();
         if tail_calls(def.code(), d, def.variables(), data).is_empty() {
-            // The parser found a tail self-call on the source shape and admitted the frame, so
-            // it warned nothing: a lowered body that hides the call (behind a release the
-            // finder does not read as one) would leave a call that stops at `MAX_CALL_DEPTH`
-            // silently, which the rule forbids (@C155).
-            assert!(
-                !data.tail_self_admitted.contains(&d),
-                "internal compiler error — `{name}` calls itself in tail position, but the \
-                 lowered body hides the call from (R-TailSelf); LOFT_NO_TAIL_SELF=1 keeps the \
-                 call — please report this program"
-            );
+            assert_none_admitted(data, d, &name);
             continue;
         }
         if let Err((clause, why)) = admit_frame_clause(
@@ -114,6 +105,11 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let _census_body = crate::rewrite_census::InBody::enter("ir", &name);
         let voids = matches!(data.def(d).returned().base(), Type::Void | Type::Null);
         let params = declared_params(data.def(d));
+        let held = held_copies(
+            data.def(d).variables(),
+            &params,
+            &tail_calls(data.def(d).code(), d, data.def(d).variables(), data),
+        );
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let scope = match &code {
             Value::Block(b) => b.scope,
@@ -150,6 +146,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                 d,
                 params: &params,
                 temps: &temps,
+                held: &held,
                 data,
                 vars: data.def(d).variables(),
                 put_ref: data.def_nr("OpPutRef"),
@@ -183,10 +180,29 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     jumps
 }
 
+/// The parser found a tail self-call on the source shape and admitted the frame, so it warned
+/// nothing: a lowered body that hides the call (behind a release the finder does not read as
+/// one) would leave a call that stops at `MAX_CALL_DEPTH` silently, which the rule forbids
+/// (@C155).
+/// # Panics
+/// An internal compiler error when the parser admitted `d`.
+fn assert_none_admitted(data: &Data, d: u32, name: &str) {
+    assert!(
+        !data.tail_self_admitted.contains(&d),
+        "internal compiler error — `{name}` calls itself in tail position, but the lowered body \
+         hides the call from (R-TailSelf); LOFT_NO_TAIL_SELF=1 keeps the call — please report \
+         this program"
+    );
+}
+
 struct Cx<'a> {
     d: u32,
     params: &'a [u16],
     temps: &'a [u16],
+    /// The parameters whose frame copy every tail call hands on as itself, each with that
+    /// copy (`tail_frame::held_copies`): the copy is seeded once, before the loop, the jump
+    /// leaves it to the next pass as the parameter, and only the return releases it.
+    held: &'a [(u16, u16)],
     data: &'a Data,
     vars: &'a Function,
     /// `OpPutRef`: the raw slot store the scope pass binds a witness with — a pointer moved
@@ -229,6 +245,22 @@ fn rewrite_body(code: &mut Value, voids: bool, cx: &mut Cx) {
         ops = rest;
         e
     };
+    // `@FR-R-TailSelf` — a held copy is seeded ONCE, before the loop: the next pass's
+    // parameter is this pass's copy, which a re-seed from the parameter would overwrite with
+    // the caller's value.
+    let mut entry = entry;
+    for &(p, q) in cx.held {
+        let (seed, rest): (Vec<Value>, Vec<Value>) =
+            ops.into_iter().partition(|op| is_seed(op, p, q, cx.data));
+        ops = rest;
+        assert!(
+            !seed.is_empty(),
+            "internal compiler error — (R-TailSelf) found no entry seed for the frame's copy of \
+             a parameter it hands on; LOFT_NO_TAIL_SELF=1 keeps the call — please report this \
+             program"
+        );
+        entry.extend(seed);
+    }
     let pos = if voids { Pos::Void } else { Pos::Return };
     let op_walk_begin = cx.data.def_nr("OpWalkBegin");
     let has_walk = op_walk_begin != u32::MAX && {
@@ -293,6 +325,8 @@ fn releases(
         })
         .collect();
     f.extend_from_slice(epi);
+    // A held copy is the next pass's parameter: only the return releases it.
+    f.retain(|op| !cx.held.iter().any(|&(_, q)| releases_var(op, q)));
     // `@FR-O-Buffer` — the jump hands the function's own return buffer to the next pass as that
     // pass's buffer (a tail call forwards it), so the return-time release of a buffer that
     // moved off its entry store does not belong on the jump: run there, it freed a store the
@@ -316,6 +350,48 @@ fn releases_return_buffer(op: &Value, cx: &Cx) -> bool {
             cx.data.def(*d).name().starts_with("OpFreeRef")
                 && matches!(items.first().map(Value::unspan), Some(Value::Var(b))
                     if cx.vars.entry_witness(*b).is_some())
+        }
+        _ => false,
+    }
+}
+
+/// Is `op` a release (or a guard around one) whose subject is the variable `q`?
+fn releases_var(op: &Value, q: u16) -> bool {
+    match op.unspan() {
+        Value::If(_, a, _) => releases_var(a, q),
+        Value::Insert(items) => items.iter().any(|i| releases_var(i, q)),
+        Value::Call(_, items) => {
+            matches!(items.first().map(Value::unspan), Some(Value::Var(b)) if *b == q)
+        }
+        _ => false,
+    }
+}
+
+/// Is `op` one of the statements that seed the frame's copy `q` of parameter `p` at entry:
+/// its declaration (`q = null`), a text's `q = p`, a record's mint and copy
+/// (`OpDatabase(q, …)`, `OpCopyRecord(p, q, …)`), or a `V?` parameter's guarded fill?
+fn is_seed(op: &Value, param: u16, copy: u16, data: &Data) -> bool {
+    let var = |v: &Value, x: u16| matches!(v.unspan(), Value::Var(y) if *y == x);
+    match op.unspan() {
+        Value::Set(x, v) => *x == copy && (matches!(v.unspan(), Value::Null) || var(v, param)),
+        Value::Call(d, args) => match data.def(*d).name() {
+            "OpDatabase" => args.first().is_some_and(|v| var(v, copy)),
+            "OpCopyRecord" => args.len() == 3 && var(&args[0], param) && var(&args[1], copy),
+            _ => false,
+        },
+        Value::If(test, then, other) => {
+            matches!(test.unspan(), Value::Call(_, args) if args.len() == 1 && var(&args[0], param))
+                && matches!(other.unspan(), Value::Null)
+                && match then.unspan() {
+                    Value::Insert(fill) => {
+                        !fill.is_empty() && fill.iter().all(|o| is_seed(o, param, copy, data))
+                    }
+                    Value::Block(b) => {
+                        !b.operators.is_empty()
+                            && b.operators.iter().all(|o| is_seed(o, param, copy, data))
+                    }
+                    _ => false,
+                }
         }
         _ => false,
     }
@@ -642,7 +718,7 @@ fn jump(args: Vec<Value>, epi: &[Value], depth: usize, cx: &Cx) -> Value {
     let mut ops = Vec::with_capacity(2 * cx.params.len() + epi.len() + 1);
     let mut bound: Vec<(u16, u16, bool)> = Vec::with_capacity(cx.params.len());
     for ((&p, &t), a) in cx.params.iter().zip(cx.temps).zip(args) {
-        if matches!(a.unspan(), Value::Var(q) if *q == p) {
+        if matches!(a.unspan(), Value::Var(q) if *q == p || cx.held.contains(&(p, *q))) {
             continue;
         }
         let pointer = crate::data::is_dbref_slot(cx.vars.tp(p).base());

@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-TailSelf` (@C155) — a tail self-call whose frame copy of a parameter the jump cannot
+// hand on stays an ordinary call, and `warning[tail-call-not-jumped]` says so with that reason:
+// a tuple parameter holding a vector (the frame copies it, with backings of its own), and a text
+// parameter the body writes and also returns (its copy is the text result's buffer).  Both answer
+// inside the development build's limit.  Values by hand.
+//
+// @falsified-at: 275fb6784f — interpret exit 1 -> 0, native exit 1 -> 0: the expected warnings are
+//   missing; the warning gave another reason, "can only be passed through as itself", of a call
+//   that passes the parameter as itself.
+// CHANNEL: diagnostic and value.
+// ARMED: no instrument.
+// HOLDS: both values on both trees.
+// @EXPECT_WARNING: parameter `t` (a `(integer, vector<integer>)`) is copied into this frame, and the jump cannot yet hand that copy on
+// @EXPECT_WARNING: parameter `s` (a `text`) is copied into this frame, and the jump cannot yet hand that copy on
+
+fn tuple(n: integer, t: (integer, vector<integer>)) -> integer { if n == 0 { t.0 + len(t.1) } else { tuple(n - 1, t) } }
+fn text_result(n: integer, s: text) -> text { if n == 0 { return s; } s += "q"; text_result(n - 1, s) }
+
+#test
+fn test_both_answer_inside_the_limit() {
+  assert(tuple(500, (3, [1, 2])) == 5, "tuple");
+  r = text_result(500, "a");
+  assert("{len(r)} {r[0..2]}" == "501 aq", "text result {len(r)}");
+}

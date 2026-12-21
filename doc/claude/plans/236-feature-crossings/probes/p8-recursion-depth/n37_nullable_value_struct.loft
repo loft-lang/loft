@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A `V?` parameter passed on as itself, present and absent, 100 000 deep.
+value struct V { a: integer, b: integer }
+fn f(n: integer, p: V?) -> integer { if n == 0 { if p == null { -1 } else { p!.a } } else { f(n - 1, p) } }
+fn main() { e: V? = null; println("{f(100000, V { a: 7, b: 0 })} {f(100000, e)}"); }
+// EXPECT: 7 -1

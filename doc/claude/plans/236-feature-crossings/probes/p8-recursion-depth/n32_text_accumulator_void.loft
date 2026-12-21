@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A void function that appends to a text parameter and hands it on, the last round storing it.
+fn f(n: integer, s: text, out: &vector<text>) { if n == 0 { out += [s]; return; } s += "z"; f(n - 1, s, out) }
+fn main() { o: vector<text> = []; f(100000, "", o); println("{len(o)} {len(o[0])}"); }
+// EXPECT: 1 100000
