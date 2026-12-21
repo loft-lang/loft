@@ -2935,9 +2935,18 @@ fn emit_unit_with(
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
-    out.push_str(&cx.gen_bodies.borrow());
+    // @PLN249: a per-file build stores each file's unit for builds that do not write its
+    // bodies again, so the parts those bodies wrote are copies in every unit that names them.
+    let parts = |text: &str| {
+        if split && data.per_file {
+            units::parts_as_copies(text)
+        } else {
+            text.to_string()
+        }
+    };
+    out.push_str(&parts(&cx.gen_bodies.borrow()));
     out.push_str(&bodies);
-    out.push_str(&cx.tr_bodies());
+    out.push_str(&parts(&cx.tr_bodies()));
     // The unit's tables, for the runtime (`loft_tn`, `loft_cl`, the lazy drivers): a generated
     // `main` binds them before it starts.  Written last, so it can name every function.
     let mut bind = String::from(
