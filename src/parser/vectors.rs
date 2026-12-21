@@ -11201,7 +11201,9 @@ pub(crate) fn nullable_record(tp: &Type, data: &crate::data::Data) -> bool {
     let record = match base {
         Type::Enum(_, fields, _) => *fields,
         Type::Reference(d, _) => {
+            // (A type variable has no layout a cell could hold: its instances are read again.)
             *d != u32::MAX
+                && !data.is_type_var_placeholder(*d)
                 && data.def(*d).def_type() == DefType::Struct
                 && !data.def(*d).name().starts_with("__")
         }

@@ -7307,6 +7307,14 @@ impl Function {
         self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
     }
 
+    /// `@FR-B-Disturb` — is `v` a container no statement of the author's can name?  A temp of
+    /// the lowering is; the `__closure` parameter is not: what a lambda reads through it are
+    /// the places of the variables it captured, which its body writes by name.
+    #[must_use]
+    pub fn is_hidden_container(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && !(self.is_argument(v) && self.label(v) == "__closure")
+    }
+
     /// `@FR-F-ParamValue` (@C198) — is `v` a value-struct parameter's shadow: the local
     /// seeded with a copy of the parameter, read under the parameter's name
     /// (`Parser::value_param_seed`)?

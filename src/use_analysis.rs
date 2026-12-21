@@ -4094,6 +4094,24 @@ pub fn projection_place_depth(data: &Data, value: &Value) -> Option<((u16, u32),
     projection_place_of(data, value, false).map(|(c, f, elems, _)| ((c, f), elems))
 }
 
+/// The place of a CAPTURED record or collection, read through the pointer the closure record
+/// holds (`OpGetDbRef(__closure, slot)`): the closure record's variable, and an offset whose
+/// high half is the pointer's slot, so the fields of two captures never read as one place.
+/// `None` for every other value.  `LOFT_NO_CAPTURE_PLACE=1` answers `None` for all.
+#[must_use]
+pub fn captured_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
+    if let Value::Call(d, args) = value.unspan()
+        && data.def(*d).name() == "OpGetDbRef"
+        && let [record, slot] = args.as_slice()
+        && let (Value::Var(c), Value::Int(slot)) = (record.unspan(), slot.unspan())
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_PLACE").is_some())
+    {
+        Some((*c, (u32::try_from(*slot).ok()? + 1) << 16))
+    } else {
+        None
+    }
+}
+
 /// The one walk behind all three readers, so *what is a projection* has a single answer.
 ///
 /// `nullable_reads` says whether the two null-answering element reads count as projections.
@@ -4254,6 +4272,30 @@ fn projection_walk_depth(
             return None;
         };
         let name = data.def(*d).name();
+        // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+        // places in, as a parameter is.  Unanswered, `x = h.v; h.v = h.w` in a closure left `x`
+        // a view of what it overwrote.
+        if (elems > 0 || field != ANY_FIELD)
+            && let Some((c, base)) = captured_place(data, cur)
+        {
+            let at = |f: u32| if f == ANY_FIELD { ANY_FIELD } else { base + f };
+            return Some((
+                c,
+                if field == ANY_FIELD { base } else { at(field) },
+                elems,
+                root_index.map(|i| {
+                    (
+                        if run_since_elem == ANY_FIELD {
+                            base
+                        } else {
+                            at(run_since_elem)
+                        },
+                        i,
+                    )
+                }),
+                at(nearest),
+            ));
+        }
         if name == "OpWalkVec" {
             match args
                 .first()

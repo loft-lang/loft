@@ -65,11 +65,11 @@ fn text_payload_place(value: &Value, data: &Data, function: &Function) -> Option
         return None;
     }
     match (args[0].unspan(), args[1].unspan()) {
-        (Value::Var(x), Value::Int(off)) if !function.is_compiler_generated(*x) => {
+        (Value::Var(x), Value::Int(off)) if !function.is_hidden_container(*x) => {
             Some((*x, u32::try_from(*off).ok()?))
         }
         (base, _) => crate::use_analysis::view_source_place(data, base)
-            .filter(|(c, _)| !function.is_compiler_generated(*c)),
+            .filter(|(c, _)| !function.is_hidden_container(*c)),
     }
 }
 
@@ -3030,7 +3030,8 @@ impl ViewWalk<'_> {
             }
             _ => {}
         });
-        if !self.closure_written.is_empty() && stmt.any_node(&mut |n| self.call_reaches_a_closure(n))
+        if !self.closure_written.is_empty()
+            && stmt.any_node(&mut |n| self.call_reaches_a_closure(n))
         {
             roots.extend(self.closure_written.iter().copied());
         }
@@ -3215,8 +3216,7 @@ impl ViewWalk<'_> {
             // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
             let through_capture = self.function.pattern_captures.contains(&outer)
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some());
-            if outer == container
-                || (self.function.is_compiler_generated(outer) && !through_capture)
+            if outer == container || (self.function.is_hidden_container(outer) && !through_capture)
             {
                 return ((container, field), depth, index);
             }
