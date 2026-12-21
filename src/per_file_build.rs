@@ -617,8 +617,15 @@ fn run_job(
             String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
         ));
     }
+    // Only a member's header is this job's to keep: a header is placed with its file's stored
+    // unit, and a file this job only used has no unit stored here.
+    let labels: HashSet<&str> = members.iter().map(|m| m.label.as_str()).collect();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
-        if let Some(name) = fa::file_name(&entry) {
+        if let Some(name) = fa::file_name(&entry)
+            && name
+                .split_once(".hdr")
+                .is_some_and(|(label, _)| labels.contains(label))
+        {
             let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
         }
     }
