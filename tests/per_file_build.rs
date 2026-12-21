@@ -2138,7 +2138,8 @@ fn main() {
 /// and a build that ran while another cleared it read a header directory that was gone.  The
 /// builds take turns on it; each answers.  Every round starts cold, with no state.
 /// Answers by hand: `twice(21)` is 42.
-/// @falsified-at FALSIFY_SHA_RACE
+/// @falsified-at a551a6abf9 with no lock taken: three runs of three failed, each in a round where
+/// a build read `.loft/per-file/main/hdr` after another removed it.
 #[test]
 fn builds_of_one_program_at_once_each_answer() {
     let loft = env!("CARGO_BIN_EXE_loft");
