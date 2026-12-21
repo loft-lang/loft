@@ -3381,13 +3381,7 @@ impl Parser {
                 && matches!(result, Type::Optional(_))
                 && let Type::Vector(elm, _) = result.ret_promo_base()
                 && (matches!(t.base(), Type::Null)
-                    || l.last().is_some_and(|x| self.is_null_value(x))
-                    || (!matches!(t.base(), Type::Vector(..))
-                        && l.iter().any(|x| {
-                            x.any_node(
-                                &mut |n| matches!(n, Value::Return(r) if self.is_null_value(r)),
-                            )
-                        })))
+                    || l.last().is_some_and(|x| self.is_null_value(x)))
                 && let Some((buf_attr, buf_var)) = self.return_buffer()
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_TAIL_DELIVERY").is_some())
             {
@@ -3400,11 +3394,6 @@ impl Parser {
                 // the same call two ways, and a caller forwarding its buffer into it answered
                 // that store, which nobody freed (@PLN236 P2-D5).
                 // `LOFT_NO_NULL_TAIL_DELIVERY=1` returns the frame's own store again.
-                // A body whose tail is no vector value (every path returns) and that holds a
-                // `return null` is the same case: the scope pass answers the buffer there too
-                // (`null_exit`), so the signature has to say the answer is the buffer, or the
-                // caller frees it a second time.  A body whose tail is a vector value takes the
-                // vector arms below, whatever `return null` it holds.
                 // The whole body, its tail included: a tail typed `null` may be a branch whose
                 // arms hold the early returns (`match … { C { args } => { if … { return [for …]; }
                 // null }, _ => null }`), and an undelivered one would answer a store the caller,
