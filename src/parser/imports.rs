@@ -802,6 +802,45 @@ impl Parser {
         self.switch_to_dep(f);
     }
 
+    /// Bind the `use` just read of library `id`, whose source is already here: the qualifier,
+    /// its alias, and the import of the names `spec` asks for; then the statement's `;`.
+    ///
+    /// A bare `use foo;` binds only the `foo::` qualifier, and so does `use foo as m;` (`m::`):
+    /// names come in unqualified only through an explicit `::*` or `::(…)` spec, so a library
+    /// growing a name can never collide with the program's own (@C98).  A bare one still brings
+    /// the library's operator definitions (`Data::import_operators`), so it queues an empty
+    /// name list.
+    pub(super) fn bind_loaded_use(
+        &mut self,
+        id: &str,
+        alias: Option<&String>,
+        spec: Option<ImportSpec>,
+        bare_use: bool,
+    ) {
+        let lib_source = self.data.get_source(id);
+        // `@FR-F-Reach` — any spelling of a `use` reaches the library.
+        self.data.note_reach_edge(self.data.source, lib_source);
+        if bare_use {
+            self.data.record_bare_use(self.data.source, id, lib_source);
+        }
+        if let Some(alias) = alias {
+            self.data.use_alias(alias, lib_source);
+        }
+        self.pending_imports.push(PendingImport {
+            for_source: self.data.source,
+            lib_source,
+            spec: spec.unwrap_or(ImportSpec::Names(Vec::new())),
+            public: self.use_public,
+        });
+        if !self.lexer.has_token(";") {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Missing ';' after 'use {id}' — use statements must end with a semicolon"
+            );
+        }
+    }
+
     /// Remember which FILE a `use` short-name was loaded from (loft#912).
     ///
     /// Called at every site that pairs `Data::use_add` with a resolved path, so the

@@ -1095,6 +1095,10 @@ pub struct Parser {
     /// The entry file, as the lexer already holds it (a shared handle, no copy), for
     /// `program_scope`.  `None` before the entry file is loaded.
     program_entry: Option<crate::lexer::FileName>,
+    /// The file `MAIN_SOURCE` holds in THIS parse (`program_entry` keeps the session's first).
+    /// A library that `use`s it back binds the definitions already here
+    /// (`source_loaded_from`), as a library of a `use` cycle does.
+    main_file: Option<crate::lexer::FileName>,
     /// loft#1687 — per package a declared scope could not satisfy from the cache: the
     /// constraint and the versions the cache holds, so "library not found" can say which
     /// declaration was unmet instead of implying nothing is there.
@@ -2928,6 +2932,7 @@ impl Parser {
             root_dep_pins: None,
             program_scope: None,
             program_entry: None,
+            main_file: None,
             cache_unmet: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             registry_refused: std::collections::HashSet::new(),
@@ -3780,38 +3785,7 @@ impl Parser {
                         }
                     }
                     if self.data.use_exists(&id) {
-                        let lib_source = self.data.get_source(&id);
-                        // `@FR-F-Reach` — any spelling of a `use` reaches the library.
-                        self.data.note_reach_edge(self.data.source, lib_source);
-                        if bare_use {
-                            self.data.record_bare_use(self.data.source, &id, lib_source);
-                        }
-                        // @PLN22 Phase 3 — register the library alias for `m::` access.
-                        if let Some(alias) = &lib_alias {
-                            self.data.use_alias(alias, lib_source);
-                        }
-                        // A bare `use foo;` binds only the `foo::` qualifier, and so does
-                        // `use foo as m;` (`m::`): names come in unqualified only through
-                        // an explicit `::*` or `::(…)` spec, so a library growing a name
-                        // can never collide with the program's own (@C98).
-                        // …but a bare one still brings the library's operator definitions
-                        // (`Data::import_operators`), so it queues an empty name list.
-                        let import_spec = spec.or(Some(ImportSpec::Names(Vec::new())));
-                        if let Some(import_spec) = import_spec {
-                            self.pending_imports.push(PendingImport {
-                                for_source: self.data.source,
-                                lib_source,
-                                spec: import_spec,
-                                public: self.use_public,
-                            });
-                        }
-                        if !self.lexer.has_token(";") {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "Missing ';' after 'use {id}' — use statements must end with a semicolon"
-                            );
-                        }
+                        self.bind_loaded_use(&id, lib_alias.as_ref(), spec, bare_use);
                         continue;
                     }
                     // A manifest check inside `lib_path` can REFUSE a package it found —
@@ -3828,7 +3802,13 @@ impl Parser {
                     let refused = self.lexer.diagnostics().level() == Level::Fatal
                         && level_before != Level::Fatal;
                     let f_exists = file_exists(&f) || { self.lexer.page_file(&f).is_some() };
-                    if f_exists {
+                    if f_exists && self.is_main_file(&f) {
+                        // A `use` cycle through the program: its file is loaded already, as the
+                        // program.  Read again, each of its types would be two (loft#2941).
+                        self.data.use_alias(&id, crate::data::MAIN_SOURCE);
+                        self.record_use_path(&id, &f);
+                        self.bind_loaded_use(&id, lib_alias.as_ref(), spec, bare_use);
+                    } else if f_exists {
                         let cur = &self.lexer.pos().file;
                         self.todo_files.push((cur.to_string(), self.data.source));
                         self.use_add_file(&id, &f);

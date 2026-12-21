@@ -183,6 +183,11 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
   canon = el::absolute(f);
   for sf in e.source_files {
     if el::absolute(sf.name) == canon {
+      // The program's own file is loaded, as the program: no `use` name answers for it, and a
+      // library that `use`s it back binds the definitions already here (loft#2941).
+      if sf.source == el::MAIN_SOURCE {
+        return sf.source;
+      }
       for u in e.use_names {
         if u.source == sf.source {
           return sf.source;
