@@ -19,10 +19,8 @@ impl Run<'_> {
     /// answer, and the caller frees it unless it is an argument's
     /// (`use_analysis::value_call_witnesses`).  Read so, a caller that binds or copies the
     /// answer and frees nothing leaves that store live at its exit, which is the leak.
-    /// A call whose target is known (`use_analysis::callee_of`) is lowered from that target's
-    /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.  (Its
-    /// vector answer bound into a local that also takes a borrow has no holder yet: the
-    /// run-time hand-up releases it, `@PLN239` P4 S7 step 4's caller adopting.)
+    /// A keyed call whose target is known (`use_analysis::callee_of`) is lowered from that
+    /// target's own answer, so it, like anything else, stays unknown: no finding is drawn from it.
     /// A VECTOR through a function value (`@FR-O-Opaque`'s vector exception, loft#2922): the
     /// buffer the call hands its target, a store of its own and never an argument's, since every
     /// function made a value answers its vector there — a lambda forwarding another copies that
@@ -38,13 +36,13 @@ impl Run<'_> {
         vals: &[Val],
         st: &mut State,
     ) -> Val {
-        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some())
-            || crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
-        {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some()) {
             return Val::unknown();
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        if !keyed && !self.vector_value_call(g) {
+        if keyed && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
+            || !keyed && !self.vector_value_call(g)
+        {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
